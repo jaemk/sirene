@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Update `self_update` to 1.3.4, which uses `zipsign-api` 0.3 (RustSec advisory fix) to verify update signatures.
+
 ## [0.8.1] - 2026-11-26
 
 ### Fixed
