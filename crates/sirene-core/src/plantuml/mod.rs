@@ -443,6 +443,59 @@ mod tests {
     }
 
     #[test]
+    fn skinparam_styles_only_the_elements_named() {
+        let styled = |src: &str| -> Vec<(String, usize)> {
+            let (d, _, _) = parse(src).lower_themed();
+            let Diagram::Graph(g) = d else {
+                panic!("expected a graph");
+            };
+            g.nodes
+                .iter()
+                .map(|n| (n.id.clone(), n.styles.len()))
+                .collect()
+        };
+        // Start and stop circles and the diamond are not actions.
+        let activity = styled(
+            "@startuml\nskinparam activityBackgroundColor red\nstart\n:a;\nif (x) then\n:b;\nendif\nstop\n@enduml\n",
+        );
+        assert_eq!(
+            activity.iter().filter(|(_, n)| *n > 0).count(),
+            2,
+            "{activity:?}"
+        );
+        let class = styled(
+            "@startuml\nskinparam classBackgroundColor red\nskinparam interfaceBackgroundColor blue\nclass C\ninterface I\nenum E\n@enduml\n",
+        );
+        let count = |id: &str| class.iter().find(|(n, _)| n == id).unwrap().1;
+        assert_eq!((count("C"), count("I"), count("E")), (1, 1, 0));
+        let state = styled(
+            "@startuml\nskinparam stateBackgroundColor red\n[*] --> S\nS --> [*]\n@enduml\n",
+        );
+        assert_eq!(state.iter().filter(|(_, n)| *n > 0).count(), 1, "{state:?}");
+        // An element a kind does not draw is a warning, not a silent no-op.
+        let (_, d, _) =
+            parse("@startuml\nskinparam rectangleBackgroundColor red\nstart\n:a;\n@enduml\n")
+                .lower_themed();
+        assert_eq!(d.len(), 1, "{d:?}");
+    }
+
+    #[test]
+    fn skinparam_in_blocks_and_data_documents() {
+        let (_, _, theme) = parse(
+            "@startuml\nnote over A\nskinparam backgroundColor red\nend note\nA -> B\n@enduml\n",
+        )
+        .lower_themed();
+        assert!(theme.variables.is_empty(), "{:?}", theme.variables);
+        let (_, d, theme) =
+            parse("@startjson\nskinparam backgroundColor #eef\n<style>\nroot { FontColor red }\n</style>\n{\"a\":1}\n@endjson\n")
+                .lower_themed();
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(theme.variables.len(), 2);
+        let (_, d, _) = parse("@startyaml\nskinparam: x\n@endyaml\n").lower_themed();
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
     fn lone_cr_is_a_line_break() {
         let (d, _) = parse("@startuml\r:a;\r@enduml\r").lower();
         let Diagram::Graph(g) = d else {

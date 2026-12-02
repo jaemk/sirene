@@ -18,7 +18,7 @@ pub(crate) const STATEMENT: &str =
     "expected a class diagram statement such as `class A`, `A <|-- B`, or `A : member`";
 
 /// Declaration keywords and the stereotype each shows above the name (PCLS-2).
-const KINDS: &[(&str, Option<&str>)] = &[
+pub(crate) const KINDS: &[(&str, Option<&str>)] = &[
     ("class", None),
     ("interface", Some("interface")),
     ("enum", Some("enumeration")),
@@ -387,6 +387,7 @@ impl Lower {
         self.implicit.remove(&id);
         self.chart.nodes[i].label = Label::plain(label);
         self.last = Some(id.clone());
+        super::skin::tag(kw, &id, false);
         if let Some(s) = stereo
             && !self.classes[i].stereotypes.iter().any(|x| x == s)
         {

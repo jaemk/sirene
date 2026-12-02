@@ -15,13 +15,18 @@ and containers of that kind; in sequence diagrams the `participant` and `actor` 
 theme's node colors; the global settings are theme variables (`background`, `nodeBorder`,
 `nodeTextColor`, `fontSize`, `lineColor`) in `Parse::lower_themed`. Not read, and a warning naming
 the setting: `FontName`, `roundCorner`, `shadowing`, `monochrome`, line styles and thicknesses,
-and any element a kind does not have.
+and any element a kind does not draw. Class diagrams style each node by its declaration keyword
+(`class`, `interface`, `enum`, ...) and containers as `package`; state diagrams style `state`
+nodes and activity diagrams `activity` nodes, not start, end, choice, or fork shapes. Settings
+inside a note, legend, header, footer, or title block are text. JSON and YAML documents read the
+settings for the theme and leave their lines out of the data.
 
 ## PSKIN-2 Blocks and themes
 
 `skinparam x {` ... `}` (nested too) and `skinparam x y` set the same values. A `<style>` block's
 selectors for element names are read for the same subset, with `LineColor` as the border color
-and `root`, `document`, and `...Diagram` selecting no element. `!theme NAME` is a warning, as
+and `root`, `document`, and `...Diagram` selecting no element. A selector may sit on the line
+before its `{`, `/* */` comments are skipped, and `</style>` may end a line. `!theme NAME` is a warning, as
 are stereotype selectors (`.name`) and `:hover`. Local and remote themes are not read (PUML-4).
 
 ## PSKIN-3 Open questions
