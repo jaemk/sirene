@@ -50,7 +50,8 @@ accepts (`start` or `:action;` for activity, `class` for class, `[*]` or `state`
 | LaTeX (`@startlatex`) | equation (PCREO-3) | 5 |
 | Salt (`@startsalt`) | wireframe (`plantuml-salt.md`) | 5 |
 | Ditaa (`@startditaa`) | ditaa drawing (`plantuml-ditaa.md`) | 5 |
-| Creole and math (`plantuml-creole-and-math.md`), wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
+| Creole (`@startcreole`) | text block, as a header (PCREO-1) | 5 |
+| Wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
 
 ## PUML-3 Sequence
 
@@ -139,7 +140,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Preprocessor | `plantuml-preprocessor.md` | done | medium | Stdlib `!include`s still fail. |
 | Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
 | Salt | `plantuml-salt.md` | partial | large | Widgets, grids, and group boxes are drawn; tabs, menus, trees, and scroll bars are not. |
-| Creole | `plantuml-creole-and-math.md` | research | medium | Needs a rich text run model in the display list first. |
+| Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; Creole in node and edge labels needs a rich text run model in the display list. |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |
 | Ditaa | `plantuml-ditaa.md` | partial | medium | Rectangles, lines, arrowheads, text, and color tags are drawn; `{x}` shapes draw as rectangles. |
 | Wire, board | `plantuml-wire-and-board.md` | research | unknown | Beta in PlantUML, grammar only in its sources. |

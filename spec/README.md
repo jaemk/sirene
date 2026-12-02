@@ -82,7 +82,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | PlantUML Preprocessor | done | [plantuml-preprocessor.md](plantuml-preprocessor.md) |
 | PlantUML Skinparam | partial | [plantuml-skinparam.md](plantuml-skinparam.md) |
 | PlantUML Salt Wireframes | partial | [plantuml-salt.md](plantuml-salt.md) |
-| PlantUML Creole and Math | research | [plantuml-creole-and-math.md](plantuml-creole-and-math.md) |
+| PlantUML Creole and Math | partial | [plantuml-creole-and-math.md](plantuml-creole-and-math.md) |
 | LaTeX Math | research | [latex-math.md](latex-math.md) |
 | LaTeX Embedding | research | [latex-embedding.md](latex-embedding.md) |
 | LaTeX Resources | research | [latex-resources.md](latex-resources.md) |

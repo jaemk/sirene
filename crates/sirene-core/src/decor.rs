@@ -230,11 +230,11 @@ fn marker<'a>(line: &'a str, numbers: &mut Vec<usize>) -> (Marker, &'a str) {
     (Marker::None, line)
 }
 
-/// `== text ==` as its text, and whether it was a heading.
+/// `= text`, `== text ==`, ... as its text, and whether it was a heading.
 fn heading(line: &str) -> (&str, bool) {
     let eq = line.chars().take_while(|&c| c == '=').count();
     match line[eq..].strip_prefix(' ') {
-        Some(rest) if eq >= 2 => (rest.trim_end().trim_end_matches('=').trim_end(), true),
+        Some(rest) if eq >= 1 => (rest.trim_end().trim_end_matches('=').trim_end(), true),
         _ => (line, false),
     }
 }
