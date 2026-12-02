@@ -159,21 +159,20 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
                 closed = l.to_ascii_lowercase().contains("</style>");
                 push_style_line(l, o, &mut body, &mut starts);
             }
-            style_params(&body, &starts, &mut params);
+            style_params(&body, &starts, closed, &mut params);
         }
     }
     params
 }
 
-/// The text blocks of a document. An opener is a block when the next closer of its kind comes
-/// before the next opener of that kind, so an unclosed opener (a class field named `title`)
-/// neither is one nor takes a later block's closer.
+/// The text blocks of a document. An opener runs to the next closer of its kind, its body
+/// text whatever it says; an opener with no closer after it is not a block. A line in the
+/// `{` body of a class-like declaration is a member (a field named `title`), never an opener.
 struct Blocks {
     /// The kind each line opens, if any.
     opens: Vec<Option<usize>>,
-    /// Per kind, for each line, the index of the next closer and the next opener after it.
+    /// Per kind, for each line, the index of the next closer after it.
     next_closer: Vec<Vec<usize>>,
-    next_opener: Vec<Vec<usize>>,
 }
 
 /// The block kinds, by their closers (spaces removed).
@@ -191,9 +190,29 @@ impl Blocks {
         let n = lines.len();
         let mut opens = Vec::with_capacity(n);
         let mut closes = Vec::with_capacity(n);
+        // The depth of `{` bodies of class-like declarations, whose lines are members.
+        let mut members = 0usize;
         for (_, l) in lines {
             let lower = l.trim().to_ascii_lowercase();
-            opens.push(block_opener(&lower));
+            if members > 0 {
+                if lower.ends_with('{') {
+                    members += 1;
+                } else if lower.starts_with('}') {
+                    members -= 1;
+                }
+                opens.push(None);
+            } else {
+                let first = lower.split_whitespace().next().unwrap_or("");
+                let first = if first == "abstract" {
+                    lower.split_whitespace().nth(1).unwrap_or("class")
+                } else {
+                    first
+                };
+                if lower.ends_with('{') && super::class::KINDS.iter().any(|(kw, _)| *kw == first) {
+                    members = 1;
+                }
+                opens.push(block_opener(&lower));
+            }
             let compact: String = lower.split_whitespace().collect();
             closes.push(
                 KIND_CLOSERS
@@ -202,33 +221,23 @@ impl Blocks {
             );
         }
         let mut next_closer = vec![vec![usize::MAX; n]; KIND_CLOSERS.len()];
-        let mut next_opener = vec![vec![usize::MAX; n]; KIND_CLOSERS.len()];
         let mut closer = [usize::MAX; KIND_CLOSERS.len()];
-        let mut opener = [usize::MAX; KIND_CLOSERS.len()];
         for i in (0..n).rev() {
             for k in 0..KIND_CLOSERS.len() {
                 next_closer[k][i] = closer[k];
-                next_opener[k][i] = opener[k];
             }
             if let Some(k) = closes[i] {
                 closer[k] = i;
             }
-            if let Some(k) = opens[i] {
-                opener[k] = i;
-            }
         }
-        Self {
-            opens,
-            next_closer,
-            next_opener,
-        }
+        Self { opens, next_closer }
     }
 
     /// The closing line of the block line `i` opens, if it opens one.
     fn end(&self, i: usize) -> Option<usize> {
         let k = self.opens[i]?;
         let close = self.next_closer[k][i];
-        (close != usize::MAX && close < self.next_opener[k][i]).then_some(close)
+        (close != usize::MAX).then_some(close)
     }
 }
 
@@ -348,7 +357,7 @@ fn push_style_line(line: &str, source: usize, body: &mut String, starts: &mut Ve
 }
 
 /// The settings of a `<style>` body: selectors with `{ Property value }` blocks, nested.
-fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
+fn style_params(body: &str, starts: &[(usize, usize)], closed: bool, out: &mut Vec<Param>) {
     let source_of = |at: usize| {
         let i = starts.partition_point(|(b, _)| *b <= at).saturating_sub(1);
         starts.get(i).map_or(0, |(b, s)| s + (at - b))
@@ -433,8 +442,9 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
             }
         }
     }
-    // An unclosed block keeps its last property.
-    if !comment {
+    // An unclosed block before `</style>` keeps its last property. With no `</style>` the
+    // body ran to the end of the document, and its last line is the diagram's.
+    if closed && !comment {
         flush(&selector.0, selector.1, &stack, &source_of, out);
         flush(&pending, pending_at, &stack, &source_of, out);
     }
@@ -728,6 +738,14 @@ mod tests {
             .map(|p| p.key)
             .collect();
         assert_eq!(keys, ["rectanglebackgroundcolor"]);
+        // With no `</style>`, the last line is not read as a property.
+        assert_eq!(
+            read("<style>\nrectangle {\n BackgroundColor red\nA -> B\n").len(),
+            1
+        );
+        // A body line that reads as an opener of the same kind is text.
+        assert!(read("note left\nskinparam a b\nNote on usage\nend note\n").is_empty());
+        assert!(read("title\nskinparam a b\nTitle\nend title\n").is_empty());
         // Unclosed openers are found in linear time.
         let src = format!(
             "{}skinparam backgroundColor red\n",
