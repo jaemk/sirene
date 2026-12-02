@@ -52,23 +52,39 @@ fn body(root: &SyntaxNode, yaml: bool, d: &mut Vec<Diagnostic>) -> String {
         decor::Raw::Json
     };
     let claimed = decor::claim(root, raw);
+    // `skinparam` lines and blocks, and `<style>` blocks, are read by `skin` (PSKIN).
+    let mut skin_depth = 0usize;
     let body = lines::body(root, |line| {
         if claimed.contains(&line.range.start()) {
             return false;
         }
         let t = line.text.trim();
-        if let Some(open) = style {
-            if t.eq_ignore_ascii_case("</style>") {
-                d.push(Diagnostic::warning(
-                    open.cover(line.range),
-                    "`<style>` is not drawn",
-                ));
+        if let Some(_open) = style {
+            if t.to_ascii_lowercase().contains("</style>") {
                 style = None;
             }
             return false;
         }
-        if t.eq_ignore_ascii_case("<style>") {
-            style = Some(line.range);
+        if t.get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("<style>"))
+        {
+            if !t.to_ascii_lowercase().contains("</style>") {
+                style = Some(line.range);
+            }
+            return false;
+        }
+        if skin_depth > 0 {
+            if t.ends_with('{') {
+                skin_depth += 1;
+            } else if t.starts_with('}') {
+                skin_depth -= 1;
+            }
+            return false;
+        }
+        if lines::keyword(t, "skinparam").is_some_and(|rest| !rest.starts_with(':')) {
+            if t.ends_with('{') {
+                skin_depth = 1;
+            }
             return false;
         }
         if lines::keyword(t.strip_prefix('#').unwrap_or(""), "highlight").is_some() {

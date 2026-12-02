@@ -70,6 +70,8 @@ fn puml_ish() -> impl Strategy<Value = String> {
         "%strlen(", "%substr(", "%newline()", ")", ",", "(", "!function $f(", "!return ",
         "!endfunction", "!procedure $p(", "!endprocedure", "!definelong ", "!enddefinelong",
         "!define X(a) ", "X(", "@startdef x", "@enddef", "!includedef x", "$f(", "$p(1)",
+        "@startsalt", "@endsalt", "{#", "{^\"t\"", "|", "[ OK ]", "(X)", "^d^", "<style>",
+        "</style>", "/* ", " */", "@startditaa", "@endditaa", "+--+", "| c1AB |", "--->",
     ]);
     prop::collection::vec(pieces, 0..64).prop_map(|v| v.concat())
 }

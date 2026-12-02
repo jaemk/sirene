@@ -96,6 +96,18 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
         i += 1;
         let t = raw.trim();
         let lower = t.to_ascii_lowercase();
+        // The body of a note, legend, header, footer, or title block is text.
+        if let Some(family) = block_opener(&lower) {
+            while i < lines.len() {
+                let closer = lines[i].1.trim().to_ascii_lowercase();
+                i += 1;
+                let closer: String = closer.split_whitespace().collect();
+                if closer == format!("end{family}") {
+                    break;
+                }
+            }
+            continue;
+        }
         if rest_starts_blank(&lower, "skinparam") {
             let lead = raw.len() - raw.trim_start().len();
             let body = &t["skinparam".len()..];
@@ -146,6 +158,37 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
         }
     }
     params
+}
+
+/// The block a lowercase line opens, as its closer names it (`note` for `end note`), if it
+/// opens one: a note with no `:` text, or a bare `legend`, `header`, `footer`, or `title` with
+/// at most position words.
+fn block_opener(lower: &str) -> Option<&'static str> {
+    let mut words = lower.split_whitespace();
+    let mut first = words.next()?;
+    if matches!(first, "left" | "right" | "center") {
+        first = words.next()?;
+    }
+    let rest: Vec<&str> = words.collect();
+    match first {
+        "note" | "hnote" | "rnote" => {
+            (!lower.contains(':') && !lower.contains('"')).then_some(match first {
+                "hnote" => "hnote",
+                "rnote" => "rnote",
+                _ => "note",
+            })
+        }
+        "legend" | "header" | "footer" | "title" => rest
+            .iter()
+            .all(|w| matches!(*w, "left" | "right" | "center" | "top" | "bottom"))
+            .then_some(match first {
+                "legend" => "legend",
+                "header" => "header",
+                "footer" => "footer",
+                _ => "title",
+            }),
+        _ => None,
+    }
 }
 
 fn rest_starts_blank(lower: &str, word: &str) -> bool {
@@ -387,11 +430,19 @@ fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
                 _ => &["nodeTextColor"],
             }));
     }
-    let graph = matches!(
-        kind,
-        Kind::Description | Kind::Class | Kind::State | Kind::Activity
-    );
-    (graph && is_element(element)).then(|| Target::Element(element.to_owned(), css))
+    // The elements each kind draws; a setting for another is a warning.
+    let drawn = match kind {
+        Kind::Description => is_element(element),
+        Kind::Class => {
+            element == "note"
+                || element == "package"
+                || super::class::KINDS.iter().any(|(k, _)| *k == element)
+        }
+        Kind::State => matches!(element, "state" | "note"),
+        Kind::Activity => matches!(element, "activity" | "note"),
+        _ => false,
+    };
+    drawn.then(|| Target::Element(element.to_owned(), css))
 }
 
 impl Skin {
@@ -437,14 +488,27 @@ impl Skin {
                 .collect()
         };
         for n in &mut chart.nodes {
+            // Start and end circles, choices, and fork bars are not actions or states.
+            let pseudo = matches!(
+                n.shape,
+                Shape::Circle
+                    | Shape::SmallCircle
+                    | Shape::FramedCircle
+                    | Shape::Diamond
+                    | Shape::Fork
+            );
             let keyword = if n.shape == Shape::Note {
                 Some("note".to_owned())
             } else {
                 match kind {
                     Kind::Description => tags.get(&(false, n.id.clone())).cloned(),
-                    Kind::Class => Some("class".to_owned()),
-                    Kind::State => Some("state".to_owned()),
-                    Kind::Activity => Some("activity".to_owned()),
+                    Kind::Class => Some(
+                        tags.get(&(false, n.id.clone()))
+                            .cloned()
+                            .unwrap_or_else(|| "class".to_owned()),
+                    ),
+                    Kind::State if !pseudo => Some("state".to_owned()),
+                    Kind::Activity if !pseudo => Some("activity".to_owned()),
                     _ => None,
                 }
             };
