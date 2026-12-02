@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Evaluate the PlantUML preprocessor: `!define`, `!definelong`, `$variables`, `!if`, `!while`, `!function`, `!procedure`, the `%` builtins that need no environment, and `@startdef` blocks with `!includedef`. Diagnostics on expanded text point at the directive or call that produced them.
+
 ## [0.8.2] - 2026-12-01
 
 ### Changed

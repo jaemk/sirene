@@ -19,13 +19,15 @@ use crate::flowchart::{Flowchart, Shape};
 
 /// Whether `src` is a PlantUML diagram these edits apply to.
 pub fn editable(src: &str) -> bool {
-    super::parse(src).kind() == Kind::Description
+    let parse = super::parse(src);
+    parse.kind() == Kind::Description && !parse.preprocessed()
 }
 
 /// The graph `src` lowers to and its number of errors; `None` for another kind.
 fn lower(src: &str) -> Option<(Flowchart, usize)> {
     let parse = super::parse(src);
-    if parse.kind() != Kind::Description {
+    // Edits are text changes at source ranges; expanded text has no place to put them.
+    if parse.kind() != Kind::Description || parse.preprocessed() {
         return None;
     }
     let (diagram, d) = parse.lower();

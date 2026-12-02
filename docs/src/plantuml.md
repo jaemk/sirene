@@ -52,22 +52,39 @@ drawn as its source with a diagnostic. `$$...$$` is text. Class and state rows,
 edge-end labels, and titles are not read. It needs the `math` feature. `@startlatex` and
 `@startmath` (AsciiMath) each draw one formula.
 
+## Preprocessor
+
+These are evaluated before the diagram is read: `!define NAME value`, `!define NAME(a, b) body`,
+`!definelong` ... `!enddefinelong`, `!undef`, `$variable = value` (also `!$variable = value`,
+`?=`, and `!global`), `!if`, `!ifdef`, `!ifndef`, `!elseif`, `!else`, `!endif`, `!while` ...
+`!endwhile`, `!function` and `!procedure` with `!return`, and the builtins `%strlen`, `%substr`,
+`%upper`, `%lower`, `%string`, `%intval`, `%not`, `%true`, `%false`, `%newline`,
+`%variable_exists`, and `%function_exists`. Expressions have integers, strings, `+ - * /`,
+comparisons, `&&`, `||`, and `!`.
+
+`@startdef ID` ... `@enddef` blocks of the same file are included with `!includedef ID` or
+`!include !ID`. A file of only `@startdef` blocks draws nothing.
+
+A problem on an expanded line is reported at the directive or call that produced it. Calls nest
+at most 64 deep, `!while` runs at most 10,000 iterations in total, and the expanded text is at
+most 16 MiB; past a limit expansion stops with an error. A document with preprocessor lines is
+drawn but not edited in the drawing.
+
 ## Errors
 
 Syntax a kind does not read is an error on its line; a construct that is read but not drawn
 (a participant's stereotype, an unknown attribute, `manual time-axis`) is a warning.
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
-errors, since sirene reads no other files; other `!` lines (`!define`, `!theme`, ...) are
-warnings and skipped. `skinparam` lines are warnings, except `skinparam actorStyle` in use case
+errors, since sirene reads no other files, and so are the `%` builtins that read the environment
+(`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, `!pragma`, ...) are warnings and
+skipped. `skinparam` lines are warnings, except `skinparam actorStyle` in use case
 diagrams. A second `@start` block in a file is a warning. A `#color` before a sequence frame or
 `else` label (`alt#Gold text`) is a warning and left out of the label. In sequence diagrams
 `autoactivate on` activates the target of each message until `autoactivate off`.
 
 ## Not drawn
 
-Salt (`@startsalt`), ditaa, math (`@startmath`), wire, board, creole, and def diagrams, and any other
+Salt (`@startsalt`), ditaa, math (`@startmath`), wire, board, and creole diagrams, and any other
 `@start` word, are errors naming the kind. So is the older activity syntax (`(*) --> "First"`);
-use `start` and `:action;`. The preprocessor (`!define`, `!function`, variables, conditionals)
-is not evaluated: the lines in every `!if` branch are read as statements, and macro calls are
-read as written, so they are usually errors on their own lines. The layouts are sirene's, not
-PlantUML's.
+use `start` and `:action;`. The standard libraries (`!include <C4/C4_Container>`) are not
+available, so the macros they define are not either. The layouts are sirene's, not PlantUML's.
