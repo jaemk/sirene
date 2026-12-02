@@ -54,6 +54,11 @@ fn body(root: &SyntaxNode, yaml: bool, d: &mut Vec<Diagnostic>) -> String {
     let claimed = decor::claim(root, raw);
     // `skinparam` lines and blocks, and `<style>` blocks, are read by `skin` (PSKIN).
     let mut skin_depth = 0usize;
+    let src = root.text().to_string();
+    // The start of each source line, for the indentation `lines::body` trims.
+    let breaks: Vec<usize> = std::iter::once(0)
+        .chain(src.match_indices('\n').map(|(n, _)| n + 1))
+        .collect();
     let body = lines::body(root, |line| {
         if claimed.contains(&line.range.start()) {
             return false;
@@ -81,7 +86,11 @@ fn body(root: &SyntaxNode, yaml: bool, d: &mut Vec<Diagnostic>) -> String {
             }
             return false;
         }
-        if lines::keyword(t, "skinparam").is_some_and(|rest| !rest.starts_with(':')) {
+        // Unindented, `skinparam` and a space, and no `:`: not a YAML key or scalar content.
+        let start = usize::from(line.range.start());
+        let line_start = breaks[breaks.partition_point(|b| *b <= start) - 1];
+        let written = &src[line_start..usize::from(line.range.end())];
+        if super::skin::is_statement(written, yaml) {
             if t.ends_with('{') {
                 skin_depth = 1;
             }

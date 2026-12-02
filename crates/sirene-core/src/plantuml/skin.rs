@@ -79,7 +79,14 @@ fn range(start: usize, len: usize) -> TextRange {
 }
 
 /// The `skinparam` and `<style>` settings of `text`, in source order.
+#[cfg(test)]
 pub(crate) fn read(text: &str) -> Vec<Param> {
+    read_in(text, None)
+}
+
+/// [`read`], where in a data document (`Some(yaml)`: JSON or YAML) a setting is a line
+/// [`is_statement`] accepts, and no block is skipped.
+pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
     let mut params = Vec::new();
     let mut at = 0;
     let lines: Vec<(usize, &str)> = text
@@ -90,25 +97,23 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
             (start, l.trim_end_matches(['\n', '\r']))
         })
         .collect();
+    let blocks = (data.is_none()).then(|| Blocks::new(&lines));
     let mut i = 0;
     while i < lines.len() {
         let (offset, raw) = lines[i];
         i += 1;
         let t = raw.trim();
         let lower = t.to_ascii_lowercase();
-        // The body of a note, legend, header, footer, or title block is text.
-        if let Some(family) = block_opener(&lower) {
-            while i < lines.len() {
-                let closer = lines[i].1.trim().to_ascii_lowercase();
-                i += 1;
-                let closer: String = closer.split_whitespace().collect();
-                if closer == format!("end{family}") {
-                    break;
-                }
-            }
+        // The body of a note, legend, header, footer, title, or ref block is text.
+        if let Some(end) = blocks.as_ref().and_then(|b| b.end(i - 1)) {
+            i = end + 1;
             continue;
         }
-        if rest_starts_blank(&lower, "skinparam") {
+        let setting = match data {
+            Some(yaml) => is_statement(raw, yaml),
+            None => rest_starts_blank(&lower, "skinparam") && !is_message(&lower),
+        };
+        if setting {
             let lead = raw.len() - raw.trim_start().len();
             let body = &t["skinparam".len()..];
             let rest = body.trim_start();
@@ -154,41 +159,167 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
                 closed = l.to_ascii_lowercase().contains("</style>");
                 push_style_line(l, o, &mut body, &mut starts);
             }
-            style_params(&body, &starts, &mut params);
+            style_params(&body, &starts, closed, &mut params);
         }
     }
     params
 }
 
-/// The block a lowercase line opens, as its closer names it (`note` for `end note`), if it
-/// opens one: a note with no `:` text, or a bare `legend`, `header`, `footer`, or `title` with
-/// at most position words.
-fn block_opener(lower: &str) -> Option<&'static str> {
-    let mut words = lower.split_whitespace();
-    let mut first = words.next()?;
-    if matches!(first, "left" | "right" | "center") {
-        first = words.next()?;
-    }
-    let rest: Vec<&str> = words.collect();
-    match first {
-        "note" | "hnote" | "rnote" => {
-            (!lower.contains(':') && !lower.contains('"')).then_some(match first {
-                "hnote" => "hnote",
-                "rnote" => "rnote",
-                _ => "note",
-            })
+/// The text blocks of a document. An opener runs to the next closer of its kind, its body
+/// text whatever it says; an opener with no closer after it is not a block. A line in the
+/// `{` body of a class-like declaration is a member (a field named `title`), never an opener.
+struct Blocks {
+    /// The kind each line opens, if any.
+    opens: Vec<Option<usize>>,
+    /// Per kind, for each line, the index of the next closer after it.
+    next_closer: Vec<Vec<usize>>,
+}
+
+/// The block kinds, by their closers (spaces removed).
+const KIND_CLOSERS: [&[&str]; 6] = [
+    &["endnote", "endhnote", "endrnote"],
+    &["endref"],
+    &["endlegend"],
+    &["endheader"],
+    &["endfooter"],
+    &["endtitle"],
+];
+
+impl Blocks {
+    fn new(lines: &[(usize, &str)]) -> Self {
+        let n = lines.len();
+        let mut opens = Vec::with_capacity(n);
+        let mut closes = Vec::with_capacity(n);
+        // The depth of `{` bodies of class-like declarations, whose lines are members.
+        let mut members = 0usize;
+        for (_, l) in lines {
+            let lower = l.trim().to_ascii_lowercase();
+            if members > 0 {
+                if lower.ends_with('{') {
+                    members += 1;
+                } else if lower.starts_with('}') {
+                    members -= 1;
+                }
+                opens.push(None);
+            } else {
+                let first = lower.split_whitespace().next().unwrap_or("");
+                let first = if first == "abstract" {
+                    lower.split_whitespace().nth(1).unwrap_or("class")
+                } else {
+                    first
+                };
+                if lower.ends_with('{') && super::class::KINDS.iter().any(|(kw, _)| *kw == first) {
+                    members = 1;
+                }
+                opens.push(block_opener(&lower));
+            }
+            let compact: String = lower.split_whitespace().collect();
+            closes.push(
+                KIND_CLOSERS
+                    .iter()
+                    .position(|c| c.contains(&compact.as_str())),
+            );
         }
-        "legend" | "header" | "footer" | "title" => rest
-            .iter()
-            .all(|w| matches!(*w, "left" | "right" | "center" | "top" | "bottom"))
-            .then_some(match first {
-                "legend" => "legend",
-                "header" => "header",
-                "footer" => "footer",
-                _ => "title",
-            }),
+        let mut next_closer = vec![vec![usize::MAX; n]; KIND_CLOSERS.len()];
+        let mut closer = [usize::MAX; KIND_CLOSERS.len()];
+        for i in (0..n).rev() {
+            for k in 0..KIND_CLOSERS.len() {
+                next_closer[k][i] = closer[k];
+            }
+            if let Some(k) = closes[i] {
+                closer[k] = i;
+            }
+        }
+        Self { opens, next_closer }
+    }
+
+    /// The closing line of the block line `i` opens, if it opens one.
+    fn end(&self, i: usize) -> Option<usize> {
+        let k = self.opens[i]?;
+        let close = self.next_closer[k][i];
+        (close != usize::MAX).then_some(close)
+    }
+}
+
+const POSITIONS: &[&str] = &["left", "right", "center", "top", "bottom"];
+
+/// The kind (an index of [`KIND_CLOSERS`]) of the block a trimmed lowercase line opens, if it
+/// opens one:
+/// - `note`, `hnote`, or `rnote` (after `/` or `floating`), a position word, and no `:` label;
+/// - `legend`, `header`, `footer`, or `title`, with at most position words around it;
+/// - `ref over ...` with no `:` label.
+fn block_opener(lower: &str) -> Option<usize> {
+    let mut words = lower.split_whitespace().peekable();
+    while words.peek().is_some_and(|w| matches!(*w, "/" | "floating")) {
+        words.next();
+    }
+    let all: Vec<&str> = words.collect();
+    let first = *all.first()?;
+    if matches!(first, "note" | "hnote" | "rnote") {
+        let pos = *all.get(1)?;
+        let placed = matches!(
+            pos,
+            "left" | "right" | "top" | "bottom" | "over" | "across" | "as" | "on"
+        );
+        return (placed && !has_label(lower)).then_some(0);
+    }
+    if first == "ref" {
+        return (all.get(1) == Some(&"over") && !has_label(lower)).then_some(1);
+    }
+    let rest: Vec<&str> = all.into_iter().filter(|w| !POSITIONS.contains(w)).collect();
+    match rest.as_slice() {
+        ["legend"] => Some(2),
+        ["header"] => Some(3),
+        ["footer"] => Some(4),
+        ["title"] => Some(5),
         _ => None,
     }
+}
+
+/// Whether a lowercase line starting with `skinparam` names something called `skinparam`
+/// rather than setting one: a message or relation (`skinparam -> B`, `skinparam ..|> B`,
+/// `skinparam -[#red]> B`) or a class field (`skinparam : String`).
+fn is_message(lower: &str) -> bool {
+    lower.split_whitespace().nth(1).is_some_and(|w| {
+        w == ":"
+            || w.starts_with(['-', '.', '<', '|', '*'])
+            || ["->", "<-", "--", ".."].iter().any(|a| w.contains(a))
+    })
+}
+
+/// Whether `line` is a `skinparam` statement in a JSON or YAML document. In YAML it is at the
+/// start of the line and is no key (`skinparam x: 1`, `skinparam-mode: on`): no `: ` and no
+/// trailing `:`, so URLs in values still read. In JSON indentation does not matter.
+pub(crate) fn is_statement(line: &str, yaml: bool) -> bool {
+    let line = if yaml { line } else { line.trim_start() };
+    let lower = line.trim_end().to_ascii_lowercase();
+    if !rest_starts_blank(&lower, "skinparam") {
+        return false;
+    }
+    !yaml || (!lower.contains(": ") && !lower.ends_with(':'))
+}
+
+/// Whether a line has a `:` label: a `:` outside quotes and `[[...]]` links that is not part
+/// of `::`.
+fn has_label(line: &str) -> bool {
+    let b = line.as_bytes();
+    let mut quoted = false;
+    let mut link = 0usize;
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'"' if link == 0 => quoted = !quoted,
+            b'[' if !quoted && b.get(i + 1) == Some(&b'[') => link += 1,
+            b']' if !quoted && link > 0 && b.get(i + 1) == Some(&b']') => link -= 1,
+            b':' if !quoted && link == 0 => {
+                let double = b.get(i + 1) == Some(&b':') || (i > 0 && b[i - 1] == b':');
+                if !double {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn rest_starts_blank(lower: &str, word: &str) -> bool {
@@ -226,7 +357,7 @@ fn push_style_line(line: &str, source: usize, body: &mut String, starts: &mut Ve
 }
 
 /// The settings of a `<style>` body: selectors with `{ Property value }` blocks, nested.
-fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
+fn style_params(body: &str, starts: &[(usize, usize)], closed: bool, out: &mut Vec<Param>) {
     let source_of = |at: usize| {
         let i = starts.partition_point(|(b, _)| *b <= at).saturating_sub(1);
         starts.get(i).map_or(0, |(b, s)| s + (at - b))
@@ -235,8 +366,9 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
     let mut pending = String::new();
     let mut pending_at = 0;
     let mut statement_start = 0;
-    // A selector on a line of its own, with its `{` on the next.
-    let mut selector = String::new();
+    // A line's statement and its offset, until the next statement says what it is: a
+    // selector whose `{` is on a later line, or a property.
+    let mut selector = (String::new(), 0usize);
     let mut comment = false;
     let mut prev = '\0';
     for (i, ch) in body.char_indices() {
@@ -259,9 +391,11 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
         match ch {
             '{' => {
                 if pending.trim().is_empty() {
-                    pending = std::mem::take(&mut selector);
+                    pending = std::mem::take(&mut selector).0;
+                } else {
+                    let (s, at) = std::mem::take(&mut selector);
+                    flush(&s, at, &stack, &source_of, out);
                 }
-                selector.clear();
                 let name = compact(pending.trim());
                 // `sequenceDiagram`, `root`, and `document` select no element.
                 let name =
@@ -275,18 +409,28 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
                 statement_start = i + 1;
             }
             '}' => {
+                let (s, at) = std::mem::take(&mut selector);
+                flush(&s, at, &stack, &source_of, out);
                 flush(&pending, pending_at, &stack, &source_of, out);
                 stack.pop();
                 pending.clear();
                 statement_start = i + 1;
             }
             ';' | '\n' => {
-                flush(&pending, pending_at, &stack, &source_of, out);
-                selector = if ch == '\n' && !pending.contains(char::is_whitespace) {
-                    std::mem::take(&mut pending)
+                // A line's statement waits: a `{` on a later line makes it a selector,
+                // anything else a property. A blank line keeps it waiting.
+                if ch == '\n' && pending.trim().is_empty() {
+                    pending.clear();
+                    statement_start = i + 1;
+                    continue;
+                }
+                let (s, at) = std::mem::take(&mut selector);
+                flush(&s, at, &stack, &source_of, out);
+                if ch == '\n' {
+                    selector = (std::mem::take(&mut pending), pending_at);
                 } else {
-                    String::new()
-                };
+                    flush(&pending, pending_at, &stack, &source_of, out);
+                }
                 pending.clear();
                 statement_start = i + 1;
             }
@@ -297,6 +441,12 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
                 pending.push(c);
             }
         }
+    }
+    // An unclosed block before `</style>` keeps its last property. With no `</style>` the
+    // body ran to the end of the document, and its last line is the diagram's.
+    if closed && !comment {
+        flush(&selector.0, selector.1, &stack, &source_of, out);
+        flush(&pending, pending_at, &stack, &source_of, out);
     }
 }
 
@@ -579,6 +729,31 @@ mod tests {
         );
         let nested = "<style>\nclassDiagram {\n class {\n BackgroundColor red\n }\n}\n</style>\n";
         assert_eq!(pairs(nested), [p("classbackgroundcolor", "red")]);
+    }
+
+    #[test]
+    fn unclosed_style_block_and_many_openers() {
+        let keys: Vec<String> = read("<style>\nrectangle {\n BackgroundColor red\n</style>\n")
+            .into_iter()
+            .map(|p| p.key)
+            .collect();
+        assert_eq!(keys, ["rectanglebackgroundcolor"]);
+        // With no `</style>`, the last line is not read as a property.
+        assert_eq!(
+            read("<style>\nrectangle {\n BackgroundColor red\nA -> B\n").len(),
+            1
+        );
+        // A body line that reads as an opener of the same kind is text.
+        assert!(read("note left\nskinparam a b\nNote on usage\nend note\n").is_empty());
+        assert!(read("title\nskinparam a b\nTitle\nend title\n").is_empty());
+        // Unclosed openers are found in linear time.
+        let src = format!(
+            "{}skinparam backgroundColor red\n",
+            "note left\n".repeat(50_000)
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(read(&src).len(), 1);
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]
