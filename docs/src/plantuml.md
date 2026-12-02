@@ -136,7 +136,7 @@ deployment, class, state, and activity diagrams, with `BackgroundColor`, `Border
 each declaration keyword (`class`, `interface`, `enum`, ...) and `package` is an element; in
 state diagrams `state`, and in activity diagrams `activity` (the actions), style no start, end,
 choice, or fork shapes. An element the diagram does not draw is a warning. Settings inside a
-note, legend, header, footer, or title block are text. In a `<style>` block,
+note block (`note left of A` ... `end note`) are text. In a `<style>` block,
 `LineColor` is the border color, and `root`, `document`, and `...Diagram` selectors name no
 element. A color is a name, `#RRGGBB`, or a gradient (its first color); an element's own
 `#color` wins. Every other setting is a warning naming it, and so are `!theme` and `<style>`

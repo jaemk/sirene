@@ -79,7 +79,14 @@ fn range(start: usize, len: usize) -> TextRange {
 }
 
 /// The `skinparam` and `<style>` settings of `text`, in source order.
+#[cfg(test)]
 pub(crate) fn read(text: &str) -> Vec<Param> {
+    read_in(text, false)
+}
+
+/// [`read`], where with `data` (JSON and YAML) only an unindented `skinparam` line with no `:`
+/// is a setting, as [`is_statement`] says.
+pub(crate) fn read_in(text: &str, data: bool) -> Vec<Param> {
     let mut params = Vec::new();
     let mut at = 0;
     let lines: Vec<(usize, &str)> = text
@@ -96,19 +103,28 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
         i += 1;
         let t = raw.trim();
         let lower = t.to_ascii_lowercase();
-        // The body of a note, legend, header, footer, or title block is text.
-        if let Some(family) = block_opener(&lower) {
+        // The body of a note block is text.
+        if note_block(&lower) {
             while i < lines.len() {
-                let closer = lines[i].1.trim().to_ascii_lowercase();
+                let closer: String = lines[i]
+                    .1
+                    .trim()
+                    .to_ascii_lowercase()
+                    .split_whitespace()
+                    .collect();
                 i += 1;
-                let closer: String = closer.split_whitespace().collect();
-                if closer == format!("end{family}") {
+                if matches!(closer.as_str(), "endnote" | "endhnote" | "endrnote") {
                     break;
                 }
             }
             continue;
         }
-        if rest_starts_blank(&lower, "skinparam") {
+        let setting = if data {
+            is_statement(raw)
+        } else {
+            rest_starts_blank(&lower, "skinparam") && !rest_has_label(&lower)
+        };
+        if setting {
             let lead = raw.len() - raw.trim_start().len();
             let body = &t["skinparam".len()..];
             let rest = body.trim_start();
@@ -160,35 +176,49 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
     params
 }
 
-/// The block a lowercase line opens, as its closer names it (`note` for `end note`), if it
-/// opens one: a note with no `:` text, or a bare `legend`, `header`, `footer`, or `title` with
-/// at most position words.
-fn block_opener(lower: &str) -> Option<&'static str> {
-    let mut words = lower.split_whitespace();
-    let mut first = words.next()?;
-    if matches!(first, "left" | "right" | "center") {
-        first = words.next()?;
+/// Whether a lowercase line opens a note block, whose lines up to `end note` are text: `note`,
+/// `hnote`, or `rnote` (after `/` or `floating`), then a position word, and no `:` label. A
+/// lone `note` word is not one, so a class field or a participant named `note` is not.
+fn note_block(lower: &str) -> bool {
+    let mut words = lower.split_whitespace().peekable();
+    while words.peek().is_some_and(|w| matches!(*w, "/" | "floating")) {
+        words.next();
     }
-    let rest: Vec<&str> = words.collect();
-    match first {
-        "note" | "hnote" | "rnote" => {
-            (!lower.contains(':') && !lower.contains('"')).then_some(match first {
-                "hnote" => "hnote",
-                "rnote" => "rnote",
-                _ => "note",
-            })
+    let (Some(kw), Some(pos)) = (words.next(), words.next()) else {
+        return false;
+    };
+    matches!(kw, "note" | "hnote" | "rnote")
+        && matches!(
+            pos,
+            "left" | "right" | "top" | "bottom" | "over" | "across" | "as" | "on"
+        )
+        && !rest_has_label(lower)
+}
+
+/// Whether `line`, as written, is a `skinparam` statement in a JSON or YAML document: at the
+/// start of the line, followed by a space, with no `:` (which would make it a YAML key).
+pub(crate) fn is_statement(line: &str) -> bool {
+    let lower = line.trim_end().to_ascii_lowercase();
+    rest_starts_blank(&lower, "skinparam") && !rest_has_label(&lower)
+}
+
+/// Whether a line has a `:` label: a `:` outside quotes that is not part of `::`.
+fn rest_has_label(line: &str) -> bool {
+    let b = line.as_bytes();
+    let mut quoted = false;
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'"' => quoted = !quoted,
+            b':' if !quoted => {
+                let double = b.get(i + 1) == Some(&b':') || (i > 0 && b[i - 1] == b':');
+                if !double {
+                    return true;
+                }
+            }
+            _ => {}
         }
-        "legend" | "header" | "footer" | "title" => rest
-            .iter()
-            .all(|w| matches!(*w, "left" | "right" | "center" | "top" | "bottom"))
-            .then_some(match first {
-                "legend" => "legend",
-                "header" => "header",
-                "footer" => "footer",
-                _ => "title",
-            }),
-        _ => None,
     }
+    false
 }
 
 fn rest_starts_blank(lower: &str, word: &str) -> bool {
@@ -281,12 +311,16 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
                 statement_start = i + 1;
             }
             ';' | '\n' => {
-                flush(&pending, pending_at, &stack, &source_of, out);
-                selector = if ch == '\n' && !pending.contains(char::is_whitespace) {
-                    std::mem::take(&mut pending)
+                let t = pending.trim();
+                if ch == '\n' && t.is_empty() {
+                    // A blank line keeps a selector waiting for its `{`.
+                } else if ch == '\n' && !t.contains(char::is_whitespace) {
+                    // A lone word is a selector whose `{` is on a later line, not a property.
+                    selector = t.to_owned();
                 } else {
-                    String::new()
-                };
+                    flush(&pending, pending_at, &stack, &source_of, out);
+                    selector.clear();
+                }
                 pending.clear();
                 statement_start = i + 1;
             }

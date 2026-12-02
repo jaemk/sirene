@@ -277,7 +277,8 @@ impl Parse {
         let mut diagram = diagram;
         let mut theme = ThemeConfig::default();
         if !raw(self.kind) {
-            let params = skin::read(&root.to_string());
+            let data = matches!(self.kind, Kind::Json | Kind::Yaml);
+            let params = skin::read_in(&root.to_string(), data);
             let skin = skin::resolve(&params, self.kind);
             skin.apply(&mut diagram, self.kind);
             lowering.extend(skin.diagnostics);
@@ -528,6 +529,61 @@ mod tests {
         assert_eq!(theme.variables.len(), 2);
         let (_, d, _) = parse("@startyaml\nskinparam: x\n@endyaml\n").lower_themed();
         assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn skinparam_after_lines_that_are_not_blocks() {
+        let background = |src: &str| -> Vec<(String, String)> {
+            let (_, _, theme) = parse(src).lower_themed();
+            theme.variables
+        };
+        let red = [("background".to_owned(), "red".to_owned())];
+        for src in [
+            "@startuml\nclass Book {\n  title\n  author\n}\nskinparam backgroundColor red\n@enduml\n",
+            "@startuml\nclass Book {\n  note\n}\nskinparam backgroundColor red\n@enduml\n",
+            "@startuml\nstart\n:first\nnote\nlast;\nskinparam backgroundColor red\n@enduml\n",
+            "@startuml\nA -> B\nhnote over A\nx\nend note\nskinparam backgroundColor red\n@enduml\n",
+        ] {
+            assert_eq!(background(src), red, "{src}");
+        }
+        // A note's body is text, also over a quoted participant or a member.
+        for src in [
+            "@startuml\nnote over \"A b\"\nskinparam backgroundColor blue\nend note\nA -> B\n@enduml\n",
+            "@startuml\nclass A\nnote left of A::foo\nskinparam backgroundColor blue\nend note\n@enduml\n",
+        ] {
+            assert!(background(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn style_selectors_on_their_own_line() {
+        let (d, diagnostics, theme) = parse(
+            "@startuml\n<style>\nroot {\n  rectangle\n\n  {\n    BackgroundColor red\n  }\n}\n</style>\nrectangle R\n@enduml\n",
+        )
+        .lower_themed();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(theme.variables.is_empty(), "{:?}", theme.variables);
+        let Diagram::Graph(g) = d else {
+            panic!("expected a graph");
+        };
+        assert_eq!(g.node("R").unwrap().styles.len(), 1);
+    }
+
+    #[test]
+    fn yaml_keeps_skinparam_like_data() {
+        for src in [
+            "@startyaml\nskinparam-mode: on\n@endyaml\n",
+            "@startyaml\nskinparam x: 1\n@endyaml\n",
+            "@startyaml\ntext: |\n  skinparam is a word\n@endyaml\n",
+        ] {
+            let (d, diagnostics, theme) = parse(src).lower_themed();
+            assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
+            assert!(theme.variables.is_empty(), "{src}");
+            let Diagram::Graph(g) = d else {
+                panic!("expected a graph");
+            };
+            assert!(!g.nodes.is_empty(), "{src}");
+        }
     }
 
     #[test]
