@@ -3,36 +3,11 @@
 use super::Options;
 use crate::ditaa::Drawing;
 
-/// Renders `drawing` as text.
+/// Renders `drawing` as text. The reader already blanked the tags it read in `source`.
 pub fn render(drawing: &Drawing, _options: &Options) -> String {
-    let mut grid: Vec<Vec<char>> = drawing.source.iter().map(|r| r.chars().collect()).collect();
-    // The tags are not drawn: blank them where the reader took them out of the text.
-    for b in &drawing.boxes {
-        if b.fill.is_none() && b.tag.is_none() {
-            continue;
-        }
-        for row in grid.iter_mut().take(b.y + b.h).skip(b.y + 1) {
-            let mut x = b.x + 1;
-            let end = (b.x + b.w).min(row.len());
-            while x < end {
-                let rest: String = row[x..end].iter().collect();
-                let word: String = rest.chars().take_while(|c| *c != ' ').collect();
-                let n = word.chars().count();
-                let tag = word.starts_with('{') && word.ends_with('}');
-                let color = n == 4 && word.starts_with('c') && !word[1..].is_empty();
-                if (tag && b.tag.is_some()) || (color && b.fill.is_some()) {
-                    for c in &mut row[x..x + n] {
-                        *c = ' ';
-                    }
-                }
-                x += n.max(1);
-            }
-        }
-    }
     let mut out = String::new();
-    for row in grid {
-        let line: String = row.into_iter().collect();
-        out.push_str(line.trim_end());
+    for row in &drawing.source {
+        out.push_str(row.trim_end());
         out.push('\n');
     }
     out
@@ -42,10 +17,30 @@ pub fn render(drawing: &Drawing, _options: &Options) -> String {
 mod tests {
     use super::*;
 
+    fn draw(src: &str) -> String {
+        let (d, _) = crate::ditaa::parse(src, "", 0);
+        render(&d, &Options::UNICODE)
+    }
+
     #[test]
     fn echoes_the_grid_without_tags() {
-        let (d, _) = crate::ditaa::parse("  +-------+\n  | a cRED|\n  +-------+\n", "", 0);
-        let out = render(&d, &Options::UNICODE);
-        assert_eq!(out, "+-------+\n| a     |\n+-------+\n");
+        assert_eq!(
+            draw("  +-------+\n  | a cRED|\n  +-------+\n"),
+            "+-------+\n| a     |\n+-------+\n"
+        );
+    }
+
+    #[test]
+    fn keeps_words_that_are_not_tags() {
+        assert_eq!(
+            draw("+------------+\n| cats cRED  |\n+------------+\n"),
+            "+------------+\n| cats       |\n+------------+\n"
+        );
+        assert_eq!(
+            draw("+----------+\n| {x} {s}  |\n+----------+\n"),
+            "+----------+\n| {x}      |\n+----------+\n"
+        );
+        let nested = "+--------------+\n| cRED         |\n| +--------+   |\n| | cool   |   |\n| +--------+   |\n+--------------+\n";
+        assert!(draw(nested).contains("| cool   |"), "{}", draw(nested));
     }
 }
