@@ -608,8 +608,14 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
             .is_some_and(|p| p.eq_ignore_ascii_case("<style>")) =>
         {
             if !t.to_ascii_lowercase().contains("</style>") {
-                let (_, end) = cursor.until(&["</style>"]);
-                if end.is_none() {
+                let mut closed = false;
+                while let Some(l) = cursor.next() {
+                    if l.squeezed().to_ascii_lowercase().contains("</style>") {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
                     d.push(Diagnostic::new(
                         line.range,
                         "unclosed `<style>`: expected `</style>`",

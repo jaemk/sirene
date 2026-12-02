@@ -192,18 +192,41 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
     let mut pending = String::new();
     let mut pending_at = 0;
     let mut statement_start = 0;
+    // A selector on a line of its own, with its `{` on the next.
+    let mut selector = String::new();
+    let mut comment = false;
+    let mut prev = '\0';
     for (i, ch) in body.char_indices() {
+        // `/* ... */` comments are skipped.
+        if comment {
+            if prev == '*' && ch == '/' {
+                comment = false;
+                prev = '\0';
+            } else {
+                prev = ch;
+            }
+            continue;
+        }
+        if ch == '*' && pending.ends_with('/') {
+            pending.pop();
+            comment = true;
+            prev = '\0';
+            continue;
+        }
         match ch {
             '{' => {
+                if pending.trim().is_empty() {
+                    pending = std::mem::take(&mut selector);
+                }
+                selector.clear();
                 let name = compact(pending.trim());
-                // `sequenceDiagram`, `root`, `document`, and `element` select no element.
-                let name = if name.ends_with("diagram")
-                    || ["root", "document", "element"].contains(&name.as_str())
-                {
-                    String::new()
-                } else {
-                    name
-                };
+                // `sequenceDiagram`, `root`, and `document` select no element.
+                let name =
+                    if name.ends_with("diagram") || ["root", "document"].contains(&name.as_str()) {
+                        String::new()
+                    } else {
+                        name
+                    };
                 stack.push(name);
                 pending.clear();
                 statement_start = i + 1;
@@ -216,6 +239,11 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
             }
             ';' | '\n' => {
                 flush(&pending, pending_at, &stack, &source_of, out);
+                selector = if ch == '\n' && !pending.contains(char::is_whitespace) {
+                    std::mem::take(&mut pending)
+                } else {
+                    String::new()
+                };
                 pending.clear();
                 statement_start = i + 1;
             }
@@ -487,6 +515,19 @@ mod tests {
         );
         let nested = "<style>\nclassDiagram {\n class {\n BackgroundColor red\n }\n}\n</style>\n";
         assert_eq!(pairs(nested), [p("classbackgroundcolor", "red")]);
+    }
+
+    #[test]
+    fn style_selectors_comments_and_closers() {
+        let own_line = "<style>\nrectangle\n{\n BackgroundColor red\n}\n</style>\n";
+        assert_eq!(pairs(own_line), [p("rectanglebackgroundcolor", "red")]);
+        let comment =
+            "<style>\nrectangle {\n /* { */\n LineColor blue\n /* FontColor red */\n}\n</style>\n";
+        assert_eq!(pairs(comment), [p("rectanglebordercolor", "blue")]);
+        let element = "<style>\nelement {\n BackgroundColor red\n}\n</style>\n";
+        assert_eq!(pairs(element), [p("elementbackgroundcolor", "red")]);
+        let closer = "<style>\nrectangle {\n BackgroundColor red\n}</style>\nx\n";
+        assert_eq!(pairs(closer), [p("rectanglebackgroundcolor", "red")]);
     }
 
     #[test]

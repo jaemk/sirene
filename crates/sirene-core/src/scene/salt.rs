@@ -90,7 +90,12 @@ impl<M: TextMetrics> Draw<'_, M> {
         let top = if g.group.is_some() { TITLE_H } else { 0.0 };
         let gaps_x = n.saturating_sub(1) as f32 * COL_GAP;
         let gaps_y = rows.len().saturating_sub(1) as f32 * ROW_GAP;
-        let w = cols.iter().sum::<f32>() + gaps_x + pad * 2.0;
+        let title_w = g
+            .group
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .map_or(0.0, |t| self.text_w(t) + 16.0);
+        let w = (cols.iter().sum::<f32>() + gaps_x + pad * 2.0).max(title_w + pad * 2.0);
         let h = rows.iter().sum::<f32>() + gaps_y + pad * 2.0 + top;
         Dim {
             cols,
@@ -372,6 +377,25 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, ["a", "OK", "b", "c", "f", "d"]);
+    }
+
+    #[test]
+    fn a_long_group_title_widens_the_scene() {
+        let (w, _) = crate::salt::parse("{^\"a very long group title here\"\n a\n}\n");
+        let scene = salt(&w, &Approx, &Theme::LIGHT);
+        let right = scene
+            .elements
+            .iter()
+            .filter_map(|e| match &e.primitive {
+                Primitive::Text {
+                    center, text, size, ..
+                } => Some(center.x + Approx.width(text, *size) / 2.0),
+                _ => None,
+            })
+            .fold(0.0f32, f32::max);
+        assert!(scene.width >= right, "{} {right}", scene.width);
+        let (narrow, _) = crate::salt::parse("{^\"t\"\n a\n}\n");
+        assert!(scene.width > salt(&narrow, &Approx, &Theme::LIGHT).width);
     }
 
     #[test]

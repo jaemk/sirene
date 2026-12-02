@@ -156,12 +156,18 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
             body.push((line.trim_end().to_owned(), false));
         }
     }
+    let label = g
+        .group
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .map(|t| format!(" {t} "));
     let w = body
         .iter()
         .map(|(l, _)| width(l))
         .max()
         .unwrap_or(0)
-        .max(inner);
+        .max(inner)
+        .max(label.as_deref().map_or(0, width));
     let mut lines = Vec::new();
     if outer {
         let [tl, tr, bl, br] = marks.corners;
@@ -173,14 +179,13 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
             s
         };
         let mut top = bar(tl, tr);
-        if let Some(title) = g.group.as_deref().filter(|t| !t.is_empty()) {
-            let label = format!(" {title} ");
-            let room = (w + 2) as usize;
-            let keep: String = label.chars().take(room.saturating_sub(2)).collect();
-            let rest: String =
-                std::iter::repeat_n(marks.h, room.saturating_sub(keep.chars().count() + 1))
-                    .collect();
-            top = format!("{tl}{h}{keep}{rest}{tr}", h = marks.h);
+        if let Some(label) = &label {
+            let rest = ((w + 2) - width(label) - 1).max(0) as usize;
+            top = format!(
+                "{tl}{h}{label}{}{tr}",
+                marks.h.to_string().repeat(rest),
+                h = marks.h
+            );
         }
         lines.push(top);
         for (l, sep) in &body {
@@ -239,6 +244,20 @@ mod tests {
             ),
             "Login     |name    |\n[X] Keep  [ OK ]\n"
         );
+    }
+
+    #[test]
+    fn a_long_title_widens_the_box() {
+        let out = draw("{^\"long title here\"\n a\n}\n", Charset::Ascii);
+        let widths: Vec<_> = out.lines().map(width).collect();
+        assert!(widths.iter().all(|w| *w == widths[0]), "{out}");
+        assert!(out.contains("long title here"), "{out}");
+        let wide = draw(
+            "{^\"\u{4e16}\u{754c}\u{4e16}\u{754c}\"\n (X) one\n}\n",
+            Charset::Ascii,
+        );
+        let widths: Vec<_> = wide.lines().map(width).collect();
+        assert!(widths.iter().all(|w| *w == widths[0]), "{wide}");
     }
 
     #[test]
