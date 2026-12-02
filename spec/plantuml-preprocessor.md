@@ -31,7 +31,8 @@ targets cover the preprocessor (LANGS-11).
 
 ## PPRE-4 Open questions
 
-- Real diagrams often `!include` a standard library (C4-PlantUML, AWS, Azure icons). Evaluating
-  `!define` does not draw them, and bundling the libraries is a separate decision.
-- Whether to keep the line-based tree (expanded lines mapped back) or add a source map to the
-  parser's input type.
+- Open: real diagrams often `!include` a standard library (C4-PlantUML, AWS, Azure icons).
+  Evaluating `!define` does not draw them, and bundling the libraries is a separate decision.
+- Resolved: `Parse::syntax` is the source's own tree. A document with directives also keeps the
+  tree of its expanded text, which lowering reads, and a source map from expanded ranges to
+  source ranges for diagnostics and node mentions. Drawing edits are refused on such a document.

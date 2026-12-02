@@ -21,6 +21,7 @@ mod lower;
 mod mindmap;
 mod nwdiag;
 mod parser;
+mod preprocess;
 mod regex;
 mod state;
 mod timing;
@@ -88,6 +89,9 @@ pub struct Parse {
     green: GreenNode,
     diagnostics: Vec<Diagnostic>,
     kind: Kind,
+    /// The tree of the text the preprocessor expanded the source to, when it had directives
+    /// to evaluate (PPRE-2). Lowering reads it; `green` stays the source's own tree.
+    expanded: Option<Box<(GreenNode, preprocess::Expansion)>>,
 }
 
 impl Parse {
@@ -105,10 +109,18 @@ impl Parse {
         self.kind
     }
 
+    /// Whether the document had preprocessor directives that were evaluated (PPRE-1).
+    pub fn preprocessed(&self) -> bool {
+        self.expanded.is_some()
+    }
+
     /// Lowers the tree to its model: a sequence diagram, or a graph for the other kinds. The
     /// returned diagnostics include the parser's, ordered by position.
     pub fn lower(&self) -> (Diagram, Vec<Diagnostic>) {
-        let root = self.syntax();
+        let root = match &self.expanded {
+            Some(e) => SyntaxNode::new_root(e.0.clone()),
+            None => self.syntax(),
+        };
         decor::reset();
         let (diagram, mut lowering) = match self.kind {
             Kind::Activity => {
@@ -195,8 +207,19 @@ impl Parse {
             // The parser reports the kinds not drawn yet; their drawing is empty.
             _ => (Diagram::default(), Vec::new()),
         };
-        let (diagram, decorations) = decor::apply(diagram, decor::take(), &root);
+        let (mut diagram, decorations) = decor::apply(diagram, decor::take(), &root);
         lowering.extend(decorations);
+        if let Some(e) = &self.expanded {
+            let map = &e.1;
+            for d in &mut lowering {
+                d.range = map.to_source(d.range);
+            }
+            if let Diagram::Graph(chart) = &mut diagram {
+                for m in chart.nodes.iter_mut().flat_map(|n| n.mentions.iter_mut()) {
+                    *m = map.to_source(*m);
+                }
+            }
+        }
         let diagnostics = crate::diagnostic::merge(&self.diagnostics, lowering);
         log::debug!(
             "lowered a PlantUML {} diagram; {} diagnostics",
@@ -214,16 +237,43 @@ pub fn parse(src: &str) -> Parse {
             green,
             diagnostics,
             kind: Kind::Sequence,
+            expanded: None,
         };
     }
     // A lone `\r` is a line break; offsets are unchanged.
     let src = crate::lines::lone_cr_as_lf(src);
     let kind = kind(&src);
-    let (green, diagnostics) = parser::parse(&src, kind);
+    // The documents of another language have no preprocessor lines.
+    let expansion = if raw(kind) {
+        None
+    } else {
+        preprocess::expand(&src)
+    };
+    let Some(expansion) = expansion else {
+        let (green, diagnostics) = parser::parse(&src, kind);
+        return Parse {
+            green,
+            diagnostics,
+            kind,
+            expanded: None,
+        };
+    };
+    let kind = self::kind(&expansion.text);
+    let (green, _) = parser::parse(&src, kind);
+    let (expanded, parsed) = parser::parse(&expansion.text, kind);
+    let mut diagnostics = expansion.diagnostics.clone();
+    if !expansion.only_definitions {
+        diagnostics.extend(parsed.into_iter().map(|mut d| {
+            d.range = expansion.to_source(d.range);
+            d
+        }));
+    }
+    diagnostics.sort_by_key(|d| d.range.start());
     Parse {
         green,
         diagnostics,
         kind,
+        expanded: Some(Box::new((expanded, expansion))),
     }
 }
 
@@ -238,6 +288,67 @@ pub fn is_plantuml(src: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names(d: &Diagram) -> Vec<String> {
+        let Diagram::Graph(g) = d else {
+            panic!("expected a graph");
+        };
+        g.nodes.iter().map(|n| n.id.clone()).collect()
+    }
+
+    #[test]
+    fn preprocessed_source_draws_its_expansion() {
+        let src = "@startuml\n!define BOX(n) class n\n!$k = 2\nBOX(A)\nBOX(B)\n!if $k == 2\nA --> B\n!endif\n@enduml\n";
+        let p = parse(src);
+        assert!(p.preprocessed());
+        assert_eq!(p.kind(), Kind::Class);
+        // The tree is the source's own.
+        assert_eq!(p.syntax().to_string(), src);
+        let (d, diagnostics) = p.lower();
+        assert_eq!(names(&d), ["A", "B"]);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+
+    #[test]
+    fn expanded_diagnostics_point_at_the_source() {
+        let src = "@startuml\n!define BAD(n) n ->\nBAD(A)\nA -> B\n@enduml\n";
+        let (_, diagnostics) = parse(src).lower();
+        let call = src.find("BAD(A)").unwrap();
+        assert!(!diagnostics.is_empty());
+        for d in &diagnostics {
+            let r = d.range;
+            let (s, e) = (usize::from(r.start()), usize::from(r.end()));
+            assert!(e <= src.len() && s <= e, "{d:?}");
+            assert!(s >= call && e <= call + "BAD(A)".len(), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn a_definition_only_document_has_no_diagnostics() {
+        let p = parse("@startdef a\n!define X 1\n@enddef\n");
+        let (_, d) = p.lower();
+        assert!(d.is_empty(), "{d:?}");
+        assert!(p.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn preprocessor_errors_keep_the_rest() {
+        let src = "@startuml\n!$a = 1 / 0\nA -> B\n@enduml\n";
+        let (d, diagnostics) = parse(src).lower();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(diagnostics[0].message.contains("division by zero"));
+        let Diagram::Sequence(s) = d else {
+            panic!("expected a sequence diagram");
+        };
+        assert_eq!(s.participants.len(), 2);
+    }
+
+    #[test]
+    fn preprocessed_documents_are_not_drawing_editable() {
+        let src = "@startuml\n!define N node\nN A\n@enduml\n";
+        assert!(!edit::editable(src));
+        assert!(edit::editable("@startuml\nnode A\n@enduml\n"));
+    }
 
     #[test]
     fn lone_cr_is_a_line_break() {

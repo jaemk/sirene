@@ -66,6 +66,10 @@ fn puml_ish() -> impl Strategy<Value = String> {
         "elseif", "endif", "while", "endwhile", "repeat", "repeat while", "backward",
         "fork", "fork again", "end fork", "split", "end split", "switch", "case", "endswitch",
         "partition P {", "|Lane|", "-> lbl;", "#red:", "detach", "kill", "break", "(A)",
+        "!$a = ", "$a", "$a + 1", "!if ", "!ifdef ", "!else", "!endif", "!while ", "!endwhile",
+        "%strlen(", "%substr(", "%newline()", ")", ",", "(", "!function $f(", "!return ",
+        "!endfunction", "!procedure $p(", "!endprocedure", "!definelong ", "!enddefinelong",
+        "!define X(a) ", "X(", "@startdef x", "@enddef", "!includedef x", "$f(", "$p(1)",
     ]);
     prop::collection::vec(pieces, 0..64).prop_map(|v| v.concat())
 }
@@ -599,8 +603,12 @@ proptest! {
     #[test]
     fn round_trips_arbitrary_text(src in any::<String>()) {
         let parse = plantuml::parse(&src);
-        prop_assert_eq!(parse.syntax().to_string(), src);
-        check(&parse.lower().0)?;
+        prop_assert_eq!(parse.syntax().to_string(), src.clone());
+        let (diagram, diagnostics) = parse.lower();
+        for d in &diagnostics {
+            prop_assert!(d.range.end() <= TextSize::of(src.as_str()));
+        }
+        check(&diagram)?;
     }
 
     #[test]
