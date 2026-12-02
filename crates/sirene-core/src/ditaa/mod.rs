@@ -20,7 +20,8 @@ pub struct Drawing {
     pub texts: Vec<Text>,
     /// `scale=N` on the `@startditaa` line; 1 when absent.
     pub scale: f32,
-    /// The drawing's source rows, with the common indent and surrounding blank rows removed.
+    /// The drawing's source rows, with the common indent and surrounding blank rows removed,
+    /// and the `cXXX` and `{x}` tags read onto boxes blanked.
     pub source: Vec<String>,
 }
 
@@ -120,12 +121,11 @@ pub(crate) fn parse(body: &str, options: &str, options_at: usize) -> (Drawing, V
         rows.push((offset, line.trim_end_matches('\r').chars().collect()));
         offset += line.len() + 1;
     }
-    while rows
-        .first()
-        .is_some_and(|(_, r)| r.iter().all(|c| *c == ' '))
-    {
-        rows.remove(0);
-    }
+    let blank_lead = rows
+        .iter()
+        .take_while(|(_, r)| r.iter().all(|c| *c == ' '))
+        .count();
+    rows.drain(..blank_lead);
     while rows
         .last()
         .is_some_and(|(_, r)| r.iter().all(|c| *c == ' '))
@@ -181,7 +181,7 @@ pub(crate) fn parse(body: &str, options: &str, options_at: usize) -> (Drawing, V
         return (Drawing::default(), d);
     }
     finder.lines(&mut drawing);
-    let range_of = |y: usize, x: usize| {
+    let range_of = |x: usize, y: usize| {
         let (off, row) = &rows[y];
         let byte: usize = row.iter().take(x + indent).map(|c| c.len_utf8()).sum();
         TextSize::new((off + byte) as u32)
@@ -429,7 +429,11 @@ impl Finder<'_> {
                     .map(|(i, _)| i);
                 let mut kept: Vec<&str> = Vec::new();
                 let mut tagged = false;
+                let mut col = start;
                 for word in text.split(' ') {
+                    let at = col;
+                    let n = word.chars().count();
+                    col += n + 1;
                     let tag = word
                         .strip_prefix('{')
                         .and_then(|w| w.strip_suffix('}'))
@@ -439,14 +443,16 @@ impl Finder<'_> {
                         (Some(i), Some(t), _) => {
                             out.boxes[i].tag = Some(t.to_owned());
                             tagged = true;
+                            hide(&mut out.source, at, y, n);
                             d.push(Diagnostic::warning(
-                                TextRange::at(pos(start, y), TextSize::new(word.len() as u32)),
+                                TextRange::at(pos(at, y), TextSize::new(word.len() as u32)),
                                 format!("the `{{{t}}}` shape is drawn as a rectangle"),
                             ));
                         }
                         (Some(i), _, Some(c)) if word.len() == 4 => {
                             out.boxes[i].fill = Some(c);
                             tagged = true;
+                            hide(&mut out.source, at, y, n);
                         }
                         _ => kept.push(word),
                     }
@@ -461,6 +467,17 @@ impl Finder<'_> {
                 }
             }
         }
+    }
+}
+
+/// Blanks the `n` cells from `(x, y)` in the source rows: a tag the reader took out of the text.
+fn hide(source: &mut [String], x: usize, y: usize, n: usize) {
+    if let Some(row) = source.get_mut(y) {
+        *row = row
+            .chars()
+            .enumerate()
+            .map(|(i, c)| if (x..x + n).contains(&i) { ' ' } else { c })
+            .collect();
     }
 }
 
@@ -523,5 +540,28 @@ mod tests {
         let (d, diags) = parse("+-----+\n| {s} |\n+-----+\n", "", 0);
         assert_eq!(d.boxes[0].tag.as_deref(), Some("s"));
         assert_eq!(diags.len(), 1);
+        // The range is the tag's own, past the row count and after multibyte text.
+        for src in [
+            "+----------+\n|      {s} |\n+----------+\n",
+            "+----------+\n| \u{e9}\u{e9} {s}   |\n+----------+\n",
+        ] {
+            let (_, diags) = parse(src, "", 0);
+            assert_eq!(diags.len(), 1, "{diags:?}");
+            let r = diags[0].range;
+            assert_eq!(&src[usize::from(r.start())..usize::from(r.end())], "{s}");
+        }
+    }
+
+    #[test]
+    fn many_blank_rows_are_cheap() {
+        let src = format!(
+            "{}+--+\n|  |\n+--+\n{}",
+            "\n".repeat(200_000),
+            "\n".repeat(200_000)
+        );
+        let started = std::time::Instant::now();
+        let (d, _) = parse(&src, "", 0);
+        assert_eq!(d.boxes.len(), 1);
+        assert!(started.elapsed().as_secs() < 5);
     }
 }

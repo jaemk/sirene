@@ -114,8 +114,11 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             }));
         }
     }
+    // Wide characters can run past their cells; the scene grows to hold them.
+    let mut right = drawing.cols as f32 * cw;
     for t in &drawing.texts {
         let w = metrics.width(&t.text, size) * scale;
+        right = right.max(t.x as f32 * cw + w);
         let c = pt(t.x, t.y);
         out.push(el(Primitive::Text {
             text: t.text.clone(),
@@ -126,7 +129,7 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         }));
     }
     Scene {
-        width: MARGIN * 2.0 + drawing.cols as f32 * cw,
+        width: MARGIN * 2.0 + right,
         height: MARGIN * 2.0 + drawing.rows as f32 * ch,
         background: theme.background,
         elements: out,
@@ -137,6 +140,21 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
 mod tests {
     use super::*;
     use crate::scene::Approx;
+
+    #[test]
+    fn wide_text_fits_in_the_scene() {
+        let (d, _) =
+            crate::ditaa::parse("\u{4e16}\u{4e16}\u{4e16}\u{4e16}\u{4e16}\u{4e16}\n", "", 0);
+        let scene = ditaa(&d, &Approx, &Theme::LIGHT);
+        for e in &scene.elements {
+            if let Primitive::Text {
+                text, center, size, ..
+            } = &e.primitive
+            {
+                assert!(center.x + Approx.width(text, *size) / 2.0 <= scene.width);
+            }
+        }
+    }
 
     #[test]
     fn draws_boxes_lines_and_text() {
