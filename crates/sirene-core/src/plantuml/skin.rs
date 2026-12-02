@@ -97,23 +97,17 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
             (start, l.trim_end_matches(['\n', '\r']))
         })
         .collect();
+    let blocks = (data.is_none()).then(|| Blocks::new(&lines));
     let mut i = 0;
     while i < lines.len() {
         let (offset, raw) = lines[i];
         i += 1;
         let t = raw.trim();
         let lower = t.to_ascii_lowercase();
-        // The body of a note, legend, header, footer, title, or ref block is text, when the
-        // block is closed; an unclosed opener (a class field named `title`) is not a block.
-        if let Some(closers) = block_opener(&lower).filter(|_| data.is_none()) {
-            let end = lines[i..].iter().position(|(_, l)| {
-                let closer: String = l.to_ascii_lowercase().split_whitespace().collect();
-                closers.contains(&closer.as_str())
-            });
-            if let Some(n) = end {
-                i += n + 1;
-                continue;
-            }
+        // The body of a note, legend, header, footer, title, or ref block is text.
+        if let Some(end) = blocks.as_ref().and_then(|b| b.end(i - 1)) {
+            i = end + 1;
+            continue;
         }
         let setting = match data {
             Some(yaml) => is_statement(raw, yaml),
@@ -171,14 +165,81 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
     params
 }
 
-const NOTE_CLOSERS: &[&str] = &["endnote", "endhnote", "endrnote"];
+/// The text blocks of a document. An opener is a block when the next closer of its kind comes
+/// before the next opener of that kind, so an unclosed opener (a class field named `title`)
+/// neither is one nor takes a later block's closer.
+struct Blocks {
+    /// The kind each line opens, if any.
+    opens: Vec<Option<usize>>,
+    /// Per kind, for each line, the index of the next closer and the next opener after it.
+    next_closer: Vec<Vec<usize>>,
+    next_opener: Vec<Vec<usize>>,
+}
+
+/// The block kinds, by their closers (spaces removed).
+const KIND_CLOSERS: [&[&str]; 6] = [
+    &["endnote", "endhnote", "endrnote"],
+    &["endref"],
+    &["endlegend"],
+    &["endheader"],
+    &["endfooter"],
+    &["endtitle"],
+];
+
+impl Blocks {
+    fn new(lines: &[(usize, &str)]) -> Self {
+        let n = lines.len();
+        let mut opens = Vec::with_capacity(n);
+        let mut closes = Vec::with_capacity(n);
+        for (_, l) in lines {
+            let lower = l.trim().to_ascii_lowercase();
+            opens.push(block_opener(&lower));
+            let compact: String = lower.split_whitespace().collect();
+            closes.push(
+                KIND_CLOSERS
+                    .iter()
+                    .position(|c| c.contains(&compact.as_str())),
+            );
+        }
+        let mut next_closer = vec![vec![usize::MAX; n]; KIND_CLOSERS.len()];
+        let mut next_opener = vec![vec![usize::MAX; n]; KIND_CLOSERS.len()];
+        let mut closer = [usize::MAX; KIND_CLOSERS.len()];
+        let mut opener = [usize::MAX; KIND_CLOSERS.len()];
+        for i in (0..n).rev() {
+            for k in 0..KIND_CLOSERS.len() {
+                next_closer[k][i] = closer[k];
+                next_opener[k][i] = opener[k];
+            }
+            if let Some(k) = closes[i] {
+                closer[k] = i;
+            }
+            if let Some(k) = opens[i] {
+                opener[k] = i;
+            }
+        }
+        Self {
+            opens,
+            next_closer,
+            next_opener,
+        }
+    }
+
+    /// The closing line of the block line `i` opens, if it opens one.
+    fn end(&self, i: usize) -> Option<usize> {
+        let k = self.opens[i]?;
+        let close = self.next_closer[k][i];
+        (close != usize::MAX && close < self.next_opener[k][i]).then_some(close)
+    }
+}
+
 const POSITIONS: &[&str] = &["left", "right", "center", "top", "bottom"];
 
-/// The closers (spaces removed) of the block a trimmed lowercase line opens, if it opens one:
+/// The kind (an index of [`KIND_CLOSERS`]) of the block a trimmed lowercase line opens, if it
+/// opens one:
 /// - `note`, `hnote`, or `rnote` (after `/` or `floating`), a position word, and no `:` label;
 /// - `legend`, `header`, `footer`, or `title`, with at most position words around it;
 /// - `ref over ...` with no `:` label.
-fn block_opener(lower: &str) -> Option<&'static [&'static str]> {
+fn block_opener(lower: &str) -> Option<usize> {
     let mut words = lower.split_whitespace().peekable();
     while words.peek().is_some_and(|w| matches!(*w, "/" | "floating")) {
         words.next();
@@ -191,28 +252,30 @@ fn block_opener(lower: &str) -> Option<&'static [&'static str]> {
             pos,
             "left" | "right" | "top" | "bottom" | "over" | "across" | "as" | "on"
         );
-        return (placed && !has_label(lower)).then_some(NOTE_CLOSERS);
+        return (placed && !has_label(lower)).then_some(0);
     }
     if first == "ref" {
-        return (all.get(1) == Some(&"over") && !has_label(lower)).then_some(&["endref"]);
+        return (all.get(1) == Some(&"over") && !has_label(lower)).then_some(1);
     }
     let rest: Vec<&str> = all.into_iter().filter(|w| !POSITIONS.contains(w)).collect();
     match rest.as_slice() {
-        ["legend"] => Some(&["endlegend"]),
-        ["header"] => Some(&["endheader"]),
-        ["footer"] => Some(&["endfooter"]),
-        ["title"] => Some(&["endtitle"]),
+        ["legend"] => Some(2),
+        ["header"] => Some(3),
+        ["footer"] => Some(4),
+        ["title"] => Some(5),
         _ => None,
     }
 }
 
-/// Whether a lowercase line starting with `skinparam` is a message from a participant of
-/// that name (`skinparam -> B : hi`), not a setting.
+/// Whether a lowercase line starting with `skinparam` names something called `skinparam`
+/// rather than setting one: a message or relation (`skinparam -> B`, `skinparam ..|> B`,
+/// `skinparam -[#red]> B`) or a class field (`skinparam : String`).
 fn is_message(lower: &str) -> bool {
-    lower
-        .split_whitespace()
-        .nth(1)
-        .is_some_and(|w| w.contains("->") || w.contains("<-") || w.contains("--"))
+    lower.split_whitespace().nth(1).is_some_and(|w| {
+        w == ":"
+            || w.starts_with(['-', '.', '<', '|', '*'])
+            || ["->", "<-", "--", ".."].iter().any(|a| w.contains(a))
+    })
 }
 
 /// Whether `line` is a `skinparam` statement in a JSON or YAML document. In YAML it is at the
@@ -369,6 +432,11 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
                 pending.push(c);
             }
         }
+    }
+    // An unclosed block keeps its last property.
+    if !comment {
+        flush(&selector.0, selector.1, &stack, &source_of, out);
+        flush(&pending, pending_at, &stack, &source_of, out);
     }
 }
 
@@ -651,6 +719,23 @@ mod tests {
         );
         let nested = "<style>\nclassDiagram {\n class {\n BackgroundColor red\n }\n}\n</style>\n";
         assert_eq!(pairs(nested), [p("classbackgroundcolor", "red")]);
+    }
+
+    #[test]
+    fn unclosed_style_block_and_many_openers() {
+        let keys: Vec<String> = read("<style>\nrectangle {\n BackgroundColor red\n</style>\n")
+            .into_iter()
+            .map(|p| p.key)
+            .collect();
+        assert_eq!(keys, ["rectanglebackgroundcolor"]);
+        // Unclosed openers are found in linear time.
+        let src = format!(
+            "{}skinparam backgroundColor red\n",
+            "note left\n".repeat(50_000)
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(read(&src).len(), 1);
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]

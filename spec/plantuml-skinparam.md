@@ -21,8 +21,9 @@ nodes and activity diagrams `activity` nodes, not start, end, choice, or fork sh
 inside a closed block are text: a note (`note`, `hnote`, or `rnote`, after `/` or `floating`,
 then a position word, and no `:` label outside quotes and `[[...]]`, up to any of `end note`,
 `end hnote`, `end rnote`), a `legend`, `header`, `footer`, or `title` with at most position
-words, and `ref over ...`. An opener with no closer later in the document (a class field named
-`title`) is not a block. `skinparam -> B` is a message, not a setting. JSON and YAML documents
+words, and `ref over ...`. An opener with no closer before the next opener of its kind (a class
+field named `title`) is not a block. `skinparam -> B`, `skinparam ..|> B`, and a field
+`skinparam : String` are not settings. An unclosed `<style>` block keeps its last property. JSON and YAML documents
 read the settings for the theme and leave their lines out of the data. In YAML a setting is an
 unindented `skinparam` line that is no key (no `: ` and no trailing `:`), so keys and scalar
 text stay data; in JSON indentation does not matter.

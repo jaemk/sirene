@@ -550,7 +550,21 @@ mod tests {
         ] {
             assert_eq!(background(src), red, "{src}");
         }
-        // A block opener with no closer is not a block.
+        // A block opener with no closer is not a block, nor takes a later block's closer;
+        // a message or field named `skinparam` is no setting.
+        for src in [
+            "@startuml\nclass A {\n  title\n}\nskinparam backgroundColor red\ntitle\nT\nend title\n@enduml\n",
+            "@startuml\nclass A {\n  legend\n}\nskinparam backgroundColor red\nlegend\nT\nendlegend\n@enduml\n",
+            "@startuml\nskinparam backgroundColor red\nskinparam -[#red]> B : hi\nskinparam ..> B : uses\n@enduml\n",
+            "@startuml\nskinparam backgroundColor red\nclass C {\n  skinparam : String\n}\n@enduml\n",
+        ] {
+            let (_, diagnostics, theme) = parse(src).lower_themed();
+            assert_eq!(theme.variables, red, "{src}");
+            assert!(
+                diagnostics.iter().all(|d| !d.message.contains("not drawn")),
+                "{src}: {diagnostics:?}"
+            );
+        }
         for src in [
             "@startuml\nstart\n:first\nnote on bar;\nskinparam backgroundColor red\n@enduml\n",
             "@startuml\nclass Memo {\n  note as text\n}\nskinparam backgroundColor red\n@enduml\n",
