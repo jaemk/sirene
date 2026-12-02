@@ -56,6 +56,7 @@ pub(crate) fn supported(kind: Kind) -> bool {
                     | "ebnf"
                     | "files"
                     | "salt"
+                    | "ditaa"
                     | "regex"
                     | "chen"
                     | "nwdiag"
@@ -71,7 +72,7 @@ pub(crate) fn supported(kind: Kind) -> bool {
 pub(crate) fn raw(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Other("dot" | "ebnf" | "regex" | "latex" | "math" | "salt")
+        Kind::Other("dot" | "ebnf" | "regex" | "latex" | "math" | "salt" | "ditaa")
     )
 }
 
@@ -207,6 +208,21 @@ impl Parse {
                 let body = lines::body(&root, |_| true);
                 let (w, d) = crate::salt::parse(&body);
                 (Diagram::Wireframe(w), d)
+            }
+            Kind::Other("ditaa") => {
+                let text = root.text().to_string();
+                let body = lines::body(&root, |_| true);
+                // The options follow `@startditaa` on its line.
+                let (options, at) = text
+                    .to_ascii_lowercase()
+                    .find("@startditaa")
+                    .map(|i| i + "@startditaa".len())
+                    .map_or(("", 0), |i| {
+                        let end = text[i..].find('\n').map_or(text.len(), |n| i + n);
+                        (&text[i..end], i)
+                    });
+                let (drawing, d) = crate::ditaa::parse(&body, options, at);
+                (Diagram::Ditaa(drawing), d)
             }
             Kind::Other("files") => {
                 let (view, d) = files::lower(&root);

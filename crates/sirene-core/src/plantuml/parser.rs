@@ -1060,8 +1060,8 @@ mod tests {
             ["only the first diagram in a file is drawn"]
         );
         assert_eq!(
-            tree("@startditaa\n+--+\n@endditaa\n").1,
-            ["`@startditaa` diagrams are not supported yet"]
+            tree("@startwire\n@endwire\n").1,
+            ["`@startwire` diagrams are not supported yet"]
         );
         // Line-read kinds hold one statement per line and end at any `@end...` line.
         let (t, d) = tree("@startuml\nstart\n:a;\n@enduml\n");

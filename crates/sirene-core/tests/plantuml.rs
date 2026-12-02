@@ -193,9 +193,9 @@ fn documents() {
             "missing `@enduml`; the diagram runs to the end of the file".to_owned()
         )]
     );
-    let d = diags("@startditaa\n+--+\n@endditaa\n");
+    let d = diags("@startwire\n@endwire\n");
     assert_eq!(d[0].0, Severity::Error);
-    assert!(d[0].1.contains("`@startditaa`"), "{d:?}");
+    assert!(d[0].1.contains("`@startwire`"), "{d:?}");
     // Every kind detected inside `@startuml` is drawn, timing diagrams among them.
     assert!(diags("@startuml\nrobust W\n@enduml\n").is_empty());
     // Keywords match in any case; comments are skipped.
@@ -397,6 +397,25 @@ fn salt_wireframes() {
     assert!(text.contains("[ OK ]"), "{text}");
     lowered.scene(&Approx, &Theme::LIGHT).unwrap();
     let d = diags("@startsalt\n{T\n+ a\n}\n@endsalt\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, Severity::Warning);
+}
+
+/// PDITAA-1, PDITAA-3: a ditaa document is a drawing, drawn as a scene and as text.
+#[test]
+fn ditaa_drawings() {
+    let src = "@startditaa scale=1.5\n+------+    +----+\n| Hi   |--->| Yo |\n+------+    +----+\n@endditaa\n";
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let Diagram::Ditaa(d) = &lowered.diagram else {
+        panic!("{:?}", lowered.diagram)
+    };
+    assert_eq!(d.boxes.len(), 2);
+    assert_eq!(d.scale, 1.5);
+    let text = lowered.ascii(&Options::UNICODE).unwrap();
+    assert!(text.contains("| Hi   |--->| Yo |"), "{text}");
+    lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    let d = diags("@startditaa --bogus\n+--+\n|  |\n+--+\n@endditaa\n");
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].0, Severity::Warning);
 }

@@ -1769,14 +1769,14 @@ fn plantuml_sequences() {
         .stderr("");
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("a.puml"), src).unwrap();
-    std::fs::write(tmp.path().join("b.pu"), "@startditaa\n+--+\n@endditaa\n").unwrap();
+    std::fs::write(tmp.path().join("b.pu"), "@startwire\n@endwire\n").unwrap();
     sirene()
         .arg("check")
         .arg(tmp.path())
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "b.pu:1:1: error: `@startditaa` diagrams are not supported yet",
+            "b.pu:1:1: error: `@startwire` diagrams are not supported yet",
         ));
     let md = tmp.path().join("doc.md");
     std::fs::write(

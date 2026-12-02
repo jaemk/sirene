@@ -21,6 +21,7 @@ pub mod decor;
 pub mod diagnostic;
 pub mod diagram;
 mod directive;
+pub mod ditaa;
 pub mod dot;
 mod edits;
 pub mod equation;

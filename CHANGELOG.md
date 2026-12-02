@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Draw PlantUML ditaa drawings (`@startditaa`): boxes, rounded and dashed outlines, lines with arrowheads, text, and `cXXX` color tags. `{x}` shape tags are warnings and draw a rectangle.
 - Draw PlantUML Salt wireframes (`@startsalt`): text, buttons, checkboxes, radio buttons, text fields, droplists, and nested grids with `#`, `!`, `-`, `+` lines, group boxes, and rules. Tabs, menus, trees, and scroll bars are warnings.
 - Evaluate the PlantUML preprocessor: `!define`, `!definelong`, `$variables`, `!if`, `!while`, `!function`, `!procedure`, the `%` builtins that need no environment, and `@startdef` blocks with `!includedef`. Diagnostics on expanded text point at the directive or call that produced them.
 - Read PlantUML `skinparam` and `<style>` colors: the whole diagram's background, border, font color and size, and arrow color, and the background, border, and font color of one kind of element. Other settings are warnings naming them.
