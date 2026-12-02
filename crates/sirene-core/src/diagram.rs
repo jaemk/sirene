@@ -24,6 +24,7 @@ use crate::pie::{self, Pie};
 use crate::quadrant::{self, QuadrantChart};
 use crate::radar::{self, Radar};
 use crate::railroad::{self, Railroad};
+use crate::salt::Wireframe;
 use crate::sankey::{self, Sankey};
 use crate::scene::{self, Scene, TextMetrics, Theme};
 use crate::sequence::{self, Sequence};
@@ -351,6 +352,7 @@ pub enum Diagram {
     Venn(Venn),
     Wardley(Wardley),
     TreeView(TreeView),
+    Wireframe(Wireframe),
     Railroad(Railroad),
     Cynefin(Cynefin),
     EventModel(EventModel),
@@ -416,6 +418,7 @@ impl Diagram {
             Diagram::Venn(v) => scene::venn(v, metrics, theme),
             Diagram::Wardley(w) => scene::wardley(w, metrics, theme),
             Diagram::TreeView(t) => scene::treeview(t, metrics, theme),
+            Diagram::Wireframe(w) => scene::salt(w, metrics, theme),
             Diagram::Railroad(r) => scene::railroad(r, metrics, theme),
             Diagram::Cynefin(c) => scene::cynefin(c, metrics, theme),
             Diagram::EventModel(c) => scene::eventmodel(c, metrics, theme),
@@ -453,6 +456,7 @@ impl Diagram {
             Diagram::Venn(v) => ascii::venn(v, options),
             Diagram::Wardley(w) => ascii::wardley(w, options),
             Diagram::TreeView(t) => ascii::treeview(t, options),
+            Diagram::Wireframe(w) => ascii::salt(w, options),
             Diagram::Railroad(r) => ascii::railroad(r, options),
             Diagram::Cynefin(c) => ascii::cynefin(c, options),
             Diagram::EventModel(c) => ascii::eventmodel(c, options),

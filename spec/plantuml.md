@@ -48,7 +48,8 @@ accepts (`start` or `:action;` for activity, `class` for class, `[*]` or `state`
 | Chronology (`@startchronology`) | timeline (TIMELI-2) | 5 |
 | Timing (`robust`, `concise`, `@0`, ...) | timing (TIMING-1) | 5 |
 | LaTeX (`@startlatex`) | equation (PCREO-3) | 5 |
-| Salt (`plantuml-salt.md`), ditaa (`plantuml-ditaa.md`), creole and math (`plantuml-creole-and-math.md`), wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
+| Salt (`@startsalt`) | wireframe (`plantuml-salt.md`) | 5 |
+| Ditaa (`plantuml-ditaa.md`), creole and math (`plantuml-creole-and-math.md`), wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
 
 ## PUML-3 Sequence
 
@@ -136,7 +137,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 |---|---|---|---|---|
 | Preprocessor | `plantuml-preprocessor.md` | done | medium | Stdlib `!include`s still fail. |
 | Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
-| Salt | `plantuml-salt.md` | pending | large | New wireframe model, layout, scene, and ASCII renderer. |
+| Salt | `plantuml-salt.md` | partial | large | Widgets, grids, and group boxes are drawn; tabs, menus, trees, and scroll bars are not. |
 | Creole | `plantuml-creole-and-math.md` | research | medium | Needs a rich text run model in the display list first. |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |
 | Ditaa | `plantuml-ditaa.md` | research | medium | Rectangles and orthogonal lines first. |

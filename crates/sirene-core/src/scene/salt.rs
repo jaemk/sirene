@@ -1,0 +1,384 @@
+//! Salt wireframes to a scene (PSALT-1, PSALT-2): a grid sizes its columns and rows to the
+//! widest and tallest widget in each, and each widget draws as a plain control.
+
+use super::shapes::{self, BoxF};
+use super::{
+    Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
+};
+use crate::salt::{Grid, Lines, Widget, Wireframe};
+
+const MARGIN: f32 = 10.0;
+const ROW_H: f32 = 24.0;
+const COL_GAP: f32 = 10.0;
+const ROW_GAP: f32 = 4.0;
+/// Space inside a grid that draws a border.
+const PAD: f32 = 6.0;
+const BOX: f32 = 12.0;
+const BOX_GAP: f32 = 6.0;
+const FIELD_MIN: f32 = 80.0;
+const RULE_H: f32 = 10.0;
+const TITLE_H: f32 = 10.0;
+
+struct Dim {
+    cols: Vec<f32>,
+    rows: Vec<f32>,
+    pad: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+}
+
+struct Draw<'a, M: TextMetrics> {
+    metrics: &'a M,
+    theme: &'a Theme,
+    out: Vec<Element>,
+}
+
+fn el(primitive: Primitive) -> Element {
+    Element {
+        owner: Owner::Diagram,
+        primitive,
+    }
+}
+
+fn is_rule(w: &Widget) -> bool {
+    matches!(w, Widget::Rule(_))
+}
+
+impl<M: TextMetrics> Draw<'_, M> {
+    fn size(&self) -> f32 {
+        self.theme.font_size
+    }
+
+    fn text_w(&self, text: &str) -> f32 {
+        self.metrics.width(text, self.size())
+    }
+
+    fn widget_size(&self, w: &Widget) -> (f32, f32) {
+        match w {
+            Widget::Empty | Widget::Rule(_) => (0.0, ROW_H),
+            Widget::Text(t) => (self.text_w(t), ROW_H),
+            Widget::Button(t) => (self.text_w(t) + 16.0, ROW_H),
+            Widget::Check { label, .. } | Widget::Radio { label, .. } => {
+                let gap = if label.is_empty() { 0.0 } else { BOX_GAP };
+                (BOX + gap + self.text_w(label), ROW_H)
+            }
+            Widget::Field(t) => ((self.text_w(t) + 12.0).max(FIELD_MIN), ROW_H),
+            Widget::Drop(t) => ((self.text_w(t) + 32.0).max(FIELD_MIN), ROW_H),
+            Widget::Grid(g) => {
+                let d = self.measure(g);
+                (d.w, d.h)
+            }
+        }
+    }
+
+    fn measure(&self, g: &Grid) -> Dim {
+        let n = g.rows.iter().map(Vec::len).max().unwrap_or(0);
+        let mut cols = vec![0.0f32; n];
+        let mut rows = Vec::with_capacity(g.rows.len());
+        for row in &g.rows {
+            let mut h = 0.0f32;
+            for (c, w) in row.iter().enumerate() {
+                let (cw, ch) = self.widget_size(w);
+                cols[c] = cols[c].max(cw);
+                h = h.max(if is_rule(w) { RULE_H } else { ch });
+            }
+            rows.push(h);
+        }
+        let bordered = g.lines != Lines::None || g.group.is_some();
+        let pad = if bordered { PAD } else { 0.0 };
+        let top = if g.group.is_some() { TITLE_H } else { 0.0 };
+        let gaps_x = n.saturating_sub(1) as f32 * COL_GAP;
+        let gaps_y = rows.len().saturating_sub(1) as f32 * ROW_GAP;
+        let w = cols.iter().sum::<f32>() + gaps_x + pad * 2.0;
+        let h = rows.iter().sum::<f32>() + gaps_y + pad * 2.0 + top;
+        Dim {
+            cols,
+            rows,
+            pad,
+            top,
+            w,
+            h,
+        }
+    }
+
+    fn stroke(&self) -> Stroke {
+        Stroke {
+            width: 1.0,
+            color: self.theme.edge,
+            dash: None,
+        }
+    }
+
+    fn line(&mut self, a: Pt, b: Pt, dash: Option<(f32, f32)>) {
+        let mut stroke = self.stroke();
+        stroke.dash = dash;
+        self.out.push(el(Primitive::Path {
+            clip: None,
+            segments: vec![Segment::Move(a), Segment::Line(b)],
+            fill: None,
+            stroke: Some(stroke),
+        }));
+    }
+
+    fn rect(&mut self, b: BoxF, radius: f32, fill: Option<Color>) {
+        let segments = if radius > 0.0 {
+            shapes::rounded(b, radius)
+        } else {
+            shapes::polygon(&[
+                (b.x, b.y),
+                (b.right(), b.y),
+                (b.right(), b.bottom()),
+                (b.x, b.bottom()),
+            ])
+        };
+        let stroke = Some(self.stroke());
+        self.out.push(el(Primitive::Path {
+            clip: None,
+            segments,
+            fill,
+            stroke,
+        }));
+    }
+
+    fn text(&mut self, text: &str, x: f32, y: f32) {
+        if text.is_empty() {
+            return;
+        }
+        let w = self.text_w(text);
+        self.out.push(el(Primitive::Text {
+            text: text.to_owned(),
+            center: Pt::new(x + w / 2.0, y),
+            size: self.size(),
+            color: self.theme.text,
+            style: TextStyle::default(),
+        }));
+    }
+
+    /// Draws `w` in the cell at `(x, y)` of `width` by `height`.
+    fn widget(&mut self, w: &Widget, x: f32, y: f32, width: f32, height: f32) {
+        let mid = y + height / 2.0;
+        match w {
+            Widget::Empty | Widget::Rule(_) => {}
+            Widget::Text(t) => self.text(t, x, mid),
+            Widget::Button(t) => {
+                let tw = self.text_w(t);
+                let b = BoxF {
+                    x,
+                    y: y + 2.0,
+                    w: tw + 16.0,
+                    h: height - 4.0,
+                };
+                self.rect(b, 4.0, Some(self.theme.node_fill));
+                self.text(t, x + 8.0, mid);
+            }
+            Widget::Check { checked, label } => {
+                let b = BoxF {
+                    x,
+                    y: mid - BOX / 2.0,
+                    w: BOX,
+                    h: BOX,
+                };
+                self.rect(b, 0.0, None);
+                if *checked {
+                    let p = |dx: f32, dy: f32| Pt::new(x + dx, mid - BOX / 2.0 + dy);
+                    let mut stroke = self.stroke();
+                    stroke.width = 1.6;
+                    self.out.push(el(Primitive::Path {
+                        clip: None,
+                        segments: vec![
+                            Segment::Move(p(2.5, 6.5)),
+                            Segment::Line(p(5.0, 9.5)),
+                            Segment::Line(p(9.5, 2.5)),
+                        ],
+                        fill: None,
+                        stroke: Some(stroke),
+                    }));
+                }
+                self.text(label, x + BOX + BOX_GAP, mid);
+            }
+            Widget::Radio { checked, label } => {
+                let c = Pt::new(x + BOX / 2.0, mid);
+                let stroke = Some(self.stroke());
+                self.out.push(el(Primitive::Path {
+                    clip: None,
+                    segments: shapes::ellipse(c, BOX / 2.0, BOX / 2.0),
+                    fill: None,
+                    stroke,
+                }));
+                if *checked {
+                    self.out.push(el(Primitive::Path {
+                        clip: None,
+                        segments: shapes::ellipse(c, BOX / 4.0, BOX / 4.0),
+                        fill: Some(self.theme.edge),
+                        stroke: None,
+                    }));
+                }
+                self.text(label, x + BOX + BOX_GAP, mid);
+            }
+            Widget::Field(t) => {
+                let b = BoxF {
+                    x,
+                    y: y + 2.0,
+                    w: width,
+                    h: height - 4.0,
+                };
+                self.rect(b, 0.0, Some(self.theme.background));
+                self.text(t, x + 6.0, mid);
+            }
+            Widget::Drop(t) => {
+                let b = BoxF {
+                    x,
+                    y: y + 2.0,
+                    w: width,
+                    h: height - 4.0,
+                };
+                self.rect(b, 0.0, Some(self.theme.background));
+                self.text(t, x + 6.0, mid);
+                let (ax, ay) = (b.right() - 12.0, mid);
+                self.out.push(el(Primitive::Path {
+                    clip: None,
+                    segments: shapes::polygon(&[
+                        (ax - 4.0, ay - 2.0),
+                        (ax + 4.0, ay - 2.0),
+                        (ax, ay + 3.0),
+                    ]),
+                    fill: Some(self.theme.edge),
+                    stroke: None,
+                }));
+            }
+            Widget::Grid(g) => self.grid(g, x, y),
+        }
+    }
+
+    /// Draws `g` with its top left at `(x, y)`.
+    fn grid(&mut self, g: &Grid, x: f32, y: f32) {
+        let d = self.measure(g);
+        let (left, top) = (x + d.pad, y + d.pad + d.top);
+        let inner_w = d.w - d.pad * 2.0;
+        let mut ys = Vec::with_capacity(d.rows.len());
+        let mut cy = top;
+        for (r, row) in g.rows.iter().enumerate() {
+            ys.push(cy);
+            let mut cx = left;
+            let mut rule = None;
+            for (c, w) in row.iter().enumerate() {
+                if let Widget::Rule(ch) = w {
+                    rule = Some(*ch);
+                }
+                self.widget(w, cx, cy, d.cols[c], d.rows[r]);
+                cx += d.cols[c] + COL_GAP;
+            }
+            if let Some(ch) = rule {
+                let line_y = cy + d.rows[r] / 2.0;
+                let dash = match ch {
+                    '.' => Some((2.0, 3.0)),
+                    '~' => Some((6.0, 3.0)),
+                    _ => None,
+                };
+                self.line(Pt::new(left, line_y), Pt::new(left + inner_w, line_y), dash);
+                if ch == '=' {
+                    self.line(
+                        Pt::new(left, line_y + 2.0),
+                        Pt::new(left + inner_w, line_y + 2.0),
+                        None,
+                    );
+                }
+            }
+            cy += d.rows[r] + ROW_GAP;
+        }
+        let outer = BoxF {
+            x,
+            y: y + d.top / 2.0,
+            w: d.w,
+            h: d.h - d.top / 2.0,
+        };
+        match g.lines {
+            Lines::All | Lines::Outside => self.rect(outer, 0.0, None),
+            Lines::Vertical | Lines::Horizontal | Lines::None => {}
+        }
+        if let Some(title) = &g.group {
+            self.rect(outer, 3.0, None);
+            if !title.is_empty() {
+                let tw = self.text_w(title);
+                // The title breaks the top border.
+                self.out.push(el(Primitive::Path {
+                    clip: None,
+                    segments: shapes::polygon(&[
+                        (x + 8.0, outer.y - 1.0),
+                        (x + 16.0 + tw, outer.y - 1.0),
+                        (x + 16.0 + tw, outer.y + 1.0),
+                        (x + 8.0, outer.y + 1.0),
+                    ]),
+                    fill: Some(self.theme.background),
+                    stroke: None,
+                }));
+                self.text(title, x + 12.0, outer.y);
+            }
+        }
+        let mut cx = left;
+        let cols = d.cols.len();
+        for (c, w) in d.cols.iter().enumerate() {
+            cx += w;
+            if c + 1 < cols && matches!(g.lines, Lines::All | Lines::Vertical) {
+                let lx = cx + COL_GAP / 2.0;
+                self.line(Pt::new(lx, top - d.pad), Pt::new(lx, y + d.h), None);
+            }
+            cx += COL_GAP;
+        }
+        if matches!(g.lines, Lines::All | Lines::Horizontal) {
+            for row_y in ys.iter().skip(1) {
+                let ly = row_y - ROW_GAP / 2.0;
+                self.line(Pt::new(x, ly), Pt::new(x + d.w, ly), None);
+            }
+        }
+    }
+}
+
+/// Draws `wireframe` (PSALT-1).
+pub fn salt(wireframe: &Wireframe, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
+    let mut d = Draw {
+        metrics,
+        theme,
+        out: Vec::new(),
+    };
+    let dim = d.measure(&wireframe.root);
+    d.grid(&wireframe.root, MARGIN, MARGIN);
+    Scene {
+        width: dim.w + MARGIN * 2.0,
+        height: dim.h + MARGIN * 2.0,
+        background: theme.background,
+        elements: d.out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    #[test]
+    fn draws_every_widget() {
+        let (w, d) = crate::salt::parse("{#\n a | [ OK ]\n [X] b | (X) c\n \"f\" | ^d^\n ..\n}\n");
+        assert!(d.is_empty(), "{d:?}");
+        let scene = salt(&w, &Approx, &Theme::LIGHT);
+        assert!(scene.width > 20.0 && scene.height > 20.0);
+        let texts: Vec<_> = scene
+            .elements
+            .iter()
+            .filter_map(|e| match &e.primitive {
+                Primitive::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["a", "OK", "b", "c", "f", "d"]);
+    }
+
+    #[test]
+    fn nested_grids_fit_in_the_scene() {
+        let (w, _) = crate::salt::parse("{+\n {# a | b } | c\n}\n");
+        let scene = salt(&w, &Approx, &Theme::LIGHT);
+        assert!(scene.elements.len() > 4);
+        assert!(scene.width < 400.0, "{}", scene.width);
+    }
+}

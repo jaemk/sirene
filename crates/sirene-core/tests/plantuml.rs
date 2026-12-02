@@ -193,9 +193,9 @@ fn documents() {
             "missing `@enduml`; the diagram runs to the end of the file".to_owned()
         )]
     );
-    let d = diags("@startsalt\n{}\n@endsalt\n");
+    let d = diags("@startditaa\n+--+\n@endditaa\n");
     assert_eq!(d[0].0, Severity::Error);
-    assert!(d[0].1.contains("`@startsalt`"), "{d:?}");
+    assert!(d[0].1.contains("`@startditaa`"), "{d:?}");
     // Every kind detected inside `@startuml` is drawn, timing diagrams among them.
     assert!(diags("@startuml\nrobust W\n@enduml\n").is_empty());
     // Keywords match in any case; comments are skipped.
@@ -379,6 +379,26 @@ fn errors() {
         "{d:?}"
     );
     assert_eq!(s.messages().count(), 2);
+}
+
+/// PSALT-1, PSALT-2: a Salt document is a wireframe, drawn as a scene and as text.
+#[test]
+fn salt_wireframes() {
+    let src = "@startsalt\n{#\nLogin | \"user\"\n[X] Keep | [ OK ]\n}\n@endsalt\n";
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    assert!(matches!(lowered.diagram, Diagram::Wireframe(_)));
+    let text = lowered
+        .ascii(&Options {
+            charset: Charset::Ascii,
+        })
+        .unwrap();
+    assert!(text.contains("| Login    | |user    | |"), "{text}");
+    assert!(text.contains("[ OK ]"), "{text}");
+    lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    let d = diags("@startsalt\n{T\n+ a\n}\n@endsalt\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, Severity::Warning);
 }
 
 /// PSEQ-7: the `@start` line, extensions, Markdown names, and `--lang` choose PlantUML.
