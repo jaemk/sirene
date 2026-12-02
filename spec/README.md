@@ -83,9 +83,9 @@ can be built). Keep each row's status current with `spec.py set`.
 | PlantUML Skinparam | partial | [plantuml-skinparam.md](plantuml-skinparam.md) |
 | PlantUML Salt Wireframes | partial | [plantuml-salt.md](plantuml-salt.md) |
 | PlantUML Creole and Math | partial | [plantuml-creole-and-math.md](plantuml-creole-and-math.md) |
-| LaTeX Math | research | [latex-math.md](latex-math.md) |
-| LaTeX Embedding | research | [latex-embedding.md](latex-embedding.md) |
-| LaTeX Resources | research | [latex-resources.md](latex-resources.md) |
+| LaTeX Math | partial | [latex-math.md](latex-math.md) |
+| LaTeX Embedding | partial | [latex-embedding.md](latex-embedding.md) |
+| LaTeX Resources | partial | [latex-resources.md](latex-resources.md) |
 | LaTeX Prior Art and Tests | research | [latex-prior-art.md](latex-prior-art.md) |
 | PlantUML Ditaa | partial | [plantuml-ditaa.md](plantuml-ditaa.md) |
 | PlantUML Wire and Board | research | [plantuml-wire-and-board.md](plantuml-wire-and-board.md) |

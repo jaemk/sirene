@@ -3,7 +3,7 @@
 A LaTeX math typesetter in `sirene_core::math`: source to a box tree to positioned glyphs and
 rules, drawn through the display list (DISPLA) and the ASCII renderer. It is the engine behind
 PlantUML `@startlatex` (PCREO-3) and any other place a diagram holds a formula (LMATH-7). Status:
-research; this spec records what the build needs and what it costs.
+built (LMATH-9); the task list at the end holds what is left to port and measure.
 
 ## LMATH-1 Scope
 
@@ -569,12 +569,12 @@ PlantUML, and Markdown), `latex-resources.md` (font, tables, licenses, size), an
 `latex-prior-art.md` (other libraries, syntax coverage, tests). Their task lists are the
 tracker; this one holds what is left for the engine itself.
 
-- [ ] LMATH-T1 Finish the three research specs (their `-T` lists) before any code.
-- [ ] LMATH-T2 Fix the first subset (LMATH-1) from the command table of LPA-2.
-- [ ] LMATH-T3 Write the box tree and `Formula` types, and the TeX-to-MATH parameter table
+- [x] LMATH-T1 Finish the three research specs (their `-T` lists) before any code.
+- [x] LMATH-T2 Fix the first subset (LMATH-1) from the command table of LPA-2.
+- [x] LMATH-T3 Write the box tree and `Formula` types, and the TeX-to-MATH parameter table
   (LPA-T4).
 - [x] LMATH-T4 Decide in-tree or an existing crate: in-tree (LMATH-11).
-- [ ] LMATH-T5 Build in the order of LMATH-9, to the design of LMATH-13.
+- [x] LMATH-T5 Build in the order of LMATH-9, to the design of LMATH-13.
 - [ ] LMATH-T6 Read the KaTeX behavior for the first subset, then write the Rust types for
   tokens, parse nodes, options, and boxes (LMATH-13) before any logic, and review them. Done:
   errors, limits, tokens, the lexer, the expander, the parser and its functions, `Style`,

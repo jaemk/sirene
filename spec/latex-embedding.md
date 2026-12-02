@@ -2,7 +2,7 @@
 
 How formulas reach the typesetter of `latex-math.md` from Mermaid, PlantUML, and Markdown
 sources: where the delimiters are, what text is a formula, how a formula sits in a label, and
-what each language's reference says about unsupported math. Status: research; the open items
+what each language's reference says about unsupported math. Status: partial; the open items
 are in LEMB-T.
 
 ## LEMB-1 Mermaid
