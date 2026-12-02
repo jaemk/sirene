@@ -48,6 +48,7 @@ pub mod quadrant;
 pub mod radar;
 pub mod railroad;
 pub mod requirement;
+pub mod salt;
 pub mod sankey;
 pub mod scene;
 pub mod sequence;

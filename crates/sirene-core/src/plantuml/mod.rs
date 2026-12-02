@@ -55,6 +55,7 @@ pub(crate) fn supported(kind: Kind) -> bool {
                 "dot"
                     | "ebnf"
                     | "files"
+                    | "salt"
                     | "regex"
                     | "chen"
                     | "nwdiag"
@@ -70,7 +71,7 @@ pub(crate) fn supported(kind: Kind) -> bool {
 pub(crate) fn raw(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Other("dot" | "ebnf" | "regex" | "latex" | "math")
+        Kind::Other("dot" | "ebnf" | "regex" | "latex" | "math" | "salt")
     )
 }
 
@@ -201,6 +202,11 @@ impl Parse {
                 };
                 let (e, d) = latex::lower(&root, flavor);
                 (Diagram::Equation(e), d)
+            }
+            Kind::Other("salt") => {
+                let body = lines::body(&root, |_| true);
+                let (w, d) = crate::salt::parse(&body);
+                (Diagram::Wireframe(w), d)
             }
             Kind::Other("files") => {
                 let (view, d) = files::lower(&root);
