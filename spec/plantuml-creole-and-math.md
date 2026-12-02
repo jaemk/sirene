@@ -1,16 +1,19 @@
 # PlantUML Creole and Math
 
 PlantUML `@startcreole`, `@startmath`, and `@startlatex` documents (PUML-2). Reference:
-<https://plantuml.com/creole> and <https://plantuml.com/ascii-math>. Today each kind is an
-error naming it, except `@startmath` (PCREO-2) and `@startlatex` (PCREO-3).
+<https://plantuml.com/creole> and <https://plantuml.com/ascii-math>.
 
 ## PCREO-1 Creole
 
-A `@startcreole` document is formatted text: headings (`== text`), bold, italic, monospace,
-strikethrough, underline, and wave underline, bullet and numbered lists with nesting, horizontal
-rules, `<color:...>`, `<size:...>`, `<back:...>`, and `<b>`-style tags. It draws as a text block.
-Icons (`<&name>`), images (`<img:...>`), and `<U+XXXX>` codes are a warning naming them, except
-`<U+XXXX>`, which is the character.
+A `@startcreole` document is formatted text, drawn as a left-aligned block. Its lines are read
+as a `header`'s are (PCOM-1, `decor::lines`): headings (`= text` through `==== text`, drawn
+bold at the text size), bold, italic, monospace, strikethrough, underline, bullet and numbered
+lists with nesting, horizontal rules, tables, `<color:...>`, `<size:...>`, `<back:...>`,
+`<b>`-style tags, and `<latex>` and `<math>` formulas. The model is `Diagram::Decorated` around
+an empty drawing, the text its header. Blank lines before and after the text are dropped; those
+between are kept. An empty document draws nothing and reports nothing. Wave underline, icons
+(`<&name>`), images (`<img:...>`), and `<U+XXXX>` codes are text. Tests: `creole_documents` in
+`crates/sirene-core/tests/plantuml.rs`.
 
 ## PCREO-2 Math
 
@@ -140,9 +143,9 @@ typeset-once count.
 
 ## PCREO-4 Open questions
 
-- Creole beyond the inline `<latex>` and `<math>` tags (PCREO-1) is not read. The scene and
-  the ASCII renderer carry formula runs (`flowchart::Span`) but not other rich text spans, so
-  the rest starts with a text-run model in the display list (DISPLA).
+- Creole in node and edge labels, beyond the inline `<latex>` and `<math>` tags, is not read.
+  The scene and the ASCII renderer carry formula runs (`flowchart::Span`) in labels but not
+  other rich text spans, so the rest starts with a text-run model in the display list (DISPLA).
 - Title formulas are set at one size (1.2 times the text), not mixed with bold text. DOT labels
   read `$$`, not tags (DOT-3). The Creole
   of a header, footer, caption, or legend is read by `decor::lines` with the run reader in

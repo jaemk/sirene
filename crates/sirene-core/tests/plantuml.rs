@@ -401,6 +401,28 @@ fn salt_wireframes() {
     assert_eq!(d[0].0, Severity::Warning);
 }
 
+/// PCREO-1: a creole document is its text, drawn as a block of Creole lines.
+#[test]
+fn creole_documents() {
+    let src = "@startcreole\n\n= Title\nSome **bold** and //italic// text.\n\n* one\n** two\n----\n|= a |= b |\n| 1 | 2 |\n\n@endcreole\n";
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let Diagram::Decorated(d) = &lowered.diagram else {
+        panic!("{:?}", lowered.diagram)
+    };
+    let header = d.decor.header.as_ref().unwrap();
+    assert_eq!(header.lines.first().map(String::as_str), Some("= Title"));
+    assert_eq!(header.lines.last().map(String::as_str), Some("| 1 | 2 |"));
+    let text = lowered.ascii(&Options::UNICODE).unwrap();
+    assert!(text.contains("Some bold and italic text."), "{text}");
+    assert!(text.starts_with("Title\n"), "{text}");
+    assert!(text.contains("one"), "{text}");
+    let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    assert!(scene.width > 50.0 && scene.height > 50.0);
+    // An empty document draws nothing and reports nothing.
+    assert!(diags("@startcreole\n@endcreole\n").is_empty());
+}
+
 /// PDITAA-1, PDITAA-3: a ditaa document is a drawing, drawn as a scene and as text.
 #[test]
 fn ditaa_drawings() {

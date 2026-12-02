@@ -38,6 +38,7 @@ diagram is read-only on the drawing side. Only the first `@start` ... `@end` blo
 | File trees | `@startfiles` |
 | Salt wireframes | `@startsalt` |
 | Ditaa | `@startditaa` |
+| Creole text | `@startcreole` |
 
 `actor` and `database` alone do not pick a kind: a diagram of actors and arrows is a sequence
 diagram until a use case or component appears. The [examples](examples.md) include a sequence,
@@ -79,6 +80,21 @@ are warnings and draw a rectangle. `scale=N` follows `@startditaa`.
 | cBLU   |    | cGRE   |
 +--------+    +--------+
 @endditaa
+```
+
+## Creole
+
+`@startcreole` draws its lines as formatted text, read as a `header`'s are: `= heading`
+(through `====`), `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<color:red>`,
+`<size:18>`, `<back:yellow>`, `*` and `#` lists, `----` rules, `|= a | b |` tables, and
+`<latex>`/`<math>` formulas.
+
+```plantuml
+@startcreole
+= Release notes
+* **Faster** layout
+* //New// themes
+@endcreole
 ```
 
 ## Math
@@ -139,7 +155,7 @@ skipped. A second `@start` block in a file is a warning. A `#color` before a seq
 
 ## Not drawn
 
-Wire, board, and creole diagrams, and any other
+Wire and board diagrams, and any other
 `@start` word, are errors naming the kind. So is the older activity syntax (`(*) --> "First"`);
 use `start` and `:action;`. The standard libraries (`!include <C4/C4_Container>`) are not
 available, so the macros they define are not either. The layouts are sirene's, not PlantUML's.

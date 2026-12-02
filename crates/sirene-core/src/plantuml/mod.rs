@@ -63,8 +63,39 @@ pub(crate) fn supported(kind: Kind) -> bool {
                     | "chronology"
                     | "latex"
                     | "math"
+                    | "creole"
             )
     )
+}
+
+/// Records a `@startcreole` document's text (PCREO-1) as a left-aligned header over an empty
+/// drawing: the decorations draw Creole runs, lists, rules, tables, and formulas. Blank lines
+/// before and after the text are dropped; blank lines between are kept.
+fn creole_document(root: &SyntaxNode) {
+    let body = lines::body(root, |_| true);
+    let mut rows: Vec<(String, rowan::TextRange)> = Vec::new();
+    let mut at = 0usize;
+    for line in body.split('\n') {
+        let start = at;
+        at += line.len() + 1;
+        let text = line.trim_end_matches('\r').trim_end();
+        let size = |n: usize| rowan::TextSize::new(u32::try_from(n).unwrap_or(u32::MAX));
+        let range = rowan::TextRange::at(size(start), size(text.len()));
+        for l in creole::newlines(text.trim_start()).split('\n') {
+            rows.push((l.to_owned(), range));
+        }
+    }
+    let first = rows.iter().position(|(l, _)| !l.trim().is_empty());
+    let last = rows.iter().rposition(|(l, _)| !l.trim().is_empty());
+    let (Some(first), Some(last)) = (first, last) else {
+        return;
+    };
+    decor::record(decor::Item {
+        slot: decor::Slot::Header,
+        lines: rows[first..=last].to_vec(),
+        horizontal: crate::decor::HAlign::Left,
+        vertical: crate::decor::VAlign::Top,
+    });
 }
 
 /// Whether `kind`'s documents are written in another language, whose lines PlantUML's `'`
@@ -203,6 +234,10 @@ impl Parse {
                 };
                 let (e, d) = latex::lower(&root, flavor);
                 (Diagram::Equation(e), d)
+            }
+            Kind::Other("creole") => {
+                creole_document(&root);
+                (Diagram::default(), Vec::new())
             }
             Kind::Other("salt") => {
                 let body = lines::body(&root, |_| true);
