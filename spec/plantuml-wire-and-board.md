@@ -5,17 +5,53 @@ PlantUML `@startwire` (wire or block diagrams) and `@startboard` (board or story
 Java sources (`net.sourceforge.plantuml.wire` and `net.sourceforge.plantuml.board`) and in the
 unofficial wiki. Today each kind is an error naming it.
 
-## PWIRE-1 Status
+## PWIRE-1 Board grammar
 
-Research: the grammar is not specified here. Before this is built, read the PlantUML
-implementation and write the accepted statements, the model each draws on (graph for wire, kanban
-or tree view for board), and fixtures written for sirene (PUML-5).
+One statement, `^(\++)\s*(\S.*)$`. A line with no `+` starts a column (an activity) titled by the
+line; a line with N leading `+` adds a card at depth N to the last column. A `+` line before any
+column is an error here (PlantUML fails on it). Example:
 
-## PWIRE-2 Until then
+```
+@startboard
+Todo
++ Write spec
+++ Review
+Doing
++ Implement
+@endboard
+```
+
+Open: how PlantUML places cards of depth above 1 (nested under the parent card, or by release
+row); read `BoardDiagram.java` and `CardBox.java` before drawing.
+
+## PWIRE-2 Wire grammar
+
+Statements read from the command classes (regexes simplified):
+
+- `* NAME [WxH] #color`: a box; the size separator is `x` or `*`; size and color optional.
+- `spot NAME(X,Y) #color`: a named anchor; X and Y are `N`, `N%`, or `N%+M` (signed).
+- `goto(X,Y)`: unsigned integers; `move(DX,DY)`: signed integers.
+- a line of only `-`: starts a new column.
+- `print(%TEXT%)`: draws text.
+- `A(x,y) STYLE B(x,y) #color : label`: a link, with STYLE one of `-`, `--`, `==`, `->`, `<-`,
+  `<->`, and similar; optional port coordinates as in `spot`.
+
+Not read yet: `WireDiagram`, `WOrientation`, `WLinkType`, `WCursor` (the cursor model behind
+`goto` and `move`, and which link styles run vertically). The meaning of `goto`, `move`, and
+`spot` is inferred from names only, so none of it is specified until those files are read.
+
+## PWIRE-3 Status
+
+Research. Board is small enough to build once its card placement is read; wire needs the cursor
+model first. Fixtures are written for sirene (PUML-5).
+
+## PWIRE-4 Until then
 
 `@startwire` and `@startboard` stay errors naming the kind, so no source silently draws wrong.
 
-## PWIRE-3 Open questions
+## PWIRE-5 Open questions
 
 - Whether either grammar is stable enough to follow; a beta that changes between releases
   would make a spec go stale.
+- Whether `@startwire` and `@startboard` exist in the PlantUML release users run (the start tags
+  were not read from `DiagramType`).
