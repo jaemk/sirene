@@ -277,7 +277,11 @@ impl Parse {
         let mut diagram = diagram;
         let mut theme = ThemeConfig::default();
         if !raw(self.kind) {
-            let data = matches!(self.kind, Kind::Json | Kind::Yaml);
+            let data = match self.kind {
+                Kind::Json => Some(false),
+                Kind::Yaml => Some(true),
+                _ => None,
+            };
             let params = skin::read_in(&root.to_string(), data);
             let skin = skin::resolve(&params, self.kind);
             skin.apply(&mut diagram, self.kind);
@@ -546,10 +550,28 @@ mod tests {
         ] {
             assert_eq!(background(src), red, "{src}");
         }
-        // A note's body is text, also over a quoted participant or a member.
+        // A block opener with no closer is not a block.
+        for src in [
+            "@startuml\nstart\n:first\nnote on bar;\nskinparam backgroundColor red\n@enduml\n",
+            "@startuml\nclass Memo {\n  note as text\n}\nskinparam backgroundColor red\n@enduml\n",
+        ] {
+            assert_eq!(background(src), red, "{src}");
+        }
+        // A value with a `:` is read.
+        let (_, _, theme) = parse(
+            "@startuml\nskinparam backgroundColor red\nskinparam svgLinkTarget http://x.com\nclass A\n@enduml\n",
+        )
+        .lower_themed();
+        assert_eq!(theme.variables, red);
+        // A block's body is text: a note (over a quoted participant, a member, with a link),
+        // a legend, a title, a ref.
         for src in [
             "@startuml\nnote over \"A b\"\nskinparam backgroundColor blue\nend note\nA -> B\n@enduml\n",
             "@startuml\nclass A\nnote left of A::foo\nskinparam backgroundColor blue\nend note\n@enduml\n",
+            "@startuml\nA -> B\nnote left of A [[http://x.com]]\nskinparam backgroundColor blue\nend note\n@enduml\n",
+            "@startuml\nA -> B\nlegend\nskinparam backgroundColor blue\nendlegend\n@enduml\n",
+            "@startuml\nA -> B\ntitle\nskinparam backgroundColor blue\nend title\n@enduml\n",
+            "@startuml\nA -> B\nref over A\nskinparam backgroundColor blue\nend ref\n@enduml\n",
         ] {
             assert!(background(src).is_empty(), "{src}");
         }
@@ -567,6 +589,30 @@ mod tests {
             panic!("expected a graph");
         };
         assert_eq!(g.node("R").unwrap().styles.len(), 1);
+        // A selector of several words on its own line is read as on the `{` line.
+        let own = parse(
+            "@startuml\n<style>\nroot rectangle\n{\n BackgroundColor red\n}\n</style>\nrectangle R\n@enduml\n",
+        )
+        .lower_themed();
+        let same = parse(
+            "@startuml\n<style>\nroot rectangle {\n BackgroundColor red\n}\n</style>\nrectangle R\n@enduml\n",
+        )
+        .lower_themed();
+        assert!(own.2.variables.is_empty(), "{:?}", own.2.variables);
+        assert_eq!(own.1.len(), same.1.len());
+        // A property with no value before `}` stays a property, not a selector.
+        let params = skin::read(
+            "<style>\nrectangle {\n BackgroundColor red\n Shadowing\n}\n{\n LineColor blue\n}\n</style>\n",
+        );
+        let keys: Vec<&str> = params.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "rectanglebackgroundcolor",
+                "rectangleshadowing",
+                "bordercolor"
+            ]
+        );
     }
 
     #[test]
@@ -579,6 +625,28 @@ mod tests {
             let (d, diagnostics, theme) = parse(src).lower_themed();
             assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
             assert!(theme.variables.is_empty(), "{src}");
+            let Diagram::Graph(g) = d else {
+                panic!("expected a graph");
+            };
+            assert!(!g.nodes.is_empty(), "{src}");
+        }
+        // A JSON setting may be indented; a YAML one's value may hold a URL.
+        for src in [
+            "@startjson\n  skinparam backgroundColor red\n{\"a\": 1}\n@endjson\n",
+            "@startyaml\nskinparam backgroundColor red\nskinparam backgroundImage http://x\na: 1\n@endyaml\n",
+        ] {
+            let (d, diagnostics, theme) = parse(src).lower_themed();
+            assert!(
+                diagnostics
+                    .iter()
+                    .all(|d| d.severity != crate::Severity::Error),
+                "{src}: {diagnostics:?}"
+            );
+            assert_eq!(
+                theme.variables,
+                [("background".to_owned(), "red".to_owned())],
+                "{src}"
+            );
             let Diagram::Graph(g) = d else {
                 panic!("expected a graph");
             };

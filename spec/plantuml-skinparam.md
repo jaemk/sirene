@@ -18,13 +18,14 @@ the setting: `FontName`, `roundCorner`, `shadowing`, `monochrome`, line styles a
 and any element a kind does not draw. Class diagrams style each node by its declaration keyword
 (`class`, `interface`, `enum`, ...) and containers as `package`; state diagrams style `state`
 nodes and activity diagrams `activity` nodes, not start, end, choice, or fork shapes. Settings
-inside a note block are text: a line of `note`, `hnote`, or `rnote` (after `/` or `floating`),
-a position word (`left`, `right`, `top`, `bottom`, `over`, `across`, `as`, `on`), and no `:`
-label (`::` is not one), up to `end note`, `end hnote`, or `end rnote`. A lone `note` or
-`title` line (a class field, an activity label line) opens no block. A `skinparam` line with a
-`:` label is not a setting. JSON and YAML documents read the settings for the theme and leave
-their lines out of the data; there a setting is an unindented `skinparam` line with no `:`, so
-YAML keys and indented scalar text stay data.
+inside a closed block are text: a note (`note`, `hnote`, or `rnote`, after `/` or `floating`,
+then a position word, and no `:` label outside quotes and `[[...]]`, up to any of `end note`,
+`end hnote`, `end rnote`), a `legend`, `header`, `footer`, or `title` with at most position
+words, and `ref over ...`. An opener with no closer later in the document (a class field named
+`title`) is not a block. `skinparam -> B` is a message, not a setting. JSON and YAML documents
+read the settings for the theme and leave their lines out of the data. In YAML a setting is an
+unindented `skinparam` line that is no key (no `: ` and no trailing `:`), so keys and scalar
+text stay data; in JSON indentation does not matter.
 
 ## PSKIN-2 Blocks and themes
 

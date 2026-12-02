@@ -81,12 +81,12 @@ fn range(start: usize, len: usize) -> TextRange {
 /// The `skinparam` and `<style>` settings of `text`, in source order.
 #[cfg(test)]
 pub(crate) fn read(text: &str) -> Vec<Param> {
-    read_in(text, false)
+    read_in(text, None)
 }
 
-/// [`read`], where with `data` (JSON and YAML) only an unindented `skinparam` line with no `:`
-/// is a setting, as [`is_statement`] says.
-pub(crate) fn read_in(text: &str, data: bool) -> Vec<Param> {
+/// [`read`], where in a data document (`Some(yaml)`: JSON or YAML) a setting is a line
+/// [`is_statement`] accepts, and no block is skipped.
+pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
     let mut params = Vec::new();
     let mut at = 0;
     let lines: Vec<(usize, &str)> = text
@@ -103,26 +103,21 @@ pub(crate) fn read_in(text: &str, data: bool) -> Vec<Param> {
         i += 1;
         let t = raw.trim();
         let lower = t.to_ascii_lowercase();
-        // The body of a note block is text.
-        if note_block(&lower) {
-            while i < lines.len() {
-                let closer: String = lines[i]
-                    .1
-                    .trim()
-                    .to_ascii_lowercase()
-                    .split_whitespace()
-                    .collect();
-                i += 1;
-                if matches!(closer.as_str(), "endnote" | "endhnote" | "endrnote") {
-                    break;
-                }
+        // The body of a note, legend, header, footer, title, or ref block is text, when the
+        // block is closed; an unclosed opener (a class field named `title`) is not a block.
+        if let Some(closers) = block_opener(&lower).filter(|_| data.is_none()) {
+            let end = lines[i..].iter().position(|(_, l)| {
+                let closer: String = l.to_ascii_lowercase().split_whitespace().collect();
+                closers.contains(&closer.as_str())
+            });
+            if let Some(n) = end {
+                i += n + 1;
+                continue;
             }
-            continue;
         }
-        let setting = if data {
-            is_statement(raw)
-        } else {
-            rest_starts_blank(&lower, "skinparam") && !rest_has_label(&lower)
+        let setting = match data {
+            Some(yaml) => is_statement(raw, yaml),
+            None => rest_starts_blank(&lower, "skinparam") && !is_message(&lower),
         };
         if setting {
             let lead = raw.len() - raw.trim_start().len();
@@ -176,40 +171,74 @@ pub(crate) fn read_in(text: &str, data: bool) -> Vec<Param> {
     params
 }
 
-/// Whether a lowercase line opens a note block, whose lines up to `end note` are text: `note`,
-/// `hnote`, or `rnote` (after `/` or `floating`), then a position word, and no `:` label. A
-/// lone `note` word is not one, so a class field or a participant named `note` is not.
-fn note_block(lower: &str) -> bool {
+const NOTE_CLOSERS: &[&str] = &["endnote", "endhnote", "endrnote"];
+const POSITIONS: &[&str] = &["left", "right", "center", "top", "bottom"];
+
+/// The closers (spaces removed) of the block a trimmed lowercase line opens, if it opens one:
+/// - `note`, `hnote`, or `rnote` (after `/` or `floating`), a position word, and no `:` label;
+/// - `legend`, `header`, `footer`, or `title`, with at most position words around it;
+/// - `ref over ...` with no `:` label.
+fn block_opener(lower: &str) -> Option<&'static [&'static str]> {
     let mut words = lower.split_whitespace().peekable();
     while words.peek().is_some_and(|w| matches!(*w, "/" | "floating")) {
         words.next();
     }
-    let (Some(kw), Some(pos)) = (words.next(), words.next()) else {
-        return false;
-    };
-    matches!(kw, "note" | "hnote" | "rnote")
-        && matches!(
+    let all: Vec<&str> = words.collect();
+    let first = *all.first()?;
+    if matches!(first, "note" | "hnote" | "rnote") {
+        let pos = *all.get(1)?;
+        let placed = matches!(
             pos,
             "left" | "right" | "top" | "bottom" | "over" | "across" | "as" | "on"
-        )
-        && !rest_has_label(lower)
+        );
+        return (placed && !has_label(lower)).then_some(NOTE_CLOSERS);
+    }
+    if first == "ref" {
+        return (all.get(1) == Some(&"over") && !has_label(lower)).then_some(&["endref"]);
+    }
+    let rest: Vec<&str> = all.into_iter().filter(|w| !POSITIONS.contains(w)).collect();
+    match rest.as_slice() {
+        ["legend"] => Some(&["endlegend"]),
+        ["header"] => Some(&["endheader"]),
+        ["footer"] => Some(&["endfooter"]),
+        ["title"] => Some(&["endtitle"]),
+        _ => None,
+    }
 }
 
-/// Whether `line`, as written, is a `skinparam` statement in a JSON or YAML document: at the
-/// start of the line, followed by a space, with no `:` (which would make it a YAML key).
-pub(crate) fn is_statement(line: &str) -> bool {
+/// Whether a lowercase line starting with `skinparam` is a message from a participant of
+/// that name (`skinparam -> B : hi`), not a setting.
+fn is_message(lower: &str) -> bool {
+    lower
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|w| w.contains("->") || w.contains("<-") || w.contains("--"))
+}
+
+/// Whether `line` is a `skinparam` statement in a JSON or YAML document. In YAML it is at the
+/// start of the line and is no key (`skinparam x: 1`, `skinparam-mode: on`): no `: ` and no
+/// trailing `:`, so URLs in values still read. In JSON indentation does not matter.
+pub(crate) fn is_statement(line: &str, yaml: bool) -> bool {
+    let line = if yaml { line } else { line.trim_start() };
     let lower = line.trim_end().to_ascii_lowercase();
-    rest_starts_blank(&lower, "skinparam") && !rest_has_label(&lower)
+    if !rest_starts_blank(&lower, "skinparam") {
+        return false;
+    }
+    !yaml || (!lower.contains(": ") && !lower.ends_with(':'))
 }
 
-/// Whether a line has a `:` label: a `:` outside quotes that is not part of `::`.
-fn rest_has_label(line: &str) -> bool {
+/// Whether a line has a `:` label: a `:` outside quotes and `[[...]]` links that is not part
+/// of `::`.
+fn has_label(line: &str) -> bool {
     let b = line.as_bytes();
     let mut quoted = false;
+    let mut link = 0usize;
     for (i, &c) in b.iter().enumerate() {
         match c {
-            b'"' => quoted = !quoted,
-            b':' if !quoted => {
+            b'"' if link == 0 => quoted = !quoted,
+            b'[' if !quoted && b.get(i + 1) == Some(&b'[') => link += 1,
+            b']' if !quoted && link > 0 && b.get(i + 1) == Some(&b']') => link -= 1,
+            b':' if !quoted && link == 0 => {
                 let double = b.get(i + 1) == Some(&b':') || (i > 0 && b[i - 1] == b':');
                 if !double {
                     return true;
@@ -265,8 +294,9 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
     let mut pending = String::new();
     let mut pending_at = 0;
     let mut statement_start = 0;
-    // A selector on a line of its own, with its `{` on the next.
-    let mut selector = String::new();
+    // A line's statement and its offset, until the next statement says what it is: a
+    // selector whose `{` is on a later line, or a property.
+    let mut selector = (String::new(), 0usize);
     let mut comment = false;
     let mut prev = '\0';
     for (i, ch) in body.char_indices() {
@@ -289,9 +319,11 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
         match ch {
             '{' => {
                 if pending.trim().is_empty() {
-                    pending = std::mem::take(&mut selector);
+                    pending = std::mem::take(&mut selector).0;
+                } else {
+                    let (s, at) = std::mem::take(&mut selector);
+                    flush(&s, at, &stack, &source_of, out);
                 }
-                selector.clear();
                 let name = compact(pending.trim());
                 // `sequenceDiagram`, `root`, and `document` select no element.
                 let name =
@@ -305,21 +337,27 @@ fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
                 statement_start = i + 1;
             }
             '}' => {
+                let (s, at) = std::mem::take(&mut selector);
+                flush(&s, at, &stack, &source_of, out);
                 flush(&pending, pending_at, &stack, &source_of, out);
                 stack.pop();
                 pending.clear();
                 statement_start = i + 1;
             }
             ';' | '\n' => {
-                let t = pending.trim();
-                if ch == '\n' && t.is_empty() {
-                    // A blank line keeps a selector waiting for its `{`.
-                } else if ch == '\n' && !t.contains(char::is_whitespace) {
-                    // A lone word is a selector whose `{` is on a later line, not a property.
-                    selector = t.to_owned();
+                // A line's statement waits: a `{` on a later line makes it a selector,
+                // anything else a property. A blank line keeps it waiting.
+                if ch == '\n' && pending.trim().is_empty() {
+                    pending.clear();
+                    statement_start = i + 1;
+                    continue;
+                }
+                let (s, at) = std::mem::take(&mut selector);
+                flush(&s, at, &stack, &source_of, out);
+                if ch == '\n' {
+                    selector = (std::mem::take(&mut pending), pending_at);
                 } else {
                     flush(&pending, pending_at, &stack, &source_of, out);
-                    selector.clear();
                 }
                 pending.clear();
                 statement_start = i + 1;
