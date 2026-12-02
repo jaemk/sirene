@@ -16,6 +16,8 @@ const MAX_DEPTH: usize = 64;
 const MAX_NEST: usize = 256;
 /// How many `!while` iterations a document runs in total (PPRE-3).
 const MAX_ITERATIONS: usize = 10_000;
+/// The most function and procedure calls in a document.
+const MAX_CALLS: usize = 100_000;
 /// How long the expanded text may be (PPRE-3).
 const MAX_OUTPUT: usize = 16 << 20;
 
@@ -186,6 +188,7 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
         diagnostics: Vec::new(),
         depth: 0,
         iterations: 0,
+        calls: 0,
         quiet: 0,
         nest: 0,
         stopped: false,
@@ -322,6 +325,7 @@ struct Pre<'a> {
     diagnostics: Vec<Diagnostic>,
     depth: usize,
     iterations: usize,
+    calls: usize,
     /// Above zero while a function runs: its text lines are not output.
     quiet: usize,
     /// How many expressions are being evaluated inside one another.
@@ -556,8 +560,12 @@ impl Pre<'_> {
                 }
                 "return" => {
                     if active {
-                        let v = self.value(args, &at);
-                        return Flow::Return(v);
+                        if self.scopes.len() <= 1 {
+                            self.error(&at, "`!return` is only read inside a function");
+                        } else {
+                            let v = self.value(args, &at);
+                            return Flow::Return(v);
+                        }
                     }
                 }
                 "global" => {
@@ -763,6 +771,11 @@ impl Pre<'_> {
             self.limit(at, "calls nest more than 64 deep");
             return Value::Str(String::new());
         }
+        self.calls += 1;
+        if self.calls > MAX_CALLS {
+            self.limit(at, "functions are called more than 100,000 times");
+            return Value::Str(String::new());
+        }
         let mut scope = HashMap::new();
         for (i, (param, default)) in f.params.iter().enumerate() {
             let v = match (args.get(i), default) {
@@ -828,6 +841,10 @@ impl Pre<'_> {
         let mut i = 0;
         let mut prev_ident = false;
         while i < text.len() && !self.stopped {
+            if out.len() > MAX_OUTPUT {
+                self.limit(at, "the expanded text is over 16 MiB");
+                break;
+            }
             let c = text[i..].chars().next().unwrap_or(' ');
             let starts =
                 c == '$' || c == '%' || ((c.is_ascii_alphabetic() || c == '_') && !prev_ident);
@@ -1104,7 +1121,13 @@ impl Pre<'_> {
                     };
                     Value::Int(n.ok_or_else(|| Failure::Hard("the number overflows".into()))?)
                 }
-                _ if plus => Value::Str(left.text() + &right.text()),
+                _ if plus => {
+                    let (a, b) = (left.text(), right.text());
+                    if a.len() + b.len() > MAX_OUTPUT {
+                        return Err(Failure::Hard("the text is over 16 MiB".into()));
+                    }
+                    Value::Str(a + &b)
+                }
                 _ => Value::Int(
                     number(&left)?
                         .checked_sub(number(&right)?)
@@ -1462,6 +1485,32 @@ mod tests {
         assert_eq!(e, ["`!while` runs more than 10,000 iterations"]);
         let nested = format!("!$a = {}1{}\n", "(".repeat(100), ")".repeat(100));
         assert!(errors(&nested)[0].contains("nest"));
+    }
+
+    #[test]
+    fn calls_and_text_are_bounded() {
+        let fib = "!function $f($n)\n!if $n == 0\n!return 1\n!endif\n!return $f($n - 1) + $f($n - 1)\n!endfunction\nv $f(40)\n";
+        assert_eq!(
+            errors(fib),
+            ["functions are called more than 100,000 times"]
+        );
+        let grow =
+            "!$s = \"xxxxxxxx\"\n!$i = 0\n!while $i < 40\n!$s = $s + $s\n!$i = $i + 1\n!endwhile\n";
+        assert!(errors(grow)[0].contains("16 MiB"));
+        let mut defs = String::from("!define A0 xxxxxxxx\n");
+        for i in 1..30 {
+            defs.push_str(&format!("!define A{i} A{} A{}\n", i - 1, i - 1));
+        }
+        defs.push_str("A29\n");
+        assert!(errors(&defs)[0].contains("16 MiB"));
+    }
+
+    #[test]
+    fn top_level_return_is_an_error() {
+        assert_eq!(
+            errors("a\n!return 1\nb\n"),
+            ["`!return` is only read inside a function"]
+        );
     }
 
     #[test]
