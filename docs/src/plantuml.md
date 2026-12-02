@@ -37,6 +37,7 @@ diagram is read-only on the drawing side. Only the first `@start` ... `@end` blo
 | Chronology | `@startchronology` |
 | File trees | `@startfiles` |
 | Salt wireframes | `@startsalt` |
+| Ditaa | `@startditaa` |
 
 `actor` and `database` alone do not pick a kind: a diagram of actors and arrows is a sequence
 diagram until a use case or component appears. The [examples](examples.md) include a sequence,
@@ -61,6 +62,23 @@ Password | "****"
 [X] Remember me | [ OK ]
 }
 @endsalt
+```
+
+## Ditaa
+
+`@startditaa` reads ASCII art: a closed outline of `+`, `-`, and `|` is a box (`/` and `\`
+corners round it, `=` and `:` dash it), `-` and `|` runs are lines, `>`, `<`, `^`, and `v` end
+them as arrowheads, and other text stays where it is. `cRED`, `cGRE`, `cBLU`, `cPNK`, `cYEL`,
+`cBLK`, `cGRY`, `cWHT`, and `cXXX` (hex) in a box fill it. `{s}`, `{d}`, and the other shape tags
+are warnings and draw a rectangle. `scale=N` follows `@startditaa`.
+
+```plantuml
+@startditaa
++--------+    +--------+
+| Client |--->| Server |
+| cBLU   |    | cGRE   |
++--------+    +--------+
+@endditaa
 ```
 
 ## Math
@@ -117,7 +135,7 @@ skipped. A second `@start` block in a file is a warning. A `#color` before a seq
 
 ## Not drawn
 
-Ditaa, wire, board, and creole diagrams, and any other
+Wire, board, and creole diagrams, and any other
 `@start` word, are errors naming the kind. So is the older activity syntax (`(*) --> "First"`);
 use `start` and `:action;`. The standard libraries (`!include <C4/C4_Container>`) are not
 available, so the macros they define are not either. The layouts are sirene's, not PlantUML's.

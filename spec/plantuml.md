@@ -49,7 +49,8 @@ accepts (`start` or `:action;` for activity, `class` for class, `[*]` or `state`
 | Timing (`robust`, `concise`, `@0`, ...) | timing (TIMING-1) | 5 |
 | LaTeX (`@startlatex`) | equation (PCREO-3) | 5 |
 | Salt (`@startsalt`) | wireframe (`plantuml-salt.md`) | 5 |
-| Ditaa (`plantuml-ditaa.md`), creole and math (`plantuml-creole-and-math.md`), wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
+| Ditaa (`@startditaa`) | ditaa drawing (`plantuml-ditaa.md`) | 5 |
+| Creole and math (`plantuml-creole-and-math.md`), wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
 
 ## PUML-3 Sequence
 
@@ -140,7 +141,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Salt | `plantuml-salt.md` | partial | large | Widgets, grids, and group boxes are drawn; tabs, menus, trees, and scroll bars are not. |
 | Creole | `plantuml-creole-and-math.md` | research | medium | Needs a rich text run model in the display list first. |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |
-| Ditaa | `plantuml-ditaa.md` | research | medium | Rectangles and orthogonal lines first. |
+| Ditaa | `plantuml-ditaa.md` | partial | medium | Rectangles, lines, arrowheads, text, and color tags are drawn; `{x}` shapes draw as rectangles. |
 | Wire, board | `plantuml-wire-and-board.md` | research | unknown | Beta in PlantUML, grammar only in its sources. |
 | `@startdef` | `plantuml-preprocessor.md` | done | small | Draws nothing; goes with `!includedef`. |
 
