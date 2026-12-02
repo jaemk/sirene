@@ -1106,8 +1106,8 @@ mod tests {
         let (_, d) = tree(&src);
         assert!(d.is_empty(), "{d:?}");
         let (_, d) = super::super::parse(&src).lower();
-        let d: Vec<_> = d.iter().map(|d| d.message.as_str()).collect();
-        assert_eq!(d, ["`<style>` is not drawn yet; ignoring it"; 2]);
+        // The participant's color is read (PSKIN-1).
+        assert!(d.is_empty(), "{d:?}");
         assert_eq!(
             tree(&doc("<style>\nx")).1,
             ["unclosed `<style>`: expected `</style>`"]

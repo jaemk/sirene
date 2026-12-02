@@ -80,7 +80,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | Timing Diagrams | done | [timing-diagrams.md](timing-diagrams.md) |
 | PlantUML Timing Diagrams | done | [plantuml-timing-diagrams.md](plantuml-timing-diagrams.md) |
 | PlantUML Preprocessor | done | [plantuml-preprocessor.md](plantuml-preprocessor.md) |
-| PlantUML Skinparam | research | [plantuml-skinparam.md](plantuml-skinparam.md) |
+| PlantUML Skinparam | partial | [plantuml-skinparam.md](plantuml-skinparam.md) |
 | PlantUML Salt Wireframes | pending | [plantuml-salt.md](plantuml-salt.md) |
 | PlantUML Creole and Math | research | [plantuml-creole-and-math.md](plantuml-creole-and-math.md) |
 | LaTeX Math | research | [latex-math.md](latex-math.md) |

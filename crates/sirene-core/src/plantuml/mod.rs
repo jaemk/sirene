@@ -23,6 +23,7 @@ mod nwdiag;
 mod parser;
 mod preprocess;
 mod regex;
+mod skin;
 mod state;
 mod timing;
 
@@ -33,6 +34,7 @@ pub use detect::{Kind, kind};
 use crate::diagnostic::Diagnostic;
 use crate::diagram::Diagram;
 use crate::syntax::SyntaxNode;
+use crate::theme::ThemeConfig;
 
 /// Whether sirene draws diagrams of `kind` yet (PUML-2).
 pub(crate) fn supported(kind: Kind) -> bool {
@@ -117,11 +119,19 @@ impl Parse {
     /// Lowers the tree to its model: a sequence diagram, or a graph for the other kinds. The
     /// returned diagnostics include the parser's, ordered by position.
     pub fn lower(&self) -> (Diagram, Vec<Diagnostic>) {
+        let (diagram, diagnostics, _) = self.lower_themed();
+        (diagram, diagnostics)
+    }
+
+    /// [`lower`](Self::lower), and the theme the document's `skinparam` and `<style>` settings
+    /// give the whole diagram (PSKIN-1).
+    pub fn lower_themed(&self) -> (Diagram, Vec<Diagnostic>, ThemeConfig) {
         let root = match &self.expanded {
             Some(e) => SyntaxNode::new_root(e.0.clone()),
             None => self.syntax(),
         };
         decor::reset();
+        skin::reset();
         let (diagram, mut lowering) = match self.kind {
             Kind::Activity => {
                 let (chart, d) = activity::lower(&root);
@@ -207,6 +217,15 @@ impl Parse {
             // The parser reports the kinds not drawn yet; their drawing is empty.
             _ => (Diagram::default(), Vec::new()),
         };
+        let mut diagram = diagram;
+        let mut theme = ThemeConfig::default();
+        if !raw(self.kind) {
+            let params = skin::read(&root.to_string());
+            let skin = skin::resolve(&params, self.kind);
+            skin.apply(&mut diagram, self.kind);
+            lowering.extend(skin.diagnostics);
+            theme.variables = skin.theme;
+        }
         let (mut diagram, decorations) = decor::apply(diagram, decor::take(), &root);
         lowering.extend(decorations);
         if let Some(e) = &self.expanded {
@@ -226,7 +245,7 @@ impl Parse {
             self.kind.name(),
             diagnostics.len()
         );
-        (diagram, diagnostics)
+        (diagram, diagnostics, theme)
     }
 }
 
@@ -348,6 +367,57 @@ mod tests {
         let src = "@startuml\n!define N node\nN A\n@enduml\n";
         assert!(!edit::editable(src));
         assert!(edit::editable("@startuml\nnode A\n@enduml\n"));
+    }
+
+    #[test]
+    fn skinparam_sets_the_theme_and_element_styles() {
+        let src = "@startuml\nskinparam backgroundColor #eef\nskinparam ArrowColor red\n\
+                   skinparam rectangle {\n  BackgroundColor pink\n  BorderColor #red\n}\n\
+                   skinparam FontName Arial\n<style>\nnode {\n  BackgroundColor lightblue\n}\n</style>\n\
+                   rectangle R\nnode N #yellow\ndatabase D\n@enduml\n";
+        let (d, diagnostics, theme) = parse(src).lower_themed();
+        let Diagram::Graph(g) = d else {
+            panic!("expected a graph");
+        };
+        let styles = |id: &str| -> Vec<(String, String)> {
+            let n = g.node(id).unwrap();
+            n.styles
+                .iter()
+                .map(|s| (s.property.clone(), s.value.clone()))
+                .collect()
+        };
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(styles("R"), [pair("fill", "pink"), pair("stroke", "red")]);
+        // The element's own color comes last, so it wins.
+        assert_eq!(
+            styles("N"),
+            [pair("fill", "lightblue"), pair("fill", "#ffff00")]
+        );
+        assert!(styles("D").is_empty());
+        assert_eq!(
+            theme.variables,
+            [pair("background", "#eef"), pair("lineColor", "red")]
+        );
+        let messages: Vec<_> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, ["`fontname` is not drawn; ignoring it"]);
+        let range = diagnostics[0].range;
+        assert_eq!(
+            &src[usize::from(range.start())..usize::from(range.end())],
+            "FontName"
+        );
+    }
+
+    #[test]
+    fn skinparam_in_other_kinds() {
+        let (d, diagnostics, theme) = parse(
+            "@startuml\nskinparam ParticipantBackgroundColor #ddd\nskinparam sequenceArrowColor blue\nA -> B\n@enduml\n",
+        )
+        .lower_themed();
+        assert!(matches!(d, Diagram::Sequence(_)));
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(theme.variables.len(), 2);
+        let (_, _, none) = parse("@startuml\nA -> B\n@enduml\n").lower_themed();
+        assert!(none.variables.is_empty());
     }
 
     #[test]

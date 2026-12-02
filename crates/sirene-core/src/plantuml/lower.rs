@@ -835,6 +835,8 @@ impl Lower {
                 range,
                 format!("`{kw} {label}` is not supported; ignoring it"),
             ),
+            // Reported setting by setting (PSKIN-1).
+            "skinparam" | "<style>" => {}
             _ if is_decoration(&kw) => self.decoration(stmt),
             _ => self.warning(range, format!("`{kw}` is not drawn yet; ignoring it")),
         }

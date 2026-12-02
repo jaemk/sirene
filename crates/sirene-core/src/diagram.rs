@@ -733,10 +733,11 @@ fn lower_prepared(src: &str, kind: Kind) -> Lowered {
         lower,
         lower_dot(src),
         {
-            let (diagram, diagnostics) = plantuml::parse(src).lower();
+            let (diagram, diagnostics, theme) = plantuml::parse(src).lower_themed();
             Lowered {
                 diagram,
                 diagnostics,
+                theme,
                 ..Default::default()
             }
         },
