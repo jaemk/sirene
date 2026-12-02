@@ -70,6 +70,19 @@ at most 64 deep, `!while` runs at most 10,000 iterations in total, and the expan
 most 16 MiB; past a limit expansion stops with an error. A document with preprocessor lines is
 drawn but not edited in the drawing.
 
+## Appearance
+
+`skinparam` (one line, or a `{` block, also nested) and `<style>` blocks set colors. A setting
+with no element sets the whole diagram: `BackgroundColor`, `BorderColor` (nodes), `FontColor`,
+`FontSize`, and `ArrowColor`. A setting for an element sets that kind of element:
+`rectangleBackgroundColor`, `classBorderColor`, `noteFontColor`, ... in use case, component,
+deployment, class, state, and activity diagrams, with `BackgroundColor`, `BorderColor`, and
+`FontColor`; `ParticipantBackgroundColor` and the same in sequence diagrams. In a `<style>` block,
+`LineColor` is the border color, and `root`, `document`, and `...Diagram` selectors name no
+element. A color is a name, `#RRGGBB`, or a gradient (its first color); an element's own
+`#color` wins. Every other setting is a warning naming it, and so are `!theme` and `<style>`
+selectors other than element names.
+
 ## Errors
 
 Syntax a kind does not read is an error on its line; a construct that is read but not drawn
@@ -77,8 +90,7 @@ Syntax a kind does not read is an error on its line; a construct that is read bu
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
 errors, since sirene reads no other files, and so are the `%` builtins that read the environment
 (`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, `!pragma`, ...) are warnings and
-skipped. `skinparam` lines are warnings, except `skinparam actorStyle` in use case
-diagrams. A second `@start` block in a file is a warning. A `#color` before a sequence frame or
+skipped. A second `@start` block in a file is a warning. A `#color` before a sequence frame or
 `else` label (`alt#Gold text`) is a warning and left out of the label. In sequence diagrams
 `autoactivate on` activates the target of each message until `autoactivate off`.
 

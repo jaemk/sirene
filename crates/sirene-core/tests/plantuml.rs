@@ -367,7 +367,7 @@ fn errors() {
             "`!include_many` reads other files and is not supported",
             "`!include_once` reads other files and is not supported",
             "`!theme` is not supported; ignoring the line",
-            "`skinparam` is not drawn yet; ignoring it",
+            "`a` is not drawn; ignoring it",
             "participant colors are not drawn; ignoring `#red`",
             "arrow styles are not drawn; drawing a plain arrow",
             "`o` arrow ends are drawn as filled heads",

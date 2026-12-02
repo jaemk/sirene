@@ -4,6 +4,7 @@ expression: "@startjson\n#highlight \"a\"\n<style>\njsonDiagram { node { BackGro
 ---
 2:1: warning: `#highlight` is drawn without highlighting
 3:1: warning: `<style>` is not drawn
+4:22: warning: `nodebackgroundcolor` is not drawn; ignoring it
 8:11: error: expected `,` or `]`, found `2`
 
 ┌─────┐

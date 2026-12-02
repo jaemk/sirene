@@ -1,0 +1,555 @@
+//! `skinparam` and `<style>` (PSKIN-*): a subset of PlantUML's appearance settings read from a
+//! document and mapped onto the theme variables (the whole diagram) and the styles of the
+//! elements of one kind (graph models).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use rowan::{TextRange, TextSize};
+
+use super::Kind;
+use super::description::ELEMENTS;
+use crate::diagnostic::Diagnostic;
+use crate::diagram::Diagram;
+use crate::flowchart::{Flowchart, Shape, Style};
+
+/// One setting as written: its key (the element name and the property, lowercase, with no
+/// separators) and its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Param {
+    pub key: String,
+    pub value: String,
+    pub range: TextRange,
+}
+
+/// The properties a key ends with, longest first where one ends another.
+const PROPERTIES: [&str; 12] = [
+    "backgroundcolor",
+    "bordercolor",
+    "fontcolor",
+    "fontsize",
+    "fontname",
+    "fontstyle",
+    "arrowcolor",
+    "roundcorner",
+    "borderthickness",
+    "shadowing",
+    "linestyle",
+    "linecolor",
+];
+
+/// Settings read without effect, that are not worth a warning.
+const NO_EFFECT: [&str; 2] = ["actorstyle", "linetype"];
+
+/// What the settings of a document do.
+#[derive(Debug, Default)]
+pub(crate) struct Skin {
+    /// Mermaid theme variables, in the order set.
+    pub theme: Vec<(String, String)>,
+    /// `(element keyword, CSS property, value)`.
+    elements: Vec<(String, &'static str, String)>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+thread_local! {
+    /// The elements the lowering in progress declared, by id and whether a container, with their
+    /// keyword.
+    static TAGS: RefCell<HashMap<(bool, String), String>> = RefCell::new(HashMap::new());
+}
+
+/// Starts a lowering with no elements declared.
+pub(crate) fn reset() {
+    TAGS.with_borrow_mut(HashMap::clear);
+}
+
+/// Records that the element or container `id` was declared with `keyword`.
+pub(crate) fn tag(keyword: &str, id: &str, container: bool) {
+    TAGS.with_borrow_mut(|t| {
+        t.insert((container, id.to_owned()), keyword.to_ascii_lowercase());
+    });
+}
+
+fn take_tags() -> HashMap<(bool, String), String> {
+    TAGS.with_borrow_mut(std::mem::take)
+}
+
+fn range(start: usize, len: usize) -> TextRange {
+    let size = |n: usize| TextSize::new(u32::try_from(n).unwrap_or(u32::MAX));
+    TextRange::at(size(start), size(len))
+}
+
+/// The `skinparam` and `<style>` settings of `text`, in source order.
+pub(crate) fn read(text: &str) -> Vec<Param> {
+    let mut params = Vec::new();
+    let mut at = 0;
+    let lines: Vec<(usize, &str)> = text
+        .split_inclusive('\n')
+        .map(|l| {
+            let start = at;
+            at += l.len();
+            (start, l.trim_end_matches(['\n', '\r']))
+        })
+        .collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let (offset, raw) = lines[i];
+        i += 1;
+        let t = raw.trim();
+        let lower = t.to_ascii_lowercase();
+        if rest_starts_blank(&lower, "skinparam") {
+            let lead = raw.len() - raw.trim_start().len();
+            let body = &t["skinparam".len()..];
+            let rest = body.trim_start();
+            let at = offset + lead + "skinparam".len() + (body.len() - rest.len());
+            if let Some(prefix) = rest.trim_end().strip_suffix('{') {
+                let mut stack = vec![compact(prefix)];
+                while i < lines.len() && !stack.is_empty() {
+                    let (o, full) = lines[i];
+                    i += 1;
+                    let l = full.trim();
+                    let lead = full.len() - full.trim_start().len();
+                    if l.starts_with('}') {
+                        stack.pop();
+                    } else if let Some(name) = l.strip_suffix('{') {
+                        stack.push(compact(name));
+                    } else if !l.is_empty() && !l.starts_with('\'') {
+                        let (key, value) = split_pair(l);
+                        params.push(Param {
+                            key: format!("{}{}", stack.concat(), compact(key)),
+                            value: value.to_owned(),
+                            range: range(o + lead, key.len()),
+                        });
+                    }
+                }
+            } else if !rest.is_empty() {
+                let (key, value) = split_pair(rest);
+                params.push(Param {
+                    key: compact(key),
+                    value: value.to_owned(),
+                    range: range(at, key.len()),
+                });
+            }
+        } else if lower.starts_with("<style>") {
+            let mut body = String::new();
+            let mut starts = Vec::new();
+            let mut closed = lower.contains("</style>");
+            let first = &raw[raw.to_ascii_lowercase().find("<style>").unwrap_or(0) + 7..];
+            let base = offset + (raw.len() - first.len());
+            push_style_line(first, base, &mut body, &mut starts);
+            while !closed && i < lines.len() {
+                let (o, l) = lines[i];
+                i += 1;
+                closed = l.to_ascii_lowercase().contains("</style>");
+                push_style_line(l, o, &mut body, &mut starts);
+            }
+            style_params(&body, &starts, &mut params);
+        }
+    }
+    params
+}
+
+fn rest_starts_blank(lower: &str, word: &str) -> bool {
+    lower
+        .strip_prefix(word)
+        .is_some_and(|r| r.starts_with(char::is_whitespace))
+}
+
+/// A key or selector as compared: lowercase, with no spaces or underscores.
+fn compact(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn split_pair(s: &str) -> (&str, &str) {
+    let s = s.trim();
+    match s.find(char::is_whitespace) {
+        Some(n) => (&s[..n], s[n..].trim()),
+        None => (s, ""),
+    }
+}
+
+/// Adds a line of a `<style>` block to `body`, up to `</style>`, noting where each byte came
+/// from in `starts` as `(body offset, source offset)`.
+fn push_style_line(line: &str, source: usize, body: &mut String, starts: &mut Vec<(usize, usize)>) {
+    let end = line
+        .to_ascii_lowercase()
+        .find("</style>")
+        .unwrap_or(line.len());
+    starts.push((body.len(), source));
+    body.push_str(&line[..end]);
+    body.push('\n');
+}
+
+/// The settings of a `<style>` body: selectors with `{ Property value }` blocks, nested.
+fn style_params(body: &str, starts: &[(usize, usize)], out: &mut Vec<Param>) {
+    let source_of = |at: usize| {
+        let i = starts.partition_point(|(b, _)| *b <= at).saturating_sub(1);
+        starts.get(i).map_or(0, |(b, s)| s + (at - b))
+    };
+    let mut stack: Vec<String> = Vec::new();
+    let mut pending = String::new();
+    let mut pending_at = 0;
+    let mut statement_start = 0;
+    for (i, ch) in body.char_indices() {
+        match ch {
+            '{' => {
+                let name = compact(pending.trim());
+                // `sequenceDiagram`, `root`, `document`, and `element` select no element.
+                let name = if name.ends_with("diagram")
+                    || ["root", "document", "element"].contains(&name.as_str())
+                {
+                    String::new()
+                } else {
+                    name
+                };
+                stack.push(name);
+                pending.clear();
+                statement_start = i + 1;
+            }
+            '}' => {
+                flush(&pending, pending_at, &stack, &source_of, out);
+                stack.pop();
+                pending.clear();
+                statement_start = i + 1;
+            }
+            ';' | '\n' => {
+                flush(&pending, pending_at, &stack, &source_of, out);
+                pending.clear();
+                statement_start = i + 1;
+            }
+            c => {
+                if pending.is_empty() {
+                    pending_at = statement_start.max(i);
+                }
+                pending.push(c);
+            }
+        }
+    }
+}
+
+fn flush(
+    pending: &str,
+    at: usize,
+    stack: &[String],
+    source_of: &impl Fn(usize) -> usize,
+    out: &mut Vec<Param>,
+) {
+    let t = pending.trim();
+    if t.is_empty() || stack.is_empty() {
+        return;
+    }
+    let (key, value) = split_pair(t);
+    let prop = match compact(key).as_str() {
+        "linecolor" => "bordercolor".to_owned(),
+        "linethickness" => "borderthickness".to_owned(),
+        other => other.to_owned(),
+    };
+    let lead = pending.len() - pending.trim_start().len();
+    out.push(Param {
+        key: format!("{}{prop}", stack.concat()),
+        value: value.to_owned(),
+        range: range(source_of(at + lead), key.len()),
+    });
+}
+
+/// A PlantUML color as a CSS one: `#red`, `Red`, `#FF0000`, or a gradient (its first color).
+fn color(value: &str) -> Option<String> {
+    let first = value
+        .trim()
+        .split(['|', '/', '\\', '-'])
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('#');
+    if first.is_empty() {
+        return None;
+    }
+    let hex = first.bytes().all(|b| b.is_ascii_hexdigit()) && matches!(first.len(), 3 | 4 | 6 | 8);
+    let css = if hex {
+        format!("#{first}")
+    } else {
+        first.to_ascii_lowercase()
+    };
+    crate::scene::parse_color(&css).map(|_| css)
+}
+
+fn is_element(word: &str) -> bool {
+    ELEMENTS.iter().any(|(k, _)| *k == word)
+        || ["class", "state", "activity", "note", "interface", "enum"].contains(&word)
+}
+
+/// The theme variables and element styles `params` set in a diagram of `kind`.
+pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
+    let mut skin = Skin::default();
+    for p in params {
+        let prop = PROPERTIES.iter().find(|q| p.key.ends_with(**q));
+        let Some(&prop) = prop else {
+            if !NO_EFFECT.contains(&p.key.as_str()) {
+                skin.unsupported(p);
+            }
+            continue;
+        };
+        let element = &p.key[..p.key.len() - prop.len()];
+        match effect(element, prop, kind) {
+            Some(Target::Theme(vars)) => {
+                let value = match prop {
+                    "fontsize" => p
+                        .value
+                        .trim()
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|n| (1.0..=200.0).contains(n))
+                        .map(|n| format!("{n}px")),
+                    _ => color(&p.value),
+                };
+                match value {
+                    Some(v) => skin
+                        .theme
+                        .extend(vars.iter().map(|k| ((*k).to_owned(), v.clone()))),
+                    None => skin.bad_value(p),
+                }
+            }
+            Some(Target::Element(keyword, css)) => match color(&p.value) {
+                Some(v) => skin.elements.push((keyword.to_owned(), css, v)),
+                None => skin.bad_value(p),
+            },
+            None => skin.unsupported(p),
+        }
+    }
+    skin
+}
+
+enum Target {
+    Theme(&'static [&'static str]),
+    Element(String, &'static str),
+}
+
+/// Where a setting of `element` and `prop` goes in a diagram of `kind`.
+fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
+    if prop == "arrowcolor" || (element == "arrow" && prop == "bordercolor") {
+        return Some(Target::Theme(&["lineColor"]));
+    }
+    let css = match prop {
+        "backgroundcolor" => "fill",
+        "bordercolor" => "stroke",
+        "fontcolor" => "color",
+        "fontsize" if element.is_empty() => return Some(Target::Theme(&["fontSize"])),
+        _ => return None,
+    };
+    if element.is_empty() {
+        return Some(Target::Theme(match prop {
+            "backgroundcolor" => &["background"],
+            "bordercolor" => &["nodeBorder"],
+            _ => &["nodeTextColor"],
+        }));
+    }
+    if kind == Kind::Sequence {
+        let family = [
+            "participant",
+            "sequenceparticipant",
+            "actor",
+            "sequenceactor",
+        ];
+        return family
+            .contains(&element)
+            .then_some(Target::Theme(match prop {
+                "backgroundcolor" => &["mainBkg"],
+                "bordercolor" => &["nodeBorder"],
+                _ => &["nodeTextColor"],
+            }));
+    }
+    let graph = matches!(
+        kind,
+        Kind::Description | Kind::Class | Kind::State | Kind::Activity
+    );
+    (graph && is_element(element)).then(|| Target::Element(element.to_owned(), css))
+}
+
+impl Skin {
+    fn unsupported(&mut self, p: &Param) {
+        self.diagnostics.push(Diagnostic::warning(
+            p.range,
+            format!("`{}` is not drawn; ignoring it", p.key),
+        ));
+    }
+
+    fn bad_value(&mut self, p: &Param) {
+        self.diagnostics.push(Diagnostic::warning(
+            p.range,
+            format!("`{}` is not a value sirene reads; ignoring it", p.value),
+        ));
+    }
+
+    /// Styles the elements `self` names in `diagram` and clears the declared elements.
+    pub fn apply(&self, diagram: &mut Diagram, kind: Kind) {
+        let tags = take_tags();
+        if self.elements.is_empty() {
+            return;
+        }
+        if let Diagram::Graph(chart) = diagram {
+            self.style_graph(chart, kind, &tags);
+        }
+    }
+
+    fn style_graph(
+        &self,
+        chart: &mut Flowchart,
+        kind: Kind,
+        tags: &HashMap<(bool, String), String>,
+    ) {
+        let styles = |keyword: &str| -> Vec<Style> {
+            self.elements
+                .iter()
+                .filter(|(k, _, _)| k == keyword)
+                .map(|(_, property, value)| Style {
+                    property: (*property).to_owned(),
+                    value: value.clone(),
+                })
+                .collect()
+        };
+        for n in &mut chart.nodes {
+            let keyword = if n.shape == Shape::Note {
+                Some("note".to_owned())
+            } else {
+                match kind {
+                    Kind::Description => tags.get(&(false, n.id.clone())).cloned(),
+                    Kind::Class => Some("class".to_owned()),
+                    Kind::State => Some("state".to_owned()),
+                    Kind::Activity => Some("activity".to_owned()),
+                    _ => None,
+                }
+            };
+            if let Some(k) = keyword {
+                // Ahead of the element's own `#color`, which wins.
+                n.styles.splice(0..0, styles(&k));
+            }
+        }
+        for s in &mut chart.subgraphs {
+            let keyword = match kind {
+                Kind::Description => tags.get(&(true, s.id.clone())).cloned(),
+                Kind::Class => Some("package".to_owned()),
+                _ => None,
+            };
+            if let Some(k) = keyword {
+                s.styles.splice(0..0, styles(&k));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(src: &str) -> Vec<(String, String)> {
+        read(src).into_iter().map(|p| (p.key, p.value)).collect()
+    }
+
+    fn p(k: &str, v: &str) -> (String, String) {
+        (k.to_owned(), v.to_owned())
+    }
+
+    #[test]
+    fn reads_a_line_a_block_and_a_nested_block() {
+        assert_eq!(
+            pairs("skinparam backgroundColor #EEE\nSkinParam Rectangle_BorderColor red\n"),
+            [
+                p("backgroundcolor", "#EEE"),
+                p("rectanglebordercolor", "red")
+            ]
+        );
+        assert_eq!(
+            pairs("skinparam rectangle {\n  BackgroundColor red\n  FontColor white\n}\nx\n"),
+            [
+                p("rectanglebackgroundcolor", "red"),
+                p("rectanglefontcolor", "white")
+            ]
+        );
+        assert_eq!(
+            pairs("skinparam {\n a {\n  BackgroundColor red\n }\n BorderColor blue\n}\n"),
+            [p("abackgroundcolor", "red"), p("bordercolor", "blue")]
+        );
+    }
+
+    #[test]
+    fn reads_style_blocks() {
+        let src = "<style>\nrectangle {\n  BackgroundColor red\n  LineColor blue; FontSize 14\n}\n\
+                   root { FontColor white }\n</style>\n";
+        assert_eq!(
+            pairs(src),
+            [
+                p("rectanglebackgroundcolor", "red"),
+                p("rectanglebordercolor", "blue"),
+                p("rectanglefontsize", "14"),
+                p("fontcolor", "white"),
+            ]
+        );
+        let nested = "<style>\nclassDiagram {\n class {\n BackgroundColor red\n }\n}\n</style>\n";
+        assert_eq!(pairs(nested), [p("classbackgroundcolor", "red")]);
+    }
+
+    #[test]
+    fn param_ranges_slice_to_the_key() {
+        let src = "x\nskinparam rectangle {\n  BackgroundColor red\n}\n<style>\n  node {\n    LineColor red\n  }\n</style>\n";
+        for param in read(src) {
+            let r = param.range;
+            let text = &src[usize::from(r.start())..usize::from(r.end())];
+            assert!(["BackgroundColor", "LineColor"].contains(&text), "{text}");
+        }
+    }
+
+    #[test]
+    fn colors() {
+        assert_eq!(color("#red").as_deref(), Some("red"));
+        assert_eq!(color("LightBlue").as_deref(), Some("lightblue"));
+        assert_eq!(color("#FF0000").as_deref(), Some("#FF0000"));
+        assert_eq!(color("#white/#black").as_deref(), Some("white"));
+        assert_eq!(color("#nonsense"), None);
+        assert_eq!(color(""), None);
+    }
+
+    #[test]
+    fn resolves_to_theme_and_elements() {
+        let params = read(
+            "skinparam backgroundColor #eee\nskinparam ArrowColor red\nskinparam FontSize 20\n\
+             skinparam rectangleBackgroundColor pink\nskinparam FontName Arial\n\
+             skinparam backgroundColor bogus\nskinparam monochrome true\nskinparam actorStyle awesome\n",
+        );
+        let skin = resolve(&params, Kind::Description);
+        assert_eq!(
+            skin.theme,
+            [
+                p("background", "#eee"),
+                p("lineColor", "red"),
+                p("fontSize", "20px")
+            ]
+        );
+        assert_eq!(
+            skin.elements,
+            [("rectangle".to_owned(), "fill", "pink".to_owned())]
+        );
+        let messages: Vec<_> = skin
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "`fontname` is not drawn; ignoring it",
+                "`bogus` is not a value sirene reads; ignoring it",
+                "`monochrome` is not drawn; ignoring it",
+            ]
+        );
+    }
+
+    #[test]
+    fn sequence_participants_set_the_node_colors() {
+        let params =
+            read("skinparam ParticipantBackgroundColor #ddd\nskinparam rectangleBorderColor red\n");
+        let skin = resolve(&params, Kind::Sequence);
+        assert_eq!(skin.theme, [p("mainBkg", "#ddd")]);
+        assert_eq!(skin.diagnostics.len(), 1);
+    }
+}

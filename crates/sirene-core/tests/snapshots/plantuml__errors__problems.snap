@@ -3,7 +3,7 @@ source: crates/sirene-core/tests/plantuml.rs
 expression: "@startuml\n!include common.puml\nskinparam monochrome true\nparticipant A #red\nparticipant B <<service>>\nA -[#blue]> B : styled\nA ->o B : circle\nreturn nothing\nelse stray\nend\ndeactivate A\nautonumber \"<b>[000]\"\nnewpage\nhide unlinked\nalt open\nA -> B\nhello there\n@enduml\n@startuml\n@enduml\n"
 ---
 2:1: error: `!include` reads other files and is not supported
-3:1: warning: `skinparam` is not drawn yet; ignoring it
+3:11: warning: `monochrome` is not drawn; ignoring it
 4:15: warning: participant colors are not drawn; ignoring `#red`
 5:15: warning: stereotypes are not drawn; ignoring `<<service>>`
 6:3: warning: arrow styles are not drawn; drawing a plain arrow

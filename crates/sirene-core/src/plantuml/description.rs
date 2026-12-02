@@ -51,6 +51,21 @@ pub(crate) const ELEMENTS: &[(&str, Shape)] = &[
     ("portout", Shape::Circle),
 ];
 
+/// The keyword a declaration is styled by: the one written, else the first that gives `shape`
+/// (`:x:` is an `actor`, `(x)` a `usecase`, `[x]` a `component`).
+fn styled_as(written: &str, shape: Shape) -> String {
+    if !written.is_empty() {
+        return written.to_owned();
+    }
+    let short = match shape {
+        Shape::Actor => "actor",
+        Shape::UseCase => "usecase",
+        Shape::Circle => "interface",
+        _ => "component",
+    };
+    short.to_owned()
+}
+
 /// An element's name at the start of `s` (PDSC-3): `:x:` (an actor), `(x)` (a use case),
 /// `[x]` (a component), `() x` (an interface), `"x"`, or `x`, each with an optional `as alias`.
 /// Returns the shape its brackets give, the id, the label, and the rest of the line.
@@ -439,9 +454,11 @@ impl Lower {
                 }
             };
             self.chart.subgraphs[i].styles.extend(fill);
+            super::skin::tag(&styled_as(kw, shape), &self.chart.subgraphs[i].id, true);
             return self.open(Some(i), line.range);
         }
         let i = self.node(&id, title.clone(), shape, line.range);
+        super::skin::tag(&styled_as(kw, shape), &id, false);
         let node = &mut self.chart.nodes[i];
         node.label = Label::plain(title);
         node.shape = shape;

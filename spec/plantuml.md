@@ -135,7 +135,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Item | Spec | Status | Cost | Notes |
 |---|---|---|---|---|
 | Preprocessor | `plantuml-preprocessor.md` | done | medium | Stdlib `!include`s still fail. |
-| Skinparam | `plantuml-skinparam.md` | research | medium | A subset maps onto the graph model's `Style` and theme fields. |
+| Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
 | Salt | `plantuml-salt.md` | pending | large | New wireframe model, layout, scene, and ASCII renderer. |
 | Creole | `plantuml-creole-and-math.md` | research | medium | Needs a rich text run model in the display list first. |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |

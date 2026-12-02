@@ -594,10 +594,13 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                     depth -= next.text.matches('}').count().min(depth);
                 }
             }
-            d.push(Diagnostic::warning(
-                line.range_of(word(t)),
-                format!("`{w}` is not drawn yet; ignoring it"),
-            ));
+            // `skinparam` settings are reported one by one (PSKIN-1).
+            if w != "skinparam" {
+                d.push(Diagnostic::warning(
+                    line.range_of(word(t)),
+                    format!("`{w}` is not drawn yet; ignoring it"),
+                ));
+            }
             Common::Done
         }
         _ if t
@@ -613,10 +616,6 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                     ));
                 }
             }
-            d.push(Diagnostic::warning(
-                line.range,
-                "`<style>` is not drawn yet; ignoring it",
-            ));
             Common::Done
         }
         _ => Common::No,
@@ -717,7 +716,8 @@ mod tests {
             Common::Done
         ));
         assert!(c.next().is_some());
-        assert_eq!(d.len(), 1);
+        // The settings are reported by `skin`, one by one.
+        assert!(d.is_empty());
         let mut d = Vec::new();
         common(&ln("<style>"), &mut cursor(&["a"]), &mut d);
         assert!(d.iter().any(|x| x.message.contains("unclosed `<style>`")));
