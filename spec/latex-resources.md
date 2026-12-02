@@ -1,7 +1,7 @@
 # LaTeX Resources
 
 What the typesetter of `latex-math.md` embeds or generates: the math font, the symbol and
-command tables, and their licenses and size cost. Status: research; the open items are in
+command tables, and their licenses and size cost. Status: partial; the open items are in
 LRES-T.
 
 ## LRES-1 Math font
