@@ -88,7 +88,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | LaTeX Resources | partial | [latex-resources.md](latex-resources.md) |
 | LaTeX Prior Art and Tests | research | [latex-prior-art.md](latex-prior-art.md) |
 | PlantUML Ditaa | partial | [plantuml-ditaa.md](plantuml-ditaa.md) |
-| PlantUML Wire and Board | research | [plantuml-wire-and-board.md](plantuml-wire-and-board.md) |
+| PlantUML Wire and Board | partial | [plantuml-wire-and-board.md](plantuml-wire-and-board.md) |
 | Visio | pending | [visio.md](visio.md) |
 | Error Handling and Logging | done | [error-handling-and-logging.md](error-handling-and-logging.md) |
 

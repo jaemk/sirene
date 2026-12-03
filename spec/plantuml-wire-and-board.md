@@ -3,7 +3,7 @@
 PlantUML `@startwire` (wire or block diagrams) and `@startboard` (board or story map) documents
 (PUML-2). Both are beta in PlantUML and have no page in its reference: the grammar is in its
 Java sources (`net.sourceforge.plantuml.wire` and `net.sourceforge.plantuml.board`) and in the
-unofficial wiki. Today each kind is an error naming it.
+unofficial wiki. Board is drawn; wire is an error naming the kind.
 
 ## PWIRE-1 Board grammar
 
@@ -21,8 +21,13 @@ Doing
 @endboard
 ```
 
-Open: how PlantUML places cards of depth above 1 (nested under the parent card, or by release
-row); read `BoardDiagram.java` and `CardBox.java` before drawing.
+Placement, from `BoardDiagram`, `Activity`, and `BNode`: a card's parent is the latest earlier
+card of the column with a smaller depth, and its row is its depth (the title is row 0). A first
+child shares its parent's sub-column; each later sibling opens a new sub-column right of all so
+far. PlantUML draws 150x70 gray cards on a 170x90 grid with dashed row separators and does not
+wrap text. sirene draws the grid as a Salt wireframe with a line around every cell, one cell per
+card and empty cells elsewhere; a `+` line with no text is an error, as is a `+` card before
+any column.
 
 ## PWIRE-2 Wire grammar
 
@@ -42,12 +47,12 @@ Not read yet: `WireDiagram`, `WOrientation`, `WLinkType`, `WCursor` (the cursor 
 
 ## PWIRE-3 Status
 
-Research. Board is small enough to build once its card placement is read; wire needs the cursor
-model first. Fixtures are written for sirene (PUML-5).
+Board: built. Wire: research; it needs the cursor model first. Fixtures are written for sirene
+(PUML-5).
 
 ## PWIRE-4 Until then
 
-`@startwire` and `@startboard` stay errors naming the kind, so no source silently draws wrong.
+`@startwire` stays an error naming the kind, so no source silently draws wrong.
 
 ## PWIRE-5 Open questions
 

@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Draw PlantUML `@startboard` documents as a grid of cards, one column per title line and nested cards by `+` depth.
 - Export `lower`, `lower_as`, `lower_bytes`, `lower_formula`, `Lowered`, `Diagram`, `Kind`, `Lang`, and `Theme` from the `sirene_core` root.
 - Add `Lowered::has_errors` and `Lowered::errors`, and `Display` for `Diagnostic`, `Severity`, and `Kind`.
 - Draw PlantUML `@startcreole` documents as formatted text: headings, bold, italic, lists, rules, tables, colors, and formulas. A single `=` line is a heading, as in PlantUML.
