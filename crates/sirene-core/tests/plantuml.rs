@@ -401,6 +401,26 @@ fn salt_wireframes() {
     assert_eq!(d[0].0, Severity::Warning);
 }
 
+/// PSALT-1: comments and preprocessor lines are not cells, a stray `}` warns, and a missing end
+/// names the document's own `@end` word.
+#[test]
+fn salt_body_lines_and_ends() {
+    let src = "@startsalt\n' a comment\n!define X 1\n{#\nA | B\n}\n@endsalt\n";
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let text = lowered.ascii(&Options::ASCII).unwrap();
+    assert!(
+        !text.contains("comment") && !text.contains("define"),
+        "{text}"
+    );
+    let d = diags("@startsalt\nA | B\n}\n@endsalt\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, Severity::Warning);
+    let d = diags("@startsalt\n{\nA\n}\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].1.contains("@endsalt"), "{d:?}");
+}
+
 /// PCREO-1: a creole document is its text, drawn as a block of Creole lines.
 #[test]
 fn creole_documents() {

@@ -240,7 +240,13 @@ impl Parse {
                 (Diagram::default(), Vec::new())
             }
             Kind::Other("salt") => {
-                let body = lines::body(&root, |_| true);
+                // `'` comments and preprocessor lines are not cells.
+                let body = lines::body(&root, |l| {
+                    let t = l.text.trim_start();
+                    !(t.starts_with('\'')
+                        || t.strip_prefix('!')
+                            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic())))
+                });
                 let (w, d) = crate::salt::parse(&body);
                 (Diagram::Wireframe(w), d)
             }

@@ -27,7 +27,8 @@ left and `.` leaving one empty in a table are text.
 
 Icons (`<&name>`) and pseudo-sprites (`<<...>>`) are a warning naming the construct, and the
 text is drawn as written. Creole or HTML markup in text is drawn as written. `skinparam` is not
-read in a Salt document (PUML-4).
+read in a Salt document (PUML-4). A line starting with `'` or a `!` directive is not a row, and a
+`}` that closes no grid is a warning. A document with no `@endsalt` warns for that word.
 
 ## PSALT-4 Editing
 
