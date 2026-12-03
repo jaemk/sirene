@@ -133,6 +133,13 @@ impl Lang {
     }
 }
 
+/// The type's [`name`](Kind::name).
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 impl Kind {
     /// Every type, in declaration order.
     pub const ALL: &[Kind] = &[
@@ -483,6 +490,19 @@ pub struct Lowered {
 }
 
 impl Lowered {
+    /// The problems that are errors. `svg`, `png`, and `ascii` still draw what was read when
+    /// there are some.
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+    }
+
+    /// Whether reading the source found an error.
+    pub fn has_errors(&self) -> bool {
+        self.errors().next().is_some()
+    }
+
     /// The number of pages the drawing has as outputs (VISIO-11): one for every type but a Visio
     /// drawing, which has each of its non-background pages.
     pub fn page_count(&self) -> usize {

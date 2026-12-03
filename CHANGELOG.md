@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Export `lower`, `lower_as`, `lower_bytes`, `lower_formula`, `Lowered`, `Diagram`, `Kind`, `Lang`, and `Theme` from the `sirene_core` root.
+- Add `Lowered::has_errors` and `Lowered::errors`, and `Display` for `Diagnostic`, `Severity`, and `Kind`.
 - Draw PlantUML `@startcreole` documents as formatted text: headings, bold, italic, lists, rules, tables, colors, and formulas. A single `=` line is a heading, as in PlantUML.
 - Draw PlantUML ditaa drawings (`@startditaa`): boxes, rounded and dashed outlines, lines with arrowheads, text, and `cXXX` color tags. `{x}` shape tags are warnings and draw a rectangle.
 - Draw PlantUML Salt wireframes (`@startsalt`): text, buttons, checkboxes, radio buttons, text fields, droplists, and nested grids with `#`, `!`, `-`, `+` lines, group boxes, and rules. Tabs, menus, trees, and scroll bars are warnings.
