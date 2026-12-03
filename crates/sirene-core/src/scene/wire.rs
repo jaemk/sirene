@@ -12,6 +12,8 @@ const TEXT_SIZE: f32 = 10.0;
 /// Length of an arrowhead of a line, and of a bus.
 const ARROW: f32 = 5.0;
 const BUS_ARROW: f32 = 15.0;
+/// The width of a bus band.
+const BAND: f32 = 10.0;
 
 fn el(primitive: Primitive) -> Element {
     Element {
@@ -71,9 +73,10 @@ fn link(
     let (ex, ey) = at(len, 0.0);
     *extent = (extent.0.max(ex + 10.0), extent.1.max(ey + 10.0));
     if l.bus {
+        // PlantUML draws the band from the start to 10 px across it, not centered on it.
         let points: Vec<_> = bus(len, l.arrows)
             .into_iter()
-            .map(|(u, v)| at(u, v))
+            .map(|(u, v)| at(u, v + BAND / 2.0))
             .collect();
         out.push(el(Primitive::Path {
             clip: None,
@@ -118,11 +121,18 @@ fn link(
     }
     if !l.label.is_empty() {
         let w = metrics.width(&l.label, TEXT_SIZE);
-        let (u, v) = (len / 2.0, if l.vertical { 12.0 } else { 0.0 });
         let (cx, cy) = if l.vertical {
-            (l.x + v + w / 2.0, l.y + u)
+            // PlantUML does not draw the label of a vertical link; it goes beside the line.
+            (l.x + 12.0 + w / 2.0, l.y + len / 2.0)
         } else {
-            (l.x + u, l.y)
+            // Left-aligned for a forward arrow, right-aligned for a backward one, else
+            // centered; on the line, or on the band of a bus.
+            let x = match l.arrows {
+                (false, true) => l.x + 4.0,
+                (true, false) => l.x + len - w - 4.0,
+                _ => l.x + (len - w) / 2.0,
+            };
+            (x + w / 2.0, if l.bus { l.y + BAND / 2.0 } else { l.y })
         };
         out.push(el(Primitive::Path {
             clip: None,

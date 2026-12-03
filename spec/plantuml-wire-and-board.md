@@ -27,7 +27,7 @@ child shares its parent's sub-column; each later sibling opens a new sub-column 
 far. PlantUML draws 150x70 gray cards on a 170x90 grid with dashed row separators and does not
 wrap text. sirene draws the grid as a Salt wireframe with a line around every cell, one cell per
 card and empty cells elsewhere; a `+` line with no text is an error, as is a `+` card before
-any column.
+any column and a card with more than 32 `+`.
 
 ## PWIRE-2 Wire grammar
 
@@ -59,13 +59,19 @@ placed last, so components stack with 20 px between them. `goto` clears that pen
 as large as they need plus 10 px. The root is that size too, and a component's name is drawn 5 px
 from its left at the top, in 12 px text, black over any `#color` fill.
 
-sirene follows this, with these differences: PlantUML does not draw the label of a down link,
-and sirene draws it beside the line; a wire diagram has no `skinparam`; and the scene grows to
-hold text, spots, and links that fall past the last component. The text form is the same layout
-on a grid of 8 by 16 pixel cells.
+A link label is 10 px text: on the line (white behind it) for `-`, on the band for `=`, at 4 px
+from the start for `->`, 4 px from the end for `<-`, and centered otherwise. A bus band spans
+from the start point to 10 px across it, heads 15 px long; a line has 5 px heads.
+
+sirene follows this, with these differences: PlantUML builds the label of a down link but never
+draws it, and sirene draws it beside the line; a wire diagram has no `skinparam`; and the scene
+grows to hold text, spots, and links that fall past the last component. The text form is the
+same layout on a grid of 8 by 16 pixel cells, with a link's label on the row above it.
 
 A component that exists already, a name no component has, a level with no component to enter,
-and any other line are errors on that line.
+a size that is not a number from 0 to 20000, and any other line are errors on that line. A link
+whose end is before its start (a target left of an `-` link's source, or above a `--` link's)
+is a warning and is not drawn.
 
 ## PWIRE-3 Status
 
@@ -75,6 +81,5 @@ Done. Fixtures are written for sirene (PUML-5).
 
 - Whether either grammar is stable enough to follow; a beta that changes between releases
   would make a spec go stale.
-- The delimiter `print` accepts: PlantUML's pattern writes it as `%g`, read here as a double
-  quote.
-- How a bus draws its label; PlantUML puts it on the band, sirene above the line.
+- The delimiter `print` accepts: PlantUML's pattern writes it as `[%g]`, a class that PlantUML
+  expands to the double quote; sirene takes `"` only.

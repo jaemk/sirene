@@ -427,6 +427,23 @@ pub(super) fn lower(root: &SyntaxNode) -> (Wire, Vec<Diagnostic>) {
                 };
                 let (w, h) = a.size();
                 let vertical = style.contains("==") || style.contains("--");
+                let from_edge = match (port, vertical) {
+                    (Some((_, py)), true) => y + py.at(h),
+                    (Some((px, _)), false) => x + px.at(w),
+                    (None, true) => y + h,
+                    (None, false) => x + w,
+                };
+                let to_edge = if vertical { ty } else { tx };
+                if to_edge < from_edge {
+                    d.push(Diagnostic::warning(
+                        range,
+                        format!(
+                            "the link from `{from}` to `{to}` would run {}; it is not drawn",
+                            if vertical { "upward" } else { "leftward" }
+                        ),
+                    ));
+                    continue;
+                }
                 let bus = !style.contains('-');
                 let space = if bus { 25.0 } else { 15.0 };
                 let next = used.entry((from.clone(), vertical)).or_insert(0.0);
@@ -498,7 +515,7 @@ fn component(s: &str) -> Option<Component> {
         let (inside, after) = r.split_once(']')?;
         let (w, h) = inside.split_once(['x', '*'])?;
         let (w, h): (f32, f32) = (w.parse().ok()?, h.parse().ok()?);
-        if w > MAX_COORD || h > MAX_COORD {
+        if !(0.0..=MAX_COORD).contains(&w) || !(0.0..=MAX_COORD).contains(&h) {
             return None;
         }
         size = Some((w, h));
