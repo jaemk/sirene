@@ -8,6 +8,9 @@ use crate::salt::{Grid, Lines, Widget, Wireframe};
 use super::lines;
 use crate::syntax::SyntaxNode;
 
+/// The most `+` a card may have, so the grid's rows stay few.
+const MAX_DEPTH: usize = 32;
+
 /// One column: its title and the cards under it, in source order.
 struct Column {
     /// Per node: its depth (0 for the title), its text, and its parent.
@@ -68,6 +71,11 @@ pub(super) fn lower(root: &SyntaxNode) -> (Wireframe, Vec<Diagnostic>) {
             d.push(Diagnostic::new(
                 range,
                 "expected a column title or a `+` card with text",
+            ));
+        } else if depth > MAX_DEPTH {
+            d.push(Diagnostic::new(
+                range,
+                format!("cards nest at most {MAX_DEPTH} levels deep"),
             ));
         } else if depth == 0 {
             columns.push(Column {

@@ -451,13 +451,15 @@ fn board_columns_and_cards() {
     lowered.scene(&Approx, &Theme::LIGHT).unwrap();
     let d = diags("@startboard\n+ a\n@endboard\n");
     assert_eq!(d.len(), 1, "{d:?}");
+    let deep = format!("@startboard\nT\n{} x\n@endboard\n", "+".repeat(33));
+    assert_eq!(diags(&deep).len(), 1);
     assert_eq!(d[0].0, Severity::Error);
 }
 
 /// PWIRE-2: components are placed by the cursor, and spots and links resolve against them.
 #[test]
 fn wire_components_and_links() {
-    let src = "@startwire\n* A\n* B [50x40] #red\n * C\n-\n* D\ngoto(300, 20)\nprint(\"hi\")\nspot A(50%, 10)\nA -> D : go\nB -- D\n@endwire\n";
+    let src = "@startwire\n* A\n* B [50x40] #red\n * C\n-\n* D\ngoto(300, 20)\nprint(\"hi\")\nspot A(50%, 10)\nA -> D : go\nA -- B\n@endwire\n";
     let lowered = diagram::lower(src);
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
     let Diagram::Wire(w) = &lowered.diagram else {
@@ -480,8 +482,12 @@ fn wire_components_and_links() {
     lowered.scene(&Approx, &Theme::LIGHT).unwrap();
     let text = lowered.ascii(&Options::ASCII).unwrap();
     assert!(text.contains("|A "), "{text}");
-    let d = diags("@startwire\n* A\n* A\n  * X\nB -> A\ngoto(-1, 0)\n@endwire\n");
-    assert_eq!(d.len(), 4, "{d:?}");
+    let d = diags("@startwire\n* A\n* A\n  * X\nB -> A\ngoto(-1, 0)\n* N [NaNx5]\n@endwire\n");
+    assert_eq!(d.len(), 5, "{d:?}");
+    // A link to a component left of or above its source is a warning and not drawn.
+    let d = diags("@startwire\n* A\n-\n* B\nB -> A\nA -- A\n@endwire\n");
+    assert_eq!(d.len(), 2, "{d:?}");
+    assert!(d.iter().all(|(s, _)| *s == Severity::Warning), "{d:?}");
 }
 
 /// PCREO-1: a creole document is its text, drawn as a block of Creole lines.
