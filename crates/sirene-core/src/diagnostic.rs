@@ -10,6 +10,15 @@ pub enum Severity {
     Warning,
 }
 
+impl std::fmt::Display for Severity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        })
+    }
+}
+
 /// A problem found in the source, located by byte range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -24,6 +33,13 @@ pub(crate) fn merge(parsed: &[Diagnostic], lowering: Vec<Diagnostic>) -> Vec<Dia
     diagnostics.extend(lowering);
     diagnostics.sort_by_key(|d| d.range.start());
     diagnostics
+}
+
+/// `error: message` or `warning: message`; [`Diagnostic::line_col`] gives the position.
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.severity, self.message)
+    }
 }
 
 impl Diagnostic {
