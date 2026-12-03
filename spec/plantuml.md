@@ -51,7 +51,8 @@ accepts (`start` or `:action;` for activity, `class` for class, `[*]` or `state`
 | Salt (`@startsalt`) | wireframe (`plantuml-salt.md`) | 5 |
 | Ditaa (`@startditaa`) | ditaa drawing (`plantuml-ditaa.md`) | 5 |
 | Creole (`@startcreole`) | text block, as a header (PCREO-1) | 5 |
-| Wire and board (`plantuml-wire-and-board.md`), def | not drawn: an error naming the kind | - |
+| Wire (`@startwire`) and board (`@startboard`) (`plantuml-wire-and-board.md`) | wire diagram, and a wireframe grid | - |
+| `@startdef` | draws nothing (`plantuml-preprocessor.md`) | - |
 
 ## PUML-3 Sequence
 
@@ -143,7 +144,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; Creole in node and edge labels needs a rich text run model in the display list. |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |
 | Ditaa | `plantuml-ditaa.md` | partial | medium | Rectangles, lines, arrowheads, text, and color tags are drawn; `{x}` shapes draw as rectangles. |
-| Wire, board | `plantuml-wire-and-board.md` | research | unknown | Beta in PlantUML, grammar only in its sources. |
+| Wire, board | `plantuml-wire-and-board.md` | done | small | Beta in PlantUML, grammar only in its sources; both are drawn. |
 | `@startdef` | `plantuml-preprocessor.md` | done | small | Draws nothing; goes with `!includedef`. |
 
 Order: skinparam, Salt; the rest as demand shows.
