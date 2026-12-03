@@ -96,11 +96,17 @@ pub(crate) fn parse(body: &str) -> (Wireframe, Vec<Diagnostic>) {
         let mut grid = Grid::default();
         while p.at < p.src.len() {
             let before = p.at;
-            let row = p.row(1, false);
+            let row = p.row(1, true);
             if !row.is_empty() {
                 grid.rows.push(row);
             }
             if p.at == before {
+                if p.peek() == Some(b'}') {
+                    p.d.push(Diagnostic::warning(
+                        p.range(p.at, p.at + 1),
+                        "`}` closes no grid and is ignored",
+                    ));
+                }
                 p.at += 1;
             }
             p.skip_blank();

@@ -16,6 +16,7 @@ pub(crate) fn parse(src: &str, kind: Kind) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser {
         base: Base::new(src),
         kind,
+        end: "@enduml".to_string(),
     };
     p.start(ROOT);
     p.document();
@@ -70,6 +71,8 @@ struct Parser<'a> {
     base: Base<'a>,
     /// The document's kind (PUML-1); every kind but sequence is read a line at a time.
     kind: Kind,
+    /// The `@end...` word that closes the `@start...` line read, `@enduml` before one is read.
+    end: String,
 }
 
 impl<'a> Deref for Parser<'a> {
@@ -264,6 +267,7 @@ impl Parser<'_> {
         let r = self.rest();
         let n = 1 + word_len(&r[1..]);
         let kw = &r[..n];
+        self.end = format!("@end{}", kw[6..].to_ascii_lowercase());
         if !super::supported(self.kind) && !kw.eq_ignore_ascii_case("@startuml") {
             let message = format!("`{kw}` diagrams are not supported yet");
             let start = self.pos;
@@ -326,16 +330,11 @@ impl Parser<'_> {
         if self.at_eof() {
             if started {
                 let at = self.pos;
-                let end = match self.kind {
-                    Kind::Other("latex") => "@endlatex",
-                    Kind::Other("math") => "@endmath",
-                    _ => "@enduml",
-                };
-                self.warn(
-                    at,
-                    at,
-                    format!("missing `{end}`; the diagram runs to the end of the file"),
+                let message = format!(
+                    "missing `{}`; the diagram runs to the end of the file",
+                    self.end
                 );
+                self.warn(at, at, message);
             }
             return true;
         }

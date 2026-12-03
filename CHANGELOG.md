@@ -16,6 +16,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Evaluate the PlantUML preprocessor: `!define`, `!definelong`, `$variables`, `!if`, `!while`, `!function`, `!procedure`, the `%` builtins that need no environment, and `@startdef` blocks with `!includedef`. Diagnostics on expanded text point at the directive or call that produced them.
 - Read PlantUML `skinparam` and `<style>` colors: the whole diagram's background, border, font color and size, and arrow color, and the background, border, and font color of one kind of element. Other settings are warnings naming them.
 
+### Fixed
+
+- Skip `'` comment and `!` directive lines in a PlantUML Salt document, warn at a `}` that closes no grid, and name the document's own `@end` word in the missing-end warning.
+
 ## [0.8.2] - 2026-12-01
 
 ### Changed
