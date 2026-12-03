@@ -174,10 +174,7 @@ mod tests {
             ..Wire::default()
         };
         let text = render(&wire, &Options::ASCII);
-        assert!(text.contains("| A     |"), "{text}");
-        assert!(
-            text.contains("|----->|") || text.contains("------>"),
-            "{text}"
-        );
+        assert!(text.contains("|A     |"), "{text}");
+        assert!(text.contains("|----->|"), "{text}");
     }
 }
