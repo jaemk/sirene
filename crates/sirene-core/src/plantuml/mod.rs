@@ -27,6 +27,7 @@ mod regex;
 mod skin;
 mod state;
 mod timing;
+mod wire;
 
 use rowan::GreenNode;
 
@@ -58,6 +59,7 @@ pub(crate) fn supported(kind: Kind) -> bool {
                     | "files"
                     | "salt"
                     | "board"
+                    | "wire"
                     | "ditaa"
                     | "regex"
                     | "chen"
@@ -251,6 +253,10 @@ impl Parse {
                 });
                 let (w, d) = crate::salt::parse(&body);
                 (Diagram::Wireframe(w), d)
+            }
+            Kind::Other("wire") => {
+                let (w, d) = wire::lower(&root);
+                (Diagram::Wire(w), d)
             }
             Kind::Other("board") => {
                 let (w, d) = board::lower(&root);

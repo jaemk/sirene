@@ -65,6 +65,7 @@ pub mod usecase;
 pub mod venn;
 pub mod visio;
 pub mod wardley;
+pub mod wire;
 pub mod xychart;
 pub mod zenuml;
 

@@ -39,6 +39,7 @@ mod treeview;
 mod venn;
 mod visio;
 mod wardley;
+mod wire;
 mod xychart;
 
 use unicode_width::UnicodeWidthStr;
@@ -75,6 +76,7 @@ pub use treeview::treeview;
 pub use venn::venn;
 pub use visio::visio;
 pub use wardley::wardley;
+pub use wire::wire;
 pub use xychart::xychart;
 
 /// A point in scene coordinates (pixels, y down).

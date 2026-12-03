@@ -31,6 +31,7 @@ mod treemap;
 mod treeview;
 mod venn;
 mod wardley;
+mod wire;
 mod xychart;
 
 pub use architecture::render as architecture;
@@ -62,6 +63,7 @@ pub use treemap::render as treemap;
 pub use treeview::render as treeview;
 pub use venn::render as venn;
 pub use wardley::render as wardley;
+pub use wire::render as wire;
 pub use xychart::render as xychart;
 
 use unicode_width::UnicodeWidthChar;

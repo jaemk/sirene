@@ -40,6 +40,7 @@ diagram is read-only on the drawing side. Only the first `@start` ... `@end` blo
 | Ditaa | `@startditaa` |
 | Creole text | `@startcreole` |
 | Board | `@startboard` |
+| Wire | `@startwire` |
 
 `actor` and `database` alone do not pick a kind: a diagram of actors and arrows is a sequence
 diagram until a use case or component appears. The [examples](examples.md) include a sequence,
@@ -114,6 +115,25 @@ Doing
 @endboard
 ```
 
+## Wire
+
+`@startwire` places components with a cursor. `* NAME [WxH] #color` adds a box below the last
+one (100x100 without a size), a leading space nests it in the box above, and a line of `-` starts
+a new column. `goto(X, Y)` and `move(DX, DY)` move the cursor, and `print("text")` draws text at
+it. `spot NAME(X, Y)` marks a point of a box, as pixels or `N%`. `A -> B : label` links the
+right edge of `A` to the left edge of `B`, and `A --> B` the bottom edge of `A` to the top edge
+of `B`; `=` styles draw a wide bus.
+
+```plantuml
+@startwire
+* Client
+* Server [120x60] #lightblue
+-
+* Database
+Client -> Database : query
+@endwire
+```
+
 ## Math
 
 `<latex>...</latex>` in label text is a LaTeX formula and `<math>...</math>` an AsciiMath
@@ -172,7 +192,7 @@ skipped. A second `@start` block in a file is a warning. A `#color` before a seq
 
 ## Not drawn
 
-Wire diagrams, and any other
-`@start` word, are errors naming the kind. So is the older activity syntax (`(*) --> "First"`);
+Any other
+`@start` word is an error naming the kind. So is the older activity syntax (`(*) --> "First"`);
 use `start` and `:action;`. The standard libraries (`!include <C4/C4_Container>`) are not
 available, so the macros they define are not either. The layouts are sirene's, not PlantUML's.

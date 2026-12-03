@@ -193,9 +193,9 @@ fn documents() {
             "missing `@enduml`; the diagram runs to the end of the file".to_owned()
         )]
     );
-    let d = diags("@startwire\n@endwire\n");
+    let d = diags("@startsdl\n@endsdl\n");
     assert_eq!(d[0].0, Severity::Error);
-    assert!(d[0].1.contains("`@startwire`"), "{d:?}");
+    assert!(d[0].1.contains("`@startsdl`"), "{d:?}");
     // Every kind detected inside `@startuml` is drawn, timing diagrams among them.
     assert!(diags("@startuml\nrobust W\n@enduml\n").is_empty());
     // Keywords match in any case; comments are skipped.
@@ -452,6 +452,36 @@ fn board_columns_and_cards() {
     let d = diags("@startboard\n+ a\n@endboard\n");
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].0, Severity::Error);
+}
+
+/// PWIRE-2: components are placed by the cursor, and spots and links resolve against them.
+#[test]
+fn wire_components_and_links() {
+    let src = "@startwire\n* A\n* B [50x40] #red\n * C\n-\n* D\ngoto(300, 20)\nprint(\"hi\")\nspot A(50%, 10)\nA -> D : go\nB -- D\n@endwire\n";
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let Diagram::Wire(w) = &lowered.diagram else {
+        panic!("expected a wire diagram");
+    };
+    let at = |n: &str| {
+        let b = w.boxes.iter().find(|b| b.name == n).unwrap();
+        (b.x, b.y, b.w, b.h)
+    };
+    assert_eq!(at("A"), (10.0, 20.0, 100.0, 100.0));
+    assert_eq!(at("B"), (10.0, 140.0, 50.0, 40.0));
+    // C sits inside B, from B's own cursor.
+    assert_eq!(at("C"), (20.0, 160.0, 100.0, 100.0));
+    assert_eq!(w.spots.len(), 1);
+    assert_eq!((w.spots[0].x, w.spots[0].y), (60.0, 30.0));
+    assert_eq!(w.links.len(), 2);
+    assert!(!w.links[0].vertical && w.links[0].arrows == (false, true));
+    assert!(w.links[1].vertical);
+    assert_eq!(w.texts[0].text, "hi");
+    lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    let text = lowered.ascii(&Options::ASCII).unwrap();
+    assert!(text.contains("|A "), "{text}");
+    let d = diags("@startwire\n* A\n* A\n  * X\nB -> A\ngoto(-1, 0)\n@endwire\n");
+    assert_eq!(d.len(), 4, "{d:?}");
 }
 
 /// PCREO-1: a creole document is its text, drawn as a block of Creole lines.
