@@ -421,6 +421,39 @@ fn salt_body_lines_and_ends() {
     assert!(d[0].1.contains("@endsalt"), "{d:?}");
 }
 
+/// PWIRE-1: a board is columns of cards; a card nests under the latest card of a smaller depth,
+/// and a later sibling opens a new sub-column.
+#[test]
+fn board_columns_and_cards() {
+    let src = "@startboard\nTodo\n+ a\n++ b\n+ c\nDone\n+ d\n@endboard\n";
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let Diagram::Wireframe(w) = &lowered.diagram else {
+        panic!("expected a wireframe");
+    };
+    let rows: Vec<Vec<String>> = w
+        .root
+        .rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|c| match c {
+                    sirene_core::salt::Widget::Text(t) => t.clone(),
+                    _ => String::new(),
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [["Todo", "", "Done"], ["a", "c", "d"], ["b", "", ""],]
+    );
+    lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    let d = diags("@startboard\n+ a\n@endboard\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, Severity::Error);
+}
+
 /// PCREO-1: a creole document is its text, drawn as a block of Creole lines.
 #[test]
 fn creole_documents() {

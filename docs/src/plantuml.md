@@ -39,6 +39,7 @@ diagram is read-only on the drawing side. Only the first `@start` ... `@end` blo
 | Salt wireframes | `@startsalt` |
 | Ditaa | `@startditaa` |
 | Creole text | `@startcreole` |
+| Board | `@startboard` |
 
 `actor` and `database` alone do not pick a kind: a diagram of actors and arrows is a sequence
 diagram until a use case or component appears. The [examples](examples.md) include a sequence,
@@ -95,6 +96,22 @@ are warnings and draw a rectangle. `scale=N` follows `@startditaa`.
 * **Faster** layout
 * //New// themes
 @endcreole
+```
+
+## Board
+
+`@startboard` draws columns of cards as a grid. A line with no `+` starts a column, and `+ text`
+adds a card under it; `++` nests a card under the latest card with fewer `+`. A card after the
+first at the same level opens a new sub-column. A `+` line before any column is an error.
+
+```plantuml
+@startboard
+Todo
++ Write spec
+++ Review
+Doing
++ Implement
+@endboard
 ```
 
 ## Math
@@ -155,7 +172,7 @@ skipped. A second `@start` block in a file is a warning. A `#color` before a seq
 
 ## Not drawn
 
-Wire and board diagrams, and any other
+Wire diagrams, and any other
 `@start` word, are errors naming the kind. So is the older activity syntax (`(*) --> "First"`);
 use `start` and `:action;`. The standard libraries (`!include <C4/C4_Container>`) are not
 available, so the macros they define are not either. The layouts are sirene's, not PlantUML's.

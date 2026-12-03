@@ -2,6 +2,7 @@
 //! the other kinds lowered to the graph model, one module each.
 
 mod activity;
+mod board;
 mod chen;
 mod chronology;
 mod class;
@@ -56,6 +57,7 @@ pub(crate) fn supported(kind: Kind) -> bool {
                     | "ebnf"
                     | "files"
                     | "salt"
+                    | "board"
                     | "ditaa"
                     | "regex"
                     | "chen"
@@ -248,6 +250,10 @@ impl Parse {
                             .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic())))
                 });
                 let (w, d) = crate::salt::parse(&body);
+                (Diagram::Wireframe(w), d)
+            }
+            Kind::Other("board") => {
+                let (w, d) = board::lower(&root);
                 (Diagram::Wireframe(w), d)
             }
             Kind::Other("ditaa") => {
