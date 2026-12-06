@@ -13,9 +13,13 @@ the use case, component, deployment, class, state, and activity diagrams an elem
 becomes a `Style` (`fill`, `stroke`, `color`) ahead of the element's own `#color`, on the nodes
 and containers of that kind; in sequence diagrams the `participant` and `actor` settings set the
 theme's node colors; the global settings are theme variables (`background`, `nodeBorder`,
-`nodeTextColor`, `fontSize`, `lineColor`) in `Parse::lower_themed`. Not read, and a warning naming
-the setting: `FontName`, `roundCorner`, `shadowing`, `monochrome`, line styles and thicknesses,
-and any element a kind does not draw. Class diagrams style each node by its declaration keyword
+`nodeTextColor`, `fontSize`, `lineColor`) in `Parse::lower_themed`. An element's `BorderThickness` (`LineThickness` in a
+`<style>` block; a number from 0 to 32) and `LineStyle` (`dashed` is `5 5`, `dotted` `2 3`,
+`solid` none, or `dash-gap` separated by `-`, `;`, `,` or a space) become the `stroke-width` and
+`stroke-dasharray` styles, in the same kinds as the colors and not in sequence diagrams. Not
+read, and a warning naming the setting: `FontName`, `roundCorner`, `shadowing`, `monochrome`,
+the same two settings with no element or in a sequence diagram, and any element a kind does not
+draw. Class diagrams style each node by its declaration keyword
 (`class`, `interface`, `enum`, ...) and containers as `package`; state diagrams style `state`
 nodes and activity diagrams `activity` nodes, not start, end, choice, or fork shapes. Settings
 inside a closed block are text: a note (`note`, `hnote`, or `rnote`, after `/` or `floating`,
