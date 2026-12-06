@@ -181,7 +181,8 @@ closed note, legend, header, footer, title, or ref block are text. In a `<style>
 element. A color is a name, `#RRGGBB`, or a gradient (its first color); an element's own
 `#color` wins. An element's `BorderThickness` (`LineThickness` in `<style>`, 0 to 32) and
 `LineStyle` (`dashed`, `dotted`, `solid`, or `dash-gap` such as `8-3`) set its border width and
-dashes, except in sequence diagrams. Every other setting is a warning naming it, and so are
+dashes, and its `RoundCorner` (0 to 32) sets the corner radius of rectangles, except in
+sequence diagrams. Every other setting is a warning naming it, and so are
 `!theme` and `<style>` selectors other than element names.
 
 ## Errors

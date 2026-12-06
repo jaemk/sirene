@@ -735,6 +735,20 @@ pub(super) fn draw_with(
             px.fit_lines(plantuml_runs(&n.label), Some(n.shape))
         };
         let mut o = o;
+        if let (Some(radius), Shape::Rect | Shape::Rounded) = (s.radius, n.shape) {
+            // A `roundCorner` setting: 0 is square.
+            let b = at(r);
+            o.body = if radius > 0.0 {
+                shapes::rounded(b, radius.min(b.h / 2.0).min(b.w / 2.0))
+            } else {
+                shapes::polygon(&[
+                    (b.x, b.y),
+                    (b.right(), b.y),
+                    (b.right(), b.bottom()),
+                    (b.x, b.bottom()),
+                ])
+            };
+        }
         if chart.agentflow && n.shape == Shape::Collapsed {
             // An agentflow collapsed flow is drawn like an open one: unfilled, rx 10, thin
             // (MAGF-2).
