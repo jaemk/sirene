@@ -71,7 +71,7 @@ fn text_without_a_latex_tag_is_unchanged() {
         "<mathx>x</mathx>",
         "<latex>unclosed",
         "<latex></latex>",
-        "a <b>bold</b> c",
+        "a <x>b</x> c",
     ] {
         let src = format!("@startuml\nA -> B : {text}\nnote over A, B : {text}\n@enduml\n");
         let (mut seq, d) = sequence(&src);

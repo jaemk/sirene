@@ -152,6 +152,18 @@ pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Run> {
     out
 }
 
+/// `line` of a PlantUML label as spans: [`styled`] with the bold and italic kept, which are what
+/// a label's spans carry. Underline, strike, monospace, color, size, and background are read and
+/// dropped, so their markers do not show in the text. A line with no marker is one plain span.
+pub(crate) fn label_spans(line: &str) -> Vec<Span> {
+    let spans: Vec<Span> = styled(line, false).into_iter().map(|r| r.span).collect();
+    if spans.is_empty() {
+        vec![Span::plain(line)]
+    } else {
+        spans
+    }
+}
+
 /// The style in force while a line is read.
 #[derive(Default)]
 struct State {

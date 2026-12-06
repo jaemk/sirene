@@ -90,7 +90,8 @@ are warnings and draw a rectangle. `scale=N` follows `@startditaa`.
 `@startcreole` draws its lines as formatted text, read as a `header`'s are: `= heading`
 (through `====`), `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<color:red>`,
 `<size:18>`, `<back:yellow>`, `*` and `#` lists, `----` rules, `|= a | b |` tables, and
-`<latex>`/`<math>` formulas.
+`<latex>`/`<math>` formulas. In the node, edge, and note labels of the other diagrams,
+`**bold**`, `//italic//`, `<b>`, and `<i>` are drawn, and the other styles are dropped.
 
 ```plantuml
 @startcreole

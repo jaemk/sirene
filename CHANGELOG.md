@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Draw Creole `**bold**`, `//italic//`, `<b>`, and `<i>` in PlantUML node, edge, and note labels; other Creole styles in a label are dropped.
 - Read PlantUML element `BorderThickness`, `LineThickness`, and `LineStyle` settings as border width and dashes.
 - Read `\edef`, `\xdef`, `\global`, and `\long` in formulas; the parser now agrees with KaTeX on every baseline input.
 - Draw PlantUML Salt tabs `{/`, menu bars `{*`, trees `{T`, and scroll bars `{S`, `{SI`, `{S-`. Add `GridKind` and `Widget::Node` to the `salt` module.

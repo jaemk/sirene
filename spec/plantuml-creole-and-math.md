@@ -143,9 +143,12 @@ typeset-once count.
 
 ## PCREO-4 Open questions
 
-- Creole in node and edge labels, beyond the inline `<latex>` and `<math>` tags, is not read.
-  The scene and the ASCII renderer carry formula runs (`flowchart::Span`) in labels but not
-  other rich text spans, so the rest starts with a text-run model in the display list (DISPLA).
+- Creole in node and edge labels: `**bold**`, `//italic//`, `<b>`, and `<i>` are styles in the
+  labels of the graph kinds (`Label::spans`, through `creole::label_spans`, for a label with
+  `Delim::Latex` and no formula). Underline, strike, monospace, `<color>`, `<size>`, and `<back>`
+  are read and dropped, so their markers do not show, because a `flowchart::Span` carries only
+  bold and italic; a label with a formula, and the compartment rows, keep their text as written.
+  Drawing the rest starts with a text-run model in the display list (DISPLA).
 - Title formulas are set at one size (1.2 times the text), not mixed with bold text. DOT labels
   read `$$`, not tags (DOT-3). The Creole
   of a header, footer, caption, or legend is read by `decor::lines` with the run reader in

@@ -1085,6 +1085,42 @@ fn math_without_math_support() {
     assert_eq!(lowered.diagram.ascii(&Options::UNICODE).unwrap(), "a/b\n");
 }
 
+/// Creole `**bold**`, `//italic//`, and the `<b>` and `<i>` tags in a graph label are styles,
+/// and the markers of the styles a label cannot carry are dropped.
+#[test]
+fn creole_styles_in_graph_labels() {
+    let (g, d) = graph(
+        "@startuml\nrectangle \"a **b** //c// <b>d</b> <color:red>e</color> x://y\" as A\n\
+         A --> B : **go**\n@enduml\n",
+    );
+    assert!(d.is_empty(), "{d:?}");
+    let spans = g.node("A").unwrap().label.spans();
+    let parts: Vec<_> = spans[0]
+        .iter()
+        .map(|s| (s.text.as_str(), s.bold, s.italic))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("a ", false, false),
+            ("b", true, false),
+            (" ", false, false),
+            ("c", false, true),
+            (" ", false, false),
+            ("d", true, false),
+            (" ", false, false),
+            ("e", false, false),
+            (" x://y", false, false),
+        ]
+    );
+    let edge = g.edges[0].label.as_ref().unwrap();
+    assert_eq!(edge.lines(), ["go"]);
+    assert!(edge.spans()[0][0].bold);
+    let lowered = diagram::lower("@startuml\nrectangle \"**b**\" as A\n@enduml\n");
+    let text = lowered.diagram.ascii(&Options::ASCII).unwrap();
+    assert!(text.contains('b') && !text.contains("**"), "{text}");
+}
+
 /// With math support off the document draws its source as text, with one warning.
 #[cfg(not(feature = "math"))]
 #[test]
