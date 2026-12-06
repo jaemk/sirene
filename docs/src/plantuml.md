@@ -73,8 +73,9 @@ Password | "****"
 `@startditaa` reads ASCII art: a closed outline of `+`, `-`, and `|` is a box (`/` and `\`
 corners round it, `=` and `:` dash it), `-` and `|` runs are lines, `>`, `<`, `^`, and `v` end
 them as arrowheads, and other text stays where it is. `cRED`, `cGRE`, `cBLU`, `cPNK`, `cYEL`,
-`cBLK`, `cGRY`, `cWHT`, and `cXXX` (hex) in a box fill it. `{s}`, `{d}`, and the other shape tags
-are warnings and draw a rectangle. `scale=N` follows `@startditaa`.
+`cBLK`, `cGRY`, `cWHT`, and `cXXX` (hex) in a box fill it. A shape tag in a box sets its outline:
+`{c}` diamond, `{d}` document, `{io}` parallelogram, `{mo}` and `{tr}` trapezoids, `{o}`
+ellipse, `{s}` cylinder. `scale=N` follows `@startditaa`.
 
 ```plantuml
 @startditaa

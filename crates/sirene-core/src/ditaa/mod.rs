@@ -181,12 +181,7 @@ pub(crate) fn parse(body: &str, options: &str, options_at: usize) -> (Drawing, V
         return (Drawing::default(), d);
     }
     finder.lines(&mut drawing);
-    let range_of = |x: usize, y: usize| {
-        let (off, row) = &rows[y];
-        let byte: usize = row.iter().take(x + indent).map(|c| c.len_utf8()).sum();
-        TextSize::new((off + byte) as u32)
-    };
-    finder.texts(&mut drawing, &mut d, &range_of);
+    finder.texts(&mut drawing);
     (drawing, d)
 }
 
@@ -390,12 +385,7 @@ impl Finder<'_> {
 
     /// The text outside outlines and lines, in runs split at two spaces, with `cXXX` and `{x}`
     /// tags taken out of the run and put on the box that holds it.
-    fn texts(
-        &mut self,
-        out: &mut Drawing,
-        d: &mut Vec<Diagnostic>,
-        pos: &dyn Fn(usize, usize) -> TextSize,
-    ) {
+    fn texts(&mut self, out: &mut Drawing) {
         for y in 0..self.grid.len() {
             let mut x = 0;
             while x < out.cols {
@@ -444,10 +434,6 @@ impl Finder<'_> {
                             out.boxes[i].tag = Some(t.to_owned());
                             tagged = true;
                             hide(&mut out.source, at, y, n);
-                            d.push(Diagnostic::warning(
-                                TextRange::at(pos(at, y), TextSize::new(word.len() as u32)),
-                                format!("the `{{{t}}}` shape is drawn as a rectangle"),
-                            ));
                         }
                         (Some(i), _, Some(c)) if word.len() == 4 => {
                             out.boxes[i].fill = Some(c);
@@ -536,20 +522,22 @@ mod tests {
     }
 
     #[test]
-    fn tags_become_warnings() {
-        let (d, diags) = parse("+-----+\n| {s} |\n+-----+\n", "", 0);
-        assert_eq!(d.boxes[0].tag.as_deref(), Some("s"));
-        assert_eq!(diags.len(), 1);
-        // The range is the tag's own, past the row count and after multibyte text.
-        for src in [
-            "+----------+\n|      {s} |\n+----------+\n",
-            "+----------+\n| \u{e9}\u{e9} {s}   |\n+----------+\n",
-        ] {
-            let (_, diags) = parse(src, "", 0);
-            assert_eq!(diags.len(), 1, "{diags:?}");
-            let r = diags[0].range;
-            assert_eq!(&src[usize::from(r.start())..usize::from(r.end())], "{s}");
+    fn shape_tags_are_read_without_a_warning() {
+        for tag in TAGS {
+            let src = format!(
+                "+--------+\n| {{{tag}}} a{}|\n+--------+\n",
+                " ".repeat(3 - tag.len())
+            );
+            let (d, diags) = parse(&src, "", 0);
+            assert_eq!(d.boxes[0].tag.as_deref(), Some(tag));
+            assert!(diags.is_empty(), "{tag}: {diags:?}");
+            assert_eq!(d.texts.len(), 1);
+            assert_eq!(d.texts[0].text, "a");
         }
+        // A tag outside a box, or an unknown one, is text.
+        let (d, _) = parse("{s} {x}\n", "", 0);
+        assert!(d.boxes.is_empty());
+        assert_eq!(d.texts[0].text, "{s} {x}");
     }
 
     #[test]
