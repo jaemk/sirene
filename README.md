@@ -4,6 +4,8 @@ A local editor and viewer for Mermaid, PlantUML, and Graphviz DOT diagrams. Edit
 the drawing, and export SVG, PNG, or text for the terminal. Also a Rust library and a JavaScript
 library (WebAssembly) for web pages and Node.
 
+**[Docs](https://jaemk.github.io/sirene/)**: guides and every diagram kind drawn.
+
 **[Try it in the browser](https://jaemk.github.io/sirene/guide/playground.html)**: the
 playground draws Mermaid, PlantUML, or DOT as you type, with the same renderer.
 
@@ -28,8 +30,6 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
   images are the same on every machine.
 * Scripts and CI: `sirene check` exits 1 on errors, `svg` and `png` render the diagram blocks in
   Markdown files, and `--watch` renders again on each change.
-
-Docs, with every diagram kind drawn: <https://jaemk.github.io/sirene/>
 
 ## Install
 
@@ -127,7 +127,7 @@ option, and `examples/web/index.html` for a complete page.
 
 ## Agents
 
-The repo is a [mind](https://github.com/jaemk/mind) source with one skill, `sirene:render`, that
+The repo is a [mind](https://jaemk.github.io/mind/) source with one skill, `sirene:render`, that
 teaches agents to check and render diagrams with the CLI (`skills/render/SKILL.md`):
 
 ```
