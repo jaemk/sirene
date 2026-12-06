@@ -98,8 +98,8 @@ pub(super) fn lower(root: &SyntaxNode) -> (Wireframe, Vec<Diagnostic>) {
         .map_or(0, |m| m + 1);
     let mut grid = Grid {
         lines: Lines::All,
-        group: None,
         rows: vec![Vec::new(); rows],
+        ..Grid::default()
     };
     for column in &columns {
         let xs = column.xs();

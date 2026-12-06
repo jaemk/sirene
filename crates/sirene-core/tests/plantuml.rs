@@ -397,8 +397,12 @@ fn salt_wireframes() {
     assert!(text.contains("[ OK ]"), "{text}");
     lowered.scene(&Approx, &Theme::LIGHT).unwrap();
     let d = diags("@startsalt\n{T\n+ a\n}\n@endsalt\n");
+    assert!(d.is_empty(), "{d:?}");
+    let d = diags("@startsalt\n{T\n+ a\n@endsalt\n");
     assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].0, Severity::Warning);
+    let tree = diagram::lower("@startsalt\n{T\n+ a\n++ b\n}\n@endsalt\n");
+    let text = tree.ascii(&Options::ASCII).unwrap();
+    assert_eq!(text, "+- a\n   +- b\n");
 }
 
 /// PSALT-1: comments and preprocessor lines are not cells, a stray `}` warns, and a missing end

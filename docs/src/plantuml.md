@@ -53,9 +53,10 @@ class, activity, and timing diagram. See
 buttons `[ OK ]`, checkboxes `[X] text` and `[ ] text`, radio buttons `(X) text` and `( ) text`,
 text fields `"text"`, droplists `^text^`, and nested grids. The character after `{` picks the
 lines: `#` all, `!` between columns, `-` between rows, `+` around the grid; `{^"Title"` is a
-group box. `..`, `==`, `~~`, and `--` alone in a cell draw a rule across the row. Tabs `{/`,
-menus `{*`, trees `{T`, and scroll bars `{S` are warnings and draw a plain grid; icons and
-sprites are drawn as text.
+group box. `..`, `==`, `~~`, and `--` alone in a cell draw a rule across the row. `{/ a | b }`
+draws tabs, `{* File | Edit }` a menu bar, `{T` a tree (one item per line, `+` per level), and
+`{S`, `{SI`, and `{S-` scroll bars (both, vertical, horizontal). Menu drop-downs are not drawn;
+icons and sprites are drawn as text.
 
 ```plantuml
 @startsalt

@@ -2,7 +2,7 @@
 //! as its cells in columns with the lines its style asks for.
 
 use super::{Charset, Options, width};
-use crate::salt::{Grid, Lines, Widget, Wireframe};
+use crate::salt::{Grid, GridKind, Lines, Widget, Wireframe};
 
 /// A rectangle of text: lines padded to `w` columns.
 struct Block {
@@ -73,6 +73,12 @@ fn widget(w: &Widget, marks: &Marks) -> Block {
             Block::line(format!("{v}{inner}{v}", v = marks.v))
         }
         Widget::Drop(t) => Block::line(format!("<{} v>", pad(t, 6))),
+        Widget::Node { depth, text } => Block::line(format!(
+            "{}{}{} {text}",
+            "   ".repeat(depth.saturating_sub(1)),
+            if *depth > 0 { "+" } else { "" },
+            marks.h
+        )),
         Widget::Grid(g) => grid(g, marks),
     }
 }
@@ -108,10 +114,13 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
     let n = g.rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut blocks: Vec<Vec<Block>> = Vec::new();
     let mut widths = vec![0i32; n];
-    for row in &g.rows {
+    for (r, row) in g.rows.iter().enumerate() {
         let mut cells = Vec::new();
         for (c, w) in row.iter().enumerate() {
-            let b = widget(w, marks);
+            let mut b = widget(w, marks);
+            if r == 0 && g.kind == GridKind::Tabs {
+                b = Block::line(format!("/ {} \\", b.lines[0]));
+            }
             if !matches!(w, Widget::Rule(_)) {
                 widths[c] = widths[c].max(b.w);
             }
@@ -121,7 +130,9 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
     }
     let vlines = matches!(g.lines, Lines::All | Lines::Vertical);
     let hlines = matches!(g.lines, Lines::All | Lines::Horizontal);
-    let outer = matches!(g.lines, Lines::All | Lines::Outside) || g.group.is_some();
+    let outer = matches!(g.lines, Lines::All | Lines::Outside)
+        || g.group.is_some()
+        || matches!(g.kind, GridKind::Scroll { .. });
     let sep = if vlines {
         format!(" {} ", marks.v)
     } else {
@@ -154,6 +165,36 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
                 line.push_str(&pad(text, *w));
             }
             body.push((line.trim_end().to_owned(), false));
+        }
+        if r == 0 && matches!(g.kind, GridKind::Tabs | GridKind::Menu) {
+            body.push((marks.h.to_string().repeat(inner.max(1) as usize), false));
+        }
+    }
+    if let GridKind::Scroll {
+        vertical,
+        horizontal,
+    } = g.kind
+    {
+        let bw = body
+            .iter()
+            .map(|(l, _)| width(l))
+            .max()
+            .unwrap_or(0)
+            .max(inner);
+        let last = body.len().saturating_sub(1);
+        if vertical {
+            for (i, (l, _)) in body.iter_mut().enumerate() {
+                let mark = match (i, i == last) {
+                    (0, _) => '^',
+                    (_, true) => 'v',
+                    _ => '#',
+                };
+                *l = format!("{} {mark}", pad(l, bw));
+            }
+        }
+        if horizontal {
+            let span = (bw + if vertical { 2 } else { 0 }).max(2) as usize;
+            body.push((format!("<{}>", "=".repeat(span - 2)), false));
         }
     }
     let label = g
@@ -258,6 +299,26 @@ mod tests {
         );
         let widths: Vec<_> = wide.lines().map(width).collect();
         assert!(widths.iter().all(|w| *w == widths[0]), "{wide}");
+    }
+
+    #[test]
+    fn tabs_menus_trees_and_scroll_bars() {
+        assert_eq!(
+            draw("{/ One | Two\n body\n}\n", Charset::Ascii),
+            "/ One \\  / Two \\\n----------------\nbody\n"
+        );
+        assert_eq!(
+            draw("{* File | Edit }", Charset::Ascii),
+            "File  Edit\n----------\n"
+        );
+        assert_eq!(
+            draw("{T\n + a\n ++ b\n ++ c\n}\n", Charset::Ascii),
+            "+- a\n   +- b\n   +- c\n"
+        );
+        assert_eq!(
+            draw("{SI\n x\n y\n}\n", Charset::Ascii),
+            "+-----+\n| x ^ |\n| y v |\n+-----+\n"
+        );
     }
 
     #[test]
