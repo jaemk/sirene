@@ -499,7 +499,7 @@ fn color(value: &str) -> Option<String> {
 /// pixels, or a dash pattern.
 fn element_value(css: &str, value: &str) -> Option<String> {
     match css {
-        "stroke-width" => value
+        "stroke-width" | "border-radius" => value
             .trim()
             .parse::<f32>()
             .ok()
@@ -598,6 +598,7 @@ fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
         "fontsize" if element.is_empty() => return Some(Target::Theme(&["fontSize"])),
         "borderthickness" if !element.is_empty() && kind != Kind::Sequence => "stroke-width",
         "linestyle" if !element.is_empty() && kind != Kind::Sequence => "stroke-dasharray",
+        "roundcorner" if !element.is_empty() && kind != Kind::Sequence => "border-radius",
         _ => return None,
     };
     if element.is_empty() {
@@ -901,6 +902,26 @@ mod tests {
         assert_eq!(
             skin.elements,
             [("rectangle".to_owned(), "stroke-width", "4px".to_owned())]
+        );
+    }
+
+    #[test]
+    fn round_corner_styles_elements() {
+        let params = read(
+            "skinparam rectangleRoundCorner 12\nskinparam cloudRoundCorner 99\n\
+             skinparam RoundCorner 5\n",
+        );
+        let skin = resolve(&params, Kind::Description);
+        assert_eq!(
+            skin.elements,
+            [("rectangle".to_owned(), "border-radius", "12px".to_owned())]
+        );
+        assert_eq!(skin.diagnostics.len(), 2, "{:?}", skin.diagnostics);
+        let params = read("<style>\nrectangle {\n  RoundCorner 0\n}\n</style>\n");
+        let skin = resolve(&params, Kind::Description);
+        assert_eq!(
+            skin.elements,
+            [("rectangle".to_owned(), "border-radius", "0px".to_owned())]
         );
     }
 

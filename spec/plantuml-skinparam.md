@@ -16,8 +16,10 @@ theme's node colors; the global settings are theme variables (`background`, `nod
 `nodeTextColor`, `fontSize`, `lineColor`) in `Parse::lower_themed`. An element's `BorderThickness` (`LineThickness` in a
 `<style>` block; a number from 0 to 32) and `LineStyle` (`dashed` is `5 5`, `dotted` `2 3`,
 `solid` none, or `dash-gap` separated by `-`, `;`, `,` or a space) become the `stroke-width` and
-`stroke-dasharray` styles, in the same kinds as the colors and not in sequence diagrams. Not
-read, and a warning naming the setting: `FontName`, `roundCorner`, `shadowing`, `monochrome`,
+`stroke-dasharray` styles, in the same kinds as the colors and not in sequence diagrams. An
+element's `RoundCorner` (0 to 32) becomes a `border-radius` style, the corner radius in pixels
+of a node drawn as a rectangle (square when 0, at most half its shorter side). Not
+read, and a warning naming the setting: `FontName`, `shadowing`, `monochrome`,
 the same two settings with no element or in a sequence diagram, and any element a kind does not
 draw. Class diagrams style each node by its declaration keyword
 (`class`, `interface`, `enum`, ...) and containers as `package`; state diagrams style `state`

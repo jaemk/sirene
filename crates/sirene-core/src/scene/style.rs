@@ -27,6 +27,8 @@ pub(super) struct Resolved {
     pub stroke_width: Option<f32>,
     pub dash: Option<Option<(f32, f32)>>,
     pub color: Option<Color>,
+    /// The corner radius of a rectangle, from `border-radius`.
+    pub radius: Option<f32>,
 }
 
 /// Applies `base`, then the named classes in order, then the inline styles; later declarations
@@ -71,6 +73,11 @@ fn apply(out: &mut Resolved, property: &str, value: &str) {
                 out.stroke_width = Some(w.min(MAX_STROKE_WIDTH));
             }
         }
+        "border-radius" => {
+            if let Some(r) = parse_length(value) {
+                out.radius = Some(r.min(MAX_RADIUS));
+            }
+        }
         "stroke-dasharray" => {
             let lengths: Vec<f32> = value
                 .split([',', ' '])
@@ -95,6 +102,9 @@ fn apply(out: &mut Resolved, property: &str, value: &str) {
 /// The widest stroke drawn; a wider `stroke-width` is drawn this wide, so a source cannot make
 /// a line and its markers larger than any drawing.
 const MAX_STROKE_WIDTH: f32 = 32.0;
+
+/// The largest corner radius drawn.
+const MAX_RADIUS: f32 = 64.0;
 
 /// The shortest dash plus gap drawn as dashes; shorter patterns are solid.
 const MIN_DASH_PERIOD: f32 = 1.0;
@@ -313,6 +323,17 @@ mod tests {
         assert_eq!(width("1e30"), Some(MAX_STROKE_WIDTH));
         assert_eq!(width("inf"), None);
         assert_eq!(width("nan"), None);
+    }
+
+    #[test]
+    fn border_radii() {
+        let radius =
+            |v: &str| resolve(&[], &[], &[style("border-radius", v)], &Defs::default()).radius;
+        assert_eq!(radius("0"), Some(0.0));
+        assert_eq!(radius("12px"), Some(12.0));
+        assert_eq!(radius("1e30"), Some(MAX_RADIUS));
+        assert_eq!(radius("-1"), None);
+        assert_eq!(radius("round"), None);
     }
 
     #[test]
