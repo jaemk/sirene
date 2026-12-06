@@ -88,10 +88,8 @@ data are checked in.
   the TFMs lack them, taking italic and skew from a base glyph where one exists. So the
   numbers are measurements of Knuth's Computer Modern, the AMS symbol fonts, `eufm`, and
   `rsfs`, plus KaTeX's TTFs; the fonts are "originally based on MathJax font generation"
-  (KaTeX's `dockers/fonts/README.md`). To do: record each TFM family's license for the
-  THIRD-PARTY-NOTICES entry (Computer Modern and the AMS fonts are freely redistributable;
-  confirm the exact terms for `rsfs10`), and port the generator or the checked-in numbers
-  with the same header. RaTeX carries the same data as Rust
+  (KaTeX's `dockers/fonts/README.md`). Each TFM family's license is recorded in
+  `THIRD-PARTY-NOTICES` (LRES-T4), and the generator is `scripts/katex-metrics.mjs`. RaTeX carries the same data as Rust
   (`ratex-font/src/data/metrics_data.rs`, 98 KB) under MIT.
 - [x] LRES-T7c Done (subsetting stays open). Decided 2026-11-23: the KaTeX TTFs ship whole first, under
   `crates/sirene-core/fonts/katex/` with their OFL; subsetting comes later. To measure then:
@@ -123,11 +121,12 @@ data are checked in.
   subset, which waits for the font (LRES-T7c).
 - [ ] LRES-T3b Check `symbols.ts` against the Unicode math class data and `unicode-math` for
   commands KaTeX lacks that Mermaid or PlantUML users write; list the gaps.
-- [ ] LRES-T4 Done in `THIRD-PARTY-NOTICES`: KaTeX and the KaTeX fonts. Not done: the TeX font
-  metrics' sources (LRES-T7b), whose terms need confirming. Write the THIRD-PARTY-NOTICES entries: KaTeX (MIT, Khan Academy and other
-  contributors, 2013-2020) for code, symbols, metrics, and tests; the KaTeX fonts (OFL 1.1,
-  Design Science 2009-2010 and Khan Academy 2014-2018); the TeX font metrics' sources
-  (LRES-T7b).
+- [x] LRES-T4 Done in `THIRD-PARTY-NOTICES`: KaTeX (MIT, Khan Academy and other contributors,
+  2013-2020) for code, symbols, metrics, and tests; the KaTeX fonts (OFL 1.1, Design Science
+  2009-2010 and Khan Academy 2014-2018); and the TeX font metrics' sources (LRES-T7b), by the
+  license CTAN lists for each: Computer Modern (Knuth License), AMSFonts (OFL 1.1), and `rsfs`
+  ("Free license not otherwise listed"; the CTAN page shows no text or copyright line, so the
+  exact `rsfs10` terms are still unread: only measured numbers are included, not the font).
 - [ ] LRES-T5 Set the size budget and the feature flag. Decided 2026-11-23: a `math` cargo
   feature, on by default, keeps the fonts out of builds that do not draw formulas. Drawing
   clips each stretchy path to its box through a `clip` rectangle on `Primitive::Path`, which

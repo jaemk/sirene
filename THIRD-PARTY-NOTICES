@@ -412,6 +412,21 @@ fonts.
 
 ------------------------------------------------------------------------------
 
+TeX font metrics
+https://ctan.org
+
+crates/sirene-core/src/math/metrics_data.rs holds glyph heights, depths, widths, italic
+corrections, and skew kerns that KaTeX measured from 17 TeX font metric (TFM) files and from its
+own fonts (see KaTeX above). Only these numbers are included, not the fonts. The sources, with
+the license CTAN lists for each package:
+
+* Computer Modern (cmr10, cmbx10, cmbxti10, cmex10, cmmi10, cmmib10, cmsy10, cmbsy10, cmti10,
+  cmtt10, cmss10, cmssbx10, cmssi10; Donald E. Knuth): Knuth License
+* AMSFonts (msam10, msbm10, eufm10; American Mathematical Society): SIL Open Font License 1.1
+* rsfs (rsfs10; Taco Hoekwater and Ralph Smith): "Free license not otherwise listed" by CTAN
+
+------------------------------------------------------------------------------
+
 Noto Sans
 https://notofonts.github.io
 
