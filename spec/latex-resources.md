@@ -73,8 +73,8 @@ data are checked in.
 ## LRES-T Tasks
 
 - [x] LRES-T1a Measure Latin Modern Math (733,736 bytes) and read its license.
-- [ ] LRES-T1b Measure STIX Two Math, Noto Sans Math, Fira Math, Libertinus Math, and TeX Gyre
-  (license, size, coverage, MATH table completeness), then pick one.
+- [x] LRES-T1b Dropped: formulas use the KaTeX fonts (LRES-T2, LRES-T7c), so no other math font
+  is needed.
 - [x] LRES-T7a Read the KaTeX font set's license (OFL 1.1) and sizes (LRES-1).
 - [x] LRES-T7b Check the metrics data's provenance. Read from a clone of KaTeX (2026-11-22):
   `dockers/fonts/buildMetrics.sh` pipes `mapping.pl` (KaTeX character to TeX font character,
@@ -93,7 +93,7 @@ data are checked in.
   confirm the exact terms for `rsfs10`), and port the generator or the checked-in numbers
   with the same header. RaTeX carries the same data as Rust
   (`ratex-font/src/data/metrics_data.rs`, 98 KB) under MIT.
-- [ ] LRES-T7c Decided 2026-11-23: the KaTeX TTFs ship whole first, under
+- [x] LRES-T7c Done (subsetting stays open). Decided 2026-11-23: the KaTeX TTFs ship whole first, under
   `crates/sirene-core/fonts/katex/` with their OFL; subsetting comes later. To measure then:
   which of the 20 faces and glyphs the command table needs,
   and the size after subsetting; check the OFL reserved font names for a renamed subset.
@@ -123,7 +123,8 @@ data are checked in.
   subset, which waits for the font (LRES-T7c).
 - [ ] LRES-T3b Check `symbols.ts` against the Unicode math class data and `unicode-math` for
   commands KaTeX lacks that Mermaid or PlantUML users write; list the gaps.
-- [ ] LRES-T4 Write the THIRD-PARTY-NOTICES entries: KaTeX (MIT, Khan Academy and other
+- [ ] LRES-T4 Done in `THIRD-PARTY-NOTICES`: KaTeX and the KaTeX fonts. Not done: the TeX font
+  metrics' sources (LRES-T7b), whose terms need confirming. Write the THIRD-PARTY-NOTICES entries: KaTeX (MIT, Khan Academy and other
   contributors, 2013-2020) for code, symbols, metrics, and tests; the KaTeX fonts (OFL 1.1,
   Design Science 2009-2010 and Khan Academy 2014-2018); the TeX font metrics' sources
   (LRES-T7b).
@@ -131,4 +132,5 @@ data are checked in.
   feature, on by default, keeps the fonts out of builds that do not draw formulas. Drawing
   clips each stretchy path to its box through a `clip` rectangle on `Primitive::Path`, which
   the SVG, PNG, and GUI renderers honor. The size budget is open.
-- [ ] LRES-T6 Write the generation script and the staleness test.
+- [x] LRES-T6 The generation scripts are `scripts/katex-*.mjs`. A Rust test cannot run node, so
+  the size assertions in the generated tables' tests stand in for a staleness test (LRES-T3a).

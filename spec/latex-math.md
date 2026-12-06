@@ -169,7 +169,7 @@ first subset (LMATH-1) is about 6,000 to 7,000 lines and full KaTeX coverage abo
 | Rust module (`sirene_core::math`) | KaTeX reference (behavior and data, not structure) | Size | Notes |
 |---|---|---|---|
 | `lexer` | `Lexer.ts`, `Token.ts`, `SourceLocation.ts` | 5 KB | Tokens carry byte ranges in the source, for LEMB-5. |
-| `macros`, `expand` | `MacroExpander.ts`, `macros.ts`, `Namespace.ts`, `defineMacro.ts` | 16 KB, 42 KB | Expansion budget and depth bound (LMATH-6). `\gdef`, `\edef`, `\xdef`, `\let`, `\futurelet` are out of scope (LPA-2). |
+| `macros`, `expand` | `MacroExpander.ts`, `macros.ts`, `Namespace.ts`, `defineMacro.ts` | 16 KB, 42 KB | Expansion budget and depth bound (LMATH-6). `\let` and `\futurelet` are out of scope (LPA-2). |
 | `symbols` | `symbols.ts`, `unicodeSymbols.js`, `unicodeAccents.js`, `unicodeScripts.ts`, `unicodeSupOrSub.ts`, `wide-character.ts` | 45 KB and small files | Data; generated and tested against the font (LRES-3). |
 | `parser`, `node` | `Parser.ts`, `parseNode.ts`, `parseTree.ts`, `ParseError.ts`, `Settings.ts`, `strict.ts` | 40 KB | One error with a span; `Settings` reduced to what sirene exposes (no `trust`). |
 | `functions/*` | `functions/*.ts` (accent, arrow, delimsizing, enclose, font, genfrac, horizBrace, kern, lap, mclass, op, operatorname, phantom, sizing, smash, sqrt, styling, supsub, text, underline, and more), `defineFunction.ts` | many small files | Each function is a parse rule plus a box builder; `href`, `includegraphics`, `html*`, `verb` are not ported (LPA-2). |
@@ -303,8 +303,9 @@ Deviations from KaTeX (LMATH-T9):
   only the expandable tokens of the text, a `\noexpand` token coming out as itself (KaTeX's
   `expandTokens`); each token out counts as an expansion. `\bra@set` restores the earlier meaning of both after the
   first separator. Each call is a group, so nesting is bounded by `MAX_DEPTH`. A test checks that
-  every function-defined macro of KaTeX is implemented. Out of scope (LPA-2): `\edef`, `\xdef`,
-  `\let`, `\futurelet`, `\global`, `\long`.
+  every function-defined macro of KaTeX is implemented. `\edef` and `\xdef` expand their body
+  with the same `expand_tokens`, and `\global` and `\long` read their prefixes in a loop. Out of
+  scope (LPA-2): `\let`, `\futurelet`.
 - Baseline tests (`math::baseline`): the expander reads all 449 inputs KaTeX parses, and all 449
   end cleanly. For the 22 inputs KaTeX rejects with an expansion-level error (`Extra }`,
   a `\def` or `\newcommand` error, too many expansions, and the like) the expander gives the
@@ -324,10 +325,8 @@ More deviations (LMATH-T9):
 | `\def` and `\newcommand` | `\def` is a parser function; `\newcommand` a macro | both run in the expander | one place for definitions and their scope |
 | Macro lookup | strings keyed by text | `Key` enum, borrowed | no allocation per lookup |
 | `\arraystretch` | the macro is expanded to text | the macro's body text is read without expanding it | a table's stretch is a plain number in practice |
-| `\global` | prefix that makes the next `\def`, `\let` or `\futurelet` global | reported as unsupported | out of scope (LMATH-12); `\gdef` is supported |
-| `\long` | prefix that lets the next definition's arguments span paragraphs | reported as unsupported | out of scope (LMATH-12) |
-| `\edef` | defines a macro whose body is expanded at definition time | reported as unsupported | out of scope (LMATH-12) |
-| `\xdef` | `\edef` made global | reported as unsupported | out of scope (LMATH-12) |
+| `\global`, `\long` | prefixes for the next `\def`, `\let` or `\futurelet` | prefixes for `\def`, `\gdef`, `\edef`, `\xdef`, and each other; `\let` and `\futurelet` after one are "Invalid token after macro prefix" | `\let` and `\futurelet` are out of scope (LMATH-12) |
+| `\edef`, `\xdef` | define a macro whose body is expanded at definition time (`\xdef` globally) | the same, run in the expander | definitions are macros (the `\def` row) |
 | `\def` as a script argument | "Got function '\def' with no arguments as superscript" | the script reads what follows the definition (`2^\def\foo{1}2` is `2^2`) | definitions are macros (the row above) |
 | Parse nodes | JS objects with a `type` string | `Node { kind: NodeKind, mode, span }`, one enum | LMATH-13 |
 | Bare size text | the longest run of tokens that fits a size, without limit | at most 64 bytes (`MAX_SIZE_TEXT`) | each token is tested against the text so far; LMATH-6 |
@@ -431,11 +430,10 @@ Parser (`ast.rs`, `parser.rs`, `functions.rs`, `unicode_data.rs`), the first of 
   nodes and `\\cd...` arrows.
   `parse_with` takes the display-mode setting. Functions that read the rest of a table cell
   (`\displaystyle`, `\color`, the size commands) stop at the cell's `\\` as KaTeX's do.
-- Baseline (`math::baseline::the_parser_agrees_with_katex`): of the 615 inputs that need no
-  macro settings, 610 give exactly KaTeX's tree or KaTeX's error, 5 stop at a function not
-  built (`\global`, `\long`, `\edef`, `\xdef`, out of scope as LMATH-12), and one is a listed
-  deviation. No input differs. The first number rises and the second falls as functions land.
-  On a difference the test prints the path of the first differing field.
+- Baseline (`math::baseline::the_parser_agrees_with_katex`): of the 616 inputs that need no
+  macro settings, 615 give exactly KaTeX's tree or KaTeX's error, and one is a listed
+  deviation. No input differs and none stops at an unbuilt function. On a difference the test
+  prints the path of the first differing field.
 - `\verb|x|` (`Verb`, always text mode) is read from the lexer's `Verb` token.
 
 Layout state (`style.rs`, `metrics.rs`, `options.rs`), the first of the layout stage:
@@ -557,7 +555,7 @@ Layout (`layout/`, KaTeX's `buildHTML.ts` and the HTML builders of `functions/`)
   ranges KaTeX has no font for (bold script, bold italic sans serif, double-struck digits,
   lowercase script, Greek) take the ordinary path and have no size.
 - `math::baseline` holds layout to KaTeX's `katex-html` height and depth: all 447 formulas
-  KaTeX builds agree to 1e-4 em.
+  KaTeX builds (448 of them) agree to 1e-4 em.
 
 Nothing is left unbuilt in LMATH-9. The fuzz target for the lexer waits for a public entry
 point, since `fuzz/` reaches only public items; until then the property test covers it.
@@ -575,11 +573,11 @@ tracker; this one holds what is left for the engine itself.
   (LPA-T4).
 - [x] LMATH-T4 Decide in-tree or an existing crate: in-tree (LMATH-11).
 - [x] LMATH-T5 Build in the order of LMATH-9, to the design of LMATH-13.
-- [ ] LMATH-T6 Read the KaTeX behavior for the first subset, then write the Rust types for
+- [x] LMATH-T6 Read the KaTeX behavior for the first subset, then write the Rust types for
   tokens, parse nodes, options, and boxes (LMATH-13) before any logic, and review them. Done:
   errors, limits, tokens, the lexer, the expander, the parser and its functions, `Style`,
-  `Options`, the font parameters, the glyph metrics, the box tree (LMATH-14), and the core of
-  layout. Next: layout of the remaining nodes.
+  `Options`, the font parameters, the glyph metrics, the box tree (LMATH-14), and layout of
+  every node KaTeX's baseline reaches: parse and layout agree with the oracle on every input.
 - [ ] LMATH-T8 Port the baseline tests as data (LMATH-13). Done so far:
   `scripts/katex-fixtures.mjs` (needs node, KaTeX 0.19.1, and the `yaml` package; setup in its
   header) extracts the `expect`...`` cases of `katex-spec.ts` and the `ss_data.yaml` inputs, runs

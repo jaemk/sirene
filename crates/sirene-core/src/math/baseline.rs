@@ -731,7 +731,7 @@ fn the_parser_agrees_with_katex() {
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
     // This count falls as the parser gains the functions.
-    assert_eq!((same, unsupported), (610, 5));
+    assert_eq!((same, unsupported), (615, 0));
 }
 
 /// Layout gives each formula KaTeX parses the height and depth KaTeX gives it, or says the
@@ -775,7 +775,7 @@ fn layout_agrees_with_katex_on_height_and_depth() {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
-    assert_eq!((same, not_yet), (447, 0));
+    assert_eq!((same, not_yet), (448, 0));
 }
 
 /// A development aid, not a check: which nodes stop layout of the most baseline inputs. Run
