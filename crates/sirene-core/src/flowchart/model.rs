@@ -152,12 +152,17 @@ impl Label {
     /// `_italic_` become styles (FLOWMO-6); markers without a partner stay as text. Plain labels
     /// are one unstyled span per line.
     pub fn spans(&self) -> Vec<Vec<Span>> {
+        // PlantUML text (`Delim::Latex`) is Creole: `**bold**` and `//italic//`, and the tags
+        // `<b>` and `<i>`. A label with a formula keeps its source for the fallback text.
+        let creole = self.delim == Delim::Latex && !self.markdown && !self.has_formula();
         self.text
             .split('\n')
             .map(|line| {
                 let line = clean(line);
                 if self.markdown {
                     markdown_spans(&line)
+                } else if creole {
+                    crate::plantuml::creole::label_spans(&line)
                 } else {
                     vec![Span::plain(line)]
                 }
