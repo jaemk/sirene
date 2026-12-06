@@ -28,9 +28,25 @@ pub enum Lines {
     Outside,
 }
 
+/// What a grid is drawn as (PSALT-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GridKind {
+    #[default]
+    Plain,
+    /// `{/`: the first row is a row of tabs.
+    Tabs,
+    /// `{*`: the first row is a menu bar.
+    Menu,
+    /// `{T`: each row is a `Widget::Node`.
+    Tree,
+    /// `{S` (both), `{SI` (vertical), `{S-` (horizontal): scroll bars along the edges.
+    Scroll { vertical: bool, horizontal: bool },
+}
+
 /// A grid of cells, `|` between columns and a line per row.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Grid {
+    pub kind: GridKind,
     pub lines: Lines,
     /// `{^"title" ...}`: a group box with this title (empty for an untitled one).
     pub group: Option<String>,
@@ -60,6 +76,11 @@ pub enum Widget {
     Drop(String),
     /// `..`, `==`, `~~`, or `--` alone in a cell: a rule across the row.
     Rule(char),
+    /// One line of a `{T` tree: `++ text` is depth 2.
+    Node {
+        depth: usize,
+        text: String,
+    },
     Grid(Grid),
 }
 
@@ -173,29 +194,34 @@ impl Parser<'_> {
             Some(b'-') => grid.lines = Lines::Horizontal,
             Some(b'+') => grid.lines = Lines::Outside,
             Some(b'^') => grid.group = Some(String::new()),
-            Some(c @ (b'/' | b'*' | b'T' | b'S'))
-                if matches!(c, b'/' | b'*')
-                    || matches!(self.src.get(self.at + 1), None | Some(b' ' | b'\n' | b'\r')) =>
-            {
-                let what = match c {
-                    b'/' => "tabs",
-                    b'*' => "menus",
-                    b'T' => "trees",
-                    _ => "scroll bars",
+            Some(b'/') => grid.kind = GridKind::Tabs,
+            Some(b'*') => grid.kind = GridKind::Menu,
+            Some(b'T') if self.blank_after(1) => grid.kind = GridKind::Tree,
+            Some(b'S') => {
+                let (vertical, horizontal, len) = match self.src.get(self.at + 1) {
+                    Some(b'I') if self.blank_after(2) => (true, false, 2),
+                    Some(b'-') if self.blank_after(2) => (false, true, 2),
+                    _ if self.blank_after(1) => (true, true, 1),
+                    _ => (false, false, 0),
                 };
-                self.d.push(Diagnostic::warning(
-                    self.range(self.at - 1, self.at + 1),
-                    format!(
-                        "`{{{}` {what} are not drawn; drawing a plain grid",
-                        c as char
-                    ),
-                ));
-                self.at += 1;
+                if len > 0 {
+                    grid.kind = GridKind::Scroll {
+                        vertical,
+                        horizontal,
+                    };
+                    self.at += len - 1;
+                }
             }
             _ => {}
         }
-        if grid.lines != Lines::None || grid.group.is_some() {
+        if grid.lines != Lines::None
+            || grid.group.is_some()
+            || !matches!(grid.kind, GridKind::Plain)
+        {
             self.at += 1;
+        }
+        if grid.kind == GridKind::Tree {
+            return self.tree(open, grid);
         }
         if grid.group.is_some() {
             self.skip_spaces();
@@ -226,6 +252,55 @@ impl Parser<'_> {
                     }
                     if self.at == before {
                         self.at += 1;
+                    }
+                }
+            }
+        }
+        grid
+    }
+
+    /// Whether the byte `n` ahead of the cursor ends a style word: a space, a newline, or the end.
+    fn blank_after(&self, n: usize) -> bool {
+        matches!(
+            self.src.get(self.at + n),
+            None | Some(b' ' | b'\t' | b'\n' | b'\r')
+        )
+    }
+
+    /// The lines of a `{T` tree, up to the closing `}`: a run of `+` gives the depth.
+    fn tree(&mut self, open: usize, mut grid: Grid) -> Grid {
+        loop {
+            self.skip_blank();
+            match self.peek() {
+                None => {
+                    self.d.push(Diagnostic::new(
+                        self.range(open, open + 1),
+                        "`{` has no closing `}`",
+                    ));
+                    break;
+                }
+                Some(b'}') => {
+                    self.at += 1;
+                    break;
+                }
+                Some(_) => {
+                    let start = self.at;
+                    while !matches!(self.peek(), None | Some(b'\n' | b'}')) {
+                        self.at += 1;
+                    }
+                    let line = self.text[start..self.at].trim();
+                    let depth = line.bytes().take_while(|&b| b == b'+').count();
+                    let text = line[depth..].trim();
+                    if depth > MAX_DEPTH {
+                        self.d.push(Diagnostic::new(
+                            self.range(start, self.at),
+                            format!("tree items nest more than {MAX_DEPTH} levels deep"),
+                        ));
+                    } else if !text.is_empty() {
+                        grid.rows.push(vec![Widget::Node {
+                            depth,
+                            text: text.to_owned(),
+                        }]);
                     }
                 }
             }
@@ -409,6 +484,55 @@ mod tests {
     }
 
     #[test]
+    fn tabs_menus_trees_and_scroll_bars() {
+        let (w, d) = parse("{/ General | Fonts }");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(w.root.kind, GridKind::Tabs);
+        assert_eq!(w.root.rows, vec![vec![text("General"), text("Fonts")]]);
+        let (w, d) = parse("{* File | Edit }");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(w.root.kind, GridKind::Menu);
+        let (w, d) = parse("{T\n + World\n ++ America\n +++ Canada\n ++ Europe\n}");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(w.root.kind, GridKind::Tree);
+        let nodes: Vec<_> = w
+            .root
+            .rows
+            .iter()
+            .map(|r| match &r[0] {
+                Widget::Node { depth, text } => (*depth, text.as_str()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            nodes,
+            [(1, "World"), (2, "America"), (3, "Canada"), (2, "Europe")]
+        );
+        for (src, v, h) in [
+            ("{S\n a\n}", true, true),
+            ("{SI\n a\n}", true, false),
+            ("{S-\n a\n}", false, true),
+        ] {
+            let (w, d) = parse(src);
+            assert!(d.is_empty(), "{d:?}");
+            assert_eq!(
+                w.root.kind,
+                GridKind::Scroll {
+                    vertical: v,
+                    horizontal: h
+                }
+            );
+            assert_eq!(w.root.rows, vec![vec![text("a")]]);
+        }
+        // Text that merely starts with a style letter is a plain grid.
+        let (w, d) = parse("{Some | text}");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(w.root.kind, GridKind::Plain);
+        let (_, d) = parse("{T\n a");
+        assert_eq!(d[0].message, "`{` has no closing `}`");
+    }
+
+    #[test]
     fn single_line_and_implicit_grids() {
         let (w, d) = parse("{ [ Yes ] | [ No ] }");
         assert!(d.is_empty(), "{d:?}");
@@ -424,9 +548,6 @@ mod tests {
         let (_, d) = parse("{\n a\n");
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].message, "`{` has no closing `}`");
-        let (w, d) = parse("{T\n a\n}");
-        assert_eq!(w.root.rows.len(), 1);
-        assert!(d[0].message.contains("trees"), "{d:?}");
         let (_, d) = parse("{\n a\n} extra");
         assert_eq!(d[0].message, "text after the closing `}` is ignored");
         let deep = "{".repeat(200);

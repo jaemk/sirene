@@ -5,7 +5,7 @@ use super::shapes::{self, BoxF};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
 };
-use crate::salt::{Grid, Lines, Widget, Wireframe};
+use crate::salt::{Grid, GridKind, Lines, Widget, Wireframe};
 
 const MARGIN: f32 = 10.0;
 const ROW_H: f32 = 24.0;
@@ -18,8 +18,18 @@ const BOX_GAP: f32 = 6.0;
 const FIELD_MIN: f32 = 80.0;
 const RULE_H: f32 = 10.0;
 const TITLE_H: f32 = 10.0;
+/// Width of a scroll bar, and the room a tab or menu entry takes around its text.
+const BAR: f32 = 12.0;
+/// Space between the content and a scroll bar.
+const BAR_GAP: f32 = 4.0;
+const TAB_PAD: f32 = 5.0;
+/// Indent of each tree level, and the room for the marker before a tree item's text.
+const INDENT: f32 = 14.0;
+const MARKER: f32 = 12.0;
 
 struct Dim {
+    /// Room taken by a vertical scroll bar on the right.
+    bar_w: f32,
     cols: Vec<f32>,
     rows: Vec<f32>,
     pad: f32,
@@ -65,6 +75,9 @@ impl<M: TextMetrics> Draw<'_, M> {
             }
             Widget::Field(t) => ((self.text_w(t) + 12.0).max(FIELD_MIN), ROW_H),
             Widget::Drop(t) => ((self.text_w(t) + 32.0).max(FIELD_MIN), ROW_H),
+            Widget::Node { depth, text } => {
+                (*depth as f32 * INDENT + MARKER + self.text_w(text), ROW_H)
+            }
             Widget::Grid(g) => {
                 let d = self.measure(g);
                 (d.w, d.h)
@@ -95,9 +108,20 @@ impl<M: TextMetrics> Draw<'_, M> {
             .as_deref()
             .filter(|t| !t.is_empty())
             .map_or(0.0, |t| self.text_w(t) + 16.0);
-        let w = (cols.iter().sum::<f32>() + gaps_x + pad * 2.0).max(title_w + pad * 2.0);
-        let h = rows.iter().sum::<f32>() + gaps_y + pad * 2.0 + top;
+        let (bar_w, bar_h) = match g.kind {
+            GridKind::Scroll {
+                vertical,
+                horizontal,
+            } => (
+                if vertical { BAR + BAR_GAP } else { 0.0 },
+                if horizontal { BAR + BAR_GAP } else { 0.0 },
+            ),
+            _ => (0.0, 0.0),
+        };
+        let w = (cols.iter().sum::<f32>() + gaps_x + pad * 2.0 + bar_w).max(title_w + pad * 2.0);
+        let h = rows.iter().sum::<f32>() + gaps_y + pad * 2.0 + top + bar_h;
         Dim {
+            bar_w,
             cols,
             rows,
             pad,
@@ -252,24 +276,99 @@ impl<M: TextMetrics> Draw<'_, M> {
                     stroke: None,
                 }));
             }
+            Widget::Node { depth, text } => {
+                let left = x + *depth as f32 * INDENT;
+                // A short stub from the parent's column to the item.
+                self.line(
+                    Pt::new(left + 2.0, mid),
+                    Pt::new(left + MARKER - 3.0, mid),
+                    None,
+                );
+                self.text(text, left + MARKER, mid);
+            }
             Widget::Grid(g) => self.grid(g, x, y),
         }
+    }
+
+    /// The outline of a tab or menu entry around `b`.
+    fn tab(&mut self, b: BoxF, fill: Option<Color>) {
+        self.rect(b, 3.0, fill);
+    }
+
+    /// A scroll bar in `b`: the track, a thumb, and an arrow at each end. `vertical` runs it down.
+    fn scroll_bar(&mut self, b: BoxF, vertical: bool) {
+        self.rect(b, 0.0, Some(self.theme.node_fill));
+        let (len, cross) = if vertical { (b.h, b.w) } else { (b.w, b.h) };
+        let at = |u: f32, v: f32| {
+            if vertical {
+                (b.x + v, b.y + u)
+            } else {
+                (b.x + u, b.y + v)
+            }
+        };
+        let mid = cross / 2.0;
+        for (tip, dir) in [(3.0, 1.0), (len - 3.0, -1.0)] {
+            self.out.push(el(Primitive::Path {
+                clip: None,
+                segments: shapes::polygon(&[
+                    at(tip, mid),
+                    at(tip + dir * 3.0, mid - 3.0),
+                    at(tip + dir * 3.0, mid + 3.0),
+                ]),
+                fill: Some(self.theme.edge),
+                stroke: None,
+            }));
+        }
+        let (from, to) = (len * 0.2 + 4.0, len * 0.5 + 4.0);
+        let (p, q) = (at(from, 2.0), at(to, cross - 2.0));
+        self.rect(
+            BoxF {
+                x: p.0.min(q.0),
+                y: p.1.min(q.1),
+                w: (q.0 - p.0).abs(),
+                h: (q.1 - p.1).abs(),
+            },
+            0.0,
+            Some(self.theme.background),
+        );
     }
 
     /// Draws `g` with its top left at `(x, y)`.
     fn grid(&mut self, g: &Grid, x: f32, y: f32) {
         let d = self.measure(g);
         let (left, top) = (x + d.pad, y + d.pad + d.top);
-        let inner_w = d.w - d.pad * 2.0;
+        let inner_w = d.w - d.pad * 2.0 - d.bar_w;
         let mut ys = Vec::with_capacity(d.rows.len());
         let mut cy = top;
         for (r, row) in g.rows.iter().enumerate() {
             ys.push(cy);
             let mut cx = left;
             let mut rule = None;
+            if r == 0 && g.kind == GridKind::Menu {
+                let bar = BoxF {
+                    x,
+                    y: cy,
+                    w: d.w,
+                    h: d.rows[0],
+                };
+                self.rect(bar, 0.0, Some(self.theme.node_fill));
+            }
+            if r == 0 && g.kind == GridKind::Tabs {
+                let base = cy + d.rows[0] + ROW_GAP / 2.0;
+                self.line(Pt::new(x, base), Pt::new(x + d.w, base), None);
+            }
             for (c, w) in row.iter().enumerate() {
                 if let Widget::Rule(ch) = w {
                     rule = Some(*ch);
+                }
+                if r == 0 && g.kind == GridKind::Tabs {
+                    let b = BoxF {
+                        x: cx - TAB_PAD,
+                        y: cy,
+                        w: d.cols[c] + TAB_PAD * 2.0,
+                        h: d.rows[0] + ROW_GAP / 2.0,
+                    };
+                    self.tab(b, (c > 0).then_some(self.theme.node_fill));
                 }
                 self.widget(w, cx, cy, d.cols[c], d.rows[r]);
                 cx += d.cols[c] + COL_GAP;
@@ -301,6 +400,31 @@ impl<M: TextMetrics> Draw<'_, M> {
         match g.lines {
             Lines::All | Lines::Outside => self.rect(outer, 0.0, None),
             Lines::Vertical | Lines::Horizontal | Lines::None => {}
+        }
+        if let GridKind::Scroll {
+            vertical,
+            horizontal,
+        } = g.kind
+        {
+            self.rect(outer, 0.0, None);
+            if vertical {
+                let b = BoxF {
+                    x: x + d.w - BAR,
+                    y,
+                    w: BAR,
+                    h: d.h - if horizontal { BAR } else { 0.0 },
+                };
+                self.scroll_bar(b, true);
+            }
+            if horizontal {
+                let b = BoxF {
+                    x,
+                    y: y + d.h - BAR,
+                    w: d.w - if vertical { BAR } else { 0.0 },
+                    h: BAR,
+                };
+                self.scroll_bar(b, false);
+            }
         }
         if let Some(title) = &g.group {
             self.rect(outer, 3.0, None);
@@ -377,6 +501,48 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, ["a", "OK", "b", "c", "f", "d"]);
+    }
+
+    #[test]
+    fn draws_tabs_menus_trees_and_scroll_bars() {
+        let texts = |src: &str| {
+            let (w, d) = crate::salt::parse(src);
+            assert!(d.is_empty(), "{d:?}");
+            let scene = salt(&w, &Approx, &Theme::LIGHT);
+            let texts: Vec<_> = scene
+                .elements
+                .iter()
+                .filter_map(|e| match &e.primitive {
+                    Primitive::Text { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            (scene, texts)
+        };
+        let plain = texts("{\n a | b\n}\n").0;
+        let (tabs, t) = texts("{/ a | b\n}\n");
+        assert_eq!(t, ["a", "b"]);
+        assert!(tabs.elements.len() > plain.elements.len());
+        let (menu, t) = texts("{* a | b }\n");
+        assert_eq!(t, ["a", "b"]);
+        assert!(menu.elements.len() > plain.elements.len());
+        let (tree, t) = texts("{T\n + a\n ++ b\n}\n");
+        assert_eq!(t, ["a", "b"]);
+        // The deeper item is drawn further right.
+        let xs: Vec<f32> = tree
+            .elements
+            .iter()
+            .filter_map(|e| match &e.primitive {
+                Primitive::Text { center, .. } => Some(center.x),
+                _ => None,
+            })
+            .collect();
+        assert!(xs[1] > xs[0]);
+        let flat = texts("{\n a\n}\n").0;
+        let (scroll, _) = texts("{S\n a\n}\n");
+        assert!(scroll.width > flat.width && scroll.height > flat.height);
+        let (vertical, _) = texts("{SI\n a\n}\n");
+        assert!(vertical.width > flat.width && vertical.height == flat.height);
     }
 
     #[test]

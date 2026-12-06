@@ -3,7 +3,7 @@
 PlantUML `@startsalt` documents (PUML-2), drawn as a wireframe in a wireframe model
 (`sirene_core::salt`) with its own scene builder (`scene/salt.rs`) and ASCII renderer
 (`ascii/salt.rs`) (LANGS-2). Reference: <https://plantuml.com/salt>. Status: partial; the
-widgets and grids below are drawn, the rest is a warning.
+widgets, grids, tabs, menu bars, trees, and scroll bars below are drawn, the rest is a warning.
 
 ## PSALT-1 Widgets
 
@@ -19,9 +19,13 @@ outside only. A nested `{ }` is a sub-grid. `{^"title" ... }` is a group box. Th
 `..`, `==`, `~~`, and `--` alone in a cell draw a rule across the row. Rows without an outer
 `{ }` are one plain grid. Nesting deeper than 64 levels is an error.
 
-Not read: `{/ a | b }` tabs, `{* ... }` menu bars, `{T ...}` trees, and `{S ...}` scroll bars
-are a warning naming the construct and are drawn as a plain grid. `*` spanning a cell to the
-left and `.` leaving one empty in a table are text.
+`{/ a | b }` is a row of tabs (the first drawn selected) over a line; `{* a | b }` is a menu bar
+filled across the grid's width. Rows after the first of a menu (its drop-downs) are drawn as
+plain rows. `{T` is a tree: each line is a `Widget::Node` whose `+` count is its depth, drawn
+indented with a stub. `{S` draws a vertical and a horizontal scroll bar, `{SI` the vertical,
+`{S-` the horizontal, in a border around the grid. `GridKind` in the model holds which. A `{T`
+or `{S` not followed by a blank is a plain grid whose first cell starts with that letter.
+`*` spanning a cell to the left and `.` leaving one empty in a table are text.
 
 ## PSALT-3 Not drawn
 
@@ -40,4 +44,4 @@ A wireframe draws read-only (LANGS-5), with every widget owned by the diagram.
   metrics (DISPLA-4) decide the sizes here, so output differs.
 - `{{salt ... }}` inside an activity diagram is a node holding a wireframe, which the graph
   model has no shape for.
-- Menus, tabs, trees, and scroll bars.
+- Menu drop-downs, tree line styles (`{T!`, `{T-`, `{T+`), and tabs with a body panel.
