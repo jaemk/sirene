@@ -1442,6 +1442,7 @@ mod tests {
         expand(src).unwrap_err().message
     }
 
+    #[cfg(feature = "math")]
     #[test]
     fn an_error_span_from_a_macro_body_stays_inside_the_source() {
         // The unit `xx` comes from the definition, before the number that was read after it.
