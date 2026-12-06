@@ -12,7 +12,10 @@ pub struct MathError {
 }
 
 impl MathError {
+    /// A range that runs backwards, as one does when it joins tokens from a macro's definition
+    /// and its call, is turned around.
     pub(crate) fn new(message: impl Into<String>, span: Range<usize>) -> Self {
+        let span = span.start.min(span.end)..span.start.max(span.end);
         Self {
             message: message.into(),
             span,
@@ -41,6 +44,8 @@ mod tests {
         let e = MathError::new("Undefined control sequence: \\foo", 3..7);
         assert_eq!(e.to_string(), "Undefined control sequence: \\foo at 3..7");
         assert_eq!(MathError::new("", 0..0).to_string(), " at 0..0");
+        let (start, end) = (7, 3);
+        assert_eq!(MathError::new("", start..end).span, 3..7);
         let boxed: Box<dyn std::error::Error> = Box::new(e.clone());
         assert!(boxed.source().is_none());
         assert_eq!(boxed.to_string(), e.to_string());

@@ -1442,6 +1442,26 @@ mod tests {
         expand(src).unwrap_err().message
     }
 
+    #[cfg(feature = "math")]
+    #[test]
+    fn an_error_span_from_a_macro_body_stays_inside_the_source() {
+        // The unit `xx` comes from the definition, before the number that was read after it.
+        let src = "\\edef0{x}\\edef0{00}\\kern10pt 0em";
+        for src in [src, "\\edef0{x}\\edef0{00}\\sqrt2^3m\\kern1000e0"] {
+            for style in [
+                crate::math::MathStyle::Display,
+                crate::math::MathStyle::Text,
+            ] {
+                if let Err(e) = crate::math::typeset(src, style) {
+                    assert!(e.span.start <= e.span.end && e.span.end <= src.len());
+                }
+            }
+        }
+        let src = "\\edef0{x}\\sqrt2^3m\\kern1000e\u{1}\0\0\0\0\0\0L00em x}\\smavh{\\rai0em}{\\smash{\\raisebox{1000em\0\0\0\0\0\0\0\0}edef0{00}\\edef0{00}\\edef0{00}\\edef0{00}";
+        let e = crate::math::typeset(src, crate::math::MathStyle::Text).unwrap_err();
+        assert!(e.span.start <= e.span.end && e.span.end <= src.len());
+    }
+
     #[test]
     fn text_without_macros_passes_through() {
         assert_eq!(expand("a+b\\frac{1}{2}").unwrap(), "a+b\\frac{1}{2}");
