@@ -10,7 +10,9 @@ A closed outline of `+`, `-`, and `|` is a box (the smallest outline from each `
 corner; boxes nest and share edges); `/` and `\` corners round it. A tag in the box
 sets a shape: `{c}` choice, `{d}` document, `{io}` input and output, `{mo}` manual operation,
 `{o}` ellipse, `{s}` storage, `{tr}` trapezoid. Tags are read and removed from the text, and
-the shape is drawn as a rectangle with a warning. `cRED`, `cGRE`, `cBLU`, `cPNK`, `cYEL`,
+the scene draws the outline: a diamond, a rectangle with a wavy bottom, a right-leaning
+parallelogram, a trapezoid narrower at the bottom (`{mo}`) or the top (`{tr}`), an ellipse, and
+a cylinder. The text renderer keeps the rectangle, as it redraws the grid as read. `cRED`, `cGRE`, `cBLU`, `cPNK`, `cYEL`,
 `cBLK`, `cGRY`, `cWHT`, and `cXXX` (three hex digits) fill a box, and the text inside is its
 label. Lines of `-`, `|`, `=`, and `:` join boxes, with `>`, `<`, `^`, and `v` as arrowheads;
 `=` and `:` are dashed. A single `-` or `|` is text. Text is split into runs at two spaces.

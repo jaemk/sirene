@@ -19,6 +19,86 @@ fn el(primitive: Primitive) -> Element {
     }
 }
 
+/// The outline of the box `r` for a `{x}` shape tag (PDITAA-1), or `None` for a tag with no
+/// shape of its own. `cw` and `ch` are the cell size: slants and curves are a cell deep.
+fn outline(tag: &str, r: BoxF, cw: f32, ch: f32) -> Option<Vec<Segment>> {
+    let (left, top, right, bottom) = (r.x, r.y, r.right(), r.bottom());
+    let (mx, my) = ((left + right) / 2.0, (top + bottom) / 2.0);
+    let slant = (cw * 1.5).min(r.w / 4.0);
+    Some(match tag {
+        // Choice: a diamond.
+        "c" => shapes::polygon(&[(mx, top), (right, my), (mx, bottom), (left, my)]),
+        // Input and output: a parallelogram leaning right.
+        "io" => shapes::polygon(&[
+            (left + slant, top),
+            (right, top),
+            (right - slant, bottom),
+            (left, bottom),
+        ]),
+        // Trapezoid: narrower at the top.
+        "tr" => shapes::polygon(&[
+            (left + slant, top),
+            (right - slant, top),
+            (right, bottom),
+            (left, bottom),
+        ]),
+        // Manual operation: narrower at the bottom.
+        "mo" => shapes::polygon(&[
+            (left, top),
+            (right, top),
+            (right - slant, bottom),
+            (left + slant, bottom),
+        ]),
+        "o" => shapes::ellipse(Pt::new(mx, my), r.w / 2.0, r.h / 2.0),
+        // Document: a wavy bottom edge.
+        "d" => {
+            let wave = (ch * 0.4).min(r.h / 4.0);
+            let base = bottom - wave;
+            vec![
+                Segment::Move(Pt::new(left, top)),
+                Segment::Line(Pt::new(right, top)),
+                Segment::Line(Pt::new(right, base)),
+                Segment::Cubic {
+                    c1: Pt::new(left + r.w * 0.75, base + wave * 2.0),
+                    c2: Pt::new(left + r.w * 0.25, base - wave * 2.0),
+                    to: Pt::new(left, base),
+                },
+                Segment::Close,
+            ]
+        }
+        // Storage: a cylinder, its top rim drawn in full.
+        "s" => {
+            let ry = (ch * 0.5).min(r.h / 4.0);
+            let rx = Pt::new(r.w / 2.0, ry);
+            vec![
+                Segment::Move(Pt::new(left, top + ry)),
+                Segment::Arc {
+                    radii: rx,
+                    large: false,
+                    sweep: true,
+                    to: Pt::new(right, top + ry),
+                },
+                Segment::Line(Pt::new(right, bottom - ry)),
+                Segment::Arc {
+                    radii: rx,
+                    large: false,
+                    sweep: true,
+                    to: Pt::new(left, bottom - ry),
+                },
+                Segment::Close,
+                Segment::Move(Pt::new(left, top + ry)),
+                Segment::Arc {
+                    radii: rx,
+                    large: false,
+                    sweep: false,
+                    to: Pt::new(right, top + ry),
+                },
+            ]
+        }
+        _ => return None,
+    })
+}
+
 /// Draws `drawing` (PDITAA-3).
 pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
     let size = theme.font_size;
@@ -50,15 +130,16 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             w: c.x - a.x,
             h: c.y - a.y,
         };
-        let segments = if b.round {
-            shapes::rounded(rect, ch.min(cw * 2.0))
-        } else {
-            shapes::polygon(&[
+        let tagged = b.tag.as_deref().and_then(|t| outline(t, rect, cw, ch));
+        let segments = match tagged {
+            Some(segments) => segments,
+            None if b.round => shapes::rounded(rect, ch.min(cw * 2.0)),
+            None => shapes::polygon(&[
                 (rect.x, rect.y),
                 (rect.right(), rect.y),
                 (rect.right(), rect.bottom()),
                 (rect.x, rect.bottom()),
-            ])
+            ]),
         };
         let fill = b.fill.map_or(DEFAULT_FILL, |[r, g, bl]| {
             Color::rgb(u32::from_be_bytes([0, r, g, bl]))
@@ -154,6 +235,37 @@ mod tests {
                 assert!(center.x + Approx.width(text, *size) / 2.0 <= scene.width);
             }
         }
+    }
+
+    #[test]
+    fn shape_tags_change_the_outline() {
+        let path = |tag: &str| {
+            let src = format!(
+                "+--------+\n| {{{tag}}} a{}|\n+--------+\n",
+                " ".repeat(3 - tag.len())
+            );
+            let (d, diags) = crate::ditaa::parse(&src, "", 0);
+            assert!(diags.is_empty(), "{tag}: {diags:?}");
+            let scene = ditaa(&d, &Approx, &Theme::LIGHT);
+            match &scene.elements[0].primitive {
+                Primitive::Path { segments, .. } => segments.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let rect = path("x");
+        for tag in ["c", "d", "io", "mo", "o", "s", "tr"] {
+            assert_ne!(path(tag), rect, "{tag}");
+        }
+        // A diamond has four corners and a cylinder two arcs and a rim.
+        assert_eq!(path("c").len(), 5);
+        let arcs = |tag| {
+            path(tag)
+                .iter()
+                .filter(|s| matches!(s, Segment::Arc { .. }))
+                .count()
+        };
+        assert_eq!(arcs("s"), 3);
+        assert_eq!(arcs("o"), 2);
     }
 
     #[test]
