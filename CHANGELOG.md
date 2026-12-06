@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Read PlantUML element `BorderThickness`, `LineThickness`, and `LineStyle` settings as border width and dashes.
 - Read `\edef`, `\xdef`, `\global`, and `\long` in formulas; the parser now agrees with KaTeX on every baseline input.
 - Draw PlantUML Salt tabs `{/`, menu bars `{*`, trees `{T`, and scroll bars `{S`, `{SI`, `{S-`. Add `GridKind` and `Widget::Node` to the `salt` module.
 - Draw PlantUML `@startwire` diagrams: components placed by a cursor with `goto`, `move`, and columns, spots, `print` text, and horizontal and vertical links and buses, with PlantUML's label alignment and bus band position. A link that would run backwards is a warning. Add `Diagram::Wire` and the `wire` module.

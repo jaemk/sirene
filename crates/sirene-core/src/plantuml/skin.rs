@@ -495,6 +495,46 @@ fn color(value: &str) -> Option<String> {
     crate::scene::parse_color(&css).map(|_| css)
 }
 
+/// The CSS value of the element setting `value` for the property `css`: a color, a width in
+/// pixels, or a dash pattern.
+fn element_value(css: &str, value: &str) -> Option<String> {
+    match css {
+        "stroke-width" => value
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| (0.0..=32.0).contains(n))
+            .map(|n| format!("{n}px")),
+        "stroke-dasharray" => dash(value),
+        _ => color(value),
+    }
+}
+
+/// A `lineStyle` as a dash pattern: `dashed`, `dotted`, `solid`, or `dash-gap` (`8-3`, `8;3`,
+/// `8,3`) in pixels.
+fn dash(value: &str) -> Option<String> {
+    let v = value.trim().to_ascii_lowercase();
+    match v.as_str() {
+        "dashed" => return Some("5 5".to_owned()),
+        "dotted" => return Some("2 3".to_owned()),
+        "solid" => return Some("none".to_owned()),
+        _ => {}
+    }
+    if v.starts_with('-') {
+        return None;
+    }
+    let lengths: Vec<f32> = v
+        .split(['-', ';', ',', ' '])
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<f32>().ok().filter(|n| (0.0..=64.0).contains(n)))
+        .collect::<Option<_>>()?;
+    match lengths[..] {
+        [d] => Some(format!("{d} {d}")),
+        [d, g] => Some(format!("{d} {g}")),
+        _ => None,
+    }
+}
+
 fn is_element(word: &str) -> bool {
     ELEMENTS.iter().any(|(k, _)| *k == word)
         || ["class", "state", "activity", "note", "interface", "enum"].contains(&word)
@@ -531,7 +571,7 @@ pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
                     None => skin.bad_value(p),
                 }
             }
-            Some(Target::Element(keyword, css)) => match color(&p.value) {
+            Some(Target::Element(keyword, css)) => match element_value(css, &p.value) {
                 Some(v) => skin.elements.push((keyword.to_owned(), css, v)),
                 None => skin.bad_value(p),
             },
@@ -556,6 +596,8 @@ fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
         "bordercolor" => "stroke",
         "fontcolor" => "color",
         "fontsize" if element.is_empty() => return Some(Target::Theme(&["fontSize"])),
+        "borderthickness" if !element.is_empty() && kind != Kind::Sequence => "stroke-width",
+        "linestyle" if !element.is_empty() && kind != Kind::Sequence => "stroke-dasharray",
         _ => return None,
     };
     if element.is_empty() {
@@ -822,6 +864,55 @@ mod tests {
                 "`monochrome` is not drawn; ignoring it",
             ]
         );
+    }
+
+    #[test]
+    fn border_thickness_and_line_style_style_elements() {
+        let params = read(
+            "skinparam rectangleBorderThickness 3\nskinparam rectangleLineStyle dashed\n\
+             skinparam nodeLineStyle 8-3\nskinparam cloudBorderThickness 99\n\
+             skinparam componentLineStyle zigzag\nskinparam BorderThickness 2\n",
+        );
+        let skin = resolve(&params, Kind::Description);
+        assert_eq!(
+            skin.elements,
+            [
+                ("rectangle".to_owned(), "stroke-width", "3px".to_owned()),
+                ("rectangle".to_owned(), "stroke-dasharray", "5 5".to_owned()),
+                ("node".to_owned(), "stroke-dasharray", "8 3".to_owned()),
+            ]
+        );
+        let messages: Vec<_> = skin
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "`99` is not a value sirene reads; ignoring it",
+                "`zigzag` is not a value sirene reads; ignoring it",
+                "`borderthickness` is not drawn; ignoring it",
+            ]
+        );
+        // The `<style>` form reads `LineThickness`.
+        let params = read("<style>\nrectangle {\n  LineThickness 4\n}\n</style>\n");
+        let skin = resolve(&params, Kind::Description);
+        assert_eq!(
+            skin.elements,
+            [("rectangle".to_owned(), "stroke-width", "4px".to_owned())]
+        );
+    }
+
+    #[test]
+    fn dash_patterns() {
+        assert_eq!(dash("dotted").as_deref(), Some("2 3"));
+        assert_eq!(dash("solid").as_deref(), Some("none"));
+        assert_eq!(dash("4").as_deref(), Some("4 4"));
+        assert_eq!(dash("8;3").as_deref(), Some("8 3"));
+        assert_eq!(dash("1-2-3"), None);
+        assert_eq!(dash("-5"), None);
+        assert_eq!(dash(""), None);
     }
 
     #[test]

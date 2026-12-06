@@ -177,8 +177,10 @@ choice, or fork shapes. An element the diagram does not draw is a warning. Setti
 closed note, legend, header, footer, title, or ref block are text. In a `<style>` block,
 `LineColor` is the border color, and `root`, `document`, and `...Diagram` selectors name no
 element. A color is a name, `#RRGGBB`, or a gradient (its first color); an element's own
-`#color` wins. Every other setting is a warning naming it, and so are `!theme` and `<style>`
-selectors other than element names.
+`#color` wins. An element's `BorderThickness` (`LineThickness` in `<style>`, 0 to 32) and
+`LineStyle` (`dashed`, `dotted`, `solid`, or `dash-gap` such as `8-3`) set its border width and
+dashes, except in sequence diagrams. Every other setting is a warning naming it, and so are
+`!theme` and `<style>` selectors other than element names.
 
 ## Errors
 
