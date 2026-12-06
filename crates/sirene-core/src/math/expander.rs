@@ -97,6 +97,10 @@ enum Builtin {
     ProvideCommand,
     Def,
     GlobalDef,
+    /// `\edef` and `\xdef` (`true` is global): a definition whose body is expanded first.
+    ExpandedDef(bool),
+    /// `\global` (`true`) and `\long` (`false`): a prefix for the definition after it.
+    Prefix(bool),
     FirstOfTwo,
     SecondOfTwo,
     IfNextChar,
@@ -224,6 +228,15 @@ enum Dots {
 }
 
 impl Builtin {
+    /// KaTeX runs these as functions of the parser, not as macros, so `\expandafter` and
+    /// `\noexpand` leave them.
+    fn is_definition(self) -> bool {
+        matches!(
+            self,
+            Builtin::Def | Builtin::GlobalDef | Builtin::ExpandedDef(_) | Builtin::Prefix(_)
+        )
+    }
+
     fn named(word: &str) -> Option<Self> {
         Some(match word {
             "newcommand" => Builtin::NewCommand,
@@ -231,6 +244,10 @@ impl Builtin {
             "providecommand" => Builtin::ProvideCommand,
             "def" => Builtin::Def,
             "gdef" => Builtin::GlobalDef,
+            "edef" => Builtin::ExpandedDef(false),
+            "xdef" => Builtin::ExpandedDef(true),
+            "global" => Builtin::Prefix(true),
+            "long" => Builtin::Prefix(false),
             "@firstoftwo" => Builtin::FirstOfTwo,
             "@secondoftwo" => Builtin::SecondOfTwo,
             "@ifnextchar" => Builtin::IfNextChar,
@@ -683,7 +700,7 @@ impl<'a> Expander<'a> {
             self.instantiate(&definition)?
         } else if let Some(builtin) = Self::builtin(&key)
             // KaTeX's `\def` is a function of the parser, not a macro: `\expandafter` leaves it.
-            && !(expandable_only && matches!(builtin, Builtin::Def | Builtin::GlobalDef))
+            && !(expandable_only && builtin.is_definition())
         {
             self.count_expansion(&token.span)?;
             self.run(builtin, &token)?
@@ -728,7 +745,7 @@ impl<'a> Expander<'a> {
     fn is_expandable(&self, key: &Key<'a>) -> bool {
         self.macros.contains_key(key)
             || matches!(key, Key::Word(word)
-                if Builtin::named(word).is_some_and(|b| !matches!(b, Builtin::Def | Builtin::GlobalDef))
+                if Builtin::named(word).is_some_and(|b| !b.is_definition())
             )
             || key.with_name(|name| {
                 let (table, text) = match name {
@@ -851,8 +868,10 @@ impl<'a> Expander<'a> {
             Builtin::NewCommand => self.new_command(call, false, true, false),
             Builtin::RenewCommand => self.new_command(call, true, false, false),
             Builtin::ProvideCommand => self.new_command(call, true, true, true),
-            Builtin::Def => self.define(false),
-            Builtin::GlobalDef => self.define(true),
+            Builtin::Def => self.define(false, false),
+            Builtin::GlobalDef => self.define(true, false),
+            Builtin::ExpandedDef(global) => self.define(global, true),
+            Builtin::Prefix(global) => self.prefixed(global),
             Builtin::FirstOfTwo => Ok(self.consume_args(2, None)?.swap_remove(0)),
             Builtin::SecondOfTwo => Ok(self.consume_args(2, None)?.swap_remove(1)),
             Builtin::IfNextChar => {
@@ -1292,11 +1311,36 @@ impl<'a> Expander<'a> {
         Ok(Vec::new())
     }
 
+    /// What follows `\global` or `\long`: any more prefixes, then a definition. `\global` (and
+    /// `\gdef`, `\xdef`) makes it outside the current group; `\long` changes nothing here.
+    fn prefixed(&mut self, mut global: bool) -> Result<Vec<Token<'a>>, MathError> {
+        loop {
+            self.consume_spaces()?;
+            let token = self.pop_token()?;
+            let builtin = Key::of(&token.kind).and_then(|key| Self::builtin(&key));
+            match builtin {
+                Some(Builtin::Prefix(g)) => global |= g,
+                Some(Builtin::Def) => return self.define(global, false),
+                Some(Builtin::GlobalDef) => return self.define(true, false),
+                Some(Builtin::ExpandedDef(g)) => return self.define(global || g, true),
+                _ => {
+                    return Err(MathError::new(
+                        "Invalid token after macro prefix",
+                        token.span,
+                    ));
+                }
+            }
+        }
+    }
+
     /// `\def\name<parameter text>{body}` and `\gdef`, which defines outside the current group.
     /// The parameter text is `#1`, `#2`, ... in order, with any tokens between them that must
     /// follow the argument at the call.
-    fn define(&mut self, global: bool) -> Result<Vec<Token<'a>>, MathError> {
+    /// With `expand`, as `\edef` and `\xdef` do, the body is expanded as far as macros go before
+    /// it is stored.
+    fn define(&mut self, global: bool, expand: bool) -> Result<Vec<Token<'a>>, MathError> {
         let name = self.pop_token()?;
+        let at = name.span.clone();
         let key = match Key::of(&name.kind) {
             Some(Key::Char("{" | "}" | "$" | "&" | "#" | "^" | "_")) | None => {
                 return Err(MathError::new("Expected a control sequence", name.span));
@@ -1355,6 +1399,9 @@ impl<'a> Expander<'a> {
             }
         }
         let mut body = self.consume_arg(None)?.tokens;
+        if expand {
+            body = self.expand_tokens(body, &at)?;
+        }
         if let Some(brace) = insert {
             // TeX puts the brace at the right end of the replacement text.
             body.push(brace);
@@ -1530,6 +1577,38 @@ mod tests {
     /// Reads tokens until the character `stop`, as a parser reads up to a brace.
     fn read_to(e: &mut Expander<'_>, stop: &str) {
         while !is_char(&e.expand_next_token().unwrap(), stop) {}
+    }
+
+    #[test]
+    fn edef_expands_its_body_and_prefixes_chain() {
+        assert_eq!(
+            expand("\\def\\a{x}\\edef\\b{\\a\\a}\\def\\a{y}\\b").unwrap(),
+            "xx"
+        );
+        assert_eq!(
+            expand("\\def\\a{x}\\def\\b{\\a}\\def\\a{y}\\b").unwrap(),
+            "y"
+        );
+        assert_eq!(expand("\\global\\long\\def\\a{x}\\a").unwrap(), "x");
+        assert_eq!(expand("\\long \\global\\xdef\\a{x}\\a").unwrap(), "x");
+        assert_eq!(expand("\\edef0{x}0").unwrap(), "x");
+        assert_eq!(error("\\global\\foo"), "Invalid token after macro prefix");
+        assert_eq!(error("\\long x"), "Invalid token after macro prefix");
+        assert_eq!(
+            error("\\xdef\\bar{\\foo}"),
+            "Undefined control sequence: \\foo"
+        );
+    }
+
+    #[test]
+    fn global_prefix_defines_outside_the_group() {
+        let at = 0..0;
+        let mut e = Expander::new("|\\global\\def\\a{x}|", Mode::Math).unwrap();
+        read_to(&mut e, "|");
+        e.begin_group(&at).unwrap();
+        read_to(&mut e, "|");
+        e.end_group(&at).unwrap();
+        assert!(e.is_defined(&Key::Word("a")));
     }
 
     #[test]

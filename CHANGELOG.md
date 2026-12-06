@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Read `\edef`, `\xdef`, `\global`, and `\long` in formulas; the parser now agrees with KaTeX on every baseline input.
 - Draw PlantUML `@startwire` diagrams: components placed by a cursor with `goto`, `move`, and columns, spots, `print` text, and horizontal and vertical links and buses, with PlantUML's label alignment and bus band position. A link that would run backwards is a warning. Add `Diagram::Wire` and the `wire` module.
 - Draw PlantUML `@startboard` documents as a grid of cards, one column per title line and nested cards by `+` depth.
 - Export `lower`, `lower_as`, `lower_bytes`, `lower_formula`, `Lowered`, `Diagram`, `Kind`, `Lang`, and `Theme` from the `sirene_core` root.
