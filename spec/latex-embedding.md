@@ -219,12 +219,17 @@ flowchart lowering). Without the `math` feature each formula gets one warning on
 - [x] LEMB-T9 Read `$$` in mindmap node text, kanban cards, and the agentflow, usecase, and
   swimlane types.
 - [ ] LEMB-T10 Confirm JLaTeXMath's `\\` outside an environment and AsciiMath's backslash
-  handling, and the Mermaid live-render items at the end of the LEMB-1 rules.
+  handling, and the Mermaid live-render items at the end of the LEMB-1 rules. Partly read
+  (2026-12-07): in JLaTeXMath's `TeXParser.java` a row break is decided in `processEscape()`
+  and `addRow()` throws "You can add a row only in array mode !" outside array mode, so a
+  top-level `\\` is probably an error there, not a line break. Only the first part of the file
+  was read verbatim, so this is not confirmed. AsciiMath's backslash handling is unread (the
+  PlantUML source path was not found), and the Mermaid items need a live render.
 - [x] LEMB-T3 Decide LEMB-3 with the Markdown spec.
 - [x] LEMB-T4 Define `Formula` and the inline-label item in the display list. A formula is drawn
   as `Primitive::Path` items (with an optional clip), placed on a baseline shared with the text
   runs of its line (`scene/mathtext.rs`, `ascii/mathtext.rs`); no new display-list item.
-- [ ] LEMB-T5 Per diagram kind: where a label is measured and drawn today, and what must change
+- [x] LEMB-T5 Per diagram kind: where a label is measured and drawn today, and what must change
   to take a formula (a table in this spec). Done for PlantUML's graph kinds: node, edge, end,
   note, subgraph title, and compartment title and row labels are measured and drawn from
   `Label::runs` and `Formulas` (`scene/paint.rs`) and `Rows` (`ascii/mod.rs`); also the document
@@ -238,7 +243,8 @@ flowchart lowering). Without the `math` feature each formula gets one warning on
   timing title, signal names, state labels, change notes, notes, constraints, highlights, and
   messages, each with a row that grows to its formula (`scene/gantt.rs`, `scene/timeline.rs`,
   `scene/timing.rs`, and their `ascii` twins, drawn from `tag_runs` and `tag_rows`). Left, for
-  PlantUML: the timing axis ticks (moments, not text); and the chronology's date labels. DOT
+  PlantUML: the timing axis ticks and the chronology's date labels, which are moments, not
+  authored text, so they are decided not read (2026-12-07). DOT
   (`@startdot` too) reads `$$` as a sirene extension, in node, edge, end, cluster, and graph
   labels (LEMB-1, DOT-3); its labels are not Creole, so no tags (PCREO-3), and `xlabel` is not
   drawn.
