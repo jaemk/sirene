@@ -59,10 +59,13 @@ it (LRES-T4).
 
 ## LRES-4 Size budget
 
-The docs site loads `sirene-wasm`, and the CLI ships as one binary. Budget to set (LRES-T5):
-the font subset in KiB, the table in KiB, and the effect on the wasm download and the binary.
-A feature flag (`math`, as `png` is today) could keep the font out of a build that does not
-draw formulas; to decide.
+The docs site loads `sirene-wasm`, and the CLI ships as one binary. Measured 2026-12-07: the
+20 embedded KaTeX faces are 513,664 bytes (502 KiB), and the generated tables are 265,618
+bytes of source (symbols 126,325, metrics 105,098, SVG paths 17,495, macros 16,700), which
+compile to a smaller table in the binary. Budget (LRES-T5): the embedded fonts stay at or under
+520 KiB until they are subsetted (LRES-T7c), and each generated table stays under 150 KB of
+source. The `math` cargo feature, on by default, keeps the fonts and tables out of a build that
+does not draw formulas. The effect on the wasm download is not measured.
 
 ## LRES-5 Build and generation
 
@@ -119,17 +122,28 @@ data are checked in.
   test cannot run node, so the size assertion in `symbols.rs` stands in: regenerating with a
   changed KaTeX changes the counts) and the glyph-coverage test against the embedded font
   subset, which waits for the font (LRES-T7c).
-- [ ] LRES-T3b Check `symbols.ts` against the Unicode math class data and `unicode-math` for
-  commands KaTeX lacks that Mermaid or PlantUML users write; list the gaps.
+- [x] LRES-T3b Check `symbols.ts` against the Unicode math class data and `unicode-math` for
+  commands KaTeX lacks that Mermaid or PlantUML users write; list the gaps. Checked 2026-12-07
+  by typesetting about 45 commonly written commands in `<latex>` tags (not against the
+  Unicode data files). Undefined, as in KaTeX: `\mathbbm` and `\mathds` (the `bbm` and `dsfont`
+  packages), `\ang`, `\textsc`, `\upalpha` (and the other `unicode-math` upright Greek names),
+  `\unicode`, `\ce` and `\pu` (mhchem), `\ensuremath`, the `physics` commands `\qty`, `\dv`,
+  `\abs`, and `\norm`, and `\DeclareMathOperator` (a preamble command). `\tag` works only in
+  display style, and `\middle` needs a `\left`, as in KaTeX. Everything else tried is defined,
+  including `\bm`, `\boldsymbol`, `\pmb`, `\operatorname*`, `\coloneqq`, `\substack`,
+  `\xrightarrow`, `\bra`, `\ket`, `\braket`, `\argmax`, `\R`, `\N`, and `\Z`. Not decided: whether
+  any of the gaps are worth defining beyond KaTeX (PlantUML's JLaTeXMath may accept `\ce`, to
+  confirm with LEMB-T10).
 - [x] LRES-T4 Done in `THIRD-PARTY-NOTICES`: KaTeX (MIT, Khan Academy and other contributors,
   2013-2020) for code, symbols, metrics, and tests; the KaTeX fonts (OFL 1.1, Design Science
   2009-2010 and Khan Academy 2014-2018); and the TeX font metrics' sources (LRES-T7b), by the
   license CTAN lists for each: Computer Modern (Knuth License), AMSFonts (OFL 1.1), and `rsfs`
   ("Free license not otherwise listed"; the CTAN page shows no text or copyright line, so the
   exact `rsfs10` terms are still unread: only measured numbers are included, not the font).
-- [ ] LRES-T5 Set the size budget and the feature flag. Decided 2026-11-23: a `math` cargo
+- [x] LRES-T5 Set the size budget and the feature flag. Decided 2026-11-23: a `math` cargo
   feature, on by default, keeps the fonts out of builds that do not draw formulas. Drawing
   clips each stretchy path to its box through a `clip` rectangle on `Primitive::Path`, which
-  the SVG, PNG, and GUI renderers honor. The size budget is open.
+  the SVG, PNG, and GUI renderers honor. The size budget is in LRES-4 (2026-12-07); the wasm
+  download effect is not measured.
 - [x] LRES-T6 The generation scripts are `scripts/katex-*.mjs`. A Rust test cannot run node, so
   the size assertions in the generated tables' tests stand in for a staleness test (LRES-T3a).
