@@ -249,9 +249,11 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
                 Some(&prev) => prev + STEP,
                 None => start + 24.0 + wide(i) / 2.0,
             };
-            if let Some(j) = last_on[c.branch] {
-                a = f32::max(a, along[j] + (wide(j) + wide(i)) / 2.0 + GAP);
-            }
+            a = match last_on[c.branch] {
+                Some(j) => f32::max(a, along[j] + (wide(j) + wide(i)) / 2.0 + GAP),
+                // A lane's first labels stay clear of the branch names.
+                None => f32::max(a, start + SPACE + wide(i) / 2.0),
+            };
             along.push(a);
             last_on[c.branch] = Some(i);
         }
@@ -274,8 +276,8 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
         }
         let tail = along
             .iter()
-            .zip(&id_w)
-            .map(|(a, w)| a + w / 2.0)
+            .enumerate()
+            .map(|(i, a)| a + wide(i) / 2.0)
             .fold(end, f32::max);
         width = tail + MARGIN;
         height = y + MARGIN;
