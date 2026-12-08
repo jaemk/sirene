@@ -180,8 +180,8 @@ impl Gantt {
         {
             return true;
         }
-        let day = time::weekday_name(time::weekday(t)).to_lowercase();
-        self.excludes.contains(&day) || listed(&self.excludes)
+        let day = time::weekday_name(time::weekday(t));
+        self.excludes.iter().any(|e| e.eq_ignore_ascii_case(day)) || listed(&self.excludes)
     }
 
     /// The axis ticks (MGANTT-4).
@@ -191,6 +191,7 @@ impl Gantt {
         };
         let interval = self
             .tick_interval
+            .filter(|i| i.fits(start, end))
             .unwrap_or_else(|| time::auto_interval(start, end));
         time::ticks(start, end, interval, self.weekday)
     }

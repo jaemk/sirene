@@ -291,6 +291,24 @@ fn excludes() {
     assert_eq!(g.excluded_days(), [date(2014, 1, 11), date(2014, 1, 12)]);
 }
 
+/// MGANTT-3: repeated `excludes` and `includes` lines add to one list, as Mermaid merges them.
+#[test]
+fn repeated_excludes() {
+    let g = chart(
+        "gantt\n  excludes weekends\n  excludes 2014-01-14, Weekends\n  includes 2014-01-11\n  \
+         includes 2014-01-12\n  x : 2014-01-09, 4d\n",
+    );
+    assert_eq!(g.excludes, ["weekends", "2014-01-14"]);
+    assert_eq!(g.includes, ["2014-01-11", "2014-01-12"]);
+    // Thu 9 plus four days is Mon 13; both weekend days are included, so only Tue 14 on is off.
+    assert_eq!(task(&g, "x").end, date(2014, 1, 13));
+    assert_eq!(g.excluded_days(), Vec::<Time>::new());
+    let g = chart("gantt\n  excludes weekends\n  excludes 2014-01-13\n  x : 2014-01-09, 3d\n");
+    assert_eq!(task(&g, "x").end, date(2014, 1, 15));
+}
+
+const TOO_MANY_DAYS: &str = "too many days to apply `excludes` to; ignoring it for this task";
+
 /// MGANTT-3: with every weekday excluded no end would settle; `excludes` is ignored, once.
 #[test]
 fn endless_excludes() {
@@ -315,10 +333,19 @@ fn endless_excludes() {
     )
     .lower_at(NOW);
     let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
-    assert_eq!(
-        messages,
-        ["this task is too long to apply `excludes` to; ignoring it here"]
-    );
+    assert_eq!(messages, [TOO_MANY_DAYS]);
+    assert_eq!(task(&g, "y").end, date(2014, 1, 13));
+    // The tasks share a limit: once it is nearly spent, long tasks keep their ends and short
+    // ones are still moved.
+    let mut src = String::from("gantt\n  excludes weekends\n");
+    for i in 0..10 {
+        let _ = writeln!(src, "  x{i} : 2014-01-09, 900000d");
+    }
+    src.push_str("  y : 2014-01-09, 2d\n");
+    let (g, d) = gantt::parse(&src).lower_at(NOW);
+    let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages, [TOO_MANY_DAYS; 7]);
+    assert!(task(&g, "x2").end > task(&g, "x3").end);
     assert_eq!(task(&g, "y").end, date(2014, 1, 13));
     // A duration past the dates a JavaScript `Date` holds is an error, not an overflow.
     let (_, d) = gantt::parse("gantt\n  x : 2014-01-09, 99999999999999999999d\n").lower_at(NOW);
@@ -428,6 +455,12 @@ fn ticks() {
     assert_eq!(g.ticks()[0], date(2014, 1, 6));
     assert_eq!(g.ticks().len(), 4);
     assert_eq!(g.label(g.ticks()[0]), "2014-01-06");
+    // An interval too fine for the span is replaced by the automatic one, not cut off.
+    let auto = chart("gantt\n  x : 2014-01-01, 30d\n").ticks();
+    let g = chart("gantt\n  tickInterval 1second\n  x : 2014-01-01, 30d\n");
+    assert_eq!(g.ticks(), auto);
+    let g = chart("gantt\n  tickInterval 1hour\n  x : 2014-01-01, 30d\n");
+    assert_eq!(g.ticks().len(), 721);
     assert!(chart("gantt\n").ticks().is_empty());
     assert_eq!(chart("gantt\n").range(), None);
 }
