@@ -26,6 +26,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Add repeated Mermaid Gantt `excludes` and `includes` lines to one list instead of keeping only the last.
+- Use the automatic axis ticks when a Gantt `tickInterval` would give 10,000 or more, instead of ticking only the start of the chart.
+- Limit the days Gantt `excludes` is applied to over a whole chart, so many long tasks do not stall drawing.
 - Skip `'` comment and `!` directive lines in a PlantUML Salt document, warn at a `}` that closes no grid, and name the document's own `@end` word in the missing-end warning.
 
 ## [0.8.2] - 2026-12-01
