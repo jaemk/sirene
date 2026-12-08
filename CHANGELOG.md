@@ -26,6 +26,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Read `mainBranchName` and `mainBranchOrder` for Mermaid git graphs.
+- Reject a git graph `cherry-pick` with a `parent` that is not a parent of the commit, and draw no tag for `tag: ""`.
+- Keep long git graph tags on the canvas and clear of the branch names.
 - Add repeated Mermaid Gantt `excludes` and `includes` lines to one list instead of keeping only the last.
 - Use the automatic axis ticks when a Gantt `tickInterval` would give 10,000 or more, instead of ticking only the start of the chart.
 - Limit the days Gantt `excludes` is applied to over a whole chart, so many long tasks do not stall drawing.

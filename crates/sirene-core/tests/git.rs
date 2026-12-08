@@ -9,7 +9,7 @@ use sirene_core::Severity;
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lowered};
 use sirene_core::git::{self, CommitType, Direction, GitGraph};
-use sirene_core::scene::{Approx, Owner, Primitive, Theme};
+use sirene_core::scene::{Approx, Owner, Primitive, TextMetrics, Theme};
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/git");
@@ -169,6 +169,67 @@ fn merges_and_cherry_picks() {
     assert_eq!(g.commits[5].tags, ["mine"]);
 }
 
+/// MGIT-2: frontmatter and `init` directives rename and place the main branch.
+#[test]
+fn main_branch_config() {
+    for src in [
+        "---\nconfig:\n  gitGraph:\n    mainBranchName: master\n    mainBranchOrder: 2\n---\ngitGraph\n",
+        "%%{init: {'gitGraph': {'mainBranchName': 'master', 'mainBranchOrder': 2}}}%%\ngitGraph\n",
+    ] {
+        let g = graph(&format!(
+            "{src}  commit\n  branch dev order: 1\n  commit\n  checkout master\n  merge dev\n"
+        ));
+        assert_eq!(names(&g), ["dev", "master"], "{src}");
+        assert_eq!(g.commits[0].branch, 1);
+    }
+    let l = diagram::lower(
+        "---\nconfig:\n  gitGraph:\n    mainBranchOrder: x\n---\ngitGraph\n  commit\n",
+    );
+    let messages: Vec<&str> = l.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages, ["`mainBranchOrder` takes a number"]);
+}
+
+/// MGIT-2: an empty tag removes a cherry-pick's generated one.
+#[test]
+fn untagged_cherry_pick() {
+    let g = graph(
+        "gitGraph\n  commit\n  branch dev\n  commit id: \"b\"\n  checkout main\n  \
+         cherry-pick id: \"b\" tag: \"\"\n",
+    );
+    assert!(g.commits[2].tags.is_empty());
+    assert_eq!(g.commits[2].cherry_pick.as_deref(), Some("b"));
+}
+
+/// MGIT-4: long tags stay on the canvas and clear of the branch names.
+#[test]
+fn long_tags_fit() {
+    let tag = "a release tag much longer than the commit spacing";
+    let src = format!(
+        "gitGraph\n  commit id: \"a\"\n  branch development\n  commit id: \"b\" tag: \"{tag}\"\n"
+    );
+    let s = diagram::lower(&src)
+        .diagram
+        .scene(&Approx, &Theme::LIGHT)
+        .unwrap();
+    let span = |want: &str| {
+        s.elements
+            .iter()
+            .find_map(|e| match &e.primitive {
+                Primitive::Text {
+                    text, center, size, ..
+                } if text == want => {
+                    let half = Approx.width(text, *size) / 2.0;
+                    Some((center.x - half, center.x + half))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {want}"))
+    };
+    let (left, right) = span(tag);
+    assert!(right < s.width, "{right} of {}", s.width);
+    assert!(left > span("development").1, "over the branch name");
+}
+
 /// MGIT-2: `main` first, then branches without an order as `0.k`, then ordered ones.
 #[test]
 fn branch_order() {
@@ -257,6 +318,10 @@ fn errors() {
     assert_eq!(
         errors(&format!("{merged}  cherry-pick id: \"m\" parent: \"a\"\n")),
         ["`a` is not a parent of `m`"]
+    );
+    assert_eq!(
+        errors(&format!("{merged}  cherry-pick id: \"c\" parent: \"b\"\n")),
+        ["`b` is not a parent of `c`"]
     );
     // A commit from another branch may be picked, as Mermaid allows.
     assert!(
