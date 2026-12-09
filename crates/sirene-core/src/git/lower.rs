@@ -250,6 +250,7 @@ impl Lowerer {
         range: TextRange,
     ) {
         let index = self.graph.commits.len();
+        let show_id = cherry_pick.is_none() && (extra.is_empty() || attrs.id.is_some());
         let id = match attrs.id {
             Some((id, at)) => {
                 if self.ids.contains_key(&id) {
@@ -277,6 +278,7 @@ impl Lowerer {
             tags: attrs.tags,
             message: attrs.message,
             cherry_pick,
+            show_id,
             range,
         });
         self.branches[self.current].head = Some(index);

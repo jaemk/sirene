@@ -14,15 +14,11 @@ fn commit_glyph(c: &Commit) -> Glyph {
     }
 }
 
-/// The text after a commit's lanes: its id and tags.
+/// The text after a commit's lanes: its id, when drawn, and tags.
 fn caption(c: &Commit) -> String {
-    let mut s = c.id.clone();
-    for t in &c.tags {
-        s.push_str(" [");
-        s.push_str(t);
-        s.push(']');
-    }
-    s
+    let id = c.show_id.then(|| c.id.clone());
+    let tags = c.tags.iter().map(|t| format!("[{t}]"));
+    id.into_iter().chain(tags).collect::<Vec<_>>().join(" ")
 }
 
 /// Renders `graph` as text (MGIT-5).
@@ -46,11 +42,19 @@ pub fn render(graph: &GitGraph, options: &Options) -> String {
     let commit_row = |i: usize| lanes + i as i32;
     let mut canvas = Canvas::new(width, height);
 
+    // The commits each one is joined to: its parents, and what it was cherry-picked from.
+    let joined: Vec<Vec<usize>> = graph
+        .commits
+        .iter()
+        .zip(graph.cherry_sources())
+        .map(|(c, source)| c.parents.iter().copied().chain(source).collect())
+        .collect();
+
     // Each lane runs from below its name to the last row that uses it.
     let mut last = vec![-1; graph.branches.len()];
     for (i, c) in graph.commits.iter().enumerate() {
         last[c.branch] = last[c.branch].max(commit_row(i));
-        for &p in &c.parents {
+        for &p in &joined[i] {
             let b = graph.commits[p].branch;
             last[b] = last[b].max(commit_row(i));
         }
@@ -61,9 +65,9 @@ pub fn render(graph: &GitGraph, options: &Options) -> String {
             canvas.vline(x(k), y(from).min(y(end)), y(from).max(y(end)), Line::Light);
         }
     }
-    // A parent on another lane joins across the child's row.
+    // One on another lane joins across the child's row.
     for (i, c) in graph.commits.iter().enumerate() {
-        for &p in &c.parents {
+        for &p in &joined[i] {
             let b = graph.commits[p].branch;
             if b != c.branch {
                 let (a, z) = (x(b).min(x(c.branch)), x(b).max(x(c.branch)));

@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Draw git graphs as Mermaid does: no id on cherry-picks or on merges without an `id`, and a line from the copied commit to its cherry-pick.
 - Read `mainBranchName` and `mainBranchOrder` for Mermaid git graphs.
 - Reject a git graph `cherry-pick` with a `parent` that is not a parent of the commit, and draw no tag for `tag: ""`.
 - Keep long git graph tags on the canvas and clear of the branch names.

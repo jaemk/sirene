@@ -59,13 +59,16 @@ Each branch is a lane, and commits are placed along it in source order: left to 
 top to bottom for `TB`, bottom to top for `BT`. A lane is a thin dashed line in its branch's color
 with the branch name in a filled label at its start. Branch colors cycle through eight. A commit
 is a circle in its branch's color; `REVERSE` adds a cross, `HIGHLIGHT` is a filled square, a merge
-is a ringed circle, and a cherry-pick has a small mark inside. Each commit's id is drawn beside it
-(below it for `LR`, to its left for `TB` and `BT`) and tags in labels on the other side. A
+is a ringed circle, and a cherry-pick has a small mark inside. A commit's id is drawn beside it
+(below it for `LR`, to its left for `TB` and `BT`), except for a cherry-pick and a merge without an
+`id`, as in Mermaid, and tags in labels on the other side. A line in the cherry-pick's branch color
+leaves the copied commit as a new branch does; when the cherry-pick's lane has commits between the
+two, it runs beside that lane. A
 parent on another lane is joined by a line that leaves the parent along its cross axis and turns
 toward the child at the child's position, with a rounded corner; it takes the child's branch color
 for a branch's first commit and the parent's for a merge. Spacing along a lane grows to keep ids
 from overlapping, and in `LR` keeps tags on the canvas and clear of the branch names. Every
-element is owned by the diagram (`scene::Owner::Diagram`). Tests: `drawing`, `long_tags_fit`.
+element is owned by the diagram (`scene::Owner::Diagram`). Tests: `drawing`, `long_tags_fit`, `hidden_ids_and_cherry_pick_lines`.
 
 ## MGIT-5 ASCII
 
@@ -74,13 +77,10 @@ two cells apart per lane, in the style of `git log --graph`. The branch names he
 one per row above the first commit, each preceded by `│` for the lanes to its left. A commit is
 `●` (`*` in ASCII), `⊗` (`x`) for `REVERSE`, `■` (`#`) for `HIGHLIGHT`, and `◉` (`@`) for a merge.
 A parent on another lane is joined by its lane's line down to the child's row, then across to the
-child. The id and any tags (`[tag]`) follow the lanes on the commit's row. Tests: `snapshots`,
+child, and so is a cherry-picked commit. The id, when drawn, and any tags (`[tag]`) follow the lanes on the commit's row. Tests: `snapshots`,
 `ascii_charset_snapshots`.
 
 ## MGIT-6 Not drawn
 
 Other `config` for `gitGraph` (`showBranches`, `showCommitLabel`, `parallelCommits`,
 `rotateCommitLabel`) is ignored; the defaults are drawn, except that ids are never rotated.
-
-Unlike Mermaid, the ids of cherry-picks and of merges without an `id` are drawn, and no line
-joins a cherry-pick to the commit it copied.
