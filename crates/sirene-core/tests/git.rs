@@ -230,6 +230,53 @@ fn long_tags_fit() {
     assert!(left > span("development").1, "over the branch name");
 }
 
+/// MGIT-4, MGIT-5: as in Mermaid, cherry-picks and merges without an `id` draw none, and a
+/// line joins a cherry-pick to its source.
+#[test]
+fn hidden_ids_and_cherry_pick_lines() {
+    let src = "gitGraph\n  commit id: \"a\"\n  branch dev\n  commit id: \"b\"\n  checkout main\n  \
+               commit id: \"c\"\n  cherry-pick id: \"b\" tag: \"\"\n  branch rel\n  commit id: \"r\"\n  \
+               checkout main\n  merge rel\n  merge dev id: \"named\"\n";
+    let g = graph(src);
+    let shown: Vec<bool> = g.commits.iter().map(|c| c.show_id).collect();
+    assert_eq!(shown, [true, true, true, false, true, false, true]);
+    assert_eq!(
+        g.cherry_sources(),
+        [None, None, None, Some(1), None, None, None]
+    );
+    let d = diagram::lower(src).diagram;
+    let s = d.scene(&Approx, &Theme::LIGHT).unwrap();
+    let texts: Vec<&str> = s
+        .elements
+        .iter()
+        .filter_map(|e| match &e.primitive {
+            Primitive::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    for hidden in [&g.commits[3].id, &g.commits[5].id] {
+        assert!(!texts.contains(&hidden.as_str()), "{texts:?}");
+        let ascii = d
+            .ascii(&Options {
+                charset: Charset::Unicode,
+            })
+            .unwrap();
+        assert!(!ascii.contains(hidden.as_str()), "{ascii}");
+    }
+    assert!(texts.contains(&"named"));
+    // One line per parent, and one from the cherry-picked commit.
+    let lines = s
+        .elements
+        .iter()
+        .filter(|e| {
+            matches!(&e.primitive, Primitive::Path { stroke: Some(w), fill: None, .. }
+                if w.width == 2.0 && w.dash.is_none())
+        })
+        .count();
+    let parents: usize = g.commits.iter().map(|c| c.parents.len()).sum();
+    assert_eq!(lines, parents + 1);
+}
+
 /// MGIT-2: `main` first, then branches without an order as `0.k`, then ordered ones.
 #[test]
 fn branch_order() {
