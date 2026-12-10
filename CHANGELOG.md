@@ -26,6 +26,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Read Mermaid XY chart statement keywords in any case, and accept unquoted titles and names of several words.
+- Warn when XY chart values fall outside the `y-axis` range.
 - Break layout cycles starting from the first declared node when it is inside a subgraph, so a retry loop no longer puts a later step above the start.
 - Draw git graphs as Mermaid does: no id on cherry-picks or on merges without an `id`, and a line from the copied commit to its cherry-pick.
 - Read `mainBranchName` and `mainBranchOrder` for Mermaid git graphs.

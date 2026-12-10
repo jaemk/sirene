@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 use rowan::GreenNode;
 
 use crate::diagnostic::Diagnostic;
-use crate::lines::{Base, keyword, word_len};
+use crate::lines::{Base, keyword, word_len, ws_len};
 use crate::syntax::SyntaxKind::*;
 
 pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
@@ -40,6 +40,36 @@ impl DerefMut for Parser<'_> {
 fn name_len(s: &str) -> usize {
     s.find(|c: char| c.is_whitespace() || "[],\"#;".contains(c))
         .unwrap_or(s.len())
+}
+
+/// Whether the leading word of `s` is `kw` in any case, as Mermaid reads statement keywords.
+fn word_is(s: &str, kw: &str) -> bool {
+    word_len(s) == kw.len() && s[..kw.len()].eq_ignore_ascii_case(kw)
+}
+
+/// Whether a range `min --> max` starts `s`.
+fn starts_range(s: &str) -> bool {
+    let n = number_len(s);
+    n > 0 && s[n..].trim_start_matches([' ', '\t']).starts_with("-->")
+}
+
+/// The length of an unquoted title or name: words up to `[`, a quote, a range, a comment, or the
+/// end of the statement.
+fn words_len(s: &str) -> usize {
+    let mut end = name_len(s);
+    while end > 0 {
+        let at = end + ws_len(&s[end..]);
+        let rest = &s[at..];
+        if rest.starts_with("%%") || starts_range(rest) {
+            break;
+        }
+        let n = name_len(rest);
+        if n == 0 {
+            break;
+        }
+        end = at + n;
+    }
+    end
 }
 
 /// The length of text at the start of `s` up to one of `stops` or the end of the line, without
@@ -85,7 +115,7 @@ impl Parser<'_> {
         self.token(GRAPH_KW, kw.len());
         self.ws();
         let r = self.rest();
-        if keyword(r, "horizontal") || keyword(r, "vertical") {
+        if word_is(r, "horizontal") || word_is(r, "vertical") {
             self.token(ORIENTATION, word_len(r));
         }
         self.end();
@@ -96,7 +126,7 @@ impl Parser<'_> {
         let r = self.rest();
         if keyword(r, "accTitle") || keyword(r, "accDescr") {
             self.acc();
-        } else if keyword(r, "title") {
+        } else if word_is(r, "title") {
             self.start(TITLE_STMT);
             self.token(TITLE_KW, "title".len());
             self.ws();
@@ -109,19 +139,19 @@ impl Parser<'_> {
             }
             self.end();
             self.finish();
-        } else if keyword(r, "x-axis") || keyword(r, "y-axis") {
+        } else if word_is(r, "x-axis") || word_is(r, "y-axis") {
             self.axis();
-        } else if keyword(r, "line") || keyword(r, "bar") {
+        } else if word_is(r, "line") || word_is(r, "bar") {
             self.series();
         }
     }
 
-    /// A `"string"` or an unquoted word, if either is here.
+    /// A `"string"` or unquoted words, if either is here.
     fn name(&mut self) {
         match self.string_len() {
             Some(n) => self.token(STRING, n),
             None => {
-                let n = name_len(self.rest());
+                let n = words_len(self.rest());
                 self.token(TEXT, n);
             }
         }
@@ -129,9 +159,7 @@ impl Parser<'_> {
 
     /// Whether a range `min --> max` starts here.
     fn at_range(&self) -> bool {
-        let r = self.rest();
-        let n = number_len(r);
-        n > 0 && r[n..].trim_start_matches([' ', '\t']).starts_with("-->")
+        starts_range(self.rest())
     }
 
     /// `x-axis [TITLE] [a, b]`, `x-axis [TITLE] MIN --> MAX`, or `y-axis [TITLE] [MIN --> MAX]`.
@@ -306,14 +334,14 @@ mod tests {
     fn errors() {
         let e = |s: &str| tree(&format!("xychart\n  {s}\n")).1;
         assert_eq!(e("line"), ["expected `[` and the values"]);
-        assert_eq!(e("line a b [1]"), ["expected `[` and the values"]);
+        assert_eq!(e("line a, b [1]"), ["expected `[` and the values"]);
         assert_eq!(e("bar [1, x]"), ["expected a number"]);
         assert_eq!(e("bar [1 2]"), ["expected `,` or `]`"]);
         assert_eq!(e("bar [1"), ["expected `,` or `]`"]);
         assert_eq!(e("x-axis [a,]"), ["expected a category"]);
         assert_eq!(e("bar [1,]"), ["expected a number"]);
         assert_eq!(e("x-axis 1 -->"), ["expected a number after `-->`"]);
-        assert_eq!(e("x-axis a b"), ["expected the end of the line"]);
+        assert_eq!(e("x-axis a, b"), ["expected the end of the line"]);
         assert_eq!(e("pie"), [STATEMENT]);
         assert_eq!(
             tree("xychart sideways\n").1,

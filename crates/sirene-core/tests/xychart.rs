@@ -324,3 +324,36 @@ fn extreme_numeric_inputs_are_safe() {
     assert!(!description.contains("NaN"));
     assert!(!description.contains("inf"));
 }
+
+#[test]
+fn keywords_in_any_case_and_unquoted_words() {
+    let (chart, diagnostics) = sirene_core::xychart::parse(
+        "xychart-beta Horizontal\n  Title Net sales\n  X-Axis Month of year [jan, feb]\n  \
+         Y-AXIS Revenue in 2026 0-->10\n  Bar Net sales [1, 2]\n  LINE [2, 3]\n",
+    )
+    .lower();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(chart.horizontal);
+    assert_eq!(chart.title.as_deref(), Some("Net sales"));
+    assert_eq!(chart.x_title.as_deref(), Some("Month of year"));
+    assert_eq!(chart.y_title.as_deref(), Some("Revenue in 2026"));
+    assert_eq!(chart.y_range, Some((0.0, 10.0)));
+    assert_eq!(chart.series[0].name.as_deref(), Some("Net sales"));
+    assert_eq!(chart.series[0].kind, sirene_core::xychart::SeriesKind::Bar);
+    assert_eq!(chart.series[1].kind, sirene_core::xychart::SeriesKind::Line);
+}
+
+#[test]
+fn values_outside_the_y_range_warn() {
+    // The value past the last category is not drawn, so it is not counted.
+    let (_, diagnostics) = sirene_core::xychart::parse(
+        "xychart\n  x-axis [a, b]\n  line [-1, 20, 99]\n  bar [0, 10]\n  y-axis 0 --> 10\n",
+    )
+    .lower();
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages.contains(
+        &"this `line` has 2 of its values outside the y-axis range 0 to 10; \
+          they are drawn at its ends"
+    ));
+}
