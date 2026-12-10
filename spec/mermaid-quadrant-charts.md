@@ -8,7 +8,9 @@ and the corpus under `crates/sirene-core/tests/fixtures/quadrant/` (LANGS-6).
 ## MQUAD-1 Syntax
 
 - Header: `quadrantChart`.
-- `title TEXT`, the text stopping at `#` or `;`.
+- Statement keywords are read in any case, as in Mermaid; the header is not. A line not in the
+  keyword's own case that has a point's `: [` is a point.
+- `title TEXT`, the text running to the end of the line or a `%%` comment.
 - `x-axis LOW` or `x-axis LOW --> HIGH`, and the same for `y-axis`; each text plain or a
   `"string"`.
 - `quadrant-1 TEXT` to `quadrant-4 TEXT`.

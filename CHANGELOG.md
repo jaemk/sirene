@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Read Mermaid quadrant chart statement keywords in any case, keep `#` in titles, labels, and point names, and take hex colors without `#`.
 - Read Mermaid XY chart statement keywords in any case, and accept unquoted titles and names of several words.
 - Warn when XY chart values fall outside the `y-axis` range.
 - Break layout cycles starting from the first declared node when it is inside a subgraph, so a retry loop no longer puts a later step above the start.
