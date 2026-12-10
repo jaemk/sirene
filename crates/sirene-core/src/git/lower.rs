@@ -13,10 +13,20 @@ use crate::syntax::{SyntaxNode, SyntaxToken};
 pub(crate) fn lower(root: &SyntaxNode) -> (GitGraph, Vec<Diagnostic>) {
     let mut l = Lowerer::new();
     for el in root.children_with_tokens() {
-        if el.kind() == FRONTMATTER
-            && let Some(t) = el.as_token()
-        {
-            l.graph.title = text::frontmatter_title(t.text());
+        let Some(t) = el.as_token() else { continue };
+        match t.kind() {
+            FRONTMATTER => {
+                l.graph.title = text::frontmatter_title(t.text());
+                for (k, v) in text::frontmatter_config(t.text(), "gitGraph") {
+                    l.config(&k, &v, t.text_range());
+                }
+            }
+            DIRECTIVE => {
+                for (k, v) in directive_config(t.text()) {
+                    l.config(&k, &v, t.text_range());
+                }
+            }
+            _ => {}
         }
     }
     for stmt in root.children() {
@@ -35,6 +45,22 @@ pub(crate) fn lower(root: &SyntaxNode) -> (GitGraph, Vec<Diagnostic>) {
         }
     }
     l.finish()
+}
+
+/// The `key: value` pairs of the `gitGraph` object in an `%%{init: ...}%%` directive.
+fn directive_config(directive: &str) -> Vec<(String, String)> {
+    use crate::directive::Part::Key;
+
+    let mut entries = Vec::new();
+    crate::directive::read(directive, |path, value, _| {
+        if let [Key(init), Key(section), Key(key)] = path
+            && crate::directive::is_init(init)
+            && section == "gitGraph"
+        {
+            entries.push((key.to_string(), value.to_owned()));
+        }
+    })
+    .map_or_else(Vec::new, |()| entries)
 }
 
 fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
@@ -123,6 +149,22 @@ impl Lowerer {
         self.diagnostics.push(Diagnostic::new(range, message));
     }
 
+    /// A `config.gitGraph` entry, applied before any statement (MGIT-2).
+    fn config(&mut self, key: &str, value: &str, range: TextRange) {
+        match key {
+            "mainBranchName" if !value.is_empty() => {
+                self.names.remove(&self.branches[0].name);
+                self.names.insert(value.to_owned(), 0);
+                self.branches[0].name = value.to_owned();
+            }
+            "mainBranchOrder" => match value.parse::<f64>() {
+                Ok(n) if n.is_finite() => self.branches[0].order = n,
+                _ => self.error(range, "`mainBranchOrder` takes a number"),
+            },
+            _ => {}
+        }
+    }
+
     fn branch_index(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied()
     }
@@ -208,6 +250,7 @@ impl Lowerer {
         range: TextRange,
     ) {
         let index = self.graph.commits.len();
+        let show_id = cherry_pick.is_none() && (extra.is_empty() || attrs.id.is_some());
         let id = match attrs.id {
             Some((id, at)) => {
                 if self.ids.contains_key(&id) {
@@ -235,6 +278,7 @@ impl Lowerer {
             tags: attrs.tags,
             message: attrs.message,
             cherry_pick,
+            show_id,
             range,
         });
         self.branches[self.current].head = Some(index);
@@ -309,33 +353,34 @@ impl Lowerer {
             );
             return;
         }
+        let merge = commit.is_merge();
         let mut tag = format!("cherry-pick:{id}");
-        if commit.is_merge() {
-            let parents: Vec<&str> = commit
+        if let Some((p, pat)) = &attrs.parent {
+            if !commit
                 .parents
                 .iter()
-                .map(|&p| self.graph.commits[p].id.as_str())
-                .collect();
-            match &attrs.parent {
-                None => {
-                    self.error(
-                        at,
-                        format!("`{id}` is a merge: name one of its parents with `parent:`"),
-                    );
-                    return;
-                }
-                Some((p, pat)) if !parents.contains(&p.as_str()) => {
-                    let message = format!("`{p}` is not a parent of `{id}`");
-                    let pat = *pat;
-                    self.error(pat, message);
-                    return;
-                }
-                Some((p, _)) => tag = format!("{tag}|parent:{p}"),
+                .any(|&i| self.graph.commits[i].id == *p)
+            {
+                let message = format!("`{p}` is not a parent of `{id}`");
+                let pat = *pat;
+                self.error(pat, message);
+                return;
             }
+            if merge {
+                tag = format!("{tag}|parent:{p}");
+            }
+        } else if merge {
+            self.error(
+                at,
+                format!("`{id}` is a merge: name one of its parents with `parent:`"),
+            );
+            return;
         }
+        // `tag: ""` leaves the commit without one.
         if attrs.tags.is_empty() {
             attrs.tags.push(tag);
         }
+        attrs.tags.retain(|t| !t.is_empty());
         self.commit(attrs, Vec::new(), Some(id), range);
     }
 

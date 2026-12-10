@@ -144,7 +144,7 @@ pub fn add_months(t: Time, n: i64) -> Time {
     .time()
 }
 
-/// The lowercase English name of a weekday, 0 for Sunday.
+/// The English name of a weekday (`Monday`), 0 for Sunday.
 pub fn weekday_name(n: i64) -> &'static str {
     WEEKDAYS[n.rem_euclid(7) as usize]
 }
@@ -603,7 +603,25 @@ impl Interval {
         };
         Some(Interval { unit, step })
     }
+
+    /// Whether `start` to `stop` holds few enough of these intervals to tick each one.
+    pub(super) fn fits(self, start: Time, stop: Time) -> bool {
+        let unit = match self.unit {
+            Unit::Millisecond => 1,
+            Unit::Second => SECOND,
+            Unit::Minute => MINUTE,
+            Unit::Hour => HOUR,
+            Unit::Day => DAY,
+            Unit::Week => WEEK,
+            Unit::Month => 30 * DAY,
+            Unit::Year => 365 * DAY,
+        };
+        (stop - start) / self.step.saturating_mul(unit).max(1) < MAX_TICKS as i64
+    }
 }
+
+/// The most ticks an axis has (Mermaid's `MAX_TICK_COUNT`).
+const MAX_TICKS: usize = 10_000;
 
 /// The start of the unit holding `t`; weeks start on `weekday` (0 for Sunday).
 fn floor(t: Time, unit: Unit, weekday_start: i64) -> Time {
@@ -749,7 +767,7 @@ pub fn ticks(start: Time, stop: Time, interval: Interval, weekday_start: i64) ->
         if t < start {
             t += interval.step;
         }
-        while t <= stop && out.len() < 10_000 {
+        while t <= stop && out.len() < MAX_TICKS {
             out.push(t);
             t += interval.step;
         }
@@ -784,7 +802,7 @@ pub fn ticks(start: Time, stop: Time, interval: Interval, weekday_start: i64) ->
     };
     let mut k = 0;
     let base = t;
-    while out.len() < 10_000 {
+    while out.len() < MAX_TICKS {
         let at = next(base, interval.unit, k * stride);
         if at > stop {
             break;

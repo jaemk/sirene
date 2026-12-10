@@ -220,7 +220,12 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
         .iter()
         .map(|b| p.label_width(&b.name) + 2.0 * PAD)
         .collect();
-    let id_w: Vec<f32> = graph.commits.iter().map(|c| p.label_width(&c.id)).collect();
+    // Zero for an id that is not drawn.
+    let id_w: Vec<f32> = graph
+        .commits
+        .iter()
+        .map(|c| if c.show_id { p.label_width(&c.id) } else { 0.0 })
+        .collect();
     let tag_w: Vec<Vec<f32>> = graph
         .commits
         .iter()
@@ -249,9 +254,11 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
                 Some(&prev) => prev + STEP,
                 None => start + 24.0 + wide(i) / 2.0,
             };
-            if let Some(j) = last_on[c.branch] {
-                a = f32::max(a, along[j] + (wide(j) + wide(i)) / 2.0 + GAP);
-            }
+            a = match last_on[c.branch] {
+                Some(j) => f32::max(a, along[j] + (wide(j) + wide(i)) / 2.0 + GAP),
+                // A lane's first labels stay clear of the branch names.
+                None => f32::max(a, start + SPACE + wide(i) / 2.0),
+            };
             along.push(a);
             last_on[c.branch] = Some(i);
         }
@@ -274,8 +281,8 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
         }
         let tail = along
             .iter()
-            .zip(&id_w)
-            .map(|(a, w)| a + w / 2.0)
+            .enumerate()
+            .map(|(i, a)| a + wide(i) / 2.0)
             .fold(end, f32::max);
         width = tail + MARGIN;
         height = y + MARGIN;
@@ -370,6 +377,27 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
         }
     }
 
+    // A cherry-pick's source leaves across to the pick's lane, as a new branch does. With
+    // commits of that lane in the way, it runs beside the lane instead.
+    for (i, source) in graph.cherry_sources().into_iter().enumerate() {
+        let Some(s) = source else { continue };
+        let (k, from_k) = (graph.commits[i].branch, graph.commits[s].branch);
+        let blocked = lane_commits[k].iter().any(|&j| s < j && j < i);
+        let points = if blocked {
+            let next = if from_k > k { k + 1 } else { k - 1 };
+            let beside = (cross[k] + cross[next]) / 2.0;
+            vec![at(s), pt(along[s], beside), pt(along[i], beside), at(i)]
+        } else {
+            vec![at(s), pt(along[s], cross[k]), at(i)]
+        };
+        let stroke = Stroke {
+            width: 2.0,
+            color: branch_color(theme, k),
+            dash: None,
+        };
+        p.path(rounded_polyline(&points, CORNER), None, Some(stroke));
+    }
+
     // Commits, their ids, and their tags.
     for (i, c) in graph.commits.iter().enumerate() {
         let at = at(i);
@@ -379,7 +407,9 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
         } else {
             Pt::new(at.x - R - SPACE - id_w[i] / 2.0, at.y)
         };
-        p.label(&c.id, id_center, theme.edge_label_fill, None, theme.text);
+        if c.show_id {
+            p.label(&c.id, id_center, theme.edge_label_fill, None, theme.text);
+        }
         let mut offset = R + SPACE;
         for (t, w) in c.tags.iter().zip(&tag_w[i]) {
             let center = if lr {

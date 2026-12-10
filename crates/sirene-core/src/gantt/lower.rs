@@ -1,6 +1,6 @@
 //! Collects a gantt chart's settings and sections, and dates its tasks (MGANTT-2, MGANTT-3).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rowan::TextRange;
 
@@ -191,6 +191,12 @@ fn set_format(target: &mut String, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Adds the words of one more `excludes` or `includes` line, each once.
+fn merge(list: &mut Vec<String>, more: Vec<String>) {
+    let mut seen: HashSet<String> = list.iter().cloned().collect();
+    list.extend(more.into_iter().filter(|w| seen.insert(w.clone())));
+}
+
 fn setting(g: &mut Gantt, stmt: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {
     let Some(kw) = text_of(stmt, SETTING_KW) else {
         return;
@@ -222,8 +228,8 @@ fn setting(g: &mut Gantt, stmt: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) 
             Some(i) => g.tick_interval = Some(i),
             None => error(diagnostics, bad_interval(&value)),
         },
-        "excludes" => g.excludes = list(&value),
-        "includes" => g.includes = list(&value),
+        "excludes" => merge(&mut g.excludes, list(&value)),
+        "includes" => merge(&mut g.includes, list(&value)),
         "todaymarker" => {
             g.today_marker = if value.eq_ignore_ascii_case("off") {
                 TodayMarker::Off
@@ -390,6 +396,8 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
     }
     let mut ready: VecDeque<usize> = (0..raws.len()).filter(|&i| waiting[i] == 0).collect();
     let mut endless = false;
+    // The days `excludes` may still be applied to, over every task.
+    let mut days_left = MAX_CHART_DAYS;
     while let Some(i) = ready.pop_front() {
         let r = &raws[i];
         // `None` when the task cannot be dated, as when a task it waits for cannot be.
@@ -453,12 +461,12 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
             let moved = if manual || g.excludes.is_empty() || endless {
                 None
             } else {
-                match skip_excluded(g, start, end) {
+                match skip_excluded(g, start, end, &mut days_left) {
                     Ok(moved) => Some(moved),
                     Err(TooLong) => {
                         diagnostics.push(Diagnostic::warning(
                             r.range,
-                            "this task is too long to apply `excludes` to; ignoring it here",
+                            "too many days to apply `excludes` to; ignoring it for this task",
                         ));
                         None
                     }
@@ -505,9 +513,14 @@ fn until(end: &str) -> Option<Vec<String>> {
         .then(|| ids.split_whitespace().map(str::to_owned).collect())
 }
 
+/// The longest task `excludes` is applied to, in days.
+const MAX_TASK_DAYS: i64 = 1_000_000;
+/// The days `excludes` is applied to over a whole chart, so that many long tasks stay quick.
+const MAX_CHART_DAYS: i64 = 4_000_000;
+
 /// Why `skip_excluded` left an end where it was.
 enum Unmoved {
-    /// The task spans more days than are walked.
+    /// The task spans more days than are walked for one task, or than the chart has left.
     TooLong,
     /// Every day is excluded.
     Endless,
@@ -517,10 +530,15 @@ use Unmoved::*;
 /// Mermaid's `fixTaskDates`: each excluded day after the start moves the end a day later; the
 /// bar ends at the last end that was not moved. Returns the end and the drawn end, or why not:
 /// the end never stops moving (more days in a row are excluded than dates and weekdays can
-/// exclude unless every weekday is), or the task spans more days than are walked.
-fn skip_excluded(g: &Gantt, start: Time, mut end: Time) -> Result<(Time, Time), Unmoved> {
-    const MAX_DAYS: i64 = 1_000_000;
-    if (end - start) / time::DAY > MAX_DAYS {
+/// exclude unless every weekday is), or the task spans more days than are walked. The days
+/// walked are taken from `days_left`.
+fn skip_excluded(
+    g: &Gantt,
+    start: Time,
+    mut end: Time,
+    days_left: &mut i64,
+) -> Result<(Time, Time), Unmoved> {
+    if (end - start) / time::DAY > MAX_TASK_DAYS.min(*days_left) {
         return Err(TooLong);
     }
     let longest = 7 * (g.excludes.len() + 1);
@@ -544,6 +562,7 @@ fn skip_excluded(g: &Gantt, start: Time, mut end: Time) -> Result<(Time, Time), 
         }
         day += time::DAY;
     }
+    *days_left = (*days_left - (day - start) / time::DAY).max(0);
     Ok((end, drawn))
 }
 

@@ -3,6 +3,8 @@
 mod lower;
 mod parser;
 
+use std::collections::HashMap;
+
 use rowan::{GreenNode, TextRange};
 
 pub(crate) use parser::HEADERS;
@@ -47,6 +49,8 @@ pub struct Commit {
     pub message: Option<String>,
     /// For a cherry-pick, the id of the commit copied.
     pub cherry_pick: Option<String>,
+    /// Whether the id is drawn: not for a cherry-pick, or a merge without an `id` (MGIT-4).
+    pub show_id: bool,
     pub range: TextRange,
 }
 
@@ -67,6 +71,22 @@ pub struct GitGraph {
     pub branches: Vec<Branch>,
     /// The commits in source order, which is their order along the lanes.
     pub commits: Vec<Commit>,
+}
+
+impl GitGraph {
+    /// For each commit, the index of the commit it was cherry-picked from.
+    pub fn cherry_sources(&self) -> Vec<Option<usize>> {
+        let ids: HashMap<&str, usize> = self
+            .commits
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.as_str(), i))
+            .collect();
+        self.commits
+            .iter()
+            .map(|c| c.cherry_pick.as_deref().and_then(|id| ids.get(id).copied()))
+            .collect()
+    }
 }
 
 /// The result of parsing git graph source: a lossless syntax tree plus diagnostics.
