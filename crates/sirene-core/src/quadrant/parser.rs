@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 use rowan::GreenNode;
 
 use crate::diagnostic::Diagnostic;
-use crate::lines::{Base, keyword, word_len};
+use crate::lines::{Base, keyword, line_len, word_len};
 use crate::syntax::SyntaxKind::*;
 
 pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
@@ -38,6 +38,22 @@ impl DerefMut for Parser<'_> {
     }
 }
 
+/// Whether the statement keyword `kw` starts `s`, in any case as Mermaid reads it. A line in
+/// another case that has a point's `: [` is a point instead, so names such as `Title` still work.
+fn word_is(s: &str, kw: &str) -> bool {
+    if word_len(s) != kw.len() || !s[..kw.len()].eq_ignore_ascii_case(kw) {
+        return false;
+    }
+    keyword(s, kw) || !point_like(&s[..line_len(s)])
+}
+
+/// Whether a `:` followed by `[` is on `line`.
+fn point_like(line: &str) -> bool {
+    line.split(':')
+        .skip(1)
+        .any(|after| after.trim_start().starts_with('['))
+}
+
 /// The length of text at the start of `s` up to one of `stops`, `-->` when `arrow`, or the end
 /// of the line, without trailing whitespace.
 fn text_len(s: &str, stops: &[char], arrow: bool) -> usize {
@@ -54,19 +70,17 @@ impl Parser<'_> {
         let r = self.rest();
         if keyword(r, "accTitle") || keyword(r, "accDescr") {
             self.acc();
-        } else if keyword(r, "title") {
+        } else if word_is(r, "title") {
             self.start(TITLE_STMT);
             self.token(TITLE_KW, "title".len());
             self.ws();
-            let n = text_len(self.rest(), &['#', ';'], false);
-            self.token(TEXT, n);
-            self.end();
+            self.title_text();
             self.finish();
-        } else if keyword(r, "x-axis") || keyword(r, "y-axis") {
+        } else if word_is(r, "x-axis") || word_is(r, "y-axis") {
             self.axis();
         } else if ["quadrant-1", "quadrant-2", "quadrant-3", "quadrant-4"]
             .iter()
-            .any(|kw| keyword(r, kw))
+            .any(|kw| word_is(r, kw))
         {
             self.start(QUADRANT_STMT);
             self.token(QUADRANT_KW, "quadrant-1".len());
@@ -74,19 +88,19 @@ impl Parser<'_> {
             self.text(false);
             self.end();
             self.finish();
-        } else if keyword(r, "classDef") {
+        } else if word_is(r, "classDef") {
             self.class_def(word_len);
         } else {
             self.point();
         }
     }
 
-    /// A `"string"`, or plain text up to `#`, `;`, or (when `arrow`) `-->`.
+    /// A `"string"`, or plain text up to `;` or (when `arrow`) `-->`.
     fn text(&mut self, arrow: bool) {
         if let Some(n) = self.string_len() {
             self.token(STRING, n);
         } else {
-            let n = text_len(self.rest(), &['#', ';'], arrow);
+            let n = text_len(self.rest(), &[';'], arrow);
             self.token(TEXT, n);
         }
     }
@@ -111,7 +125,7 @@ impl Parser<'_> {
     fn point(&mut self) {
         let (kind, n) = match self.string_len() {
             Some(n) => (STRING, n),
-            None => (TEXT, text_len(self.rest(), &['#', ':', ';'], false)),
+            None => (TEXT, text_len(self.rest(), &[':', ';'], false)),
         };
         if n == 0 {
             return;

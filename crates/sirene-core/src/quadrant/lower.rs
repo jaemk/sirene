@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::{Axis, Point, PointStyle, QuadrantChart};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Style, text};
-use crate::scene::parse_color;
+use crate::scene::{Color, parse_color};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 use rowan::TextRange;
@@ -53,7 +53,7 @@ pub(crate) fn lower_statements(
                     axis.low = axis.low.map(|low| format!("{low} ⟶"));
                 }
                 match token(&stmt, AXIS_KW)
-                    .map(|t| t.text().to_owned())
+                    .map(|t| t.text().to_ascii_lowercase())
                     .as_deref()
                 {
                     Some("x-axis") => q.x_axis = axis,
@@ -62,7 +62,7 @@ pub(crate) fn lower_statements(
             }
             QUADRANT_STMT => {
                 let n = token(&stmt, QUADRANT_KW)
-                    .and_then(|t| t.text().strip_prefix("quadrant-")?.parse::<usize>().ok());
+                    .and_then(|t| t.text().rsplit('-').next()?.parse::<usize>().ok());
                 if let Some(n) = n.filter(|n| (1..=4).contains(n)) {
                     q.quadrants[n - 1] = label(&stmt);
                 }
@@ -189,8 +189,8 @@ fn apply(
         let v = s.value.trim();
         let ok = match s.property.as_str() {
             "radius" => length(v).map(|n| style.radius = Some(n)),
-            "color" => parse_color(v).map(|c| style.color = Some(c)),
-            "stroke-color" => parse_color(v).map(|c| style.stroke_color = Some(c)),
+            "color" => color(v).map(|c| style.color = Some(c)),
+            "stroke-color" => color(v).map(|c| style.stroke_color = Some(c)),
             "stroke-width" => length(v).map(|n| style.stroke_width = Some(n)),
             other => {
                 diagnostics.push(Diagnostic::warning(
@@ -209,6 +209,15 @@ fn apply(
                 format!("ignoring `{}: {v}`: not a valid value", s.property),
             ));
         }
+    }
+}
+
+/// A CSS color, or the 3 or 6 hex digits Mermaid also takes without `#`.
+fn color(v: &str) -> Option<Color> {
+    if matches!(v.len(), 3 | 6) && v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        parse_color(&format!("#{v}"))
+    } else {
+        parse_color(v)
     }
 }
 
