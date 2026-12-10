@@ -160,6 +160,23 @@ textarea.sirene-source:focus { outline: none; border-color: var(--cyan); }
 .content pre.sirene-status[hidden] { display: none; }
 .content pre.sirene-status.is-error { color: #fca5a5; }
 
+/* On a wide window the playground's source and drawing sit side by side. */
+@media (min-width: 1280px) {
+  .content main:has(#sirene-playground) { max-width: 1400px; }
+  /* Room for the previous and next page arrows beside the wider page. */
+  .content:has(#sirene-playground) { padding-inline: 90px; }
+  #sirene-playground {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 16px;
+    min-height: 420px;
+    margin-bottom: 20px;
+  }
+  #sirene-playground textarea.sirene-source { height: 100%; margin: 0; resize: none; }
+  #sirene-playground .sirene-sample { margin: 0; }
+  #sirene-playground .sirene-pane { overflow: auto; }
+}
+
 .navy .chapter li.chapter-item a { border-radius: 7px; padding-left: 8px; }
 .navy .chapter li.chapter-item a:hover { background: var(--theme-hover); }
 .navy .chapter li.chapter-item a.active {

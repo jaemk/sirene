@@ -10,7 +10,7 @@ library (WebAssembly) for web pages and Node.
 playground draws Mermaid, PlantUML, or DOT as you type, with the same renderer.
 
 <p align="center">
-  <img src="https://jaemk.github.io/sirene/hero.svg" alt="a flowchart drawn by sirene" width="640">
+  <img src="https://jaemk.github.io/sirene/editor.gif" alt="renaming, adding, and connecting nodes in the editor's drawing, with the source updating beside it" width="720">
 </p>
 
 ```
@@ -78,7 +78,7 @@ Errors include the operation and its underlying causes.
 See [Command line](https://jaemk.github.io/sirene/guide/cli.html) for every option, and
 [The editor](https://jaemk.github.io/sirene/guide/editor.html) and
 [Keys](https://jaemk.github.io/sirene/guide/keys.html) for the GUI. `examples/` has diagrams to
-try: `sirene examples/architecture.mmd`.
+try: `sirene examples/login.mmd`.
 
 ## What it draws
 
@@ -94,6 +94,19 @@ A file's language comes from its extension (`.mmd`, `.puml`, `.dot`, ...), its M
 (`mermaid`, `plantuml`, `dot`), or `--lang` (`mermaid`, `dot`, `plantuml`, `latex`, `visio`). Layouts are sirene's own, so drawings differ from
 Mermaid's, PlantUML's, and Graphviz's. Each kind's page in the docs lists what is read and what
 is not drawn; `spec/README.md` has the feature status table.
+
+## Compared to other tools
+
+| Tool | Reads | Difference |
+|---|---|---|
+| [mermaid-cli](https://github.com/mermaid-js/mermaid-cli) | Mermaid | Runs Mermaid itself in headless Chromium, so its output matches Mermaid. sirene needs no browser and also writes text. |
+| [Graphviz](https://graphviz.org/) | DOT | The reference DOT implementation, with several layout engines. sirene has its own layered layout. |
+| [PlantUML](https://plantuml.com/) | PlantUML | The reference implementation, running on Java. sirene draws a subset. |
+| [D2](https://d2lang.com/) | D2 | Its own language, with SVG and text output. sirene reads existing Mermaid, PlantUML, and DOT files, not D2. |
+| [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) | Mermaid flowcharts and sequence diagrams | Text output. sirene draws more diagram kinds as text, SVG, or PNG. |
+
+Where sirene is weaker: it does not reproduce the original tools' layouts or all of their syntax,
+and edges in dense graphs can be hard to follow.
 
 ## Library
 

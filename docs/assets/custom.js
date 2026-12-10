@@ -171,12 +171,42 @@
     return new TextDecoder().decode(bytes);
   }
 
-  var PLAYGROUND_SOURCE = [
-    "flowchart LR",
-    "  edit[Edit the source] --> draw{{sirene draws it}}",
-    "  draw --> svg([SVG])",
-    "  draw --> ascii([sirene text])",
-  ].join("\n");
+  // The playground's starting diagram in each language.
+  var SAMPLES = {
+    mermaid: [
+      "flowchart TD",
+      "  edit[Edit the source] --> draw{{sirene draws it}}",
+      "  draw --> ok{Looks right?}",
+      "  ok -->|no| edit",
+      "  ok -->|yes| out([SVG, PNG, or text])",
+    ].join("\n"),
+    plantuml: [
+      "@startuml",
+      "actor User",
+      "participant Web",
+      "database Orders",
+      "User -> Web : place order",
+      "Web -> Orders : insert",
+      "Orders --> Web : id",
+      "Web --> User : confirmation",
+      "@enduml",
+    ].join("\n"),
+    dot: [
+      "digraph build {",
+      "  rankdir=LR",
+      "  node [shape=box]",
+      '  src [label="sources"]',
+      "  subgraph cluster_crates {",
+      '    label="crates"',
+      "    core -> gui",
+      "    core -> cli",
+      "    gui -> cli",
+      "  }",
+      "  src -> core",
+      '  cli -> release [label="tag"]',
+      "}",
+    ].join("\n"),
+  };
 
   var LANGS = [
     ["mermaid", "Mermaid"],
@@ -185,16 +215,17 @@
   ];
 
   // The playground page's editor: the source and its language are kept in the URL's fragment
-  // (#lang:base64), so a link to the page opens the same diagram.
+  // (#lang:base64), so a link to the page opens the same diagram. Each language keeps its own
+  // source, which switching back to it restores.
   function playground() {
     var mount = document.getElementById("sirene-playground");
     if (!mount) return;
-    var source = PLAYGROUND_SOURCE;
+    var sources = Object.assign({}, SAMPLES);
     var lang = "mermaid";
     var hash = location.hash.match(/^#(mermaid|plantuml|dot):([A-Za-z0-9_-]*)$/);
     if (hash) {
       try {
-        source = decode(hash[2]);
+        sources[hash[1]] = decode(hash[2]);
         lang = hash[1];
       } catch (e) {
         // A damaged link opens the default diagram.
@@ -209,7 +240,7 @@
       select.appendChild(o);
     });
     select.value = lang;
-    var input = editor(source);
+    var input = editor(sources[lang]);
     input.rows = 14;
     var sample = element("div", "sirene-sample");
     var bar = element("div", "sirene-sample-bar");
@@ -229,7 +260,7 @@
     var drawing = element("div", "sirene-pane sirene-drawing");
     drawing.dataset.pane = "drawing";
     var img = element("img");
-    img.alt = "the drawing of the source above";
+    img.alt = "the drawing of the source";
     drawing.appendChild(img);
     var ascii = element("pre", "sirene-pane sirene-ascii");
     ascii.dataset.pane = "ascii";
@@ -247,7 +278,12 @@
         history.replaceState(null, "", "#" + select.value + ":" + encode(src));
       }
     );
-    select.addEventListener("change", draw);
+    select.addEventListener("change", function () {
+      sources[lang] = input.value;
+      lang = select.value;
+      input.value = sources[lang];
+      draw();
+    });
     draw();
   }
 
