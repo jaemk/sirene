@@ -39,8 +39,9 @@ warns about it. Tests: `cluster_direction_survives_an_edge_to_the_cluster`,
 
 Within a container, the items are its direct nodes and child clusters. Each edge belongs to the
 innermost container holding both endpoints and connects the items that contain them. Cycles are
-broken by reversing back edges found by a depth-first search in input order. Every edge spans at
-least `2 * min_len` ranks, and ranks are chosen to shorten edges. An edge label sits on the
+broken by reversing back edges found by a depth-first search that starts from the items in node
+input order (a child cluster takes the place of its first node) and follows edges in input
+order. Every edge spans at least `2 * min_len` ranks, and ranks are chosen to shorten edges. An edge label sits on the
 middle rank of its edge.
 
 The nodes of a `same_rank` group that are directly in one container share a rank, and an edge

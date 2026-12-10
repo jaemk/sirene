@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Break layout cycles starting from the first declared node when it is inside a subgraph, so a retry loop no longer puts a later step above the start.
 - Skip `'` comment and `!` directive lines in a PlantUML Salt document, warn at a `}` that closes no grid, and name the document's own `@end` word in the missing-end warning.
 
 ## [0.8.2] - 2026-12-01

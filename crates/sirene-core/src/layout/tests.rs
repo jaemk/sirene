@@ -56,6 +56,24 @@ fn two_nodes_top_bottom() {
 }
 
 #[test]
+fn a_cycle_starting_in_a_cluster_keeps_the_first_node_on_top() {
+    // 0 and 1 are in a cluster; 1 -> 2 -> 0 closes the loop.
+    let inside = NodeSpec {
+        parent: Some(0),
+        ..node(5, 3)
+    };
+    let g = Graph {
+        nodes: vec![inside.clone(), inside, node(5, 3)],
+        clusters: vec![cluster(None, None)],
+        edges: vec![edge(0, 1), edge(1, 2), edge(2, 0)],
+        ..Graph::default()
+    };
+    let l = layout(&g, &CONFIG).unwrap();
+    assert!(l.nodes[0].y < l.nodes[1].y);
+    assert!(l.nodes[1].y < l.nodes[2].y);
+}
+
+#[test]
 fn directions() {
     let mut g = Graph {
         nodes: vec![node(5, 3), node(5, 3)],

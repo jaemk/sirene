@@ -516,8 +516,23 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The first node in each cluster or its descendants; `usize::MAX` for a cluster without one.
+    fn first_nodes(&self) -> Vec<usize> {
+        let mut first = vec![usize::MAX; self.graph.clusters.len()];
+        for n in 0..self.graph.nodes.len() {
+            let mut current = self.node_parent[n];
+            // A cluster already set has its ancestors set to an earlier node.
+            while let Some(c) = current.filter(|&c| first[c] == usize::MAX) {
+                first[c] = n;
+                current = self.cluster_parent[c];
+            }
+        }
+        first
+    }
+
     fn rank_scopes(&mut self) {
         let nodes = self.graph.nodes.len();
+        let first = self.first_nodes();
         for s in 0..self.scopes.len() {
             let scope = &self.scopes[s];
             let index: HashMap<Item, usize> = scope
@@ -551,7 +566,14 @@ impl<'a> Builder<'a> {
                 .iter()
                 .map(|(end, g)| (*end, local(g)))
                 .collect();
-            let ranks = rank::rank(scope.items.len(), &edges, &same, &ends);
+            // Cycles are searched from the items in source order: a cluster comes where its
+            // first node does.
+            let mut visit: Vec<usize> = (0..scope.items.len()).collect();
+            visit.sort_by_key(|&i| match scope.items[i] {
+                Item::Node(n) => n,
+                Item::Cluster(c) => first[c],
+            });
+            let ranks = rank::rank(scope.items.len(), &edges, &same, &ends, &visit);
             for &(e, from, to) in &scope.edges {
                 let (a, b) = (ranks[index[&from]], ranks[index[&to]]);
                 self.reversed[e] = b < a;
