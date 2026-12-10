@@ -26,12 +26,14 @@ const MIDDLE: u8 = 2;
 /// `Source` items a rank above every other item and the `Sink` items one below. An item in
 /// groups of two kinds takes the first of source, min, max, and sink. Returns each item's rank
 /// (the smallest is 0). An edge's ends may end up in either order, or in one rank when the edge
-/// is within a group or its length is 0.
+/// is within a group or its length is 0. `visit` lists every item in the order cycles are
+/// searched from.
 pub(super) fn rank(
     n: usize,
     edges: &[RankEdge],
     same: &[Vec<usize>],
     ends: &[(RankEnd, Vec<usize>)],
+    visit: &[usize],
 ) -> Vec<i32> {
     // Each group is ranked as its first item.
     let mut rep: Vec<usize> = (0..n).collect();
@@ -89,7 +91,8 @@ pub(super) fn rank(
             }
         })
         .collect();
-    let reversed = break_cycles(n, &edges);
+    let visit: Vec<usize> = visit.iter().map(|&i| rep[i]).collect();
+    let reversed = break_cycles(n, &edges, &visit);
     let dag: Vec<RankEdge> = edges
         .iter()
         .zip(&reversed)
@@ -175,8 +178,9 @@ fn find(rep: &mut [usize], mut i: usize) -> usize {
     root
 }
 
-/// Marks the back edges of a depth-first search that visits items and edges in input order.
-fn break_cycles(n: usize, edges: &[RankEdge]) -> Vec<bool> {
+/// Marks the back edges of a depth-first search that starts from items in `visit` order and
+/// follows edges in input order.
+fn break_cycles(n: usize, edges: &[RankEdge], visit: &[usize]) -> Vec<bool> {
     let mut out = vec![Vec::new(); n];
     for (i, e) in edges.iter().enumerate() {
         out[e.from].push(i);
@@ -184,7 +188,7 @@ fn break_cycles(n: usize, edges: &[RankEdge]) -> Vec<bool> {
     let mut reversed = vec![false; edges.len()];
     // 0: unvisited, 1: on the stack, 2: done.
     let mut state = vec![0u8; n];
-    for start in 0..n {
+    for &start in visit {
         if state[start] != 0 {
             continue;
         }
@@ -296,7 +300,17 @@ mod tests {
     use super::*;
 
     fn rank(n: usize, edges: &[RankEdge], same: &[Vec<usize>]) -> Vec<i32> {
-        super::rank(n, edges, same, &[])
+        super::rank(n, edges, same, &[], &in_order(n))
+    }
+
+    fn in_order(n: usize) -> Vec<usize> {
+        (0..n).collect()
+    }
+
+    #[test]
+    fn cycle_search_follows_visit_order() {
+        let cycle = edges(&[(0, 1), (1, 2), (2, 0)]);
+        assert_eq!(super::rank(3, &cycle, &[], &[], &[2, 0, 1]), [2, 4, 0]);
     }
 
     fn edges(list: &[(usize, usize)]) -> Vec<RankEdge> {
@@ -400,7 +414,7 @@ mod tests {
         let chain = edges(&[(0, 1), (1, 2), (3, 4)]);
         let end = |groups: &[(RankEnd, &[usize])]| {
             let groups: Vec<_> = groups.iter().map(|(e, g)| (*e, g.to_vec())).collect();
-            super::rank(5, &chain, &[], &groups)
+            super::rank(5, &chain, &[], &groups, &in_order(5))
         };
         assert_eq!(end(&[]), [0, 2, 4, 0, 2]);
         assert_eq!(end(&[(Min, &[3])]), [0, 2, 4, 0, 2]);
@@ -430,9 +444,9 @@ mod tests {
             to: 1,
             len: 6,
         }];
-        let ranks = super::rank(3, &e, &[], &[(RankEnd::Source, vec![0])]);
+        let ranks = super::rank(3, &e, &[], &[(RankEnd::Source, vec![0])], &in_order(3));
         assert_eq!(ranks, [0, 8, 2]);
-        let ranks = super::rank(3, &e, &[], &[(RankEnd::Sink, vec![1])]);
+        let ranks = super::rank(3, &e, &[], &[(RankEnd::Sink, vec![1])], &in_order(3));
         assert_eq!(ranks, [0, 6, 0]);
     }
 }
