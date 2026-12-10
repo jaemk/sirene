@@ -21,7 +21,8 @@ pub(crate) fn lower(root: &SyntaxNode) -> (XyChart, Vec<Diagnostic>) {
     for node in root.children() {
         match node.kind() {
             HEADER => {
-                c.horizontal = token(&node, ORIENTATION).is_some_and(|t| t.text() == "horizontal");
+                c.horizontal = token(&node, ORIENTATION)
+                    .is_some_and(|t| t.text().eq_ignore_ascii_case("horizontal"));
             }
             TITLE_STMT => title = name(&node),
             AXIS_STMT => axis(&mut c, &node, &mut diagnostics),
@@ -30,7 +31,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (XyChart, Vec<Diagnostic>) {
                     continue;
                 }
                 let kind = match token(&node, SERIES_KW)
-                    .map(|t| t.text().to_owned())
+                    .map(|t| t.text().to_ascii_lowercase())
                     .as_deref()
                 {
                     Some("bar") => SeriesKind::Bar,
@@ -92,6 +93,11 @@ pub(crate) fn lower(root: &SyntaxNode) -> (XyChart, Vec<Diagnostic>) {
             check_len(s, cats.len(), node, &mut diagnostics);
         }
     }
+    if c.y_range.is_some() {
+        for (s, node) in c.series.iter().zip(&series_nodes) {
+            check_range(s, &c, node, &mut diagnostics);
+        }
+    }
     c.title = title.filter(|t| !t.is_empty());
     (c, diagnostics)
 }
@@ -114,8 +120,34 @@ fn check_len(s: &Series, n: usize, node: &SyntaxNode, diagnostics: &mut Vec<Diag
     }
 }
 
+/// A series with values outside the `y-axis` range: they are drawn at the range's ends.
+fn check_range(s: &Series, c: &XyChart, node: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {
+    let (lo, hi) = c.y_bounds();
+    let outside = s
+        .values
+        .iter()
+        .take(c.positions())
+        .filter(|&&v| v < lo || v > hi)
+        .count();
+    if outside > 0 {
+        let kind = match s.kind {
+            SeriesKind::Line => "line",
+            SeriesKind::Bar => "bar",
+        };
+        diagnostics.push(Diagnostic::warning(
+            node.text_range(),
+            format!(
+                "this `{kind}` has {outside} of its values outside the y-axis range {} to {}; \
+                 they are drawn at its ends",
+                format_number(lo),
+                format_number(hi)
+            ),
+        ));
+    }
+}
+
 fn axis(c: &mut XyChart, node: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {
-    let x = token(node, AXIS_KW).is_some_and(|t| t.text() == "x-axis");
+    let x = token(node, AXIS_KW).is_some_and(|t| t.text().eq_ignore_ascii_case("x-axis"));
     // A list or range that did not parse leaves the axis as it was, apart from its title.
     let title = tokens(node)
         .take_while(|t| !matches!(t.kind(), L_BRACKET | NUMBER))
