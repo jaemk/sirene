@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Highlight the syntax of Mermaid, DOT, PlantUML, and TeX source in the editor.
 - Add `highlight::highlight` to `sirene-core`, which returns the classified spans of a diagram source.
 - Choose the font family and text size of the editor and of the diagram, from View > Show or Hide Fonts.
+- Color the source in the web playground and in editable samples, and choose the font and size of the editor and of the diagram there.
+- Add `font` and `fontSize` render options and `highlight(source, options)` to the `@jaemk/sirene` loader, and `Class::name` to `sirene-core`.
 - Add `--font` and `--font-size` to `sirene svg` and `sirene png`.
 - Add `scene::font::Font`, `svg::write_with_font`, `png::write_with_font`, `Lowered::svg_with_font`, `Lowered::png_with_font`, and `Theme::with_font_size` to `sirene-core`.
 - Read PlantUML element `RoundCorner` settings as the corner radius of rectangle nodes.

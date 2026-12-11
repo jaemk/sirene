@@ -7,10 +7,16 @@
 //! 1. `input(len)` returns where to write `len` bytes of UTF-8 source.
 //! 2. `render(format, lang, theme)` reads them and returns 0 when it drew the source, or 1 when it
 //!    could not, with the codes below.
+//!    Before it, `font(len)` and `set_font_size(px)` may choose the text of an SVG or PNG: a font
+//!    family to name in the SVG (an empty family, or size 0, keeps the default).
 //! 3. `output_ptr`/`output_len` locate the drawing (SVG or ASCII text, or PNG bytes), or the error
 //!    message after a 1. `diagnostics_ptr`/`diagnostics_len` locate a JSON array of the problems
 //!    found reading the source: `{"severity", "line", "column", "message"}`, line and column
 //!    1-based, column in characters.
+//!
+//! `highlight(lang)` reads the same input and writes the spans to color to the output named by
+//! `highlight_ptr`/`highlight_len`: a JSON array of `[start, end, "class"]`, offsets in UTF-16 code
+//! units (a JavaScript string's), and `class` one of `Class::name`'s names.
 //!
 //! A panic traps; the caller drops the instance and starts a new one.
 
@@ -19,6 +25,7 @@ use std::cell::{Cell, RefCell};
 use sirene_core::ascii::Options;
 use sirene_core::diagnostic::{LineIndex, Severity};
 use sirene_core::diagram::{self, Lang, Lowered};
+use sirene_core::highlight;
 use sirene_core::scene::Theme;
 
 /// `render`'s `format`: an SVG document.
@@ -49,6 +56,11 @@ thread_local! {
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static DIAGNOSTICS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The page `render` draws of a Visio drawing, from 0 (`set_page`).
+    /// The font family `render` names in an SVG (`font`); empty for the default.
+    static FONT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// The text size `render` draws at, or 0 for the default (`set_font_size`).
+    static FONT_SIZE: Cell<f32> = const { Cell::new(0.0) };
+    static HIGHLIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static PAGE: Cell<u32> = const { Cell::new(0) };
     /// The pages the last `render`ed source has (`page_count`).
     static PAGES: Cell<u32> = const { Cell::new(0) };
@@ -70,6 +82,26 @@ pub extern "C" fn page_count() -> u32 {
     PAGES.get()
 }
 
+/// Makes room for `len` bytes of font family name, and returns where they start. The family
+/// stays until changed; a length of 0 clears it.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn font(len: usize) -> *mut u8 {
+    FONT.with_borrow_mut(|font| {
+        font.clear();
+        font.resize(len, 0);
+        font.as_mut_ptr()
+    })
+}
+
+/// Chooses the text size, in pixels, of later drawings; 0 (or a size outside 4 to 200) keeps the
+/// default.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn set_font_size(px: f32) {
+    FONT_SIZE.set(px);
+}
+
 /// Makes room for `len` bytes of source, zeroed, and returns where they start.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -86,8 +118,13 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn render(format: u32, lang: u32, theme: u32) -> u32 {
+    let font = FONT.with_borrow(|f| String::from_utf8_lossy(f).into_owned());
+    let style = Style {
+        family: font.as_str(),
+        size: FONT_SIZE.get(),
+    };
     let (result, diagnostics, pages) =
-        INPUT.with_borrow(|src| draw_page(src, format, lang, theme, PAGE.get() as usize));
+        INPUT.with_borrow(|src| draw_styled(src, format, lang, theme, PAGE.get() as usize, &style));
     PAGES.set(pages as u32);
     DIAGNOSTICS.set(diagnostics.into_bytes());
     match result {
@@ -100,6 +137,36 @@ pub extern "C" fn render(format: u32, lang: u32, theme: u32) -> u32 {
             1
         }
     }
+}
+
+/// Reads the source last written after [`input`] as `lang` and returns 0 with the spans to color
+/// as `highlight_ptr`/`highlight_len` locate them, or 1 when the source is not UTF-8 text or
+/// the language is unknown.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn highlight(lang: u32) -> u32 {
+    match INPUT.with_borrow(|src| spans_json(src, lang)) {
+        Some(json) => {
+            HIGHLIGHT.set(json.into_bytes());
+            0
+        }
+        None => {
+            HIGHLIGHT.set(b"[]".to_vec());
+            1
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn highlight_ptr() -> *const u8 {
+    HIGHLIGHT.with_borrow(|h| h.as_ptr())
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn highlight_len() -> usize {
+    HIGHLIGHT.with_borrow(Vec::len)
 }
 
 #[allow(unsafe_code)]
@@ -126,6 +193,42 @@ pub extern "C" fn diagnostics_len() -> usize {
     DIAGNOSTICS.with_borrow(Vec::len)
 }
 
+/// The spans of `bytes` read as `lang` (a `LANG_*` code), as [`highlight`] writes them.
+pub fn spans_json(bytes: &[u8], lang: u32) -> Option<String> {
+    let lang = match lang {
+        LANG_DETECT => None,
+        LANG_MERMAID => Some(Lang::Mermaid),
+        LANG_DOT => Some(Lang::Dot),
+        LANG_PLANTUML => Some(Lang::PlantUml),
+        LANG_LATEX => Some(Lang::Latex),
+        _ => return None,
+    };
+    let src = std::str::from_utf8(bytes).ok()?;
+    // Spans are in order, so one pass converts byte offsets to UTF-16 code units.
+    let (mut byte, mut unit) = (0usize, 0usize);
+    let mut at = |offset: usize| {
+        unit += src[byte..offset].encode_utf16().count();
+        byte = offset;
+        unit
+    };
+    let items: Vec<String> = highlight::highlight(src, lang)
+        .into_iter()
+        .map(|(range, class)| {
+            let (start, end) = (at(range.start), at(range.end));
+            format!("[{start},{end},\"{}\"]", class.name())
+        })
+        .collect();
+    Some(format!("[{}]", items.join(",")))
+}
+
+/// How an SVG or PNG's text is drawn: the font family to name (empty for the default) and the
+/// size in pixels (0 for the default).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Style<'a> {
+    pub family: &'a str,
+    pub size: f32,
+}
+
 /// Reads and draws `src`: the drawing or an error message, and the diagnostics as JSON.
 pub fn draw(bytes: &[u8], format: u32, lang: u32, theme: u32) -> (Result<Vec<u8>, String>, String) {
     let (drawn, diagnostics, _) = draw_page(bytes, format, lang, theme, 0);
@@ -140,6 +243,18 @@ pub fn draw_page(
     lang: u32,
     theme: u32,
     page: usize,
+) -> (Result<Vec<u8>, String>, String, usize) {
+    draw_styled(bytes, format, lang, theme, page, &Style::default())
+}
+
+/// [`draw_page`] with text in `style`.
+pub fn draw_styled(
+    bytes: &[u8],
+    format: u32,
+    lang: u32,
+    theme: u32,
+    page: usize,
+    style: &Style,
 ) -> (Result<Vec<u8>, String>, String, usize) {
     let none = |e: String| (Err(e), "[]".to_owned(), 0);
     let package = lang == LANG_VISIO || (lang == LANG_DETECT && bytes.starts_with(b"PK\x03\x04"));
@@ -161,6 +276,12 @@ pub fn draw_page(
         THEME_DARK => Theme::DARK,
         _ => return none(format!("unknown theme code {theme}")),
     };
+    let theme = if (4.0..=200.0).contains(&style.size) {
+        theme.with_font_size(style.size)
+    } else {
+        theme
+    };
+    let family = style.family.trim();
     let lowered = if package {
         diagram::lower_bytes(bytes, Some(Lang::Visio))
     } else {
@@ -173,6 +294,9 @@ pub fn draw_page(
         return (Err(message), diagnostics, pages);
     };
     let drawn = match format {
+        FORMAT_SVG if !family.is_empty() => lowered
+            .svg_in_family(&theme, family)
+            .map(String::into_bytes),
         FORMAT_SVG => lowered.svg(&theme).map(String::into_bytes),
         FORMAT_ASCII => lowered.ascii(&Options::ASCII).map(String::into_bytes),
         FORMAT_TEXT => lowered.ascii(&Options::UNICODE).map(String::into_bytes),
@@ -359,6 +483,59 @@ mod tests {
     fn draws_png() {
         let (png, _) = draw(b"flowchart LR\n  a\n", FORMAT_PNG, LANG_DETECT, THEME_DARK);
         assert!(png.unwrap().starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn draws_with_a_font_and_size() {
+        let src = b"flowchart LR\n  a --> b\n";
+        let style = Style {
+            family: "Fira Code",
+            size: 20.0,
+        };
+        let (svg, _, _) = draw_styled(src, FORMAT_SVG, LANG_MERMAID, THEME_LIGHT, 0, &style);
+        let svg = text(svg);
+        assert!(svg.contains("font-family=\"'Fira Code', "), "{svg}");
+        assert!(svg.contains("font-size=\"20\""), "{svg}");
+        // Through the exports.
+        INPUT.with_borrow_mut(|i| *i = src.to_vec());
+        font(5);
+        FONT.with_borrow_mut(|f| f.copy_from_slice(b"Menlo"));
+        set_font_size(18.0);
+        assert_eq!(render(FORMAT_SVG, LANG_MERMAID, THEME_LIGHT), 0);
+        let out = OUTPUT.with_borrow(|o| String::from_utf8(o.clone()).unwrap());
+        assert!(out.contains("'Menlo'"), "{out}");
+        font(0);
+        set_font_size(0.0);
+        assert_eq!(render(FORMAT_SVG, LANG_MERMAID, THEME_LIGHT), 0);
+        let out = OUTPUT.with_borrow(|o| String::from_utf8(o.clone()).unwrap());
+        assert!(
+            !out.contains("'Menlo'") && !out.contains("font-size=\"18\""),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn highlights_in_utf16_units() {
+        let json = spans_json("flowchart LR\n  a --> b\n".as_bytes(), LANG_MERMAID).unwrap();
+        assert!(json.starts_with("[[0,9,\"keyword\"]"), "{json}");
+        // A character outside the BMP is two UTF-16 units; a 2-byte one is one.
+        let json = spans_json(
+            "%% \u{1F600}\u{e9}\nflowchart LR\n".as_bytes(),
+            LANG_MERMAID,
+        )
+        .unwrap();
+        assert!(json.contains("[0,6,\"comment\"]"), "{json}");
+        assert!(json.contains("[7,16,\"keyword\"]"), "{json}");
+        assert_eq!(spans_json(b"\xff", LANG_DETECT), None);
+        assert_eq!(spans_json(b"a", 9), None);
+        input(2);
+        INPUT.with_borrow_mut(|i| i.copy_from_slice(b"a;"));
+        assert_eq!(highlight(LANG_DOT), 0);
+        assert!(highlight_len() >= 2);
+        assert_eq!(highlight_ptr(), HIGHLIGHT.with_borrow(|h| h.as_ptr()));
+        INPUT.with_borrow_mut(|i| *i = b"\xff".to_vec());
+        assert_eq!(highlight(LANG_DETECT), 1);
+        assert_eq!(HIGHLIGHT.with_borrow(|h| h.clone()), b"[]");
     }
 
     #[test]

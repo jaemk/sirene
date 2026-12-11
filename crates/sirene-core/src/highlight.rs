@@ -27,6 +27,23 @@ pub enum Class {
     Attribute,
 }
 
+impl Class {
+    /// A lowercase name for the class, e.g. for a CSS class.
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Keyword => "keyword",
+            Class::Comment => "comment",
+            Class::Meta => "meta",
+            Class::String => "string",
+            Class::Number => "number",
+            Class::Operator => "operator",
+            Class::Punctuation => "punctuation",
+            Class::Name => "name",
+            Class::Attribute => "attribute",
+        }
+    }
+}
+
 /// The classified spans of `src`, read as `lang` when given instead of detecting it, in order and
 /// not overlapping. Text in no span is plain.
 pub fn highlight(src: &str, lang: Option<Lang>) -> Vec<(Range<usize>, Class)> {

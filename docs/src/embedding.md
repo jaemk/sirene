@@ -211,6 +211,8 @@ bytes.
 | `lang` | `detect` (default, from the source's header), `mermaid`, `plantuml` or `puml`, `dot` or `graphviz`, `latex` or `tex` (one formula), `visio` or `vsdx` (a `.vsdx` package, given as bytes; also detected by its `PK` magic) |
 | `page` | For a Visio drawing, the page to draw, from 0 (default 0) |
 | `theme` | `dark` (default), `light`; a diagram's own `theme` setting applies over it |
+| `font` | A font family to name in the SVG's text, e.g. `"Fira Code"`; the browser draws it from installed fonts (default: sirene's) |
+| `fontSize` | The SVG's text size in pixels, 4 to 200 (default: the theme's) |
 
 An unknown value for `format`, `lang`, or `theme` throws.
 
@@ -221,6 +223,11 @@ An unknown value for `format`, `lang`, or `theme` throws.
 | `error` | why nothing was drawn; `null` when `ok` |
 | `diagnostics` | `[{ severity, line, column, message }]`, `severity` `"error"` or `"warning"`, `line` and `column` from 1 (both 1 for a Visio drawing) |
 | `pages` | the page count of a Visio drawing |
+
+`highlight(source, { lang })` returns the spans to color in a source, `[{ start, end, class }]`, in
+order. `start` and `end` index the string (UTF-16 code units); `class` is `keyword`, `comment`,
+`meta`, `string`, `number`, `operator`, `punctuation`, `name`, or `attribute`. Text between spans
+is plain.
 
 `renderAll(scope, options)` draws the blocks under `scope` (default `document`); `options.theme`
 defaults to `light`.

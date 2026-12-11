@@ -6,6 +6,8 @@
 //   var sirene = await SireneWasm.load(fetch("sirene.wasm"));
 //   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "dark" });
 //   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics, r.pages
+//   // options.font names a font family for the SVG's text, and options.fontSize sets its pixels.
+//   sirene.highlight(source, { lang: "mermaid" }); // [{ start, end, class }], to color source
 //   sirene.renderAll(); // replaces each diagram block on the page with its drawing
 (function (root) {
   var FORMATS = { svg: 0, ascii: 1, png: 2, text: 3 };
@@ -44,6 +46,9 @@
       var at = x.input(bytes.length);
       new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
       x.set_page(options.page || 0);
+      var family = new TextEncoder().encode(options.font || "");
+      new Uint8Array(x.memory.buffer, x.font(family.length), family.length).set(family);
+      x.set_font_size(options.fontSize || 0);
       status = x.render(format, lang, theme);
       pages = x.page_count();
     } catch (e) {
@@ -64,6 +69,29 @@
       diagnostics: diagnostics,
       pages: pages,
     };
+  };
+
+  // The spans of `source` to color: `[{ start, end, class }]`, in order, with `start` and `end`
+  // offsets into the string (UTF-16 code units) and `class` `keyword`, `comment`, `meta`,
+  // `string`, `number`, `operator`, `punctuation`, `name`, or `attribute`. Text between spans is
+  // plain. `options.lang` is as for `render`, except that `visio` has no spans.
+  Sirene.prototype.highlight = function (source, options) {
+    options = options || {};
+    var lang = code(LANGS, options.lang || "detect", "language");
+    var bytes = new TextEncoder().encode(source);
+    var x = this.exports();
+    try {
+      var at = x.input(bytes.length);
+      new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
+      x.highlight(lang);
+    } catch (e) {
+      this.instance = null;
+      return [];
+    }
+    var json = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.highlight_ptr(), x.highlight_len()));
+    return JSON.parse(json).map(function (s) {
+      return { start: s[0], end: s[1], class: s[2] };
+    });
   };
 
   // The diagram blocks `renderAll` draws: Markdown renderers' `<pre><code class="language-X">`,

@@ -561,6 +561,15 @@ impl Lowered {
         scene::png::write(&scene, scene::png::Options { scale, quality })
     }
 
+    /// [`svg`](Self::svg) with text in the font `family` (named, not embedded), still measured
+    /// by [`scene::Approx`].
+    pub fn svg_in_family(&self, theme: &Theme, family: &str) -> crate::Result<String> {
+        Ok(scene::svg::write_with_font(
+            &self.scene(&scene::Approx, theme)?,
+            family,
+        ))
+    }
+
     /// [`svg`](Self::svg), laid out and written in `font`.
     #[cfg(feature = "png")]
     pub fn svg_with_font(&self, theme: &Theme, font: &scene::font::Font) -> crate::Result<String> {

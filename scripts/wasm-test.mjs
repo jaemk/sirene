@@ -55,6 +55,19 @@ check("vsdx", "page range", !sirene.render(vsdx, { format: "svg", page: 5 }).ok,
 check("vsdx", "ascii", !sirene.render(vsdx, { format: "ascii" }).ok, "drew text");
 check("vsdx", "text", !sirene.render(vsdx, { format: "text" }).ok, "drew text");
 
+// `highlight` returns the spans to color, as offsets into the string in UTF-16 units.
+const spans = sirene.highlight("%% \u{1F600}\nflowchart LR\n  a --> b\n", { lang: "mermaid" });
+check("highlight", "comment", spans[0]?.class === "comment" && spans[0].start === 0 && spans[0].end === 5, JSON.stringify(spans));
+check("highlight", "keyword", spans.some((s) => s.class === "keyword" && s.start === 6 && s.end === 15), JSON.stringify(spans));
+check("highlight", "no spans", sirene.highlight(vsdx, { lang: "visio" }).length === 0, "colored a package");
+
+// A font family and size reach the SVG.
+const styled = sirene.render("flowchart LR\n  a\n", { format: "svg", font: "Fira Code", fontSize: 20 });
+check("font", "family", styled.ok && styled.output.includes("font-family=\"'Fira Code', "), styled.output);
+check("font", "size", styled.output.includes("font-size=\"20\""), styled.output);
+const plain = sirene.render("flowchart LR\n  a\n", { format: "svg" });
+check("font", "reset", !plain.output.includes("Fira Code") && !plain.output.includes("font-size=\"20\""), plain.output);
+
 // Diagnostics carry their 1-based line and column.
 const bad = sirene.render("flowchart LR\n  a --> \n", { format: "svg" });
 check("bad", "diagnostics", bad.diagnostics[0]?.line === 2, JSON.stringify(bad.diagnostics));

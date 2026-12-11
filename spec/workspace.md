@@ -147,7 +147,10 @@ date).
 UTF-8 source into its memory (`input(len)` returns where), calls `render(format, lang, theme)`
 (SVG, ASCII, or PNG with feature `png`; detected, Mermaid, DOT, or PlantUML; light or dark),
 and reads the drawing or an error message, and the diagnostics as a JSON array with 1-based
-line and column (`output_ptr`/`output_len`, `diagnostics_ptr`/`diagnostics_len`). A panic traps;
+line and column (`output_ptr`/`output_len`, `diagnostics_ptr`/`diagnostics_len`). `font(len)` and
+`set_font_size(px)` choose the font family named in a drawn SVG and its text size (empty and 0
+keep the defaults), and `highlight(lang)` writes the source's spans as a JSON array of
+`[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`). A panic traps;
 `docs/assets/sirene-wasm.js`, the loader, then starts a new instance for the next call. The
 `wasm` cargo profile builds it small, without `png`, for the docs site and releases.
 
