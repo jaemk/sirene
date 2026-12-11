@@ -32,6 +32,7 @@
   // book as wasm/sirene.wasm.
   var loading = null;
   var ready = false;
+  var instance = null;
   function sirene() {
     if (!loading) {
       var root = typeof path_to_root === "string" ? path_to_root : "";
@@ -42,6 +43,10 @@
         })
         .then(function (s) {
           ready = true;
+          instance = s;
+          loaded.forEach(function (f) {
+            f();
+          });
           return s;
         });
       loading.catch(function () {
@@ -49,6 +54,38 @@
       });
     }
     return loading;
+  }
+
+  // Called once sirene is loaded: editors that were drawn plain color their source.
+  var loaded = [];
+
+  // The fonts the playground's panel offers and remembers: `editor` for the source, `diagram`
+  // for the SVG, each a family (empty for the default) and a size in pixels (0 for the default).
+  var FONTS_KEY = "sirene-fonts";
+  var fonts = { editor: { family: "", size: 0 }, diagram: { family: "", size: 0 } };
+  var fontListeners = [];
+  try {
+    var saved = JSON.parse(localStorage.getItem(FONTS_KEY));
+    ["editor", "diagram"].forEach(function (k) {
+      if (saved && saved[k]) {
+        if (typeof saved[k].family === "string") fonts[k].family = saved[k].family.slice(0, 100);
+        var n = Number(saved[k].size);
+        if (n >= 6 && n <= 72) fonts[k].size = n;
+      }
+    });
+  } catch (e) {
+    // No storage, or a damaged value: the defaults.
+  }
+  function setFont(which, change) {
+    Object.assign(fonts[which], change);
+    try {
+      localStorage.setItem(FONTS_KEY, JSON.stringify(fonts));
+    } catch (e) {
+      // Not remembered.
+    }
+    fontListeners.forEach(function (f) {
+      f(which);
+    });
   }
 
   // Shows a render's error or its first diagnostics in `status`, or hides it.
@@ -83,7 +120,13 @@
       sirene().then(
         function (s) {
           var source = editor.value;
-          var svg = s.render(source, { format: "svg", lang: lang(), theme: "dark" });
+          var svg = s.render(source, {
+            format: "svg",
+            lang: lang(),
+            theme: "dark",
+            font: fonts.diagram.family,
+            fontSize: fonts.diagram.size,
+          });
           var text = s.render(source, { format: "text", lang: lang() });
           if (svg.ok) {
             if (url) URL.revokeObjectURL(url);
@@ -105,6 +148,10 @@
       if (timer) clearTimeout(timer);
       timer = setTimeout(draw, 150);
     });
+    // The diagram's font changed: draw again, now.
+    fontListeners.push(function (which) {
+      if (which === "diagram" && editor.isConnected) draw();
+    });
     return draw;
   }
 
@@ -115,12 +162,55 @@
     return e;
   }
 
-  function editor(source) {
+  // The source's editor: a textarea over a `pre` that shows the same text in color. Returns the
+  // textarea; its `root` is the element to put in the page, and `language` (a function that
+  // names the source's language) says how to color it.
+  function editor(source, language) {
+    var root = element("div", "sirene-editor");
+    var colors = element("pre", "sirene-highlight");
+    colors.setAttribute("aria-hidden", "true");
     var e = element("textarea", "sirene-source");
     e.spellcheck = false;
+    e.wrap = "off";
     e.value = source;
     e.rows = Math.min(30, Math.max(4, source.split("\n").length + 1));
     e.setAttribute("aria-label", "Diagram source");
+    root.append(colors, e);
+    e.root = root;
+    // The colors are redrawn on every input: the textarea's own text is transparent.
+    function paint() {
+      var text = e.value;
+      var spans = instance ? instance.highlight(text, { lang: language ? language() : "detect" }) : [];
+      var parts = document.createDocumentFragment();
+      var at = 0;
+      spans.forEach(function (s) {
+        if (s.start < at || s.end > text.length) return;
+        if (s.start > at) parts.append(text.slice(at, s.start));
+        parts.append(element("span", "hl-" + s.class, text.slice(s.start, s.end)));
+        at = s.end;
+      });
+      parts.append(text.slice(at) + "\n");
+      colors.replaceChildren(parts);
+      scroll();
+    }
+    function scroll() {
+      colors.scrollTop = e.scrollTop;
+      colors.scrollLeft = e.scrollLeft;
+    }
+    e.addEventListener("input", paint);
+    e.addEventListener("scroll", scroll);
+    e.paint = paint;
+    loaded.push(paint);
+    // The editor's own font.
+    function look() {
+      root.style.setProperty("--sirene-font", fonts.editor.family ? '"' + fonts.editor.family.replace(/["\\]/g, "") + '", ' : "");
+      root.style.setProperty("--sirene-size", fonts.editor.size ? fonts.editor.size + "px" : "14px");
+    }
+    look();
+    fontListeners.push(function (which) {
+      if (which === "editor") look();
+    });
+    paint();
     return e;
   }
 
@@ -138,11 +228,13 @@
       var draw = null;
       button.addEventListener("click", function () {
         if (!input) {
-          input = editor(original);
+          input = editor(original, function () {
+            return sample.dataset.lang;
+          });
           var status = element("pre", "sirene-status");
           status.hidden = true;
           pre.hidden = true;
-          pre.parentNode.insertBefore(input, pre.nextSibling);
+          pre.parentNode.insertBefore(input.root, pre.nextSibling);
           sample.querySelector(".sirene-sample-bar").after(status);
           draw = live(sample, input, status, function () {
             return sample.dataset.lang;
@@ -151,6 +243,7 @@
           input.focus();
         } else {
           input.value = original;
+          input.paint();
         }
         draw();
       });
@@ -214,6 +307,60 @@
     ["dot", "Graphviz DOT"],
   ];
 
+  // Common families to suggest; any installed family can be typed.
+  var FAMILIES = {
+    editor: ["JetBrains Mono", "Fira Code", "Source Code Pro", "Menlo", "Consolas", "Courier New", "monospace"],
+    diagram: ["Arial", "Helvetica", "Georgia", "Times New Roman", "Verdana", "Trebuchet MS", "Courier New", "sans-serif", "serif"],
+  };
+
+  // The font controls above the playground: a family and a size for the editor and the diagram,
+  // kept in localStorage. A browser draws an SVG shown as an image with installed fonts only.
+  function fontPanel() {
+    var panel = element("div", "sirene-fonts");
+    [["editor", "Editor font"], ["diagram", "Diagram font"]].forEach(function (f) {
+      var which = f[0];
+      var list = element("datalist");
+      list.id = "sirene-families-" + which;
+      FAMILIES[which].forEach(function (name) {
+        var o = element("option");
+        o.value = name;
+        list.appendChild(o);
+      });
+      var family = element("input", "sirene-font-family");
+      family.type = "text";
+      family.placeholder = f[1] + " (default)";
+      family.setAttribute("aria-label", f[1]);
+      family.setAttribute("list", list.id);
+      family.value = fonts[which].family;
+      family.addEventListener("change", function () {
+        setFont(which, { family: family.value.trim().slice(0, 100) });
+      });
+      var size = element("input", "sirene-font-size");
+      size.type = "number";
+      size.min = 6;
+      size.max = 72;
+      size.placeholder = "size";
+      size.setAttribute("aria-label", f[1] + " size");
+      size.value = fonts[which].size || "";
+      size.addEventListener("change", function () {
+        var n = Number(size.value);
+        setFont(which, { size: n >= 6 && n <= 72 ? n : 0 });
+      });
+      panel.append(family, list, size);
+    });
+    var reset = element("button", "sirene-view", "reset fonts");
+    reset.type = "button";
+    reset.addEventListener("click", function () {
+      setFont("editor", { family: "", size: 0 });
+      setFont("diagram", { family: "", size: 0 });
+      panel.querySelectorAll("input").forEach(function (i) {
+        if (i.type !== "hidden") i.value = "";
+      });
+    });
+    panel.appendChild(reset);
+    return panel;
+  }
+
   // The playground page's editor: the source and its language are kept in the URL's fragment
   // (#lang:base64), so a link to the page opens the same diagram. Each language keeps its own
   // source, which switching back to it restores.
@@ -240,7 +387,9 @@
       select.appendChild(o);
     });
     select.value = lang;
-    var input = editor(sources[lang]);
+    var input = editor(sources[lang], function () {
+      return select.value;
+    });
     input.rows = 14;
     var sample = element("div", "sirene-sample");
     var bar = element("div", "sirene-sample-bar");
@@ -266,7 +415,8 @@
     ascii.dataset.pane = "ascii";
     ascii.hidden = true;
     sample.append(bar, status, drawing, ascii);
-    mount.append(input, sample);
+    mount.before(fontPanel());
+    mount.append(input.root, sample);
     var draw = live(
       sample,
       input,
@@ -282,6 +432,7 @@
       sources[lang] = input.value;
       lang = select.value;
       input.value = sources[lang];
+      input.paint();
       draw();
     });
     draw();
