@@ -21,12 +21,13 @@ use sirene_core::scene::{Scene, Theme};
 
 use crate::document::{Disk, Document};
 use crate::drawing::{Drag, Item, LabelEdit};
+use crate::fonts::FontPanel;
 use crate::paint::{self, Metrics, Placement};
-use crate::settings::{self, Settings};
+use crate::settings::{self, FontChoice, Settings};
 use crate::styles::StylePanel;
 use crate::{
     ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload, Save,
-    SaveAs, SelectAll, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
+    SaveAs, SelectAll, ToggleFonts, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -61,6 +62,11 @@ pub struct Viewer {
     /// The styles panel beside the drawing, and whether it is shown (WYSIWY-17).
     pub styles: Entity<StylePanel>,
     pub show_styles: bool,
+    /// The fonts panel, built when first shown (GUISHE-14).
+    pub fonts: Option<Entity<FontPanel>>,
+    pub show_fonts: bool,
+    /// The drawing's font, as the settings last had it.
+    pub(crate) diagram_font: FontChoice,
     /// Drawing changes as (before, after) texts, for Undo and Redo (WYSIWY-13).
     pub(crate) history: Vec<(String, String)>,
     pub(crate) future: Vec<(String, String)>,
@@ -131,6 +137,12 @@ impl Viewer {
         // The Appearance setting, and the pane, follow the app's settings (GUISHE-10).
         let chosen = cx.observe_global_in::<Settings>(window, |v, window, cx| {
             v.set_dark(effective_dark(window, cx), cx);
+            let font = &settings::get(cx).diagram_font;
+            if v.diagram_font != *font {
+                v.diagram_font = font.clone();
+                v.scene = None;
+            }
+            cx.notify();
             // Open Recent changed: rebuild the window's menus.
             let recent = &settings::get(cx).recent;
             if let Some(bar) = &v.menu_bar
@@ -188,6 +200,9 @@ impl Viewer {
             menu_subgraph: None,
             styles,
             show_styles: false,
+            fonts: None,
+            show_fonts: false,
+            diagram_font: settings::get(cx).diagram_font.clone(),
             history: Vec::new(),
             future: Vec::new(),
             fit_pending: true,
@@ -365,8 +380,26 @@ impl Viewer {
         }
     }
 
-    pub fn theme(&self) -> Theme {
+    /// The colors drawn with, at the default text size.
+    fn colors(&self) -> Theme {
         if self.dark { Theme::DARK } else { Theme::LIGHT }
+    }
+
+    /// The theme of the drawing and its exports, at the chosen text size.
+    pub fn theme(&self) -> Theme {
+        match self.diagram_font.size {
+            Some(size) => self.colors().with_font_size(size),
+            None => self.colors(),
+        }
+    }
+
+    /// The font the drawing's text is measured and painted in.
+    fn drawing_font(&self, window: &Window) -> gpui::Font {
+        let mut font = window.text_style().font();
+        if let Some(family) = &self.diagram_font.family {
+            font.family = family.clone().into();
+        }
+        font
     }
 
     /// The drawing, built on first use after a change.
@@ -377,7 +410,7 @@ impl Viewer {
         }
         let metrics = Metrics {
             window,
-            font: window.text_style().font(),
+            font: self.drawing_font(window),
         };
         let scene = match self.doc.scene(&metrics, &theme) {
             Ok(scene) => scene,
@@ -395,7 +428,7 @@ impl Viewer {
 
     /// The shape bar's icons, built on first use after the theme changes.
     fn icons(&mut self, window: &Window) -> Rc<Vec<Scene>> {
-        let theme = self.theme();
+        let theme = self.colors();
         self.icons
             .get_or_insert_with(|| {
                 let metrics = Metrics {
@@ -498,6 +531,14 @@ impl Viewer {
                 self.styles
                     .update(cx, |p, cx| p.edit_in(first, chart, window, cx));
             }
+        }
+        cx.notify();
+    }
+
+    fn toggle_fonts(&mut self, _: &ToggleFonts, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_fonts = !self.show_fonts;
+        if self.show_fonts && self.fonts.is_none() {
+            self.fonts = Some(cx.new(|cx| FontPanel::new(window, cx)));
         }
         cx.notify();
     }
@@ -851,6 +892,8 @@ impl Render for Viewer {
         let this = cx.entity().downgrade();
         let menu_viewer = this.clone();
         let font = window.text_style().font();
+        let drawing_font = self.drawing_font(window);
+        let editor_font = settings::get(cx).editor_font.clone();
         let rule = paint::color(theme.cluster_stroke);
         let accent = paint::color(theme.accent);
         let selected = self.owners(&self.selection);
@@ -906,7 +949,7 @@ impl Render for Viewer {
                     },
                     move |bounds, (zoom, pan), window, cx| {
                         let at = place(&scene, zoom, pan, bounds);
-                        paint::paint(&scene, &at, Some(&bounds), &font, window, cx);
+                        paint::paint(&scene, &at, Some(&bounds), &drawing_font, window, cx);
                         paint::outline(&scene, &selected, &at, accent, window);
                         if let Some((from, to)) = band {
                             paint::line(from, to, accent, window);
@@ -954,25 +997,47 @@ impl Render for Viewer {
                             .size_full()
                             .border_r_1()
                             .border_color(rule)
-                            .child(Editor::new(&self.source).bordered(false).size_full()),
+                            .child(
+                                Editor::new(&self.source)
+                                    .bordered(false)
+                                    .size_full()
+                                    .when_some(editor_font.family, |e, family| {
+                                        e.font_family(family)
+                                    })
+                                    .when_some(editor_font.size, |e, size| e.text_size(px(size))),
+                            ),
                     ),
             )
             .child(
-                resizable_panel().child(div().flex().flex_row().size_full().child(drawing).when(
-                    self.show_styles,
-                    |d| {
-                        d.child(
+                resizable_panel().child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .size_full()
+                        .child(drawing)
+                        .when(self.show_styles, |d| {
+                            d.child(
+                                div()
+                                    .id("styles-pane")
+                                    .w(px(STYLES_WIDTH))
+                                    .h_full()
+                                    .flex_none()
+                                    .border_l_1()
+                                    .border_color(rule)
+                                    .child(self.styles.clone()),
+                            )
+                        })
+                        .children(self.fonts.clone().filter(|_| self.show_fonts).map(|fonts| {
                             div()
-                                .id("styles-pane")
+                                .id("fonts-pane")
                                 .w(px(STYLES_WIDTH))
                                 .h_full()
                                 .flex_none()
                                 .border_l_1()
                                 .border_color(rule)
-                                .child(self.styles.clone()),
-                        )
-                    },
-                )),
+                                .child(fonts)
+                        })),
+                ),
             );
         let body = div().flex().flex_row().flex_1().min_h_0().w_full();
         div()
@@ -989,6 +1054,7 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reload))
             .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_styles))
+            .on_action(cx.listener(Self::toggle_fonts))
             .on_action(cx.listener(Self::next_diagram))
             .on_action(cx.listener(Self::previous_diagram))
             .on_action(cx.listener(Self::save_action))

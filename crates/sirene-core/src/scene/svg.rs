@@ -8,10 +8,25 @@ const FONT: &str = "trebuchet ms, verdana, arial, sans-serif";
 
 /// Writes `scene` as a standalone SVG document.
 pub fn write(scene: &Scene) -> String {
+    document(scene, FONT)
+}
+
+/// [`write`] with text in the font `family`, falling back to the default fonts.
+pub fn write_with_font(scene: &Scene, family: &str) -> String {
+    // Quoted, so that a name with spaces or commas stays one family. CSS has no escape that
+    // every renderer reads, so quotes and backslashes are dropped.
+    let family: String = family
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '\\'))
+        .collect();
+    document(scene, &escape(&format!("'{family}', {FONT}")))
+}
+
+fn document(scene: &Scene, font: &str) -> String {
     let (w, h) = (num(scene.width), num(scene.height));
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" \
-         viewBox=\"0 0 {w} {h}\" font-family=\"{FONT}\">\n"
+         viewBox=\"0 0 {w} {h}\" font-family=\"{font}\">\n"
     );
     out.push_str(&format!(
         "<rect width=\"100%\" height=\"100%\"{}/>\n",

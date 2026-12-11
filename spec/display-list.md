@@ -108,3 +108,15 @@ drawn from its exact outlines. `Options::new(quality)` uses the quality's own sc
 `png::fit(scene, scale)` returns `scale`, or the largest smaller scale at which the scene fits in
 16384 pixels a side. Tests: `qualities` and `fit_to_the_largest_image` in
 `crates/sirene-core/tests/png.rs`.
+
+## DISPLA-13 Chosen fonts
+
+With the `png` feature, `scene::font::Font` draws text in place of the default fonts.
+`Font::load(spec)` reads a `.ttf`, `.otf`, or `.ttc` file (its first family), or else finds the
+installed family named `spec`, in any case; an unreadable file, a file that is not a font, and an
+unknown family are errors. `font::families()` lists the installed families. A `Font` is a
+`TextMetrics`: it measures each character with the family's face nearest the style, using `Approx`
+for characters the family lacks. `svg::write_with_font` puts the quoted family before the default
+fonts in the root `font-family`; the file does not embed it. `png::write_with_font` draws with the
+family's faces, and with the embedded fonts for characters it lacks. `Theme::with_font_size` sets
+the text size and scales the line height with it. Tests: `crates/sirene-core/tests/font.rs`.

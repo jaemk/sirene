@@ -128,3 +128,10 @@ into that block; the rest of the file is not touched. Save writes the whole file
 
 View > Appearance follows the system's light or dark mode by default, or forces Light or Dark
 for every window. See [Settings](settings.md).
+
+## Fonts
+
+View > Show or Hide Fonts opens a panel with a searchable list of installed families and a text
+size, for the source pane and for the diagram. The diagram's font also applies to exports and
+copied images. An exported SVG only names the family, so its viewer needs it installed. See
+[Settings](settings.md).

@@ -56,13 +56,18 @@ instead follow the Markdown file's symlink. Unrelated files, including ones name
 staging file, are left alone. Tests: `output_keeps_unrelated_staging_file` in
 `crates/sirene/tests/cli.rs`, and the `writes_*` unit tests in `crates/sirene/src/main.rs`.
 
+`--font FAMILY|FILE` lays out and writes text in a chosen font (DISPLA-13), and `--font-size PX`
+(4 to 200, default 14) sets its size, which a diagram's own `fontSize` replaces. A font that
+cannot be loaded, or a size out of range, exits 2.
+
 ## CLI-6 `sirene png`
 
 `sirene png [FILE]` reads a diagram as `sirene ascii` does and writes it as a PNG
 (DISPLA-11), with text measured by the embedded font, without opening a window. `--theme` is as
 for `sirene svg`; `--quality draft|normal|fine` (default `fine`) picks the detail (DISPLA-12),
 drawn at that quality's scale, shrunk to fit when the image would be too large; `--scale N` sets
-pixels per diagram unit instead, and a scale too large is an error. The PNG goes to
+pixels per diagram unit instead, and a scale too large is an error. `--font` and `--font-size` are
+as for `sirene svg`. The PNG goes to
 `-o, --output PATH` (`-o -` is stdout, as for `sirene svg`); without it, to FILE with its
 extension replaced by `.png`, or to stdout when reading stdin. Writing a PNG to a terminal, or over FILE (as for `sirene svg`), is
 refused. Diagnostics and exit status follow CLI-3 and CLI-4; a write or render failure prints

@@ -20,6 +20,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Lang, Lowered};
 use sirene_core::scene::Theme;
+use sirene_core::scene::font::Font;
 use sirene_core::scene::png;
 use sirene_core::{Error, Result, source};
 
@@ -145,6 +146,8 @@ enum Command {
         /// Colors to draw with.
         #[arg(long, value_enum, default_value_t = ThemeArg::Light)]
         theme: ThemeArg,
+        #[command(flatten)]
+        text: TextFont,
         /// Write the SVG here instead of stdout (`-` is stdout); for a directory, the directory to
         /// write into.
         #[arg(short, long)]
@@ -169,6 +172,8 @@ enum Command {
         /// Colors to draw with.
         #[arg(long, value_enum, default_value_t = ThemeArg::Light)]
         theme: ThemeArg,
+        #[command(flatten)]
+        text: TextFont,
         /// Detail: draft (1x, no anti-aliasing), normal (2x), or fine (4x, exact text outlines).
         #[arg(long, value_enum, default_value_t = QualityArg::Fine)]
         quality: QualityArg,
@@ -196,6 +201,36 @@ enum Command {
         #[arg(long, value_name = "VERSION")]
         to: Option<String>,
     },
+}
+
+/// The text options of `svg` and `png`.
+#[derive(Debug, clap::Args)]
+struct TextFont {
+    /// Font to draw text with: an installed family, or a .ttf, .otf, or .ttc file. An SVG only
+    /// names the family, so its viewer needs it installed.
+    #[arg(long, value_name = "FAMILY|FILE")]
+    font: Option<String>,
+    /// Text size in pixels (default 14). A diagram's own `fontSize` replaces it.
+    #[arg(long, value_name = "PX", value_parser = font_size)]
+    font_size: Option<f32>,
+}
+
+fn font_size(s: &str) -> std::result::Result<f32, String> {
+    s.parse()
+        .ok()
+        .filter(|n| (4.0..=200.0).contains(n))
+        .ok_or_else(|| "expected a size from 4 to 200".to_owned())
+}
+
+impl TextFont {
+    /// `theme` at the chosen size, and the chosen font.
+    fn load(&self, mut theme: Theme) -> sirene_core::Result<(Theme, Option<Font>)> {
+        if let Some(size) = self.font_size {
+            theme = theme.with_font_size(size);
+        }
+        let font = self.font.as_deref().map(Font::load).transpose()?;
+        Ok((theme, font))
+    }
 }
 
 /// The options of `ascii` and `text`, which differ only in the default charset.
@@ -448,11 +483,25 @@ fn run(cli: Cli) -> ExitCode {
             watch,
             link,
             theme,
+            text,
             output,
             page,
         }) => {
             let _ = PAGE.set(page);
-            let render = |l: &Lowered| l.svg(&theme.theme()).map(String::into_bytes);
+            let (theme, font) = match text.load(theme.theme()) {
+                Ok(loaded) => loaded,
+                Err(e) => {
+                    diagnostic!("error: {}", e.report());
+                    return ExitCode::from(2);
+                }
+            };
+            let render = |l: &Lowered| {
+                match &font {
+                    Some(font) => l.svg_with_font(&theme, font),
+                    None => l.svg(&theme),
+                }
+                .map(String::into_bytes)
+            };
             let output = match stdout_dash(&file, output) {
                 Ok(output) => output,
                 Err(e) => {
@@ -472,14 +521,25 @@ fn run(cli: Cli) -> ExitCode {
             watch,
             link,
             theme,
+            text,
             quality,
             scale,
             output,
             page,
         }) => {
             let _ = PAGE.set(page);
+            let (theme, font) = match text.load(theme.theme()) {
+                Ok(loaded) => loaded,
+                Err(e) => {
+                    diagnostic!("error: {}", e.report());
+                    return ExitCode::from(2);
+                }
+            };
             let quality = quality.quality();
-            let render = |l: &Lowered| l.png(&theme.theme(), quality, scale);
+            let render = |l: &Lowered| match &font {
+                Some(font) => l.png_with_font(&theme, quality, scale, font),
+                None => l.png(&theme, quality, scale),
+            };
             let to_stdout = output.as_deref() == Some(Path::new("-"));
             let output = match stdout_dash(&file, output) {
                 Ok(output) => output,

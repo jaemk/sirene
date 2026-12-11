@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb};
 
+use super::font::Font;
 use super::{Approx, Scene, TextMetrics, TextStyle};
 
 /// Noto Sans Regular, the font of unstyled PNG text.
@@ -13,7 +14,7 @@ pub const FONT: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf");
 pub const BOLD: &[u8] = include_bytes!("../../fonts/NotoSans-Bold.ttf");
 pub const ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-Italic.ttf");
 pub const BOLD_ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-BoldItalic.ttf");
-const FAMILY: &str = "Noto Sans";
+pub(super) const FAMILY: &str = "Noto Sans";
 /// The largest image side, in pixels.
 pub const MAX_SIDE: u32 = 16384;
 
@@ -42,7 +43,7 @@ fn face(style: TextStyle) -> Option<&'static ttf_parser::Face<'static>> {
     faces[i].as_ref()
 }
 
-fn fonts() -> Arc<fontdb::Database> {
+pub(super) fn fonts() -> Arc<fontdb::Database> {
     static DB: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
@@ -167,6 +168,16 @@ pub fn fit(scene: &Scene, scale: f32) -> f32 {
 
 /// Draws `scene` as a PNG with `options.scale` pixels per scene unit.
 pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
+    draw(scene, options, None)
+}
+
+/// [`write`] with text in `font`. The scene should have been laid out with `font` as its
+/// [`TextMetrics`].
+pub fn write_with_font(scene: &Scene, options: Options, font: &Font) -> crate::Result<Vec<u8>> {
+    draw(scene, options, Some(font))
+}
+
+fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<Vec<u8>> {
     let _phase = crate::profile::Phase::start("png");
     let Options { scale, quality } = options;
     if !(scale.is_finite() && scale > 0.0) {
@@ -184,13 +195,16 @@ pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
     let (shape_rendering, text_rendering) = quality.rendering();
     let options = usvg::Options {
         font_family: FAMILY.to_owned(),
-        fontdb: fonts(),
+        fontdb: font.map_or_else(fonts, Font::db),
         shape_rendering,
         text_rendering,
         ..usvg::Options::default()
     };
     let phase = crate::profile::Phase::start("png.svg");
-    let svg = super::svg::write(scene);
+    let svg = match font {
+        Some(font) => super::svg::write_with_font(scene, font.family()),
+        None => super::svg::write(scene),
+    };
     drop(phase);
     let phase = crate::profile::Phase::start("png.parse");
     let tree = usvg::Tree::from_str(&svg, &options)

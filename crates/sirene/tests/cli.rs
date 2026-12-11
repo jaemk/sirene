@@ -2466,3 +2466,31 @@ fn rejects_unknown_flag() {
         .failure()
         .stderr(predicate::str::contains("--bogus"));
 }
+
+#[test]
+fn svg_and_png_take_a_font_and_size() {
+    let font = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sirene-core/fonts/katex/KaTeX_Typewriter-Regular.ttf"
+    );
+    sirene()
+        .args(["svg", "--font", font, "--font-size", "24"])
+        .write_stdin("flowchart LR\n  A --> B\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "font-family=\"'KaTeX_Typewriter', ",
+        ))
+        .stdout(predicate::str::contains("font-size=\"24\""));
+    sirene()
+        .args(["png", "--font", "no such family 4f1c"])
+        .write_stdin("flowchart LR\n  A --> B\n")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no installed font family"));
+    sirene()
+        .args(["svg", "--font-size", "0"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("from 4 to 200"));
+}
