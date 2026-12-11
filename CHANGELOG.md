@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Highlight the syntax of Mermaid, DOT, PlantUML, and TeX source in the editor.
+- Add `highlight::highlight` to `sirene-core`, which returns the classified spans of a diagram source.
 - Read PlantUML element `RoundCorner` settings as the corner radius of rectangle nodes.
 - Draw Ditaa `{c}`, `{d}`, `{io}`, `{mo}`, `{o}`, `{s}`, and `{tr}` shape tags as their outlines instead of a rectangle with a warning.
 - Draw Creole `**bold**`, `//italic//`, `<b>`, and `<i>` in PlantUML node, edge, and note labels; other Creole styles in a label are dropped.

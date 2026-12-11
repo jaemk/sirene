@@ -6,6 +6,7 @@ bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists t
 
 ## Source and drawing
 
+- Mermaid, DOT, PlantUML, and TeX source is syntax highlighted, in light or dark colors.
 - Every change to the source redraws the diagram. Errors and warnings are underlined in the
   source and the first one is shown in the status bar, with the zoom.
 - Secondary-e shows or hides the source pane; the divider between the panes drags.

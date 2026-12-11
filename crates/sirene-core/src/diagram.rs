@@ -28,6 +28,7 @@ use crate::salt::Wireframe;
 use crate::sankey::{self, Sankey};
 use crate::scene::{self, Scene, TextMetrics, Theme};
 use crate::sequence::{self, Sequence};
+use crate::syntax::SyntaxNode;
 use crate::theme::ThemeConfig;
 use crate::timeline::{self, Timeline};
 use crate::timing::Timing;
@@ -649,6 +650,32 @@ macro_rules! dispatch {
             Kind::EventModel => $mermaid!(eventmodel, EventModel),
         }
     };
+}
+
+/// The syntax of a source, for highlighting it.
+pub(crate) enum Syntax {
+    /// A lossless tree, and whether it is PlantUML's.
+    Tree(SyntaxNode, bool),
+    Tex,
+    None,
+}
+
+/// Parses `src` with the parser its header picks, without lowering it.
+pub(crate) fn syntax(src: &str, lang: Option<Lang>) -> Syntax {
+    let (kind, src) = prepare(src, lang);
+    macro_rules! tree {
+        ($module:ident $(, $variant:ident)?) => {
+            Syntax::Tree($module::parse(&src).syntax(), false)
+        };
+    }
+    dispatch!(
+        kind,
+        tree,
+        Syntax::Tree(dot::parse(&src).syntax(), false),
+        Syntax::Tree(plantuml::parse(&src).syntax(), true),
+        Syntax::Tex,
+        Syntax::None
+    )
 }
 
 /// Parses and lowers `src` with the parser its header picks (LANGS-2), and reads its theme

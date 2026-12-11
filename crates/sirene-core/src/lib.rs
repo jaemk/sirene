@@ -31,6 +31,7 @@ pub mod eventmodel;
 pub mod flowchart;
 pub mod gantt;
 pub mod git;
+pub mod highlight;
 pub mod info;
 pub mod ishikawa;
 pub mod items;
