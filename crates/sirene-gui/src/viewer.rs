@@ -114,7 +114,12 @@ fn effective_dark(window: &Window, cx: &App) -> bool {
 impl Viewer {
     pub fn new(doc: Document, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = doc.source.clone();
-        let source = cx.new(|cx| EditorState::new(window, cx).default_value(text));
+        let highlighter = crate::highlight::factory(doc.lang());
+        let source = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).default_value(text);
+            state.set_highlighter_factory(highlighter, cx);
+            state
+        });
         let edits = cx.subscribe_in(&source, window, |v, _, e: &InputEvent, window, cx| {
             if let InputEvent::Change = e {
                 v.edited(window, cx);
@@ -243,7 +248,10 @@ impl Viewer {
     /// Puts the document's text in the editor, keeping the cursor line where it still exists.
     fn load_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.doc.source.clone();
+        let highlighter = crate::highlight::factory(self.doc.lang());
         self.source.update(cx, |s, cx| {
+            // A new document or block may be in another language.
+            s.set_highlighter_factory(highlighter, cx);
             if s.value().as_ref() == text {
                 return;
             }

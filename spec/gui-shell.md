@@ -168,3 +168,12 @@ focused text and do nothing elsewhere.
 While the drawing has the keyboard (after clicking it, or hiding the source pane), a 2px frame
 in the theme's accent color is drawn just inside it; the keys marked "on the drawing" in
 GUISHE-5 go to it only then. Tests: `crates/sirene-gui/tests/shell.rs`.
+
+## GUISHE-13 Syntax highlighting
+
+The source pane colors keywords, comments, directives and frontmatter, strings, numbers, arrows,
+punctuation, names, and style lists, in the light or dark colors of the window. The spans come
+from `sirene_core::highlight`: the tokens of the Mermaid and DOT syntax trees, and a line scan for
+PlantUML statements and TeX. Link and label text is plain. The language is the document's
+(DOT-5): a Markdown block's, a file extension's, or detected. Tests:
+`crates/sirene-core/tests/highlight.rs` and the unit test in `crates/sirene-gui/src/highlight.rs`.

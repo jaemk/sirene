@@ -16,6 +16,7 @@ pub mod document;
 pub mod drawing;
 pub mod export;
 pub mod graph;
+pub mod highlight;
 pub mod menu;
 pub mod navigation;
 pub mod paint;
