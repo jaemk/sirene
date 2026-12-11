@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
 ### Added
 
 - Highlight the syntax of Mermaid, DOT, PlantUML, and TeX source in the editor.
@@ -27,7 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Add `Lowered::has_errors` and `Lowered::errors`, and `Display` for `Diagnostic`, `Severity`, and `Kind`.
 - Draw PlantUML `@startcreole` documents as formatted text: headings, bold, italic, lists, rules, tables, colors, and formulas. A single `=` line is a heading, as in PlantUML.
 - Draw PlantUML ditaa drawings (`@startditaa`): boxes, rounded and dashed outlines, lines with arrowheads, text, and `cXXX` color tags. `{x}` shape tags are warnings and draw a rectangle.
-- Draw PlantUML Salt wireframes (`@startsalt`): text, buttons, checkboxes, radio buttons, text fields, droplists, and nested grids with `#`, `!`, `-`, `+` lines, group boxes, and rules. Tabs, menus, trees, and scroll bars are warnings.
+- Draw PlantUML Salt wireframes (`@startsalt`): text, buttons, checkboxes, radio buttons, text fields, droplists, and nested grids with `#`, `!`, `-`, `+` lines, group boxes, and rules.
 - Evaluate the PlantUML preprocessor: `!define`, `!definelong`, `$variables`, `!if`, `!while`, `!function`, `!procedure`, the `%` builtins that need no environment, and `@startdef` blocks with `!includedef`. Diagnostics on expanded text point at the directive or call that produced them.
 - Read PlantUML `skinparam` and `<style>` colors: the whole diagram's background, border, font color and size, and arrow color, and the background, border, and font color of one kind of element. Other settings are warnings naming them.
 
