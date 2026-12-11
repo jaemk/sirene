@@ -560,6 +560,27 @@ impl Lowered {
         let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
         scene::png::write(&scene, scene::png::Options { scale, quality })
     }
+
+    /// [`svg`](Self::svg), laid out and written in `font`.
+    #[cfg(feature = "png")]
+    pub fn svg_with_font(&self, theme: &Theme, font: &scene::font::Font) -> crate::Result<String> {
+        let scene = self.scene(font, theme)?;
+        Ok(scene::svg::write_with_font(&scene, font.family()))
+    }
+
+    /// [`png`](Self::png), laid out and drawn in `font`.
+    #[cfg(feature = "png")]
+    pub fn png_with_font(
+        &self,
+        theme: &Theme,
+        quality: scene::png::Quality,
+        scale: Option<f32>,
+        font: &scene::font::Font,
+    ) -> crate::Result<Vec<u8>> {
+        let scene = self.scene(font, theme)?;
+        let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
+        scene::png::write_with_font(&scene, scene::png::Options { scale, quality }, font)
+    }
 }
 
 impl From<flowchart::Lowered> for Lowered {

@@ -15,6 +15,7 @@
 pub mod document;
 pub mod drawing;
 pub mod export;
+pub mod fonts;
 pub mod graph;
 pub mod highlight;
 pub mod menu;
@@ -155,6 +156,8 @@ actions!(
         MoveLater,
         /// Show or hide the styles panel.
         ToggleStyles,
+        /// Show or hide the fonts panel.
+        ToggleFonts,
         /// Show a Markdown file's next diagram block.
         NextDiagram,
         /// Show a Markdown file's previous diagram block.
@@ -433,6 +436,7 @@ pub fn menus(recent: &[PathBuf]) -> Vec<Menu> {
             vec![
                 MenuItem::action("Show or Hide Source", ToggleSource),
                 MenuItem::action("Show or Hide Styles", ToggleStyles),
+                MenuItem::action("Show or Hide Fonts", ToggleFonts),
                 MenuItem::action("Next Diagram", NextDiagram),
                 MenuItem::action("Previous Diagram", PreviousDiagram),
                 MenuItem::submenu(menu(
@@ -904,10 +908,10 @@ mod tests {
                 .flat_map(|m| actions(&m.items))
                 .collect()
         };
-        assert_eq!(all(&[]).len(), 47);
+        assert_eq!(all(&[]).len(), 48);
         let recent = [PathBuf::from("/a.mmd"), PathBuf::from("/b/c.mmd")];
         let names = all(&recent);
-        assert_eq!(names.len(), 49);
+        assert_eq!(names.len(), 50);
         assert!(names.contains(&"/b/c.mmd".to_owned()));
         assert_eq!(key_bindings().len(), 40);
     }

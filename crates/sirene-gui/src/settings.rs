@@ -1,5 +1,5 @@
-//! Settings kept between launches: the appearance, recent files, the window size, and the
-//! source pane (GUISHE-10, GUISHE-11).
+//! Settings kept between launches: the appearance, fonts, recent files, the window size, and the
+//! source pane (GUISHE-10, GUISHE-11, GUISHE-14).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -68,10 +68,53 @@ impl Appearance {
     }
 }
 
+/// The text sizes a font setting may have, in pixels.
+pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
+
+/// A chosen font family and text size; `None` keeps the default.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FontChoice {
+    pub family: Option<String>,
+    pub size: Option<f32>,
+}
+
+impl FontChoice {
+    /// Reads a `NAME_font` value (`key` is empty) or a `NAME_font_size` one.
+    fn read(&mut self, key: &str, value: &str) {
+        match key {
+            "" if !value.is_empty() => self.family = Some(value.to_owned()),
+            "_size" => {
+                if let Ok(size) = value.parse::<f32>()
+                    && FONT_SIZES.contains(&size)
+                {
+                    self.size = Some(size);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn write(&self, name: &str, out: &mut String) {
+        if let Some(family) = &self.family
+            && !family.contains(['\n', '\r'])
+            && family.trim() == family
+        {
+            out.push_str(&format!("{name}_font = {family}\n"));
+        }
+        if let Some(size) = self.size {
+            out.push_str(&format!("{name}_font_size = {size}\n"));
+        }
+    }
+}
+
 /// The settings, and the file they are kept in (none keeps them in memory only).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub appearance: Appearance,
+    /// The source pane's font.
+    pub editor_font: FontChoice,
+    /// The drawing's and its exports' font.
+    pub diagram_font: FontChoice,
     /// Most recent first.
     pub recent: Vec<PathBuf>,
     /// The last window size, in pixels.
@@ -85,6 +128,8 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             appearance: Appearance::System,
+            editor_font: FontChoice::default(),
+            diagram_font: FontChoice::default(),
             recent: Vec::new(),
             window: None,
             show_source: true,
@@ -134,6 +179,12 @@ impl Settings {
                         s.appearance = a;
                     }
                 }
+                "editor_font" | "editor_font_size" => {
+                    s.editor_font.read(&key["editor_font".len()..], value);
+                }
+                "diagram_font" | "diagram_font_size" => {
+                    s.diagram_font.read(&key["diagram_font".len()..], value);
+                }
                 "recent" if !value.is_empty() && s.recent.len() < RECENT => {
                     s.recent.push(PathBuf::from(value));
                 }
@@ -170,6 +221,8 @@ impl Settings {
     /// out.
     pub fn to_text(&self) -> String {
         let mut out = format!("appearance = {}\n", self.appearance.name());
+        self.editor_font.write("editor", &mut out);
+        self.diagram_font.write("diagram", &mut out);
         if let Some((w, h)) = self.window {
             out.push_str(&format!("window = {w:.0}x{h:.0}\n"));
         }
@@ -336,6 +389,14 @@ mod tests {
     fn round_trips() {
         let s = Settings {
             appearance: Appearance::Dark,
+            editor_font: FontChoice {
+                family: Some("Fira Code".to_owned()),
+                size: Some(16.0),
+            },
+            diagram_font: FontChoice {
+                family: None,
+                size: Some(12.5),
+            },
             recent: vec![PathBuf::from("/a b/c.mmd"), PathBuf::from("/d.mmd")],
             window: Some((900.0, 600.0)),
             show_source: false,
@@ -353,7 +414,8 @@ mod tests {
     fn skips_what_it_cannot_read() {
         let s = Settings::parse(
             "appearance = purple\nwindow = 10x10\nwindow = axb\nsource = maybe\n\
-             source_width = NaN\nrecent =\nnonsense\nfuture = 1\n",
+             source_width = NaN\nrecent =\nnonsense\nfuture = 1\n\
+             editor_font =\neditor_font_size = 0\ndiagram_font_size = NaN\n",
         );
         assert_eq!(s, Settings::default());
         let many: String = (0..20).map(|i| format!("recent = /f{i}.mmd\n")).collect();

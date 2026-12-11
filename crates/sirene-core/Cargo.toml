@@ -18,12 +18,12 @@ workspace = true
 default = ["math"]
 ## The embedded KaTeX fonts that formulas are drawn with (`math::fonts`).
 math = ["dep:ttf-parser"]
-## PNG output (`scene::png`), with an embedded font.
+## PNG output (`scene::png`) with an embedded font, and chosen fonts (`scene::font`).
 png = ["dep:resvg", "dep:ttf-parser"]
 
 [dependencies]
 log = "0.4.35"
-resvg = { version = "0.46.0", default-features = false, features = ["text"], optional = true }
+resvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 roxmltree = "0.21.2"
 rowan = "0.17.0"
@@ -32,6 +32,10 @@ unicode-width = "0.2.3"
 
 [[test]]
 name = "png"
+required-features = ["png"]
+
+[[test]]
+name = "font"
 required-features = ["png"]
 
 [[test]]

@@ -13,6 +13,10 @@ The editor keeps its settings in a `settings` file of `key = value` lines:
 | Key | Values | Set by |
 |---|---|---|
 | `appearance` | `system`, `light`, `dark` | View > Appearance |
+| `editor_font` | an installed font family | View > Show or Hide Fonts |
+| `editor_font_size` | pixels, 6 to 72 | View > Show or Hide Fonts |
+| `diagram_font` | an installed font family | View > Show or Hide Fonts |
+| `diagram_font_size` | pixels, 6 to 72 | View > Show or Hide Fonts |
 | `window` | `WxH`, e.g. `1200x760` | the size of the last window closed |
 | `source` | `shown`, `hidden` | showing or hiding the source pane |
 | `source_width` | pixels | dragging the divider |

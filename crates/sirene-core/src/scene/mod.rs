@@ -9,6 +9,8 @@ mod ditaa;
 mod equation;
 mod eventmodel;
 mod expanded;
+#[cfg(feature = "png")]
+pub mod font;
 mod gantt;
 mod git;
 mod hit;
@@ -301,6 +303,13 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// This theme with text of `size` pixels, and lines as much taller or shorter.
+    pub fn with_font_size(mut self, size: f32) -> Theme {
+        self.line_height *= size / self.font_size;
+        self.font_size = size;
+        self
+    }
+
     pub const LIGHT: Theme = Theme {
         font_size: 14.0,
         line_height: 20.0,

@@ -127,12 +127,13 @@ PATH: REASON`) until the document next changes; a cancelled dialog changes nothi
 `sirene_gui::run` keeps settings in `settings` under `SIRENE_CONFIG_DIR`, else the platform's
 configuration directory (`~/Library/Application Support/sirene` on macOS, `%APPDATA%\sirene` on
 Windows, `$XDG_CONFIG_HOME/sirene` or `~/.config/sirene` elsewhere), as `key = value` lines:
-`appearance` (`system`, `light`, `dark`), `window` (`WxH`), `source` (`shown`, `hidden`),
+`appearance` (`system`, `light`, `dark`), `editor_font`, `editor_font_size`, `diagram_font`,
+`diagram_font_size` (GUISHE-14), `window` (`WxH`), `source` (`shown`, `hidden`),
 `source_width`, and up to 10 `recent` paths, most recent first. A missing or unreadable file gives
 the defaults; unknown keys and bad values are skipped; a file that cannot be written is skipped.
 A save writes to a unique temporary file beside it and renames it over the file, so a crash never
 leaves it half written and simultaneous saves do not share a temporary file.
-The Appearance, Clear Recent, and showing or hiding the source pane are saved at once; the window
+The Appearance, the fonts, Clear Recent, and showing or hiding the source pane are saved at once; the window
 size and pane width when a window closes and on Quit. Without `run` (as in tests), settings are
 kept in memory only.
 
@@ -177,3 +178,12 @@ from `sirene_core::highlight`: the tokens of the Mermaid and DOT syntax trees, a
 PlantUML statements and TeX. Link and label text is plain. The language is the document's
 (DOT-5): a Markdown block's, a file extension's, or detected. Tests:
 `crates/sirene-core/tests/highlight.rs` and the unit test in `crates/sirene-gui/src/highlight.rs`.
+
+## GUISHE-14 Fonts
+
+View > Show or Hide Fonts toggles a panel beside the drawing with a searchable list of the
+installed families, headed by `Default`, and a text size for the source pane and for the diagram.
+`-` and `+` step a size by 1px within 6 to 72, and Reset restores the default. The diagram's font
+and size apply to the drawing, its exports, and CopyImage (DISPLA-13), and leave the shape bar's
+icons alone. A saved family that is not installed makes export and copy errors. Changes apply to
+every window and are saved at once. Tests: `crates/sirene-gui/tests/fonts.rs`.

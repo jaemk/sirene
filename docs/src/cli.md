@@ -102,15 +102,25 @@ Prints a standalone SVG document. `--theme light|dark` picks the colors (default
 `-o, --output PATH` writes to PATH instead of stdout (`-o -` is stdout for a single diagram).
 Directory and Markdown inputs write one image per diagram and refuse `-o -` with exit status 2.
 
+`--font FAMILY|FILE` draws text in an installed font family or a `.ttf`, `.otf`, or `.ttc` file,
+and `--font-size PX` sets its size (default 14):
+
+```
+sirene svg --font "DejaVu Serif" --font-size 16 diagram.mmd
+```
+
+An SVG only names the family, so its viewer needs it installed.
+
 ## `sirene png`
 
 Writes a PNG, with text drawn in the embedded Noto Sans faces so images are the same on every
-machine.
+machine, or in the font `--font` names.
 
 | Option | Meaning |
 |---|---|
 | `-o, --output PATH` | where to write (`-` is stdout for a single diagram); default FILE with `.png`, or stdout when reading stdin |
 | `--theme light\|dark` | the colors (default `light`) |
+| `--font FAMILY\|FILE`, `--font-size PX` | the text font and size, as for `sirene svg` |
 | `--quality draft\|normal\|fine` | the detail (default `fine`); large drawings are shrunk to fit |
 | `--scale N` | pixels per diagram unit, instead of `--quality` |
 

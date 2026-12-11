@@ -62,7 +62,7 @@ sirene notes.md              # edit a Markdown file's mermaid blocks, one at a t
 sirene ascii diagram.mmd     # print it as plain ASCII text
 sirene text diagram.mmd      # print it with Unicode box-drawing characters
 sirene svg diagram.mmd       # print SVG (--theme light|dark, -o FILE)
-sirene png diagram.mmd       # write diagram.png (--quality, --scale, --theme, -o FILE)
+sirene png diagram.mmd       # write diagram.png (--quality, --scale, --theme, --font, -o FILE)
 sirene png --watch docs/     # write a .png beside each diagram under docs/, again on each change
 sirene svg README.md --link  # render each diagram block and link the images below it
 sirene check docs/ a.md      # report errors only; exit 1 if any

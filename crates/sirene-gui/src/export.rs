@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use sirene_core::{Error, Result};
 
 use gpui::{ClipboardItem, Context, Image, ImageFormat, Task, Window};
+use sirene_core::scene::font::Font;
 use sirene_core::scene::png::{self, FontMetrics, Quality};
 use sirene_core::scene::{self, Approx, Theme};
 
@@ -30,6 +31,27 @@ impl Format {
     /// `doc`'s diagram in this format, as `sirene png` and `sirene svg` write it, at `quality`
     /// for PNG.
     pub fn render(self, doc: &Document, theme: &Theme, quality: Quality) -> Result<Vec<u8>> {
+        self.render_with_font(doc, theme, quality, None)
+    }
+
+    /// [`render`](Self::render), with text in the font family `font` when one is given.
+    pub fn render_with_font(
+        self,
+        doc: &Document,
+        theme: &Theme,
+        quality: Quality,
+        font: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        if let Some(font) = font.map(Font::load).transpose()? {
+            let scene = doc.scene(&font, theme)?;
+            return match self {
+                Format::Png => {
+                    let scale = png::fit(&scene, quality.scale());
+                    png::write_with_font(&scene, png::Options { scale, quality }, &font)
+                }
+                Format::Svg => Ok(scene::svg::write_with_font(&scene, font.family()).into_bytes()),
+            };
+        }
         match self {
             Format::Png => {
                 let scene = doc.scene(&FontMetrics, theme)?;
@@ -46,7 +68,13 @@ impl Format {
 
 /// Writes `doc`'s diagram to `path` in `format`, at fine quality for PNG. A path that is the
 /// document's own file is refused, so an export never replaces the diagram's source.
-fn export_file(doc: &Document, format: Format, theme: &Theme, path: &Path) -> Result<()> {
+fn export_file(
+    doc: &Document,
+    format: Format,
+    theme: &Theme,
+    font: Option<&str>,
+    path: &Path,
+) -> Result<()> {
     if doc
         .path
         .as_deref()
@@ -57,7 +85,7 @@ fn export_file(doc: &Document, format: Format, theme: &Theme, path: &Path) -> Re
             path.display()
         )));
     }
-    let bytes = format.render(doc, theme, Quality::Fine)?;
+    let bytes = format.render_with_font(doc, theme, Quality::Fine, font)?;
     crate::document::write_atomic(path, &bytes)
         .map_err(|e| Error::with_source(format!("cannot write {}", path.display()), e))
 }
@@ -83,7 +111,13 @@ impl Viewer {
 
     /// Writes the drawing to `path`, reporting the outcome in the status bar.
     pub fn export_to(&mut self, format: Format, path: &Path, cx: &mut Context<Self>) -> bool {
-        let written = export_file(&self.doc, format, &self.theme(), path);
+        let written = export_file(
+            &self.doc,
+            format,
+            &self.theme(),
+            self.diagram_font.family.as_deref(),
+            path,
+        );
         let ok = written.is_ok();
         self.notice = Some(match written {
             Ok(()) => {
@@ -148,7 +182,12 @@ impl Viewer {
     /// Puts the drawing on the clipboard as a PNG, at normal quality.
     pub(crate) fn copy_image(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
         self.notice = Some(
-            match Format::Png.render(&self.doc, &self.theme(), Quality::Normal) {
+            match Format::Png.render_with_font(
+                &self.doc,
+                &self.theme(),
+                Quality::Normal,
+                self.diagram_font.family.as_deref(),
+            ) {
                 Ok(bytes) => {
                     log::debug!("copied a {} byte PNG", bytes.len());
                     cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
@@ -180,7 +219,7 @@ mod tests {
         let path = dir.path().join("a.mmd");
         std::fs::write(&path, "flowchart LR\nA --> B\n").unwrap();
         let doc = Document::open(&path);
-        let err = export_file(&doc, Format::Svg, &Theme::LIGHT, &path).unwrap_err();
+        let err = export_file(&doc, Format::Svg, &Theme::LIGHT, None, &path).unwrap_err();
         assert_eq!(
             err.report(),
             format!(
@@ -193,7 +232,7 @@ mod tests {
             "flowchart LR\nA --> B\n"
         );
         let svg = dir.path().join("a.svg");
-        export_file(&doc, Format::Svg, &Theme::LIGHT, &svg).unwrap();
+        export_file(&doc, Format::Svg, &Theme::LIGHT, None, &svg).unwrap();
         assert!(std::fs::read_to_string(&svg).unwrap().starts_with("<svg"));
     }
 }
