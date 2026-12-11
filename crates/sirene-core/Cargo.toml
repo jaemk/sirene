@@ -35,6 +35,10 @@ name = "png"
 required-features = ["png"]
 
 [[test]]
+name = "font"
+required-features = ["png"]
+
+[[test]]
 name = "examples"
 required-features = ["png"]
 
