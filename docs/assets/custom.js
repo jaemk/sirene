@@ -200,6 +200,7 @@
     e.addEventListener("input", paint);
     e.addEventListener("scroll", scroll);
     e.paint = paint;
+    complete(e, root, language);
     loaded.push(paint);
     // The editor's own font.
     function look() {
@@ -215,6 +216,106 @@
     });
     paint();
     return e;
+  }
+
+  // Completion in the textarea `e` (LSP-9): a list under the caret after a letter or one of
+  // `\ ! # % : = @`, or on Ctrl+Space. Up and Down choose, Enter or Tab inserts, Escape closes.
+  function complete(e, root, language) {
+    var menu = element("ul", "sirene-complete");
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    root.append(menu);
+    var items = [];
+    var chosen = 0;
+    var canvas = null;
+    function close() {
+      menu.hidden = true;
+      items = [];
+    }
+    // Where the caret's line ends, in pixels from the editor's corner. The font is monospace.
+    function caret() {
+      var style = getComputedStyle(e);
+      canvas = canvas || document.createElement("canvas").getContext("2d");
+      canvas.font = style.font;
+      var width = canvas.measureText("M").width;
+      var line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.45;
+      var before = e.value.slice(0, e.selectionStart);
+      var row = before.split("\n").length - 1;
+      var col = 0;
+      for (var ch of before.slice(before.lastIndexOf("\n") + 1)) {
+        col = ch === "\t" ? col + 4 - (col % 4) : col + 1;
+      }
+      return {
+        left: parseFloat(style.paddingLeft) + col * width - e.scrollLeft,
+        top: parseFloat(style.paddingTop) + (row + 1) * line - e.scrollTop,
+      };
+    }
+    function show() {
+      menu.replaceChildren();
+      items.forEach(function (item, i) {
+        var li = element("li", "kind-" + item.kind);
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(i === chosen));
+        li.append(element("span", "label", item.label));
+        if (item.detail) li.append(element("span", "detail", item.detail));
+        li.addEventListener("mousedown", function (ev) {
+          ev.preventDefault();
+          accept(i);
+        });
+        menu.append(li);
+      });
+      var at = caret();
+      menu.style.left = Math.max(0, at.left) + "px";
+      menu.style.top = at.top + "px";
+      menu.hidden = false;
+      if (menu.children[chosen]) menu.children[chosen].scrollIntoView({ block: "nearest" });
+    }
+    function suggest() {
+      if (!instance || e.selectionStart !== e.selectionEnd) return close();
+      var lang = language ? language() : "detect";
+      items = instance.complete(e.value, e.selectionStart, { lang: lang }).slice(0, 100);
+      chosen = 0;
+      if (items.length) show();
+      else close();
+    }
+    function accept(i) {
+      var item = items[i];
+      close();
+      if (!item) return;
+      e.setRangeText(item.label, item.start, item.end, "end");
+      // Colors and redraws as typing does; with no `inputType` it does not suggest again.
+      e.dispatchEvent(new Event("input"));
+      e.focus();
+    }
+    e.addEventListener("input", function (ev) {
+      var typed = ev.inputType === "insertText" && ev.data && ev.data.length === 1 ? ev.data : "";
+      if (/^[\p{L}_\\!#%:=@]$/u.test(typed)) suggest();
+      else if (!menu.hidden && ev.inputType === "deleteContentBackward") suggest();
+      else close();
+    });
+    e.addEventListener("keydown", function (ev) {
+      if (menu.hidden) {
+        if (ev.key === " " && ev.ctrlKey) {
+          ev.preventDefault();
+          suggest();
+        }
+        return;
+      }
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        chosen = (chosen + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+        show();
+      } else if (ev.key === "Enter" || ev.key === "Tab") {
+        ev.preventDefault();
+        accept(chosen);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        close();
+      } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") {
+        close();
+      }
+    });
+    e.addEventListener("blur", close);
   }
 
   // An "edit" button on each sample: swaps the code block above it for an editor and redraws the

@@ -229,6 +229,13 @@ order. `start` and `end` index the string (UTF-16 code units); `class` is `keywo
 `meta`, `string`, `number`, `operator`, `punctuation`, `name`, or `attribute`. Text between spans
 is plain.
 
+`complete(source, offset, { lang })` returns the completions at `offset`, `[{ label, kind,
+detail, start, end }]`: inserting `label` over `start..end` (UTF-16 code units, the partial word
+before `offset`) completes it. `kind` is `header`, `keyword`, `name`, `shape`, `class`, `theme`,
+`attribute`, `value`, `color`, `directive`, `function`, or `command`; `detail` is one line about
+the item, or `null`. The docs' editors use it; see [Editor integration](language-server.md) for
+other editors.
+
 `renderAll(scope, options)` draws the blocks under `scope` (default `document`); `options.theme`
 defaults to `light`.
 
