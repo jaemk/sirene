@@ -88,7 +88,17 @@ fn shapes_classes_and_themes() {
             .all(|l| l.starts_with("ci") || l.starts_with("Ci")),
         "{got:?}"
     );
+    let got = labels("flowchart L|\n  A", None);
+    assert_eq!(got, ["LR"]);
+    let got = labels("flowchart LR\n  subgraph s\n    direction |\n  end", None);
+    assert_eq!(got, ["TB", "TD", "BT", "LR", "RL"]);
+    assert!(labels("sequenceDiagram |\n", None).is_empty());
     let got = labels("flowchart LR\n  classDef hot fill:#f00\n  A:::h|", None);
+    assert_eq!(got, ["hot"]);
+    let got = labels(
+        "flowchart LR\n  classDef hot fill:#f00\n  A\n  class A,B |",
+        None,
+    );
     assert_eq!(got, ["hot"]);
     let got = labels("%%{init: {\"theme\": \"fo|", None);
     assert_eq!(got, ["forest"]);
@@ -217,7 +227,12 @@ fn hover_words() {
     assert!(text.contains("`circle`"), "{text}");
     let (word, text) = hover_at("digraph { a [sha|pe=box] }", None).unwrap();
     assert_eq!(word, "shape");
-    assert!(text.contains("node's shape"), "{text}");
+    assert!(
+        text.contains("node's shape") && text.ends_with("On: node"),
+        "{text}"
+    );
+    let (_, text) = hover_at("digraph { graph [lab|el=x] }", None).unwrap();
+    assert!(text.ends_with("On: graph, node, edge"), "{text}");
     let (word, text) = hover_at("\\al|pha + 1", Some(Lang::Latex)).unwrap();
     assert_eq!(
         (word.as_str(), text.as_str()),
