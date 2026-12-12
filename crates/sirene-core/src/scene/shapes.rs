@@ -110,7 +110,8 @@ fn geo(shape: Shape) -> Geo {
 /// Whether the shape shows its label.
 pub(super) fn has_label(shape: Shape) -> bool {
     match geo(shape) {
-        Geo::Dot | Geo::Stop | Geo::Fork => false,
+        // Mermaid's `crossedCircle` clears the label.
+        Geo::Dot | Geo::Stop | Geo::Fork | Geo::Crossed => false,
         Geo::Expanded => expanded::has_label(shape),
         _ => true,
     }
@@ -161,7 +162,9 @@ pub(super) fn size(shape: Shape, tw: f32, th: f32) -> (f32, f32) {
         Geo::Cylinder if shape == Shape::LinedCylinder => (w0, h0 + 3.0 * cylinder_ry(w0)),
         Geo::Cylinder => (w0, h0 + 2.0 * cylinder_ry(w0)),
         Geo::Expanded => expanded::size(shape, tw, th),
-        Geo::Circle | Geo::Crossed => (circle, circle),
+        Geo::Circle => (circle, circle),
+        // Mermaid's `crossedCircle` has a radius of 30.
+        Geo::Crossed => (60.0, 60.0),
         Geo::Double => (circle + 10.0, circle + 10.0),
         Geo::Dot => (14.0, 14.0),
         Geo::Stop => (18.0, 18.0),

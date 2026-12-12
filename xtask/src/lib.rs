@@ -383,7 +383,7 @@ cask "sirene" do
 
   url "{url}"
   name "{APP}"
-  desc "Mermaid diagram editor and viewer"
+  desc "Mermaid, PlantUML, and Graphviz DOT diagram editor and viewer"
   homepage "{homepage}"
 
   app "{APP}.app"

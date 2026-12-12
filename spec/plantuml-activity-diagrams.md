@@ -20,7 +20,8 @@ the like (PUML-1). The flow runs top to bottom; `left to right direction` turns 
   The other ends set the shape: `|` a framed box, `<` and `>` leaning boxes, `/` a lean, `]`
   and `}` a rectangle. An action with no closing end is an error.
 - `#color:text;` fills the action with a named or hex color.
-- `start` is a small filled circle; `stop` and `end` a ringed circle. `stop`, `end`, `kill`,
+- `start` is a small filled circle, `stop` a ringed circle, and `end` a crossed circle (`⊗` in
+  text), as PlantUML's `FtileCircleStop` and `FtileCircleEnd` draw them. `stop`, `end`, `kill`,
   and `detach` close the flow, so the next node is not joined to it.
 - `(A)` is a connector circle.
 

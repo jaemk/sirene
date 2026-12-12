@@ -12,6 +12,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- List PlantUML and Graphviz DOT in the Homebrew formula and cask descriptions.
+- Keep edges between lanes of a left-right swimlane chart off the lane titles: the lanes start with a band as long as the widest title, as Mermaid's do.
+- Draw a PlantUML activity's `end` as a crossed circle, distinct from `stop`.
+- Draw Mermaid's `cross-circ` shape without its label, at Mermaid's size, and as `⊗` in text.
+- Warn about members written after a PlantUML class's `{` on the same line, and read them, instead of dropping them.
 - Keep the web editor's colored text aligned with its cursor when an editor font is chosen.
 - Keep the web editor's colored text over its source in mdBook themes other than the default.
 - Color PlantUML preprocessor `$variables`, and more PlantUML keywords, in the editors.

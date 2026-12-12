@@ -10,6 +10,13 @@ size; a diagram direction; spacing for vertical and horizontal directions.
 Output: a rect per node and cluster, a title rect per titled cluster, and per edge an orthogonal
 route plus a label rect.
 
+`crates/sirene-core/tests/layout_props.rs` checks the output's invariants over generated graphs
+(nested clusters, swimlane charts, ports and anchors, rank constraints, notes, every direction,
+cell and pixel spacing): nodes are at least their size and do not overlap, a cluster holds its
+descendants and only them (lanes share borders), titles and notes cover no node, routes are
+orthogonal, run border to border, and cross no other node, title, or label, labels cover no node
+or note, and layout is deterministic.
+
 ## LAYOUT-1 Coordinates
 
 Integer cells, x to the right, y down, origin at the diagram's top-left. A rect covers cells
@@ -121,6 +128,9 @@ is positioned on its own, so the lanes are bands side by side along the cross ax
 their borders, each as wide as its content and title need and centering its content. Every lane
 spans the diagram along the main axis, and the diagram gets border rows as a cluster does. Edge
 dummies keep the upper end's lane above the edge's middle rank and the lower end's from it on.
-A lane's title sits on its real top border, at the padding from its left border. An edge to or
+A lane's title sits on its real top border, at the padding from its left border. In a
+left-right or right-left diagram the edges between lanes cross that border, so the diagram's
+border at the real left is as long as the padding and the widest title, as Mermaid's title band
+is, and no rank lies under a title. An edge to or
 from a lane itself has no route. Tests: `placement` and `edges_to_lanes` in
 `crates/sirene-core/tests/swimlane.rs`.

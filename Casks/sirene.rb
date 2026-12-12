@@ -6,7 +6,7 @@ cask "sirene" do
 
   url "https://github.com/jaemk/sirene/releases/download/v0.9.0/Sirene-v0.9.0.zip"
   name "Sirene"
-  desc "Mermaid diagram editor and viewer"
+  desc "Mermaid, PlantUML, and Graphviz DOT diagram editor and viewer"
   homepage "https://github.com/jaemk/sirene"
 
   app "Sirene.app"

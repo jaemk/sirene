@@ -258,7 +258,7 @@ cask "sirene" do
 
   url "https://example.com/Sirene.zip"
   name "Sirene"
-  desc "Mermaid diagram editor and viewer"
+  desc "Mermaid, PlantUML, and Graphviz DOT diagram editor and viewer"
   homepage "https://example.com"
 
   app "Sirene.app"

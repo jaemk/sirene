@@ -590,8 +590,8 @@ tracker; this one holds what is left for the engine itself.
   done: the cases written without the tagged-template form (the `expect(expression)` loops and
   the `getParsed` and `parseTree` helpers), `errors-spec.ts`, `unicode-spec.ts`,
   `symgroups.ts`, and box widths (KaTeX's DOM nodes carry none for spans). The Rust reader is
-  `math::baseline` (LMATH-14); it checks the lexer so far, and the parse and layout checks join
-  it as those stages land.
+  `math::baseline` (LMATH-14); it checks the lexer, the expander, the parse trees, and the box
+  height and depth against the oracle.
 - [ ] LMATH-T9 Keep the deviations table (LMATH-13) as cases are ported; started in LMATH-14.
 - [ ] LMATH-T7 Dropped: the RaTeX spike. RaTeX stays a comparison target for the layout tests
   (LPA-3), not a dependency.

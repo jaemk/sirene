@@ -219,6 +219,11 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         if node.shape == Shape::Diamond && node.label.text.is_empty() {
             return Size::new(cells(28.0), cells(28.0));
         }
+        // An unlabeled crossed circle, a PlantUML activity's `end`, is the size of its
+        // `FtileCircleEnd`.
+        if node.shape == Shape::CrossedCircle && node.label.text.is_empty() {
+            return Size::new(cells(20.0), cells(20.0));
+        }
         let (tw, th) = if shapes::has_label(node.shape) {
             self.text_size(&self.label_lines(&node.label, Some(node.shape)))
         } else {
