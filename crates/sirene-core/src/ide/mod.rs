@@ -224,7 +224,14 @@ fn mermaid(doc: &Doc, mut items: Items, before: &str) -> Vec<Completion> {
         }
         return items.out;
     }
-    if before.ends_with(":::") {
+    // `A:::name`, or `class a,b name` outside class diagrams, whose `class` declares a class.
+    let mut words = before.split_whitespace();
+    let class_stmt = doc.kind() != Kind::Class
+        && words.next() == Some("class")
+        && words.next().is_some()
+        && words.next().is_none()
+        && before.ends_with(char::is_whitespace);
+    if before.ends_with(":::") || class_stmt {
         if let Some(g) = doc.lowered.diagram.graph() {
             for c in &g.classes {
                 items.add(c.name.as_str(), CompletionKind::Class, None);
@@ -234,6 +241,19 @@ fn mermaid(doc: &Doc, mut items: Items, before: &str) -> Vec<Completion> {
     }
     if doc.inside(Class::String, items.replace.end) || in_label(before) {
         return Vec::new();
+    }
+    // A direction, after `direction` or a flowchart's header.
+    let line_start = items.replace.start - before.len();
+    let lead = before.trim();
+    let header = first_statement(doc.src, line_start)
+        && Kind::mermaid_headers()
+            .iter()
+            .any(|&(h, k)| h == lead && vocab::takes_direction(k));
+    if lead == "direction" || header {
+        for (d, detail) in vocab::DIRECTIONS {
+            items.add(*d, CompletionKind::Value, Some((*detail).to_owned()));
+        }
+        return items.out;
     }
     if before.trim().is_empty() {
         for (kw, detail) in vocab::keywords(doc.kind()) {
@@ -456,7 +476,15 @@ pub fn hover(src: &str, offset: usize, lang: Option<Lang>) -> Option<Hover> {
         Lang::Dot => {
             let after = src[range.end..].trim_start();
             if after.starts_with('=') {
-                vocab::dot_attribute(&word.to_ascii_lowercase()).map(str::to_owned)
+                let name = word.to_ascii_lowercase();
+                vocab::dot_attribute(&name).map(|d| {
+                    let targets = vocab::dot_targets(&name);
+                    if targets.is_empty() {
+                        d.to_owned()
+                    } else {
+                        format!("{d}\n\nOn: {}", targets.join(", "))
+                    }
+                })
             } else if first_statement(src, line_start) {
                 detail(vocab::DOT_HEADERS)
             } else {

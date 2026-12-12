@@ -670,6 +670,39 @@ pub(super) const DOT_HEADERS: &[Word] = &[
     ),
 ];
 
+/// The directions a flowchart or `direction` statement takes.
+pub(super) const DIRECTIONS: &[Word] = &[
+    ("TB", "Top to bottom"),
+    ("TD", "Top down, the same as `TB`"),
+    ("BT", "Bottom to top"),
+    ("LR", "Left to right"),
+    ("RL", "Right to left"),
+];
+
+/// Whether a Mermaid type's header takes a direction after it (`flowchart LR`).
+pub(super) fn takes_direction(kind: Kind) -> bool {
+    matches!(kind, Kind::Flowchart | Kind::Swimlane | Kind::Agentflow)
+}
+
+/// What a DOT attribute applies to, in the order graph, cluster, node, edge.
+pub(super) fn dot_targets(name: &str) -> Vec<&'static str> {
+    use crate::dot::lower::{EDGE_ATTRS, GRAPH_ATTRS, NODE_ATTRS};
+    let mut out = Vec::new();
+    if GRAPH_ATTRS.contains(&name) {
+        out.push("graph");
+    }
+    if name == "rank" {
+        out.push("subgraph");
+    }
+    if NODE_ATTRS.contains(&name) {
+        out.push("node");
+    }
+    if EDGE_ATTRS.contains(&name) {
+        out.push("edge");
+    }
+    out
+}
+
 /// What a DOT attribute does.
 pub(super) fn dot_attribute(name: &str) -> Option<&'static str> {
     Some(match name {

@@ -23,8 +23,10 @@ order below, without duplicates. What fits depends on where the cursor is:
   `strict`, and PlantUML's `@startuml` and the other `@start` lines sirene reads.
 - At the start of a line of a Mermaid diagram: the statement keywords of its type, then the
   names the diagram defines (LSP-4).
+- After a flowchart's header word, or after `direction`: `TB`, `TD`, `BT`, `LR`, and `RL`.
 - Elsewhere in a Mermaid line: the names the diagram defines; after `@{ shape:` (or `shape:`
-  inside `@{ }`), the shape names and aliases (FLOWMO-5); after `:::`, the `classDef` names.
+  inside `@{ }`), the shape names and aliases (FLOWMO-5); after `:::`, or after
+  `class ids` outside class diagrams, the `classDef` names.
 - In a `%%{init: ...}%%` directive or front matter, after `theme`: the theme names (MTHEME-1).
 - In DOT: inside `[...]` or after `graph`, `node`, or `edge`, the attribute names sirene reads
   for that target (DOT-3); after `name=`, the values of `shape`, `rankdir`, `style`, `dir`,
@@ -44,9 +46,9 @@ language's spec.
 ## LSP-3 Hover
 
 `ide::hover(src, offset, lang)` describes the word at `offset`: a keyword's detail line, a shape
-name's canonical name and aliases, a DOT attribute's targets, a TeX command's glyph, or a name the
-diagram defines (its kind, label, and how many times it is mentioned). It returns the word's
-range and Markdown text.
+name's canonical name and aliases, a DOT attribute's description and what it applies to (graph,
+subgraph, node, edge), a TeX command's glyph, or a name the diagram defines (its kind, label, and
+how many times it is mentioned). It returns the word's range and Markdown text.
 
 ## LSP-4 Names, definitions, and references
 
