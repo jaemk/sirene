@@ -14,6 +14,7 @@
 - [The editor](editor.md)
 - [Keys](keys.md)
 - [Settings](settings.md)
+- [Editor integration](language-server.md)
 - [Agents](agents.md)
 - [Rust library](library.md)
 - [JavaScript library](embedding.md)

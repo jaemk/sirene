@@ -224,3 +224,9 @@ A `.vsdx` file, or any input starting with the ZIP magic `PK\x03\x04`, or any in
 `error: a Visio drawing has no text form`, exit 1. A package that cannot be read is printed as
 `FILE: error: MESSAGE` (no line or column) and fails the run. A DIR scan includes `.vsdx` files.
 Tests: `crates/sirene/tests/visio.rs`.
+
+## CLI-18 `sirene lsp`
+
+`sirene lsp` serves the Language Server Protocol over stdin and stdout (LSP-8) until the client
+sends `exit`; the exit status is 0 after `shutdown`, 1 otherwise. `--lang` sets every document's
+language. It never opens a window. Tests: `crates/sirene/tests/lsp.rs`.
