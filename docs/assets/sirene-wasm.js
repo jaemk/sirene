@@ -8,6 +8,7 @@
 //   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics, r.pages
 //   // options.font names a font family for the SVG's text, and options.fontSize sets its pixels.
 //   sirene.highlight(source, { lang: "mermaid" }); // [{ start, end, class }], to color source
+//   sirene.complete(source, offset, { lang: "mermaid" }); // [{ label, kind, detail, start, end }]
 //   sirene.renderAll(); // replaces each diagram block on the page with its drawing
 (function (root) {
   var FORMATS = { svg: 0, ascii: 1, png: 2, text: 3 };
@@ -92,6 +93,27 @@
     return JSON.parse(json).map(function (s) {
       return { start: s[0], end: s[1], class: s[2] };
     });
+  };
+
+  // The completions at `offset` in `source` (LSP-9): `[{ label, kind, detail, start, end }]`,
+  // where `start..end` is the text before `offset` that `label` replaces, both offsets into the
+  // string (UTF-16 code units), `kind` names what the item is (`keyword`, `name`, `shape`,
+  // `attribute`, `command`, ...), and `detail` is one line about it or null. `options.lang` is as
+  // for `highlight`.
+  Sirene.prototype.complete = function (source, offset, options) {
+    options = options || {};
+    var lang = code(LANGS, options.lang || "detect", "language");
+    var bytes = new TextEncoder().encode(source);
+    var x = this.exports();
+    try {
+      var at = x.input(bytes.length);
+      new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
+      x.complete(lang, offset);
+    } catch (e) {
+      this.instance = null;
+      return [];
+    }
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.complete_ptr(), x.complete_len())));
   };
 
   // The diagram blocks `renderAll` draws: Markdown renderers' `<pre><code class="language-X">`,

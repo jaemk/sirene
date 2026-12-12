@@ -61,6 +61,13 @@ check("highlight", "comment", spans[0]?.class === "comment" && spans[0].start ==
 check("highlight", "keyword", spans.some((s) => s.class === "keyword" && s.start === 6 && s.end === 15), JSON.stringify(spans));
 check("highlight", "no spans", sirene.highlight(vsdx, { lang: "visio" }).length === 0, "colored a package");
 
+// `complete` returns the items at an offset, replacing ranges in UTF-16 units.
+const src = "%% \u{1F600}\nflowchart LR\n  su";
+const items = sirene.complete(src, src.length, { lang: "mermaid" });
+check("complete", "keyword", items.length === 1 && items[0].label === "subgraph" && items[0].kind === "keyword", JSON.stringify(items));
+check("complete", "range", items[0]?.start === src.length - 2 && items[0]?.end === src.length, JSON.stringify(items));
+check("complete", "tex", sirene.complete("\\alph", 5, { lang: "latex" })[0]?.detail === "\u03b1", "no \\alpha");
+
 // A font family and size reach the SVG.
 const styled = sirene.render("flowchart LR\n  a\n", { format: "svg", font: "Fira Code", fontSize: 20 });
 check("font", "family", styled.ok && styled.output.includes("font-family=\"'Fira Code', "), styled.output);

@@ -18,6 +18,12 @@
 //! `highlight_ptr`/`highlight_len`: a JSON array of `[start, end, "class"]`, offsets in UTF-16 code
 //! units (a JavaScript string's), and `class` one of `Class::name`'s names.
 //!
+//! `complete(lang, offset)` reads the same input and writes the completions at `offset` (UTF-16
+//! units) to the output named by `complete_ptr`/`complete_len` (LSP-9): a JSON array of
+//! `{"label", "kind", "detail", "start", "end"}`, where `start..end` is the text the label
+//! replaces, in UTF-16 units, `kind` one of `CompletionKind::name`'s names, and `detail` a string
+//! or `null`.
+//!
 //! A panic traps; the caller drops the instance and starts a new one.
 
 use std::cell::{Cell, RefCell};
@@ -26,6 +32,7 @@ use sirene_core::ascii::Options;
 use sirene_core::diagnostic::{LineIndex, Severity};
 use sirene_core::diagram::{self, Lang, Lowered};
 use sirene_core::highlight;
+use sirene_core::ide;
 use sirene_core::scene::Theme;
 
 /// `render`'s `format`: an SVG document.
@@ -61,6 +68,8 @@ thread_local! {
     static FONT_SIZE: Cell<f32> = const { Cell::new(0.0) };
     /// The spans the last `highlight` found, as JSON.
     static HIGHLIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// The items the last `complete` found, as JSON.
+    static COMPLETE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The page `render` draws of a Visio drawing, from 0 (`set_page`).
     static PAGE: Cell<u32> = const { Cell::new(0) };
     /// The pages the last `render`ed source has (`page_count`).
@@ -170,6 +179,36 @@ pub extern "C" fn highlight_len() -> usize {
     HIGHLIGHT.with_borrow(Vec::len)
 }
 
+/// Reads the source last written after [`input`] as `lang` and returns 0 with the completions at
+/// `offset` (UTF-16 units) as `complete_ptr`/`complete_len` locate them, or 1 when the source is
+/// not UTF-8 text or the language is unknown.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn complete(lang: u32, offset: u32) -> u32 {
+    match INPUT.with_borrow(|src| completions_json(src, lang, offset as usize)) {
+        Some(json) => {
+            COMPLETE.set(json.into_bytes());
+            0
+        }
+        None => {
+            COMPLETE.set(b"[]".to_vec());
+            1
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn complete_ptr() -> *const u8 {
+    COMPLETE.with_borrow(|c| c.as_ptr())
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn complete_len() -> usize {
+    COMPLETE.with_borrow(Vec::len)
+}
+
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn output_ptr() -> *const u8 {
@@ -194,16 +233,53 @@ pub extern "C" fn diagnostics_len() -> usize {
     DIAGNOSTICS.with_borrow(Vec::len)
 }
 
-/// The spans of `bytes` read as `lang` (a `LANG_*` code), as [`highlight`] writes them.
-pub fn spans_json(bytes: &[u8], lang: u32) -> Option<String> {
-    let lang = match lang {
+/// The language a text `LANG_*` code names: `Some(None)` to detect it, `None` for no text language.
+fn text_lang(lang: u32) -> Option<Option<Lang>> {
+    Some(match lang {
         LANG_DETECT => None,
         LANG_MERMAID => Some(Lang::Mermaid),
         LANG_DOT => Some(Lang::Dot),
         LANG_PLANTUML => Some(Lang::PlantUml),
         LANG_LATEX => Some(Lang::Latex),
         _ => return None,
-    };
+    })
+}
+
+/// The completions in `bytes` read as `lang` at `offset` (UTF-16 units), as [`complete`] writes
+/// them.
+pub fn completions_json(bytes: &[u8], lang: u32, offset: usize) -> Option<String> {
+    let lang = text_lang(lang)?;
+    let src = std::str::from_utf8(bytes).ok()?;
+    // The byte offset of `offset` units, at the end when past it.
+    let mut units = 0;
+    let byte = src
+        .char_indices()
+        .find(|(_, c)| {
+            let here = units >= offset;
+            units += c.len_utf16();
+            here
+        })
+        .map_or(src.len(), |(i, _)| i);
+    let utf16 = |b: usize| src[..b].encode_utf16().count();
+    let items: Vec<String> = ide::complete(src, byte, lang)
+        .into_iter()
+        .map(|c| {
+            let detail = c.detail.as_deref().map_or("null".to_owned(), json_string);
+            format!(
+                r#"{{"label":{},"kind":"{}","detail":{detail},"start":{},"end":{}}}"#,
+                json_string(&c.label),
+                c.kind.name(),
+                utf16(c.replace.start),
+                utf16(c.replace.end),
+            )
+        })
+        .collect();
+    Some(format!("[{}]", items.join(",")))
+}
+
+/// The spans of `bytes` read as `lang` (a `LANG_*` code), as [`highlight`] writes them.
+pub fn spans_json(bytes: &[u8], lang: u32) -> Option<String> {
+    let lang = text_lang(lang)?;
     let src = std::str::from_utf8(bytes).ok()?;
     // Spans are in order, so one pass converts byte offsets to UTF-16 code units.
     let (mut byte, mut unit) = (0usize, 0usize);
@@ -537,6 +613,37 @@ mod tests {
         INPUT.with_borrow_mut(|i| *i = b"\xff".to_vec());
         assert_eq!(highlight(LANG_DETECT), 1);
         assert_eq!(HIGHLIGHT.with_borrow(|h| h.clone()), b"[]");
+    }
+
+    #[test]
+    fn completes_in_utf16_units() {
+        // `😀` is two UTF-16 units and four bytes.
+        let src = "%% 😀\nflowchart LR\n  su";
+        let units = src.encode_utf16().count();
+        let json = completions_json(src.as_bytes(), LANG_MERMAID, units).unwrap();
+        let start = units - 2;
+        assert_eq!(
+            json,
+            format!(
+                r#"[{{"label":"subgraph","kind":"keyword","detail":"A group of nodes up to `end`: `subgraph id [title]`","start":{start},"end":{units}}}]"#
+            )
+        );
+        let src = "\\alph";
+        let json = completions_json(src.as_bytes(), LANG_LATEX, 99).unwrap();
+        assert!(
+            json.starts_with(
+                r#"[{"label":"\\alpha","kind":"command","detail":"α","start":0,"end":5}"#
+            ),
+            "{json}"
+        );
+        assert_eq!(completions_json(b"x", LANG_VISIO, 0), None);
+        assert_eq!(completions_json(b"\xff", LANG_DETECT, 0), None);
+        input(2);
+        INPUT.with_borrow_mut(|i| i.copy_from_slice(b"se"));
+        assert_eq!(complete(LANG_MERMAID, 2), 0);
+        assert!(complete_len() > 2);
+        assert_eq!(complete_ptr(), COMPLETE.with_borrow(|c| c.as_ptr()));
+        assert_eq!(complete(LANG_VISIO, 0), 1);
     }
 
     #[test]

@@ -181,6 +181,34 @@ textarea.sirene-source::selection { background: rgba(34, 211, 238, 0.3); }
 .sirene-highlight .hl-punctuation { color: #8ba3c4; }
 .sirene-highlight .hl-name { color: #dbeafe; }
 .sirene-highlight .hl-attribute { color: #e0af68; }
+/* Completion under the caret (LSP-9). */
+.content .sirene-editor ul.sirene-complete {
+  position: absolute;
+  z-index: 10;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 15em;
+  max-width: 36em;
+  overflow-y: auto;
+  background: var(--code-bg, #0b1b31);
+  border: 1px solid var(--quote-border, #1d3557);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font: 13px/1.4 var(--sirene-font, "JetBrains Mono"), "JetBrains Mono", ui-monospace, monospace;
+}
+.content .sirene-complete li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+  padding: 1px 10px;
+  color: var(--fg, #dbeafe);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.content .sirene-complete li[aria-selected="true"] { background: rgba(34, 211, 238, 0.2); }
+.content .sirene-complete .detail { color: #6b7f9e; overflow: hidden; text-overflow: ellipsis; }
 
 /* The playground's font controls. */
 .sirene-fonts {

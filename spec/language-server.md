@@ -82,10 +82,13 @@ Positions are converted between the protocol's UTF-16 columns and byte offsets.
 
 ## LSP-9 Web editor
 
-The web editor completes through the same engine, exported from `sirene-wasm` (WORKSP-11).
+The web editor completes through the same engine, exported from `sirene-wasm` (WORKSP-11) as
+`complete(lang, offset)` and the loader's `complete(source, offset, { lang })`, with offsets in
+UTF-16 units. The docs' editors show the items under the caret after a letter or one of
+`\ ! # % : = @`, or on Ctrl+Space. Tests: `scripts/wasm-test.mjs`, the wasm crate's unit tests.
 
 ## LSP-T Tasks
 
 - [x] LSP-T1 The engine (LSP-1 to LSP-6) and the GUI (LSP-7).
 - [x] LSP-T2 `sirene lsp` (LSP-8), with setup notes for common editors in the docs.
-- [ ] LSP-T3 The web editor (LSP-9).
+- [x] LSP-T3 The web editor (LSP-9).

@@ -91,7 +91,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | PlantUML Wire and Board | partial | [plantuml-wire-and-board.md](plantuml-wire-and-board.md) |
 | Visio | pending | [visio.md](visio.md) |
 | Error Handling and Logging | done | [error-handling-and-logging.md](error-handling-and-logging.md) |
-| Language Server | partial | [language-server.md](language-server.md) |
+| Language Server | done | [language-server.md](language-server.md) |
 
 ## Conventions
 

@@ -42,6 +42,26 @@ pub enum CompletionKind {
     Command,
 }
 
+impl CompletionKind {
+    /// A lowercase name for the kind, e.g. for a CSS class.
+    pub fn name(self) -> &'static str {
+        match self {
+            CompletionKind::Header => "header",
+            CompletionKind::Keyword => "keyword",
+            CompletionKind::Name => "name",
+            CompletionKind::Shape => "shape",
+            CompletionKind::Class => "class",
+            CompletionKind::Theme => "theme",
+            CompletionKind::Attribute => "attribute",
+            CompletionKind::Value => "value",
+            CompletionKind::Color => "color",
+            CompletionKind::Directive => "directive",
+            CompletionKind::Function => "function",
+            CompletionKind::Command => "command",
+        }
+    }
+}
+
 /// One completion item (LSP-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Completion {
