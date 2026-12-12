@@ -107,6 +107,7 @@ macro_rules! diagnostic {
 }
 
 mod logging;
+mod lsp;
 mod markdown;
 mod output;
 mod update;
@@ -189,6 +190,9 @@ enum Command {
         #[arg(long, value_name = "N")]
         page: Option<usize>,
     },
+    /// Serve the Language Server Protocol over stdin and stdout, for completion, hover, go to
+    /// definition, references, symbols, highlighting, and diagnostics in other editors.
+    Lsp,
     /// Replace this sirene with the latest release, or the one --to names.
     Update {
         /// Print whether an update is available, and change nothing.
@@ -355,7 +359,7 @@ fn misspelled_command(files: &[PathBuf]) -> Option<(String, &'static str)> {
         return None;
     }
     // One edit from a short command (so `pdf` is not `png`), two from a longer one.
-    ["ascii", "svg", "png", "check", "update", "help"]
+    ["ascii", "svg", "png", "check", "lsp", "update", "help"]
         .into_iter()
         .find(|cmd| edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 })
         .map(|cmd| (name.to_owned(), cmd))
@@ -446,6 +450,7 @@ fn run(cli: Cli) -> ExitCode {
     }
     match cli.command {
         None => gui(cli.files),
+        Some(Command::Lsp) => lsp::run(lang(None)),
         Some(Command::Update { check, yes, to }) => update::run(update::Args { check, yes, to }),
         Some(Command::Check {
             files,

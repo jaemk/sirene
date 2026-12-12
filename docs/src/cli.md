@@ -7,10 +7,11 @@ sirene text [FILE|-]          the same, with box-drawing characters
 sirene svg [FILE|DIR|-]       print or write SVG
 sirene png [FILE|DIR|-]       write PNG
 sirene check [FILE|DIR|-]...  print diagnostics only
+sirene lsp                    serve the Language Server Protocol to another editor
 sirene update                 replace sirene with the latest release
 ```
 
-`svg`, `png`, `ascii`, `text`, and `check` never open a window, and work in a build without the GUI.
+`svg`, `png`, `ascii`, `text`, `check`, and `lsp` never open a window, and work in a build without the GUI.
 With `-`, they read stdin; `svg`, `png`, `ascii`, and `text` also read stdin with no FILE.
 
 ## Languages
@@ -217,6 +218,12 @@ $ sirene check --json guide.md
 ```
 
 `--markdown` reads stdin and files of any name as Markdown.
+
+## `sirene lsp`
+
+Serves the Language Server Protocol over stdin and stdout, for completion, hover, go to
+definition, references, document symbols, highlighting, and diagnostics in editors other than
+sirene's own. See [Editor integration](language-server.md) for each editor's setup.
 
 ## `sirene update`
 

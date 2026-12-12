@@ -87,5 +87,5 @@ The web editor completes through the same engine, exported from `sirene-wasm` (W
 ## LSP-T Tasks
 
 - [x] LSP-T1 The engine (LSP-1 to LSP-6) and the GUI (LSP-7).
-- [ ] LSP-T2 `sirene lsp` (LSP-8), with setup notes for common editors in the docs.
+- [x] LSP-T2 `sirene lsp` (LSP-8), with setup notes for common editors in the docs.
 - [ ] LSP-T3 The web editor (LSP-9).
