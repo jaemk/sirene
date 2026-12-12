@@ -368,6 +368,9 @@ fn mentions_skip_labels_and_strings() {
     let (src, offset) =
         at_cursor("sequenceDiagram\n  |Alice->>Bob: hi Alice\n  Note over Bob: Alice");
     assert_eq!(references(&src, offset, None).len(), 1);
+    // A DOT cluster opened after a `{` on its line.
+    let (src, offset) = at_cursor("digraph { subgraph |cluster_a { a } a -> b }");
+    assert_eq!(references(&src, offset, None).len(), 1);
     // A quoted name is its own mention.
     let (src, offset) =
         at_cursor("@startuml\n\"Web Shop\" -> B\n|\"Web Shop\" -> B : Web Shop\n@enduml");
