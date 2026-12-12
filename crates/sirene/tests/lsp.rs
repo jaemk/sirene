@@ -208,3 +208,59 @@ fn utf8_positions_when_offered() {
         start
     );
 }
+
+#[test]
+fn ranged_changes_close_and_shutdown() {
+    let uri = "file:///c.mmd";
+    let refs = |line, character, include| {
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character},
+               "context": {"includeDeclaration": include}})
+    };
+    let (results, notes, ok) = session(&[
+        ("initialize", json!({"capabilities": {}}), true),
+        (
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": "mermaid", "version": 1,
+                   "text": "flowchart LR\n  A --> B"}}),
+            false,
+        ),
+        // Replace `B` with `A`: a cycle, one name mentioned twice.
+        (
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [
+                {"range": {"start": {"line": 1, "character": 8}, "end": {"line": 1, "character": 9}},
+                 "text": "A"}]}),
+            false,
+        ),
+        ("textDocument/references", refs(1, 2, true), true),
+        ("textDocument/references", refs(1, 2, false), true),
+        ("textDocument/didChange", json!({"bad": true}), false),
+        (
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": uri}}),
+            false,
+        ),
+        ("textDocument/references", refs(1, 2, true), true),
+        ("shutdown", Value::Null, true),
+        ("textDocument/hover", at(uri, 0, 0), true),
+        ("exit", Value::Null, false),
+    ]);
+    assert!(ok);
+    assert_eq!(results[1].as_array().unwrap().len(), 2, "{}", results[1]);
+    assert_eq!(results[2].as_array().unwrap().len(), 1, "{}", results[2]);
+    assert_eq!(results[3], Value::Null);
+    assert_eq!(results[5]["code"], -32600);
+    // Diagnostics on open, the change, and none on close.
+    let last = notes
+        .iter()
+        .rfind(|n| n["method"] == "textDocument/publishDiagnostics")
+        .unwrap();
+    assert_eq!(last["params"]["diagnostics"], json!([]));
+    assert_eq!(notes.len(), 3, "{notes:?}");
+}
+
+#[test]
+fn exit_without_shutdown_fails() {
+    let (_, _, ok) = session(&[("exit", Value::Null, false)]);
+    assert!(!ok);
+}
