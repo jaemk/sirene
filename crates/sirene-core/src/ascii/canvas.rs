@@ -44,7 +44,7 @@ struct Cell {
 }
 
 /// The most cells a canvas holds (ASCIIR-4). A larger drawing keeps its top rows.
-const MAX_CELLS: usize = 1 << 22;
+pub(super) const MAX_CELLS: usize = 1 << 22;
 
 pub(super) struct Canvas {
     width: i32,

@@ -1,6 +1,7 @@
 //! Salt wireframes as text (PSALT-1, PSALT-2): each widget as a bracketed mark, and each grid
 //! as its cells in columns with the lines its style asks for.
 
+use super::canvas::MAX_CELLS;
 use super::{Charset, Options, width};
 use crate::salt::{Grid, GridKind, Lines, Widget, Wireframe};
 
@@ -53,7 +54,7 @@ fn pad(s: &str, w: i32) -> String {
     format!("{s}{}", " ".repeat(n))
 }
 
-fn widget(w: &Widget, marks: &Marks) -> Block {
+fn widget(w: &Widget, marks: &Marks, cut: &mut bool) -> Block {
     match w {
         Widget::Empty | Widget::Rule(_) => Block::line(String::new()),
         Widget::Text(t) => Block::line(t.clone()),
@@ -79,7 +80,7 @@ fn widget(w: &Widget, marks: &Marks) -> Block {
             if *depth > 0 { "+" } else { "" },
             marks.h
         )),
-        Widget::Grid(g) => grid(g, marks),
+        Widget::Grid(g) => grid(g, marks, cut),
     }
 }
 
@@ -110,14 +111,16 @@ fn rule(widths: &[i32], vlines: bool, h: char, cross: char, edges: Option<(char,
     out
 }
 
-fn grid(g: &Grid, marks: &Marks) -> Block {
+/// `g` as text. A grid whose text passes [`MAX_CELLS`] characters keeps its top rows and sets
+/// `cut`.
+fn grid(g: &Grid, marks: &Marks, cut: &mut bool) -> Block {
     let n = g.rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut blocks: Vec<Vec<Block>> = Vec::new();
     let mut widths = vec![0i32; n];
     for (r, row) in g.rows.iter().enumerate() {
         let mut cells = Vec::new();
         for (c, w) in row.iter().enumerate() {
-            let mut b = widget(w, marks);
+            let mut b = widget(w, marks, cut);
             if r == 0 && g.kind == GridKind::Tabs {
                 b = Block::line(format!("/ {} \\", b.lines[0]));
             }
@@ -142,7 +145,14 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
         + (n.saturating_sub(1) as i32) * 3.min(sep.chars().count() as i32);
     // Each line, and whether it is a separator drawn with line characters.
     let mut body: Vec<(String, bool)> = Vec::new();
+    let (mut chars, mut counted) = (0usize, 0);
     for (r, cells) in blocks.iter().enumerate() {
+        chars += body[counted..].iter().map(|(l, _)| l.len()).sum::<usize>();
+        counted = body.len();
+        if chars > MAX_CELLS {
+            *cut = true;
+            break;
+        }
         if hlines && r > 0 {
             body.push((rule(&widths, vlines, marks.h, marks.tees[4], None), true));
         }
@@ -152,9 +162,11 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
             continue;
         }
         let height = cells.iter().map(|b| b.lines.len()).max().unwrap_or(1);
+        // Without separators, the columns after the row's last cell would only be trimmed.
+        let shown = if vlines { widths.len() } else { cells.len() };
         for l in 0..height {
             let mut line = String::new();
-            for (c, w) in widths.iter().enumerate() {
+            for (c, w) in widths.iter().enumerate().take(shown) {
                 if c > 0 {
                     line.push_str(&sep);
                 }
@@ -257,11 +269,17 @@ fn grid(g: &Grid, marks: &Marks) -> Block {
 /// Renders `wireframe` as text (PSALT-1).
 pub fn render(wireframe: &Wireframe, options: &Options) -> String {
     let marks = Marks::of(options.charset);
-    let block = grid(&wireframe.root, &marks);
+    let mut cut = false;
+    let block = grid(&wireframe.root, &marks, &mut cut);
     let mut out = String::new();
     for l in &block.lines {
         out.push_str(l.trim_end());
         out.push('\n');
+    }
+    if cut {
+        out.push_str(&format!(
+            "... cut off: the drawing has more than {MAX_CELLS} characters\n"
+        ));
     }
     out
 }
@@ -319,6 +337,24 @@ mod tests {
             draw("{SI\n x\n y\n}\n", Charset::Ascii),
             "+-----+\n| x ^ |\n| y v |\n+-----+\n"
         );
+    }
+
+    #[test]
+    fn a_huge_grid_is_cut_off() {
+        let mut src = "{#\n".to_owned();
+        for _ in 0..3_000 {
+            src.push_str(" a\n");
+        }
+        src.push_str(&vec!["b"; 3_000].join(" | "));
+        src.push_str("\n}\n");
+        let out = draw(&src, Charset::Ascii);
+        assert!(out.len() < 2 * MAX_CELLS, "{}", out.len());
+        assert!(out.ends_with(&format!(
+            "... cut off: the drawing has more than {MAX_CELLS} characters\n"
+        )));
+        // Without separators, a short row is not padded across the wide one.
+        let out = draw("{\n a\n b | c | d\n}\n", Charset::Ascii);
+        assert_eq!(out, "a\nb  c  d\n");
     }
 
     #[test]

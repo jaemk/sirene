@@ -1,0 +1,9 @@
+C4Container
+    title Shop
+    Person(user, "Customer")
+    System_Boundary(shop, "Shop") {
+        Container(web, "Web App", "Go", "Serves pages")
+        ContainerDb(db, "Database", "Postgres")
+    }
+    Rel(user, web, "Uses", "HTTPS")
+    Rel(web, db, "Reads")

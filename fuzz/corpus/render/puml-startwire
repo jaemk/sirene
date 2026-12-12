@@ -1,0 +1,7 @@
+@startwire
+* Client
+* Server [120x60] #lightblue
+-
+* Database
+Client -> Database : query
+@endwire

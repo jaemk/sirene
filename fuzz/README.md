@@ -18,6 +18,12 @@ includes frontmatter, BOMs, directives, and PlantUML embedded formats. Run it wi
 corpus copy and `cargo +nightly fuzz run document /tmp/sirene-document-smoke -- -runs=1000
 -seed=1 -max_len=4096`; failures are saved under `fuzz/artifacts/document/`.
 
+`render` draws a document as `sirene svg` and `sirene text` do: lowering, layout, the scene,
+its SVG, and the text drawing. Its first byte picks the language (detected, Mermaid, DOT,
+PlantUML, or LaTeX) and, with its high bit, the dark theme at font size 20. It checks that the
+scene has a finite size and that the SVG is whole, and rejects inputs over 2048 bytes. Its corpus
+has a seed for each docs diagram kind; failures are saved under `fuzz/artifacts/render/`.
+
 Install [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) and a Rust nightly toolchain, then
 from the repository root run a bounded smoke test on a disposable corpus copy:
 

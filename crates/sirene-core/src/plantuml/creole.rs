@@ -177,6 +177,12 @@ struct State {
     back: Option<String>,
 }
 
+/// The largest `<size:N>`, in pixels.
+const MAX_SIZE: u32 = 200;
+
+/// The most characters a `<color:...>`, `<size:...>`, or `<back:...>` tag may have.
+const MAX_TAG: usize = 64;
+
 /// A style marker that is a pair of characters.
 const PAIRS: [&str; 3] = ["__", "--", "\"\""];
 
@@ -282,17 +288,25 @@ impl State {
         if let Some(n) = tag("</back>") {
             return Some((n, Change::Back(None)));
         }
-        // `<color:red>`, `<size:14>`, `<back:#ff0>`: the tag, a colon, the value, a `>`.
+        // `<color:red>`, `<size:14>`, `<back:#ff0>`: the tag, a colon, the value, a `>`. The value
+        // is short, so only so far is searched, and a line of unclosed tags stays linear.
         for name in ["color", "size", "back"] {
             let open = format!("<{name}:");
             if !lower.starts_with(&open) {
                 continue;
             }
-            let close = rest.find('>')?;
+            let close = rest
+                .char_indices()
+                .take(MAX_TAG)
+                .find_map(|(i, c)| (c == '>').then_some(i))?;
             let value = rest[open.len()..close].trim().trim_start_matches('#');
             let change = match name {
                 "color" => Change::Color(Some(value.to_owned())),
-                "size" => Change::Size(Some(value.parse().ok().filter(|n| *n > 0)?)),
+                // At most the largest theme `fontSize`, so one tag cannot make the drawing
+                // billions of pixels wide.
+                "size" => Change::Size(Some(
+                    value.parse::<u32>().ok().filter(|n| *n > 0)?.min(MAX_SIZE),
+                )),
                 _ => Change::Back(Some(value.to_owned())),
             };
             return Some((close + 1, change));
@@ -622,6 +636,28 @@ mod tests {
         assert!(r[1].is_asciimath());
         assert!(!r[3].is_asciimath());
         assert!(r[1].typeset().unwrap().is_ok());
+    }
+
+    #[test]
+    fn value_tags_are_short() {
+        let text = |line: &str| -> String {
+            styled(line, false)
+                .iter()
+                .map(|r| r.span.text.as_str())
+                .collect()
+        };
+        let r = styled("<color:red>a</color>", false);
+        assert_eq!(
+            (r[0].span.text.as_str(), r[0].color.as_deref()),
+            ("a", Some("red"))
+        );
+        // A tag with no `>` near it is text, so a line of them is read once.
+        let long = format!("<color:{}>a", "x".repeat(MAX_TAG));
+        assert_eq!(text(&long), long);
+        let r = styled("<size:4000000000>a", false);
+        assert_eq!(r[0].size, Some(MAX_SIZE));
+        let many = "<size:".repeat(50_000);
+        assert_eq!(text(&many), many);
     }
 
     #[test]

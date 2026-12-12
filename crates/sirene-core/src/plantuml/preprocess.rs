@@ -120,18 +120,12 @@ impl Value {
 }
 
 /// An expression that did not evaluate: `Soft` when it does not read as an expression (so a call
-/// argument may be plain text), `Hard` when it does and fails.
+/// argument may be plain text), `Hard` when it does and fails, and `Limit` when it passes a
+/// bound, which stops the expansion.
 enum Failure {
     Soft(String),
     Hard(String),
-}
-
-impl Failure {
-    fn message(self) -> String {
-        match self {
-            Failure::Soft(m) | Failure::Hard(m) => m,
-        }
-    }
+    Limit(String),
 }
 
 type Eval = Result<Value, Failure>;
@@ -196,6 +190,7 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
     let (main, had_blocks) = pre.take_blocks(lines);
     let only_definitions = had_blocks && main.iter().all(|l| l.text.trim().is_empty());
     pre.exec(&main, None);
+    pre.close_after_stop(&main);
     Some(Expansion {
         text: pre.out,
         diagnostics: pre.diagnostics,
@@ -404,6 +399,35 @@ impl Pre<'_> {
             start,
             end: self.out.len(),
             source: line.full.clone(),
+            verbatim: true,
+        });
+    }
+
+    /// After a limit stopped the expansion, outputs the document's `@end` line, which the
+    /// expansion did not reach, so the stop is not also reported as a missing end.
+    fn close_after_stop(&mut self, main: &[Line]) {
+        if !self.stopped {
+            return;
+        }
+        let Some(end) = main.iter().rev().find(|l| {
+            let t = l.text.trim_start();
+            t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("@end"))
+        }) else {
+            return;
+        };
+        if self.segments.last().is_some_and(|s| s.source == end.full) {
+            return;
+        }
+        let start = self.out.len();
+        let text = &self.src[end.full.clone()];
+        self.out.push_str(text);
+        if !text.ends_with('\n') {
+            self.out.push('\n');
+        }
+        self.segments.push(Segment {
+            start,
+            end: self.out.len(),
+            source: end.full.clone(),
             verbatim: true,
         });
     }
@@ -684,6 +708,10 @@ impl Pre<'_> {
                     self.error(at, m);
                     return;
                 }
+                Err(Failure::Limit(m)) => {
+                    self.limit(at, &m);
+                    return;
+                }
             }
         };
         self.set_var(name, v, global);
@@ -805,8 +833,12 @@ impl Pre<'_> {
     fn condition(&mut self, text: &str, at: &Range<usize>) -> bool {
         match self.eval(text, at, 0) {
             Ok(v) => v.truthy(),
-            Err(f) => {
-                self.error(at, f.message());
+            Err(Failure::Soft(m) | Failure::Hard(m)) => {
+                self.error(at, m);
+                false
+            }
+            Err(Failure::Limit(m)) => {
+                self.limit(at, &m);
                 false
             }
         }
@@ -818,6 +850,10 @@ impl Pre<'_> {
             Err(Failure::Soft(_)) => Value::Str(text.to_owned()),
             Err(Failure::Hard(m)) => {
                 self.error(at, m);
+                Value::Str(String::new())
+            }
+            Err(Failure::Limit(m)) => {
+                self.limit(at, &m);
                 Value::Str(String::new())
             }
         }
@@ -1029,7 +1065,7 @@ impl Pre<'_> {
 
     fn eval(&mut self, text: &str, at: &Range<usize>, depth: usize) -> Eval {
         if self.nest >= MAX_NEST {
-            return Err(Failure::Hard("expressions nest too deeply".into()));
+            return Err(Failure::Limit("expressions nest too deeply".into()));
         }
         self.nest += 1;
         let mut p = 0;
@@ -1124,7 +1160,7 @@ impl Pre<'_> {
                 _ if plus => {
                     let (a, b) = (left.text(), right.text());
                     if a.len() + b.len() > MAX_OUTPUT {
-                        return Err(Failure::Hard("the text is over 16 MiB".into()));
+                        return Err(Failure::Limit("the text is over 16 MiB".into()));
                     }
                     Value::Str(a + &b)
                 }
@@ -1163,7 +1199,7 @@ impl Pre<'_> {
     fn unary(&mut self, s: &str, p: &mut usize, at: &Range<usize>, d: usize) -> Eval {
         skip(s, p);
         if d >= MAX_DEPTH {
-            return Err(Failure::Hard("expressions nest more than 64 deep".into()));
+            return Err(Failure::Limit("expressions nest more than 64 deep".into()));
         }
         if s[*p..].starts_with('!') && !s[*p..].starts_with("!=") {
             *p += 1;
@@ -1184,7 +1220,7 @@ impl Pre<'_> {
     fn primary(&mut self, s: &str, p: &mut usize, at: &Range<usize>, d: usize) -> Eval {
         skip(s, p);
         if d >= MAX_DEPTH {
-            return Err(Failure::Hard("expressions nest more than 64 deep".into()));
+            return Err(Failure::Limit("expressions nest more than 64 deep".into()));
         }
         let rest = &s[*p..];
         let Some(c) = rest.chars().next() else {
@@ -1488,6 +1524,16 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_keeps_the_end_line() {
+        let e = expand("@startuml\n!while 1\n!endwhile\nA -> B\n@enduml\n").unwrap();
+        assert_eq!(e.diagnostics.len(), 1);
+        assert!(e.text.trim_end().ends_with("@enduml"), "{:?}", e.text);
+        // Through the reader: no missing-end warning after the stop.
+        let lowered = crate::diagram::lower("@startuml\n!while 1\n!endwhile\nA -> B\n@enduml\n");
+        assert_eq!(lowered.diagnostics.len(), 1, "{:?}", lowered.diagnostics);
+    }
+
+    #[test]
     fn calls_and_text_are_bounded() {
         let fib = "!function $f($n)\n!if $n == 0\n!return 1\n!endif\n!return $f($n - 1) + $f($n - 1)\n!endfunction\nv $f(40)\n";
         assert_eq!(
@@ -1496,7 +1542,8 @@ mod tests {
         );
         let grow =
             "!$s = \"xxxxxxxx\"\n!$i = 0\n!while $i < 40\n!$s = $s + $s\n!$i = $i + 1\n!endwhile\n";
-        assert!(errors(grow)[0].contains("16 MiB"));
+        // A loop that passes the bound stops there, with one error.
+        assert_eq!(errors(grow), ["the text is over 16 MiB"]);
         let mut defs = String::from("!define A0 xxxxxxxx\n");
         for i in 1..30 {
             defs.push_str(&format!("!define A{i} A{} A{}\n", i - 1, i - 1));

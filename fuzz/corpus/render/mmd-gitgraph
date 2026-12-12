@@ -1,0 +1,7 @@
+gitGraph
+  commit id: "init"
+  branch develop
+  commit id: "feature" tag: "beta"
+  checkout main
+  commit id: "hotfix"
+  merge develop id: "release" tag: "v1.0"
