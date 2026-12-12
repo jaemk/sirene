@@ -239,7 +239,7 @@ fn mermaid(doc: &Doc, mut items: Items, before: &str) -> Vec<Completion> {
         }
         return items.out;
     }
-    if doc.inside(Class::String, items.replace.end) || in_label(before) {
+    if doc.inside(Class::String, items.replace.end) || doc.in_label(before) {
         return Vec::new();
     }
     // A direction, after `direction` or a flowchart's header.
@@ -706,12 +706,17 @@ impl<'a> Doc<'a> {
     }
 
     /// Whether a line that starts with `before` is in label text: in DOT, inside `[...]`, where
-    /// `{` opens a block and `:` a port; elsewhere as [`in_label`] reads it.
+    /// `{` opens a block and `:` a port; in an ER diagram, where `{` and `}` are cardinalities
+    /// (`||--o{`), as [`in_label`] reads the rest; in a flowchart, also inside an edge's
+    /// `|label|`; elsewhere as [`in_label`] reads it.
     fn in_label(&self, before: &str) -> bool {
-        if self.kind().lang() == Lang::Dot {
-            before.matches('[').count() > before.matches(']').count()
-        } else {
-            in_label(before)
+        match self.kind() {
+            k if k.lang() == Lang::Dot => before.matches('[').count() > before.matches(']').count(),
+            Kind::Er => in_label(&before.replace(['{', '}'], "")),
+            k if vocab::takes_direction(k) => {
+                in_label(before) || before.matches('|').count() % 2 == 1
+            }
+            _ => in_label(before),
         }
     }
 

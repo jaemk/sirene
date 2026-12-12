@@ -53,4 +53,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "ide"
+path = "fuzz_targets/ide.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
