@@ -473,7 +473,17 @@ pub(super) fn lower(root: &SyntaxNode) -> (Wire, Vec<Diagnostic>) {
             }
         }
     }
+    // Offsets add up through nested components, so everything placed is held to the extent.
     let cap = |v: f32| v.clamp(-MAX_EXTENT, MAX_EXTENT);
+    (wire.width, wire.height) = (wire.width.min(MAX_EXTENT), wire.height.min(MAX_EXTENT));
+    for b in &mut wire.boxes {
+        (b.x, b.y) = (cap(b.x), cap(b.y));
+        b.w = b.w.min(MAX_EXTENT - b.x).max(0.0);
+        b.h = b.h.min(MAX_EXTENT - b.y).max(0.0);
+    }
+    for t in &mut wire.texts {
+        (t.x, t.y) = (cap(t.x), cap(t.y));
+    }
     for s in &mut wire.spots {
         (s.x, s.y) = (cap(s.x), cap(s.y));
     }

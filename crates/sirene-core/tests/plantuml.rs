@@ -492,6 +492,25 @@ fn wire_components_and_links() {
     let d = diags("@startwire\n* A\n-\n* B\nB -> A\nA -- A\n@endwire\n");
     assert_eq!(d.len(), 2, "{d:?}");
     assert!(d.iter().all(|(s, _)| *s == Severity::Warning), "{d:?}");
+    // Offsets that add up through nested components stay within the drawing's extent.
+    let deep: String = (0..30)
+        .map(|level| {
+            let indent = "\t".repeat(level);
+            format!("{indent}goto(20000, 20000)\n{indent}* c{level}\n{indent}print(\"x\")\n")
+        })
+        .collect();
+    let lowered = diagram::lower(&format!("@startwire\n{deep}@endwire\n"));
+    let Diagram::Wire(w) = &lowered.diagram else {
+        panic!("expected a wire diagram");
+    };
+    assert!(w.width <= 30_000.0 && w.height <= 30_000.0);
+    assert!(
+        w.boxes
+            .iter()
+            .all(|b| b.x + b.w <= 30_000.0 && b.y + b.h <= 30_000.0)
+    );
+    assert!(w.texts.iter().all(|t| t.x <= 30_000.0 && t.y <= 30_000.0));
+    assert!(lowered.ascii(&Options::ASCII).unwrap().len() < 4_000_000);
 }
 
 /// PCREO-1: a creole document is its text, drawn as a block of Creole lines.

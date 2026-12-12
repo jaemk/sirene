@@ -1,0 +1,15 @@
+swimlane-beta LR
+  subgraph buyer [Buyer]
+    choose([Choose product])
+    pay[Pay invoice]
+  end
+
+  subgraph store [Store]
+    reserve[Reserve stock]
+    ship((Ship))
+  end
+
+  choose --> reserve
+  reserve -.->|Invoice ready| pay
+  pay ==> ship
+  ship --> audit[Audit]

@@ -1019,7 +1019,7 @@ pub(crate) fn no_diagrams(dir: &Path) -> String {
 }
 
 /// The diagram files under `dir` (`.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`,
-/// `.pu`, and `.iuml`, in any case; LANGS-1), sorted, each with its output: the same path
+/// `.pu`, `.iuml`, and `.vsdx`, in any case; LANGS-1), sorted, each with its output: the same path
 /// relative to `out`, with extension `ext`. Hidden entries and symlinked directories are
 /// skipped.
 #[derive(Default)]

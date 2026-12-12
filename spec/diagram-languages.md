@@ -198,8 +198,9 @@ Property tests exercise lossless parsing, valid diagnostic ranges, recovery, and
 and malformed inputs across diagram languages. A reproducible fuzz harness exercises untrusted
 input through parser entry points and records findings as regression tests. Fuzz runs are bounded
 when used as smoke checks; longer campaigns can reuse the same targets and corpus. CI's `fuzz`
-job runs each of `fuzz/`'s `parser` and `document` targets for a minute on a copy of its seed
-corpus with cargo-fuzz's sanitizers, and fails on a crash. `cargo audit` also scans `fuzz/Cargo.lock`.
+job runs each of `fuzz/`'s `parser`, `document`, and `render` targets for a minute on a copy of its seed
+corpus with cargo-fuzz's sanitizers, and fails on a crash. The `render` target also draws each input as SVG and text, so layout and
+the renderers see untrusted input. `cargo audit` also scans `fuzz/Cargo.lock`.
 The `scripts/parser-coverage.sh` command exports separate LLVM source coverage reports for the
 parser property tests and for a replay of the fuzz corpora.
 
