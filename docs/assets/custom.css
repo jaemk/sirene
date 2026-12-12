@@ -147,7 +147,7 @@ textarea.sirene-source,
   padding: 12px 14px;
   border: 0;
   border-radius: 0;
-  font: var(--sirene-size, 14px)/1.45 var(--sirene-font, ""), "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: var(--sirene-size, 14px)/1.45 var(--sirene-font, "JetBrains Mono"), "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-ligatures: none;
   tab-size: 4;
   letter-spacing: normal;

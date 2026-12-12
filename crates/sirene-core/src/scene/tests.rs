@@ -76,6 +76,16 @@ fn sequence_owners() {
 }
 
 #[test]
+fn font_size_scales_lines_and_ignores_non_positive_sizes() {
+    let t = Theme::LIGHT.with_font_size(28.0);
+    assert_eq!((t.font_size, t.line_height), (28.0, 40.0));
+    for size in [0.0, -3.0, f32::NAN, f32::INFINITY] {
+        let t = Theme::LIGHT.with_font_size(size);
+        assert_eq!((t.font_size, t.line_height), (14.0, 20.0), "{size}");
+    }
+}
+
+#[test]
 fn approx_metrics() {
     assert_eq!(Approx.width("abc", 10.0), 18.0);
     assert_eq!(Approx.width("日本", 10.0), 24.0);

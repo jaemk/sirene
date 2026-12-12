@@ -44,7 +44,11 @@ pub fn families() -> Vec<String> {
         .faces()
         .filter_map(|f| f.families.first().map(|(name, _)| name.clone()))
         .collect();
-    names.sort_by_key(|n| n.to_lowercase());
+    names.sort_by(|a, b| {
+        a.to_lowercase()
+            .cmp(&b.to_lowercase())
+            .then_with(|| a.cmp(b))
+    });
     names.dedup();
     names
 }

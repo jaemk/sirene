@@ -11,14 +11,20 @@ pub fn write(scene: &Scene) -> String {
     document(scene, FONT)
 }
 
-/// [`write`] with text in the font `family`, falling back to the default fonts.
+/// [`write`] with text in the font `family`, falling back to the default fonts. An empty
+/// family is [`write`].
 pub fn write_with_font(scene: &Scene, family: &str) -> String {
     // Quoted, so that a name with spaces or commas stays one family. CSS has no escape that
-    // every renderer reads, so quotes and backslashes are dropped.
+    // every renderer reads, so quotes and backslashes are dropped, and XML allows no control
+    // characters.
     let family: String = family
         .chars()
-        .filter(|c| !matches!(c, '\'' | '\\'))
+        .filter(|c| !matches!(c, '\'' | '\\') && !c.is_control())
         .collect();
+    let family = family.trim();
+    if family.is_empty() {
+        return write(scene);
+    }
     document(scene, &escape(&format!("'{family}', {FONT}")))
 }
 
@@ -228,6 +234,19 @@ mod tests {
         let svg = write(&scene(vec![path(None)]));
         assert!(!svg.contains("clip"));
         assert!(svg.contains("<path d=\"M0 0 L9 9\" fill=\"none\"/>\n</svg>"));
+    }
+
+    #[test]
+    fn names_one_quoted_family() {
+        let s = scene(vec![]);
+        let svg = write_with_font(&s, "  Fira 'Code'\\\u{0} ");
+        assert!(
+            svg.contains(&format!("font-family=\"'Fira Code', {FONT}\"")),
+            "{svg}"
+        );
+        assert!(write_with_font(&s, "Say \"<hi>\"").contains("'Say &quot;&lt;hi&gt;&quot;'"));
+        // Nothing left of the name: the default fonts.
+        assert_eq!(write_with_font(&s, " '\u{1} "), write(&s));
     }
 
     #[test]
