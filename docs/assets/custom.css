@@ -134,13 +134,13 @@ html.navy,
 .sirene-editor {
   position: relative;
   margin: 0 0 16px;
-  border: 1px solid var(--quote-border);
+  border: 1px solid var(--quote-border, #1d3557);
   border-radius: 10px;
   background: var(--code-bg, #0b1b31);
 }
-.sirene-editor:focus-within { border-color: var(--cyan); }
+.sirene-editor:focus-within { border-color: var(--cyan, #22d3ee); }
 textarea.sirene-source,
-.navy .content pre.sirene-highlight {
+.content pre.sirene-highlight {
   box-sizing: border-box;
   width: 100%;
   margin: 0;
@@ -159,17 +159,17 @@ textarea.sirene-source {
   position: relative;
   background: transparent;
   color: transparent;
-  caret-color: var(--fg);
+  caret-color: var(--fg, #dbeafe);
   resize: vertical;
 }
 textarea.sirene-source:focus { outline: none; }
 textarea.sirene-source::selection { background: rgba(34, 211, 238, 0.3); }
-.navy .content pre.sirene-highlight {
+.content pre.sirene-highlight {
   position: absolute;
   inset: 0;
   overflow: hidden;
   background: transparent;
-  color: var(--fg);
+  color: var(--fg, #dbeafe);
   pointer-events: none;
 }
 .sirene-highlight .hl-keyword { color: #7aa2f7; font-weight: 600; }
