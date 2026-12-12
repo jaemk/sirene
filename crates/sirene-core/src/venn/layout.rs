@@ -369,14 +369,17 @@ fn loss(circles: &[Circle], overlaps: &[Overlap]) -> f64 {
 fn add_missing(names: &[String], overlaps: &mut Vec<Overlap>) {
     let mut ids: Vec<usize> = (0..names.len()).collect();
     ids.sort_by(|&a, &b| names[a].cmp(&names[b]));
-    let has = |overlaps: &[Overlap], a: usize, b: usize| {
-        overlaps
-            .iter()
-            .any(|o| o.sets.len() == 2 && (o.sets == [a, b] || o.sets == [b, a]))
-    };
+    let given: std::collections::HashSet<(usize, usize)> = overlaps
+        .iter()
+        .filter_map(|o| match o.sets[..] {
+            [a, b] => Some((a.min(b), a.max(b))),
+            _ => None,
+        })
+        .collect();
     for i in 0..ids.len() {
         for j in i + 1..ids.len() {
-            if !has(overlaps, ids[i], ids[j]) {
+            let (a, b) = (ids[i], ids[j]);
+            if !given.contains(&(a.min(b), a.max(b))) {
                 overlaps.push(Overlap {
                     sets: vec![ids[i], ids[j]],
                     size: 0.0,

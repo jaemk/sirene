@@ -15,6 +15,9 @@ pub const SOURCE_WIDTH: f32 = 480.0;
 pub const SOURCE_MIN: f32 = 160.0;
 /// The width a new window leaves the drawing beside a remembered source pane.
 pub const DRAWING_MIN: f32 = 240.0;
+/// The largest remembered window side or source pane width, in pixels; past it a hand-edited
+/// value is skipped, as a window that large can't be shown when no display size is known.
+pub const MAX_SIDE: f32 = 32_768.0;
 
 /// The remembered window size `want`, shrunk to fit a screen of `screen` (when known).
 pub fn fit_window(want: (f32, f32), screen: Option<(f32, f32)>) -> (f32, f32) {
@@ -191,8 +194,8 @@ impl Settings {
                 "window" => {
                     let size = value.split_once('x').and_then(|(w, h)| {
                         let (w, h) = (w.parse::<f32>().ok()?, h.parse::<f32>().ok()?);
-                        (w.is_finite() && h.is_finite() && w >= 100.0 && h >= 100.0)
-                            .then_some((w, h))
+                        let side = 100.0..=MAX_SIDE;
+                        (side.contains(&w) && side.contains(&h)).then_some((w, h))
                     });
                     if size.is_some() {
                         s.window = size;
@@ -205,8 +208,7 @@ impl Settings {
                 },
                 "source_width" => {
                     if let Ok(w) = value.parse::<f32>()
-                        && w.is_finite()
-                        && w >= 100.0
+                        && (100.0..=MAX_SIDE).contains(&w)
                     {
                         s.source_width = w;
                     }
@@ -413,8 +415,8 @@ mod tests {
     #[test]
     fn skips_what_it_cannot_read() {
         let s = Settings::parse(
-            "appearance = purple\nwindow = 10x10\nwindow = axb\nsource = maybe\n\
-             source_width = NaN\nrecent =\nnonsense\nfuture = 1\n\
+            "appearance = purple\nwindow = 10x10\nwindow = axb\nwindow = 1e30x900\n\
+             source = maybe\nsource_width = NaN\nsource_width = inf\nsource_width = 1e9\nrecent =\nnonsense\nfuture = 1\n\
              editor_font =\neditor_font_size = 0\ndiagram_font_size = NaN\n",
         );
         assert_eq!(s, Settings::default());

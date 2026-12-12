@@ -28,8 +28,9 @@ parser's unit tests.
 frontmatter), the subsets with sorted set names, sizes, and labels, the text nodes, and the
 styles. A size defaults to 10 divided by the square of the number of sets. A union needs two or
 more sets, at most 8, each declared by an earlier `set`; otherwise it is an error and left out.
-A size over 1e100 is an error, and the default size is used. Tests:
-`model`, `unknown_sets`.
+A size over 1e100 is an error, and the default size is used. A diagram has at most 64 sets; a
+`set` naming another one is an error and left out. Tests: `model`, `unknown_sets`,
+`sets_are_bounded`.
 
 ## MVENN-3 Layout
 
