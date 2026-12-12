@@ -251,6 +251,52 @@ impl Kind {
         prepare(src, lang).0
     }
 
+    /// Every header word [`Kind::mermaid_word`] reads, with the type it names (LSP-2).
+    pub(crate) fn mermaid_headers() -> Vec<(&'static str, Kind)> {
+        let mut out: Vec<(&'static str, Kind)> = ["flowchart", "graph", "flowchart-elk"]
+            .into_iter()
+            .map(|h| (h, Kind::Flowchart))
+            .collect();
+        out.push((flowchart::SWIMLANE, Kind::Swimlane));
+        out.push((flowchart::AGENTFLOW, Kind::Agentflow));
+        for (headers, kind) in [
+            (sequence::HEADERS, Kind::Sequence),
+            (state::HEADERS, Kind::State),
+            (class::HEADERS, Kind::Class),
+            (er::HEADERS, Kind::Er),
+            (git::HEADERS, Kind::Git),
+            (timeline::HEADERS, Kind::Timeline),
+            (pie::HEADERS, Kind::Pie),
+            (gantt::HEADERS, Kind::Gantt),
+            (mindmap::HEADERS, Kind::Mindmap),
+            (journey::HEADERS, Kind::Journey),
+            (quadrant::HEADERS, Kind::Quadrant),
+            (xychart::HEADERS, Kind::XyChart),
+            (requirement::HEADERS, Kind::Requirement),
+            (kanban::HEADERS, Kind::Kanban),
+            (packet::HEADERS, Kind::Packet),
+            (radar::HEADERS, Kind::Radar),
+            (sankey::HEADERS, Kind::Sankey),
+            (treemap::HEADERS, Kind::Treemap),
+            (block::HEADERS, Kind::Block),
+            (architecture::HEADERS, Kind::Architecture),
+            (c4::HEADERS, Kind::C4),
+            (zenuml::HEADERS, Kind::ZenUml),
+            (info::HEADERS, Kind::Info),
+            (ishikawa::HEADERS, Kind::Ishikawa),
+            (venn::HEADERS, Kind::Venn),
+            (wardley::HEADERS, Kind::Wardley),
+            (treeview::HEADERS, Kind::TreeView),
+            (usecase::HEADERS, Kind::UseCase),
+            (railroad::HEADERS, Kind::Railroad),
+            (cynefin::HEADERS, Kind::Cynefin),
+            (eventmodel::HEADERS, Kind::EventModel),
+        ] {
+            out.extend(headers.iter().map(|&h| (h, kind)));
+        }
+        out
+    }
+
     fn mermaid_word(word: &str) -> Kind {
         // `gitGraph:` and `gitGraph TB:` name the direction in the same word or the next.
         let word = word.strip_suffix(':').unwrap_or(word);

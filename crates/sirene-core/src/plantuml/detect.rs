@@ -45,7 +45,7 @@ impl Kind {
 }
 
 /// The `@start...` kinds other than `@startuml`, by the word after `@start`.
-const START_KINDS: &[(&str, Kind)] = &[
+pub(crate) const START_KINDS: &[(&str, Kind)] = &[
     ("mindmap", Kind::Mindmap),
     ("wbs", Kind::Wbs),
     ("gantt", Kind::Gantt),

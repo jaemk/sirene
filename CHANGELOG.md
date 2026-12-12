@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Complete as you type in the GUI's source pane: diagram headers, each Mermaid type's keywords, the names a diagram defines, `@{ shape }` names, `classDef` names, themes, DOT attributes, values, and colors, PlantUML keywords, `!` directives, `%` builtins, `skinparam` settings, and colors, and TeX commands in formulas. Hovering a word describes it, and go to definition jumps to a name's first mention.
+- Add `sirene_core::ide`, the engine behind it: `complete`, `hover`, `definition`, `references`, and `symbols`.
 - Add a `render` fuzz target that draws each input as SVG and text, run in CI.
 
 ### Fixed

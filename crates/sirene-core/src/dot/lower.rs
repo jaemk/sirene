@@ -74,7 +74,7 @@ enum Target {
     Edge,
 }
 
-const GRAPH_ATTRS: &[&str] = &[
+pub(crate) const GRAPH_ATTRS: &[&str] = &[
     "rankdir",
     "label",
     "bgcolor",
@@ -86,7 +86,7 @@ const GRAPH_ATTRS: &[&str] = &[
     "compound",
     "ordering",
 ];
-const NODE_ATTRS: &[&str] = &[
+pub(crate) const NODE_ATTRS: &[&str] = &[
     "label",
     "shape",
     "style",
@@ -97,7 +97,7 @@ const NODE_ATTRS: &[&str] = &[
     "ordering",
     "group",
 ];
-const EDGE_ATTRS: &[&str] = &[
+pub(crate) const EDGE_ATTRS: &[&str] = &[
     "label",
     "headlabel",
     "taillabel",
@@ -768,7 +768,7 @@ fn style(property: &str, value: impl Into<String>) -> Style {
 }
 
 /// A node shape, or `None` for one sirene does not draw (DOT-3).
-fn shape(name: &str) -> Option<Shape> {
+pub(crate) fn shape(name: &str) -> Option<Shape> {
     Some(match name {
         "box" | "rect" | "rectangle" | "square" | "msquare" | "record" => Shape::Rect,
         "mrecord" => Shape::Rounded,
@@ -799,7 +799,7 @@ fn shape(name: &str) -> Option<Shape> {
 
 /// The marker an arrow name draws, `Some(None)` for `none`, or `None` for an unknown name.
 /// A name may stack several shapes (`invdot`); the first is drawn.
-fn arrow(name: &str) -> Option<Option<Arrow>> {
+pub(crate) fn arrow(name: &str) -> Option<Option<Arrow>> {
     let name = match name {
         "empty" => "onormal",
         "invempty" => "oinv",

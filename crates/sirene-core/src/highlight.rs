@@ -109,7 +109,7 @@ fn class(kind: SyntaxKind) -> Option<Class> {
 }
 
 /// Words that start or join PlantUML statements, in lower case.
-const PLANTUML: &[&str] = &[
+pub(crate) const PLANTUML: &[&str] = &[
     "abstract",
     "activate",
     "actor",

@@ -621,6 +621,56 @@ enum Target {
     Element(String, &'static str),
 }
 
+/// The settings that have an effect in some kind, an element's name then a property, in
+/// PlantUML's CamelCase (keys are read without regard to case), for completion (LSP-2).
+pub(crate) fn settings() -> Vec<String> {
+    const NAMES: [(&str, &str); 12] = [
+        ("backgroundcolor", "BackgroundColor"),
+        ("bordercolor", "BorderColor"),
+        ("fontcolor", "FontColor"),
+        ("fontsize", "FontSize"),
+        ("fontname", "FontName"),
+        ("fontstyle", "FontStyle"),
+        ("arrowcolor", "ArrowColor"),
+        ("roundcorner", "RoundCorner"),
+        ("borderthickness", "BorderThickness"),
+        ("shadowing", "Shadowing"),
+        ("linestyle", "LineStyle"),
+        ("linecolor", "LineColor"),
+    ];
+    let mut elements = vec!["", "participant", "actor"];
+    elements.extend(ELEMENTS.iter().map(|(k, _)| *k));
+    elements.extend(super::class::KINDS.iter().map(|(k, _)| *k));
+    elements.extend(["note", "package", "state", "activity"]);
+    let kinds = [
+        Kind::Sequence,
+        Kind::Description,
+        Kind::Class,
+        Kind::State,
+        Kind::Activity,
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for element in elements {
+        for (prop, name) in NAMES {
+            // Every key ending in `arrowcolor` sets the one arrow color.
+            if prop == "arrowcolor" && !element.is_empty() {
+                continue;
+            }
+            if kinds.iter().any(|&k| effect(element, prop, k).is_some()) {
+                let mut head = element.chars();
+                let key = match head.next() {
+                    Some(c) => format!("{}{}{name}", c.to_ascii_uppercase(), head.as_str()),
+                    None => name.to_owned(),
+                };
+                if !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Where a setting of `element` and `prop` goes in a diagram of `kind`.
 fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
     if prop == "arrowcolor" || (element == "arrow" && prop == "bordercolor") {

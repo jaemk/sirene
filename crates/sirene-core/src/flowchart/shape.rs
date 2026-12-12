@@ -113,6 +113,11 @@ shapes! {
 }
 
 impl Shape {
+    /// Every `@{ shape }` name and alias, in documentation order, each name before its aliases.
+    pub(crate) fn names() -> &'static [(&'static str, Shape)] {
+        NAMES
+    }
+
     /// Looks up an `@{ shape }` name or alias. Names are case sensitive, as in mermaid.
     pub fn from_name(name: &str) -> Option<Shape> {
         NAMES.iter().find(|(n, _)| *n == name).map(|&(_, s)| s)

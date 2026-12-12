@@ -21,6 +21,7 @@ mod ast;
 #[cfg(test)]
 mod baseline;
 mod boxes;
+pub(crate) mod commands;
 #[cfg(feature = "math")]
 mod draw;
 mod error;

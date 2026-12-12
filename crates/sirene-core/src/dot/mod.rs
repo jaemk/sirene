@@ -3,7 +3,7 @@
 pub mod edit;
 pub(crate) mod lower;
 mod parser;
-mod x11;
+pub(crate) mod x11;
 
 use rowan::GreenNode;
 
