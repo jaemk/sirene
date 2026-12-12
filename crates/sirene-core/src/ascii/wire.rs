@@ -1,10 +1,15 @@
 //! Wire diagrams as text (PWIRE-2): the pixel layout on a grid of 8 by 16 pixel cells.
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 use super::Options;
 use crate::wire::Wire;
 
 const CELL_W: f32 = 8.0;
 const CELL_H: f32 = 16.0;
+
+/// The second cell of a wide character, which is not output.
+const TAIL: char = '\0';
 
 struct Grid {
     rows: Vec<Vec<char>>,
@@ -13,18 +18,38 @@ struct Grid {
 impl Grid {
     fn put(&mut self, x: f32, y: f32, c: char) {
         let (col, row) = ((x / CELL_W) as usize, (y / CELL_H) as usize);
-        if let Some(cell) = self.rows.get_mut(row).and_then(|r| r.get_mut(col)) {
-            *cell = c;
+        let Some(r) = self.rows.get_mut(row) else {
+            return;
+        };
+        if col >= r.len() {
+            return;
         }
+        // Writing over half of a wide character leaves a space in its other half.
+        if r[col] == TAIL {
+            r[col - 1] = ' ';
+        } else if r.get(col + 1) == Some(&TAIL) {
+            r[col + 1] = ' ';
+        }
+        r[col] = c;
     }
 
+    /// Writes `text` from `(x, y)`; a wide character takes two cells, and one that would reach
+    /// `limit` is left out with the rest.
     fn text(&mut self, x: f32, y: f32, text: &str, limit: Option<f32>) {
-        for (i, c) in text.chars().enumerate() {
-            let at = x + i as f32 * CELL_W;
-            if limit.is_some_and(|l| at >= l) {
+        let mut at = x;
+        for c in text.chars() {
+            let w = c.width().unwrap_or(0);
+            if w == 0 {
+                continue;
+            }
+            if limit.is_some_and(|l| at + (w - 1) as f32 * CELL_W >= l) {
                 break;
             }
             self.put(at, y, c);
+            if w == 2 {
+                self.put(at + CELL_W, y, TAIL);
+            }
+            at += w as f32 * CELL_W;
         }
     }
 }
@@ -50,7 +75,7 @@ pub fn render(wire: &Wire, _options: &Options) -> String {
         let width = t
             .text
             .split('\n')
-            .map(|l| l.chars().count())
+            .map(UnicodeWidthStr::width)
             .max()
             .unwrap_or(0);
         right = right.max(t.x + width as f32 * CELL_W);
@@ -126,7 +151,7 @@ pub fn render(wire: &Wire, _options: &Options) -> String {
     }
     let mut out = String::new();
     for row in &grid.rows {
-        let line: String = row.iter().collect();
+        let line: String = row.iter().filter(|&&c| c != TAIL).collect();
         out.push_str(line.trim_end());
         out.push('\n');
     }
@@ -176,5 +201,28 @@ mod tests {
         let text = render(&wire, &Options::ASCII);
         assert!(text.contains("|A     |"), "{text}");
         assert!(text.contains("|----->|"), "{text}");
+    }
+
+    #[test]
+    fn wide_names_take_two_columns() {
+        use unicode_width::UnicodeWidthStr;
+        let wire = Wire {
+            boxes: vec![WireBox {
+                x: 0.0,
+                y: 0.0,
+                w: 64.0,
+                h: 48.0,
+                name: "日本語の部品".into(),
+                fill: None,
+            }],
+            width: 64.0,
+            height: 48.0,
+            ..Wire::default()
+        };
+        let text = render(&wire, &Options::ASCII);
+        let widths: Vec<usize> = text.lines().map(UnicodeWidthStr::width).collect();
+        // Every row of the box is as wide as its border, the name cut to the cells inside.
+        assert_eq!(widths, [8, 8, 8], "{text}");
+        assert!(text.contains("|日本語|"), "{text}");
     }
 }

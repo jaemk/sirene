@@ -19,6 +19,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cut off the text form of a Salt grid past 4,194,304 characters, as other drawings are, instead of building it whole; rows without separators are no longer padded across wider rows.
 - Read Creole `<color:...>`, `<size:...>`, and `<back:...>` tags of at most 64 characters, so a line of unclosed tags is read in linear time.
 - Draw Creole `<size:N>` text at most 200 pixels high, the largest theme `fontSize`.
+- Draw at most 64 sets in a venn diagram, with an error for the rest; the layout's work grows with the fifth power of the sets (200 took 16 s). Also find the missing pairs of sets in quadratic time.
+- Give wide characters (CJK, emoji) two columns in the text form of wire diagrams, so names stay inside their boxes and rows keep their width.
+- Skip a remembered window size or source pane width over 32,768 pixels in the GUI settings file.
+- Read deeply nested `skinparam` and `<style>` blocks in linear time; the element part of a key is held to 128 bytes.
 - Stop PlantUML preprocessing at the first expression that passes the 16 MiB text or nesting bound, with one error, and keep the `@end` line after a stop, so it is not also reported missing.
 - Ignore a non-positive or non-finite size in `Theme::with_font_size`, and write the default fonts for an empty family in `svg::write_with_font`.
 

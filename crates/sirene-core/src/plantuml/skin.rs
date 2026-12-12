@@ -73,6 +73,40 @@ fn take_tags() -> HashMap<(bool, String), String> {
     TAGS.with_borrow_mut(std::mem::take)
 }
 
+/// The longest element part of a key kept from nested blocks, in bytes. Real keys are a few
+/// dozen; the bound keeps deep nesting from making each key (and its warning) as long as the
+/// nesting.
+const MAX_PREFIX: usize = 128;
+
+/// The element part of the keys in nested blocks: the block names joined, held to
+/// [`MAX_PREFIX`].
+#[derive(Default)]
+struct Prefix {
+    text: String,
+    ends: Vec<usize>,
+}
+
+impl Prefix {
+    fn push(&mut self, name: &str) {
+        self.ends.push(self.text.len());
+        let mut n = MAX_PREFIX.saturating_sub(self.text.len()).min(name.len());
+        while !name.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.text.push_str(&name[..n]);
+    }
+
+    fn pop(&mut self) {
+        if let Some(end) = self.ends.pop() {
+            self.text.truncate(end);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+}
+
 fn range(start: usize, len: usize) -> TextRange {
     let size = |n: usize| TextSize::new(u32::try_from(n).unwrap_or(u32::MAX));
     TextRange::at(size(start), size(len))
@@ -119,7 +153,8 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
             let rest = body.trim_start();
             let at = offset + lead + "skinparam".len() + (body.len() - rest.len());
             if let Some(prefix) = rest.trim_end().strip_suffix('{') {
-                let mut stack = vec![compact(prefix)];
+                let mut stack = Prefix::default();
+                stack.push(&compact(prefix));
                 while i < lines.len() && !stack.is_empty() {
                     let (o, full) = lines[i];
                     i += 1;
@@ -128,11 +163,11 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
                     if l.starts_with('}') {
                         stack.pop();
                     } else if let Some(name) = l.strip_suffix('{') {
-                        stack.push(compact(name));
+                        stack.push(&compact(name));
                     } else if !l.is_empty() && !l.starts_with('\'') {
                         let (key, value) = split_pair(l);
                         params.push(Param {
-                            key: format!("{}{}", stack.concat(), compact(key)),
+                            key: format!("{}{}", stack.text, compact(key)),
                             value: value.to_owned(),
                             range: range(o + lead, key.len()),
                         });
@@ -362,7 +397,7 @@ fn style_params(body: &str, starts: &[(usize, usize)], closed: bool, out: &mut V
         let i = starts.partition_point(|(b, _)| *b <= at).saturating_sub(1);
         starts.get(i).map_or(0, |(b, s)| s + (at - b))
     };
-    let mut stack: Vec<String> = Vec::new();
+    let mut stack = Prefix::default();
     let mut pending = String::new();
     let mut pending_at = 0;
     let mut statement_start = 0;
@@ -404,7 +439,7 @@ fn style_params(body: &str, starts: &[(usize, usize)], closed: bool, out: &mut V
                     } else {
                         name
                     };
-                stack.push(name);
+                stack.push(&name);
                 pending.clear();
                 statement_start = i + 1;
             }
@@ -453,7 +488,7 @@ fn style_params(body: &str, starts: &[(usize, usize)], closed: bool, out: &mut V
 fn flush(
     pending: &str,
     at: usize,
-    stack: &[String],
+    stack: &Prefix,
     source_of: &impl Fn(usize) -> usize,
     out: &mut Vec<Param>,
 ) {
@@ -469,7 +504,7 @@ fn flush(
     };
     let lead = pending.len() - pending.trim_start().len();
     out.push(Param {
-        key: format!("{}{prop}", stack.concat()),
+        key: format!("{}{prop}", stack.text),
         value: value.to_owned(),
         range: range(source_of(at + lead), key.len()),
     });
@@ -733,6 +768,34 @@ mod tests {
 
     fn p(k: &str, v: &str) -> (String, String) {
         (k.to_owned(), v.to_owned())
+    }
+
+    #[test]
+    fn deep_nesting_keeps_keys_short() {
+        let n = 2000;
+        let deep = |open: &str, close: &str| {
+            format!(
+                "{open}{}{}{}{close}",
+                "xy {\n".repeat(n),
+                "k v\n".repeat(n),
+                "}\n".repeat(n)
+            )
+        };
+        for src in [
+            deep("skinparam a {\n", "}\n"),
+            deep("<style>\n", "</style>\n"),
+        ] {
+            let params = read(&src);
+            assert_eq!(params.len(), n);
+            assert!(
+                params.iter().all(|p| p.key.len() <= MAX_PREFIX + 1),
+                "{src:.40}"
+            );
+        }
+        // Shallow keys are whole.
+        let src =
+            "<style>\nsequenceDiagram {\n participant {\n  BackgroundColor red\n }\n}\n</style>\n";
+        assert_eq!(pairs(src), [p("participantbackgroundcolor", "red")]);
     }
 
     #[test]

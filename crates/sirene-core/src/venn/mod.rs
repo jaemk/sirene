@@ -16,6 +16,10 @@ use crate::syntax::{SyntaxElement, SyntaxNode};
 /// union holds.
 const MAX_UNION: usize = 8;
 
+/// The most sets: placing each one tries every point its overlaps give against every pair, so
+/// the layout's work grows with the fifth power of the sets (200 took 16 s).
+const MAX_SETS: usize = 64;
+
 /// The largest size: the layout squares areas, and a larger one overflows to NaN geometry.
 const MAX_SIZE: f64 = 1e100;
 
@@ -261,6 +265,13 @@ impl Parse {
                             continue;
                         }
                     } else if !known.contains(&sets[0]) {
+                        if known.len() == MAX_SETS {
+                            diagnostics.push(Diagnostic::new(
+                                node.text_range(),
+                                format!("more than {MAX_SETS} sets; ignoring it"),
+                            ));
+                            continue;
+                        }
                         known.push(sets[0].clone());
                     }
                     sets.sort();
@@ -342,6 +353,20 @@ pub fn parse(src: &str) -> Parse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sets_are_bounded() {
+        let mut src = String::from("venn-beta\n");
+        for i in 0..MAX_SETS + 2 {
+            src.push_str(&format!("set S{i}\n"));
+        }
+        src.push_str("set S0 : 5\n");
+        let (venn, d) = parse(&src).lower();
+        let sets = venn.subsets.iter().filter(|s| s.sets.len() == 1).count();
+        assert_eq!(sets, MAX_SETS + 1, "a known set can be set again");
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(d[0].message.contains("more than 64 sets"));
+    }
 
     #[test]
     fn style_properties() {
