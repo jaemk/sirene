@@ -203,7 +203,10 @@
     loaded.push(paint);
     // The editor's own font.
     function look() {
-      root.style.setProperty("--sirene-font", fonts.editor.family ? '"' + fonts.editor.family.replace(/["\\]/g, "") + '", ' : "");
+      // One quoted family: the CSS lists the defaults after it.
+      var family = fonts.editor.family.replace(/["\\\u0000-\u001f\u007f]/g, "");
+      if (family) root.style.setProperty("--sirene-font", '"' + family + '"');
+      else root.style.removeProperty("--sirene-font");
       root.style.setProperty("--sirene-size", fonts.editor.size ? fonts.editor.size + "px" : "14px");
     }
     look();

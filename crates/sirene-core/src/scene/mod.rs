@@ -303,8 +303,12 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// This theme with text of `size` pixels, and lines as much taller or shorter.
+    /// This theme with text of `size` pixels, and lines as much taller or shorter. A size that
+    /// is not a positive number keeps the theme's.
     pub fn with_font_size(mut self, size: f32) -> Theme {
+        if !(size.is_finite() && size > 0.0) {
+            return self;
+        }
         self.line_height *= size / self.font_size;
         self.font_size = size;
         self

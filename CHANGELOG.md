@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the web editor's colored text aligned with its cursor when an editor font is chosen.
+- Keep the web editor's colored text over its source in mdBook themes other than the default.
+- Color PlantUML preprocessor `$variables`, and more PlantUML keywords, in the editors.
+- Ignore a non-positive or non-finite size in `Theme::with_font_size`, and write the default fonts for an empty family in `svg::write_with_font`.
+
 ## [0.9.0] - 2026-12-11
 
 ### Added

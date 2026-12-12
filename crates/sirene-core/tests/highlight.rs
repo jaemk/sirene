@@ -73,6 +73,10 @@ fn plantuml_lines_are_scanned() {
     );
     // A message's label is plain text.
     assert!(!s.contains(&("1", Class::Number)), "{s:?}");
+    // Preprocessor variables are names; the line break after `@enduml` is not a span.
+    let s = spans("@startuml\n!$x = 3\n@enduml\n", None);
+    has(&s, &[("$x", Class::Name), ("3", Class::Number)]);
+    assert!(s.iter().all(|(t, _)| !t.trim().is_empty()), "{s:?}");
     let s = spans("@startuml\nclass A {\n}\nA <|-- B\n@enduml\n", None);
     has(&s, &[("class", Class::Keyword), ("<|--", Class::Operator)]);
 }

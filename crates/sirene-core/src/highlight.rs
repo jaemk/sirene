@@ -66,7 +66,7 @@ pub fn highlight(src: &str, lang: Option<Lang>) -> Vec<(Range<usize>, Class)> {
                         plantuml_line(token.text(), start, &mut out);
                     }
                 } else if let Some(class) = class(token.kind())
-                    && start < end
+                    && !token.text().trim().is_empty()
                 {
                     out.push((start..end, class));
                 }
@@ -113,21 +113,23 @@ const PLANTUML: &[&str] = &[
     "abstract",
     "activate",
     "actor",
-    "agent",
     "again",
-    "alt",
+    "agent",
+    "allowmixing",
     "also",
+    "alt",
     "annotation",
     "artifact",
     "as",
     "autonumber",
     "backward",
+    "bottom",
     "boundary",
     "box",
     "break",
+    "caption",
     "card",
     "case",
-    "caption",
     "circle",
     "class",
     "cloud",
@@ -142,12 +144,18 @@ const PLANTUML: &[&str] = &[
     "destroy",
     "detach",
     "diamond",
+    "direction",
     "else",
     "elseif",
     "end",
+    "endfork",
+    "endgroup",
+    "endhnote",
     "endif",
     "endlegend",
     "endnote",
+    "endrnote",
+    "endsplit",
     "endswitch",
     "endwhile",
     "entity",
@@ -160,13 +168,16 @@ const PLANTUML: &[&str] = &[
     "frame",
     "group",
     "header",
+    "hexagon",
     "hide",
+    "hnote",
     "if",
     "implements",
     "interface",
     "is",
     "json",
     "kill",
+    "label",
     "left",
     "legend",
     "loop",
@@ -183,6 +194,8 @@ const PLANTUML: &[&str] = &[
     "par",
     "participant",
     "partition",
+    "person",
+    "process",
     "queue",
     "rectangle",
     "ref",
@@ -190,11 +203,13 @@ const PLANTUML: &[&str] = &[
     "repeat",
     "return",
     "right",
+    "rnote",
     "robust",
     "scale",
     "show",
     "skinparam",
     "split",
+    "sprite",
     "stack",
     "start",
     "state",
@@ -205,8 +220,9 @@ const PLANTUML: &[&str] = &[
     "switch",
     "then",
     "title",
+    "to",
+    "together",
     "top",
-    "bottom",
     "usecase",
     "while",
 ];
@@ -242,6 +258,9 @@ fn plantuml_line(line: &str, at: usize, out: &mut Vec<(Range<usize>, Class)>) {
                 None
             };
             (end, class)
+        } else if b == b'$' && bytes.get(i + 1).is_some_and(|&b| word(b)) {
+            // A preprocessor variable.
+            (end_of(i + 1, word), Some(Class::Name))
         } else if b == b'#' {
             let end = end_of(i + 1, |b| b.is_ascii_alphanumeric());
             (end, Some(Class::Attribute))
