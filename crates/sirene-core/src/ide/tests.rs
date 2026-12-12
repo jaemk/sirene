@@ -13,7 +13,7 @@ fn labels(src: &str, lang: Option<Lang>) -> Vec<String> {
 }
 
 /// The source with the `|` removed, and the cursor's offset.
-fn at(src: &str) -> (String, usize) {
+fn at_cursor(src: &str) -> (String, usize) {
     let offset = src.find('|').expect("a cursor");
     (src.replacen('|', "", 1), offset)
 }
@@ -198,7 +198,7 @@ fn tex_commands_in_formulas() {
 #[test]
 fn hover_words() {
     let hover_at = |s: &str, lang| {
-        let (src, offset) = at(s);
+        let (src, offset) = at_cursor(s);
         hover(&src, offset, lang).map(|h| (src[h.range].to_owned(), h.text))
     };
     let (word, text) =
@@ -230,18 +230,19 @@ fn hover_words() {
 
 #[test]
 fn definitions_and_references() {
-    let (src, offset) = at("flowchart LR\n  A --> B\n  |B --> C");
+    let (src, offset) = at_cursor("flowchart LR\n  A --> B\n  |B --> C");
     let refs = references(&src, offset, None);
     assert_eq!(refs.len(), 2, "{refs:?}");
     assert!(refs.iter().all(|r| &src[r.clone()] == "B"), "{refs:?}");
     assert_eq!(definition(&src, offset, None), Some(refs[0].clone()));
 
-    let (src, offset) = at("sequenceDiagram\n  Alice->>Bob: hi\n  Bob->>|Alice: ok\n  %% Alice");
+    let (src, offset) =
+        at_cursor("sequenceDiagram\n  Alice->>Bob: hi\n  Bob->>|Alice: ok\n  %% Alice");
     let refs = references(&src, offset, None);
     assert_eq!(refs.len(), 2, "{refs:?}");
     assert!(refs.iter().all(|r| &src[r.clone()] == "Alice"), "{refs:?}");
 
-    let (src, offset) = at("digraph {\n  a -> b\n  |b -> c\n}");
+    let (src, offset) = at_cursor("digraph {\n  a -> b\n  |b -> c\n}");
     assert_eq!(references(&src, offset, None).len(), 2);
 }
 
@@ -273,6 +274,46 @@ fn offsets_inside_characters_are_safe() {
     }
 }
 
+/// No offset of the examples panics, and every range answered is inside the source on character
+/// boundaries.
+#[test]
+fn examples_at_every_offset() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| Lang::of_path(p).is_some())
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    let ok = |src: &str, r: &Range<usize>| {
+        r.start <= r.end && src.is_char_boundary(r.start) && src.is_char_boundary(r.end)
+    };
+    for path in paths {
+        let src = std::fs::read_to_string(&path).unwrap();
+        let lang = Lang::of_path(&path);
+        // Every offset of the first lines, then a sample of the rest.
+        let offsets = (0..src.len().min(150)).chain((150..src.len()).step_by(37));
+        for offset in offsets.chain([src.len()]) {
+            for c in complete(&src, offset, lang) {
+                assert!(
+                    ok(&src, &c.replace) && c.replace.end <= offset,
+                    "{path:?} {offset} {c:?}"
+                );
+            }
+            if let Some(h) = hover(&src, offset, lang) {
+                assert!(ok(&src, &h.range), "{path:?} {offset} {h:?}");
+            }
+            for r in references(&src, offset, lang) {
+                assert!(ok(&src, &r), "{path:?} {offset} {r:?}");
+            }
+        }
+        for s in symbols(&src, lang) {
+            assert!(ok(&src, &s.range), "{path:?} {s:?}");
+        }
+    }
+}
+
 /// Every Mermaid keyword appears in its type's spec.
 #[test]
 fn keywords_are_documented() {
@@ -294,4 +335,26 @@ fn keywords_are_documented() {
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn mentions_skip_labels_and_strings() {
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/checkout.puml"
+    ))
+    .unwrap();
+    let at = src.find("as Shop").unwrap() + 4;
+    let refs = references(&src, at, None);
+    assert_eq!(refs.len(), 10, "{refs:?}");
+    assert!(refs.iter().all(|r| &src[r.clone()] == "Shop"));
+    assert!(!refs.iter().any(|r| src[..r.start].ends_with("\"Web ")));
+
+    let (src, offset) =
+        at_cursor("sequenceDiagram\n  |Alice->>Bob: hi Alice\n  Note over Bob: Alice");
+    assert_eq!(references(&src, offset, None).len(), 1);
+    // A quoted name is its own mention.
+    let (src, offset) =
+        at_cursor("@startuml\n\"Web Shop\" -> B\n|\"Web Shop\" -> B : Web Shop\n@enduml");
+    assert_eq!(references(&src, offset + 1, None).len(), 2);
 }

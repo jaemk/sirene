@@ -628,22 +628,30 @@ impl<'a> Doc<'a> {
         out
     }
 
-    /// The whole-word occurrences of `name` outside comments.
+    /// The whole-word occurrences of `name` outside comments and label text: not after a `:` or
+    /// inside brackets on its line, and not in a string other than one holding just the name.
     fn words(&self, name: &str) -> Vec<Range<usize>> {
         if name.is_empty() {
             return Vec::new();
         }
         let src = self.src;
         let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let within = |r: &Range<usize>, class| {
+            self.spans
+                .iter()
+                .find(|(s, c)| *c == class && s.start <= r.start && r.end <= s.end)
+                .map(|(s, _)| s.clone())
+        };
         src.match_indices(name)
             .map(|(i, _)| i..i + name.len())
             .filter(|r| {
+                let line_start = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
                 !joins(src[..r.start].chars().next_back())
                     && !joins(src[r.end..].chars().next())
-                    && !self
-                        .spans
-                        .iter()
-                        .any(|(s, c)| *c == Class::Comment && s.start <= r.start && r.end <= s.end)
+                    && within(r, Class::Comment).is_none()
+                    && !in_label(&src[line_start..r.start])
+                    && within(r, Class::String)
+                        .is_none_or(|s| src[s].trim_matches(|c| c == '"' || c == '\'') == name)
             })
             .collect()
     }

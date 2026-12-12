@@ -69,7 +69,7 @@ Semantic tokens are `highlight::highlight`'s spans (GUISHE-13). Diagnostics are 
 ## LSP-7 GUI
 
 The GUI's source pane (GUISHE-13) completes as you type, through the editor's completion
-provider: after a letter, `\`, `!`, `#`, `%`, `:`, or `=`, and on request. Hovering a word shows
+provider: after a letter, `\`, `!`, `#`, `%`, `:`, `=`, or `@`, and on ctrl-space. Hovering a word shows
 `ide::hover`, and go to definition jumps to the first mention.
 
 ## LSP-8 `sirene lsp`

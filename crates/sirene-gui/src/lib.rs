@@ -362,6 +362,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", MoveLater, Some("Drawing")),
         KeyBinding::new(secondary!("shift-e"), ExportPng, None),
         KeyBinding::new(secondary!("shift-c"), CopyImage, None),
+        // Completion on request in the source pane (LSP-7).
+        KeyBinding::new(
+            "ctrl-space",
+            text::ShowCompletions,
+            Some("Input && mode == editor"),
+        ),
     ]
 }
 
@@ -914,6 +920,6 @@ mod tests {
         let names = all(&recent);
         assert_eq!(names.len(), 50);
         assert!(names.contains(&"/b/c.mmd".to_owned()));
-        assert_eq!(key_bindings().len(), 40);
+        assert_eq!(key_bindings().len(), 41);
     }
 }

@@ -36,6 +36,7 @@ Select All act on that text instead.
 | tab, shift-tab (drawing) | Select the next or previous node |
 | secondary-g (drawing) | Group the selected nodes in a subgraph |
 | alt-up, alt-down (drawing) | Move the selected statement earlier or later |
+| ctrl-space (source pane) | Show completions; they also show as you type |
 
 ## View
 
