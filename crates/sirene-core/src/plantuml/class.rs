@@ -464,7 +464,19 @@ impl Lower {
                             self.add_member(i, m);
                         }
                     }
-                    None => body = true,
+                    None => {
+                        let first = r.trim();
+                        if !first.is_empty() {
+                            self.warn(
+                                line.range_of(first),
+                                format!(
+                                    "members start on the line after `{{`; reading `{first}` as one"
+                                ),
+                            );
+                            self.add_member(i, first);
+                        }
+                        body = true;
+                    }
                 }
                 break;
             } else {
@@ -740,6 +752,23 @@ mod tests {
         let (g, d) = lower_src("class A\nentity E\npackage P {\nclass B\n}");
         assert!(d.is_empty(), "{d:?}");
         assert!(g.node("A").is_some() && g.node("E").is_some() && g.node("B").is_some());
+    }
+
+    #[test]
+    fn text_after_an_open_brace_is_the_first_member() {
+        let (g, d) = lower_src("enum Color { RED\nGREEN\n}");
+        assert_eq!(
+            d,
+            ["members start on the line after `{`; reading `RED` as one"]
+        );
+        let color = g.node("Color").unwrap();
+        let rows: Vec<&str> = color
+            .sections
+            .iter()
+            .flatten()
+            .map(|r| r.cells[0].as_str())
+            .collect();
+        assert_eq!(rows, ["RED", "GREEN"]);
     }
 
     #[test]

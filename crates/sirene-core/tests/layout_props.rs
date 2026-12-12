@@ -4,8 +4,8 @@ use proptest::prelude::*;
 use sirene_core::ascii;
 use sirene_core::flowchart::{Compass, Direction, EdgeOrder, RankEnd};
 use sirene_core::layout::{
-    ClusterSpec, Config, EdgeSpec, Graph, Item, Layout, NodeSpec, Point, Rect, Size, Spacing,
-    layout,
+    ClusterSpec, Config, EdgeSpec, Graph, Item, Layout, NodeSpec, NoteSpec, Point, Rect, Size,
+    Spacing, layout,
 };
 
 const PIXELS: Config = Config {
@@ -67,9 +67,12 @@ fn size() -> impl Strategy<Value = Size> {
     (3..14i32, 3..6i32).prop_map(|(w, h)| Size::new(w, h))
 }
 
-/// Graphs whose cluster `j` has a parent below `j`, so nesting is acyclic.
+/// Graphs whose cluster `j` has a parent below `j`, so nesting is acyclic. Some are swimlane
+/// charts (LAYOUT-12): every top-level cluster is a lane and every top-level node is in one, as
+/// the Mermaid and PlantUML lowerings make them.
 fn graph() -> impl Strategy<Value = Graph> {
-    (0..5usize, 0..9usize).prop_flat_map(|(k, n)| {
+    (0..5usize, 0..12usize, prop::bool::weighted(0.2)).prop_flat_map(|(k, n, lanes)| {
+        let lanes = lanes && k > 0;
         let clusters = (0..k)
             .map(|j| {
                 (
@@ -77,19 +80,24 @@ fn graph() -> impl Strategy<Value = Graph> {
                     prop::option::of(direction()),
                     prop::option::of((1..16i32, 1..3i32)),
                 )
-                    .prop_map(move |(parent, direction, title)| ClusterSpec {
-                        parent: parent.filter(|&p| p < j),
-                        direction,
-                        title: title.map_or(Size::default(), |(w, h)| Size::new(w, h)),
-                        lane: false,
+                    .prop_map(move |(parent, direction, title)| {
+                        let parent = parent.filter(|&p| p < j);
+                        ClusterSpec {
+                            parent,
+                            direction,
+                            title: title.map_or(Size::default(), |(w, h)| Size::new(w, h)),
+                            lane: lanes && parent.is_none(),
+                        }
                     })
             })
             .collect::<Vec<_>>();
         let nodes = prop::collection::vec(
             (size(), prop::option::weighted(0.6, 0..k.max(1))).prop_map(move |(size, parent)| {
+                let parent = parent.filter(|&p| p < k);
                 NodeSpec {
                     size,
-                    parent: parent.filter(|&p| p < k),
+                    // Cluster 0 is always top level.
+                    parent: if lanes { parent.or(Some(0)) } else { parent },
                 }
             }),
             n,
@@ -160,18 +168,40 @@ fn graph() -> impl Strategy<Value = Graph> {
         } else {
             prop::collection::vec(prop::collection::vec(0..n, 0..4), 0..2).boxed()
         };
+        let notes = if n == 0 {
+            Just(Vec::new()).boxed()
+        } else {
+            prop::collection::vec(
+                (0..n, size(), any::<bool>()).prop_map(|(t, size, after)| NoteSpec {
+                    target: Item::Node(t),
+                    size,
+                    after,
+                }),
+                0..3,
+            )
+            .boxed()
+        };
         let ranks = (same_rank, end_ranks, ordering, groups);
-        (direction(), clusters, nodes, edges, ranks).prop_map(
-            |(direction, clusters, nodes, edges, (same_rank, end_ranks, ordering, groups))| Graph {
+        (direction(), clusters, nodes, edges, notes, ranks).prop_map(
+            |(
                 direction,
-                nodes,
                 clusters,
+                nodes,
                 edges,
-                notes: Vec::new(),
-                same_rank,
-                end_ranks,
-                ordering,
-                groups,
+                notes,
+                (same_rank, end_ranks, ordering, groups),
+            )| {
+                Graph {
+                    direction,
+                    nodes,
+                    clusters,
+                    edges,
+                    notes,
+                    same_rank,
+                    end_ranks,
+                    ordering,
+                    groups,
+                }
             },
         )
     })
@@ -188,6 +218,10 @@ fn ancestors(g: &Graph, item: Item) -> Vec<usize> {
         current = g.clusters[c].parent;
     }
     out
+}
+
+fn is_lane(g: &Graph, item: Item) -> bool {
+    matches!(item, Item::Cluster(c) if g.clusters[c].lane)
 }
 
 fn rect(l: &Layout, item: Item) -> Rect {
@@ -264,6 +298,18 @@ fn check(g: &Graph, l: &Layout) -> Result<(), TestCaseError> {
                     a,
                     ra
                 );
+            } else if is_lane(g, a) && is_lane(g, b) {
+                // Lanes side by side share a border (LAYOUT-12).
+                let w = ra.right().min(rb.right()) - ra.x.max(rb.x) + 1;
+                let h = ra.bottom().min(rb.bottom()) - ra.y.max(rb.y) + 1;
+                prop_assert!(
+                    !overlaps(ra, rb) || w == 1 || h == 1,
+                    "lanes {:?} {:?} and {:?} {:?} overlap",
+                    a,
+                    ra,
+                    b,
+                    rb
+                );
             } else {
                 prop_assert!(
                     !overlaps(ra, rb),
@@ -304,13 +350,40 @@ fn check(g: &Graph, l: &Layout) -> Result<(), TestCaseError> {
             }
         }
     }
+    for (k, &note) in l.notes.iter().enumerate() {
+        prop_assert_eq!((note.w, note.h), (g.notes[k].size.w, g.notes[k].size.h));
+        prop_assert!(
+            note.x >= 0 && note.y >= 0 && note.right() < l.size.w && note.bottom() < l.size.h,
+            "note {} {:?} outside {:?}",
+            k,
+            note,
+            l.size
+        );
+        for (n, &r) in l.nodes.iter().enumerate() {
+            prop_assert!(
+                !overlaps(note, r),
+                "note {} {:?} on node {} {:?}",
+                k,
+                note,
+                n,
+                r
+            );
+        }
+        for (j, &other) in l.notes.iter().enumerate().skip(k + 1) {
+            prop_assert!(!overlaps(note, other), "notes {} and {} overlap", k, j);
+        }
+    }
     let labels: Vec<Rect> = l.edges.iter().flatten().filter_map(|r| r.label).collect();
     for (e, (spec, route)) in g.edges.iter().zip(&l.edges).enumerate() {
         let related = |x: Item, y: Item| match y {
             Item::Cluster(c) => x != y && ancestors(g, x).contains(&c),
             Item::Node(_) => false,
         };
-        let unroutable = related(spec.from, spec.to) || related(spec.to, spec.from);
+        // An edge to or from a lane itself has no route (LAYOUT-12).
+        let unroutable = related(spec.from, spec.to)
+            || related(spec.to, spec.from)
+            || is_lane(g, spec.from)
+            || is_lane(g, spec.to);
         prop_assert_eq!(route.is_none(), unroutable, "edge {} {:?}", e, spec);
         let Some(route) = route else { continue };
         let (from, to) = (rect(l, spec.from), rect(l, spec.to));
@@ -351,6 +424,9 @@ fn check(g: &Graph, l: &Layout) -> Result<(), TestCaseError> {
                 if let Item::Node(_) = it {
                     prop_assert!(!overlaps(r, rect(l, it)), "label of {} on {:?}", e, it);
                 }
+            }
+            for (k, &note) in l.notes.iter().enumerate() {
+                prop_assert!(!overlaps(r, note), "label of {} on note {}", e, k);
             }
         }
         for c in cells(pts) {

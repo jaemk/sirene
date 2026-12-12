@@ -1516,18 +1516,9 @@ impl<'a, 'b> Placer<'a, 'b> {
             .map(|c| c.title)
             .filter(|t| t.w > 0 && horizontal(self.dir));
         let (x, width, bands, min_main) = if self.has_lanes() {
+            // The border layer holds the lane titles (see below).
             let (x, width, bands) = self.lane_positions(&keys, &spans, &links);
-            let min_main = if horizontal(self.dir) {
-                (0..self.b.lanes.len())
-                    .map(|k| self.lane_title(k).w)
-                    .filter(|&w| w > 0)
-                    .map(|w| w + 2 * self.sp.cluster_main_pad)
-                    .max()
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            (x, width, bands, min_main)
+            (x, width, bands, 0)
         } else {
             let phase = Phase::start("layout.position");
             let mut x = position::position(
@@ -1585,13 +1576,21 @@ impl<'a, 'b> Placer<'a, 'b> {
             heights[0] = heights[0].max(1);
             heights[layers - 1] = heights[layers - 1].max(1);
         }
-        if self.has_lanes() && !horizontal(self.dir) {
-            // Lane titles sit on the real top border.
+        if self.has_lanes() {
+            // Lane titles sit on the real top border. In a horizontal diagram that border runs
+            // along the flow and edges between lanes cross it, so the border layer at the real
+            // left is as long as the titles, as Mermaid's title band is, and no rank is under
+            // a title.
             let title = (0..self.b.lanes.len())
-                .map(|k| self.lane_title(k).h)
+                .map(|k| self.lane_title(k))
+                .map(|t| match horizontal(self.dir) {
+                    true if t.w > 0 => self.sp.cluster_main_pad + t.w,
+                    true => 0,
+                    false => t.h,
+                })
                 .max()
                 .unwrap_or(0);
-            let top = if self.dir == Direction::TopBottom {
+            let top = if matches!(self.dir, Direction::TopBottom | Direction::LeftRight) {
                 0
             } else {
                 layers - 1

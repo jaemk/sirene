@@ -423,7 +423,12 @@ impl Lower {
                 return;
             }
             "stop" | "end" => {
-                self.add(Shape::FramedCircle, "", line.range);
+                let shape = if squeezed == "end" {
+                    Shape::CrossedCircle
+                } else {
+                    Shape::FramedCircle
+                };
+                self.add(shape, "", line.range);
                 self.tails.clear();
                 return;
             }
@@ -1133,6 +1138,10 @@ mod tests {
             edges(&c),
             ["SmallCircle>a", "a>b\nc:go", "b\nc>FramedCircle"]
         );
+        // `end` is PlantUML's crossed circle, `stop` its ringed one.
+        let (c, d) = lower_src("start\n:a;\nend");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(edges(&c), ["SmallCircle>a", "a>CrossedCircle"]);
     }
 
     #[test]

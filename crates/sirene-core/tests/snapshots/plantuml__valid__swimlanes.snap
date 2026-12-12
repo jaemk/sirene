@@ -81,6 +81,6 @@ expression: "@startuml\n|Customer|\nstart\n:Place order;\n|Shop|\n:Check payment
 │    ╰────┬────╯  │                              │
 │         │       │                              │
 │         ▼       │                              │
-│         ◉       │                              │
+│         ⊗       │                              │
 │                 │                              │
 └─────────────────┴──────────────────────────────┘

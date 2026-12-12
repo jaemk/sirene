@@ -548,10 +548,10 @@ fn frame(shape: Shape) -> Frame {
         Shape::Rounded => Frame::Rounded,
         Shape::SmallCircle | Shape::FilledCircle => Frame::Glyph(glyph('●', '*')),
         Shape::FramedCircle => Frame::Glyph(glyph('◉', '@')),
+        // Mermaid's `crossedCircle` clears the label.
+        Shape::CrossedCircle => Frame::Glyph(glyph('⊗', 'x')),
         Shape::Fork => Frame::Bar,
-        Shape::Stadium | Shape::Circle | Shape::CrossedCircle | Shape::Ellipse | Shape::UseCase => {
-            Frame::Round
-        }
+        Shape::Stadium | Shape::Circle | Shape::Ellipse | Shape::UseCase => Frame::Round,
         Shape::DoubleCircle => Frame::Double,
         Shape::Diamond => Frame::Diamond,
         Shape::Hexagon => Frame::Hexagon,
