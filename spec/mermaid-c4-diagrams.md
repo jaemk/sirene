@@ -13,6 +13,12 @@ Code: `crates/sirene-core/src/c4/`; `diagram::lower` picks it by the header keyw
   named as `$key=value`. A call followed by `{` on the same line, or first on the next line,
   opens a block closed by `}`.
 - `title`, `accTitle`, `accDescr`, comments, directives, and frontmatter `title`.
+- The macros the lowering reads: `Person`, `Person_Ext`, `System`, `System_Ext`, `SystemDb`,
+  `SystemQueue`, `Container`, `ContainerDb`, `ContainerQueue`, `Component`, and the other `Db`,
+  `Queue`, and `_Ext` forms; `Boundary`, `Enterprise_Boundary`, `System_Boundary`,
+  `Container_Boundary`, `Deployment_Node` (also `Node`, `Node_L`, `Node_R`); `Rel`, `BiRel`,
+  `Rel_U`, `Rel_D`, `Rel_L`, `Rel_R` (also `Rel_Up`, `Rel_Down`, `Rel_Left`, `Rel_Right`),
+  `Rel_Back`, `RelIndex`; `UpdateElementStyle`, `UpdateRelStyle`, and `UpdateLayoutConfig`.
 
 The parser shares `crate::lines` with the other Mermaid parsers and is lossless. An unclosed
 string or argument list, a missing `,` between arguments, a `$key` without `=`, an unclosed or

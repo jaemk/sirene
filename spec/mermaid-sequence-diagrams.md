@@ -22,7 +22,7 @@ PlantUML sequence diagrams lower to the same model (PUML-3). Reference:
 - Notes: `note left of A`, `note right of A`, `note over A,B`.
 - Blocks: `loop`, `alt` / `else`, `opt`, `par` / `and`, `critical` / `option`, `break`, `rect`,
   each closed by `end`, nested.
-- Comments, `accTitle`, `accDescr`; `link` and `links` are warnings (LANGS-6).
+- Comments, `title`, `accTitle`, `accDescr`; `link` and `links` are warnings (LANGS-6).
 - `$$...$$` in a participant alias, message text, note, block label (`loop`, `alt`, `opt`,
   `par`, `critical`, `break`), or section title (`else`, `and`, `option`) is a formula (LEMB-1).
   `box` and diagram titles stay text. `\\` is kept as written. The model keeps the source in

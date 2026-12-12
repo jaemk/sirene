@@ -8,7 +8,8 @@ the corpus under `crates/sirene-core/tests/fixtures/zenuml/` (LANGS-6).
 ## MZEN-1 Syntax
 
 - Header: `zenuml`.
-- Participants: `A`, `"A B"`, `A as Label`, an annotator such as `@Actor A`, and `@Starter(A)`.
+- Participants: `A`, `"A B"`, `A as Label`, an annotator (`@Actor A`, `@Boundary`, `@Control`,
+  `@Entity`, `@Database`, `@Collections`, `@Queue`), and `@Starter(A)`.
 - Async messages `A->B: text`, after an optional `@return` or `@reply` line.
 - Sync calls `[Type] [x =] [C->]A.method(args)` and creations `[Type] [x =] new A(args)`, each with
   an optional `{` ... `}` body on the following lines; `return text`.

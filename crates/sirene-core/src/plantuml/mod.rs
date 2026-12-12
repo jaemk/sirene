@@ -72,6 +72,23 @@ pub(crate) fn supported(kind: Kind) -> bool {
     )
 }
 
+/// The words after `@start` of the documents sirene draws, `uml` first (LSP-2).
+pub(crate) fn start_words() -> Vec<&'static str> {
+    let mut out = vec!["uml"];
+    out.extend(
+        detect::START_KINDS
+            .iter()
+            .filter(|(_, k)| supported(*k))
+            .map(|(w, _)| *w),
+    );
+    out
+}
+
+/// The `skinparam` settings that have an effect in some kind, in PlantUML's CamelCase (LSP-2).
+pub(crate) fn skinparams() -> Vec<String> {
+    skin::settings()
+}
+
 /// Records a `@startcreole` document's text (PCREO-1) as a left-aligned header over an empty
 /// drawing: the decorations draw Creole runs, lists, rules, tables, and formulas. Blank lines
 /// before and after the text are dropped; blank lines between are kept.

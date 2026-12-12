@@ -7125,6 +7125,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "log",
+ "lsp-types",
  "miniz_oxide 0.9.1",
  "sirene-core",
  "tempfile",

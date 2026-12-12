@@ -13,7 +13,7 @@ and the corpus under `crates/sirene-core/tests/fixtures/quadrant/` (LANGS-6).
 - `title TEXT`, the text running to the end of the line or a `%%` comment.
 - `x-axis LOW` or `x-axis LOW --> HIGH`, and the same for `y-axis`; each text plain or a
   `"string"`.
-- `quadrant-1 TEXT` to `quadrant-4 TEXT`.
+- `quadrant-1 TEXT`, `quadrant-2 TEXT`, `quadrant-3 TEXT`, and `quadrant-4 TEXT`.
 - A point: a name (plain up to `:`, or a `"string"`), an optional `:::class`, `:`, then
   `[x, y]` and optional styles to the end of the line (`radius: 10, color: #f00`).
 - `classDef a,b styles`.

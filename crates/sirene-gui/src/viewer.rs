@@ -121,9 +121,11 @@ impl Viewer {
     pub fn new(doc: Document, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = doc.source.clone();
         let highlighter = crate::highlight::factory(doc.lang());
+        let lang = doc.lang();
         let source = cx.new(|cx| {
             let mut state = EditorState::new(window, cx).default_value(text);
             state.set_highlighter_factory(highlighter, cx);
+            crate::assist::install(&mut state, lang);
             state
         });
         let edits = cx.subscribe_in(&source, window, |v, _, e: &InputEvent, window, cx| {
@@ -264,9 +266,11 @@ impl Viewer {
     fn load_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.doc.source.clone();
         let highlighter = crate::highlight::factory(self.doc.lang());
+        let lang = self.doc.lang();
         self.source.update(cx, |s, cx| {
             // A new document or block may be in another language.
             s.set_highlighter_factory(highlighter, cx);
+            crate::assist::install(s, lang);
             if s.value().as_ref() == text {
                 return;
             }
