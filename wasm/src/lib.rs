@@ -55,12 +55,13 @@ thread_local! {
     static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static DIAGNOSTICS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    /// The page `render` draws of a Visio drawing, from 0 (`set_page`).
     /// The font family `render` names in an SVG (`font`); empty for the default.
     static FONT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The text size `render` draws at, or 0 for the default (`set_font_size`).
     static FONT_SIZE: Cell<f32> = const { Cell::new(0.0) };
+    /// The spans the last `highlight` found, as JSON.
     static HIGHLIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// The page `render` draws of a Visio drawing, from 0 (`set_page`).
     static PAGE: Cell<u32> = const { Cell::new(0) };
     /// The pages the last `render`ed source has (`page_count`).
     static PAGES: Cell<u32> = const { Cell::new(0) };
