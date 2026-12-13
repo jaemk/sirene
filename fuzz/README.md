@@ -25,11 +25,12 @@ scene has a finite size and that the SVG is whole, and rejects inputs over 2048 
 has a seed for each docs diagram kind; failures are saved under `fuzz/artifacts/render/`.
 
 `ide` asks `sirene_core::ide` for completions, hover, references, the definition, and symbols
-(LSP-1 to LSP-5). Its first byte picks the language (detected, Mermaid, DOT, PlantUML, or LaTeX),
+(LSP-1 to LSP-5). Its first byte picks the language (detected, Mermaid, DOT, PlantUML, LaTeX, or Markdown),
 the next two the offset, which may fall inside a character or past the end, and the rest is the
 source. It checks that every range is on character boundaries, that completions replace text
-before the offset, and that the definition is the first reference. CI seeds it with the
-`document` corpus; failures are saved under `fuzz/artifacts/ide/`.
+before the offset, and that the definition is the first reference; for Markdown, also that
+diagnostics and highlighting spans are in the text and in order. CI seeds it with the
+`document` corpus and its own Markdown seeds, whose first byte picks Markdown; failures are saved under `fuzz/artifacts/ide/`.
 
 Install [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) and a Rust nightly toolchain, then
 from the repository root run a bounded smoke test on a disposable corpus copy:

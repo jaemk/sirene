@@ -5,6 +5,7 @@
 //! so the answers agree with what is drawn (LSP-1). Offsets and ranges are byte offsets into the
 //! source; an offset inside a character is moved back to the character's start.
 
+pub mod markdown;
 #[cfg(test)]
 mod tests;
 mod vocab;

@@ -388,3 +388,120 @@ fn mentions_skip_labels_and_strings() {
         at_cursor("@startuml\n\"Web Shop\" -> B\n|\"Web Shop\" -> B : Web Shop\n@enduml");
     assert_eq!(references(&src, offset + 1, None).len(), 2);
 }
+
+#[test]
+fn markdown_blocks_and_formulas() {
+    let md = "# Doc\n\n```mermaid\nflowchart LR\n  Alpha --> Beta\n  Al\n```\n\n\
+> ```dot\n> digraph { a [sh] }\n> ```\n\nText $\\alp$ and\n\n- ```plantuml\n  @startuml\n  Bob -> Ann\n  @enduml\n  ```\n";
+    let labels = |offset| -> Vec<String> {
+        markdown::complete(md, offset)
+            .into_iter()
+            .map(|c| c.label)
+            .collect()
+    };
+    let end = |s: &str| md.find(s).unwrap() + s.len();
+    // In a Mermaid block, its names; the replaced range is in the Markdown.
+    let got = markdown::complete(md, end("  Al"));
+    assert_eq!(
+        got.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Alpha"]
+    );
+    assert_eq!(&md[got[0].replace.clone()], "Al");
+    // In a blockquote's DOT block, past its `> `.
+    assert_eq!(labels(end("[sh")), ["shape"]);
+    // In inline math.
+    assert!(labels(end("$\\alp")).contains(&"\\alpha".to_owned()));
+    // Outside any block, nothing; after a fence, the info words.
+    assert!(labels(end("# Do")).is_empty());
+    let fence = "text\n```pl";
+    assert_eq!(
+        markdown::complete(fence, fence.len())
+            .iter()
+            .map(|c| c.label.as_str())
+            .collect::<Vec<_>>(),
+        ["plantuml"]
+    );
+    let closing = "```mermaid\npie\n```";
+    assert!(markdown::complete(closing, closing.len()).is_empty());
+
+    // Names, hover, and symbols in a list item's PlantUML block.
+    let bob = md.find("Bob").unwrap();
+    let refs = markdown::references(md, bob + 1);
+    assert_eq!(
+        refs.iter().map(|r| &md[r.clone()]).collect::<Vec<_>>(),
+        ["Bob"]
+    );
+    assert_eq!(markdown::definition(md, bob), Some(bob..bob + 3));
+    let alpha = md.find("Alpha").unwrap();
+    let h = markdown::hover(md, alpha).unwrap();
+    assert_eq!(&md[h.range], "Alpha");
+    let names: Vec<String> = markdown::symbols(md)
+        .into_iter()
+        .map(|s| md[s.range].to_owned())
+        .collect();
+    assert!(
+        names.starts_with(&["Alpha".to_owned(), "Beta".to_owned()]),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"Bob".to_owned()) && names.contains(&"a".to_owned()),
+        "{names:?}"
+    );
+
+    // Diagnostics land in the Markdown, and the spans skip the quote markers.
+    let bad = "Text\n\n> ```mermaid\n> flowchart LR\n>   A -->\n> ```\n";
+    let d = markdown::diagnostics(bad);
+    assert!(!d.is_empty());
+    let start = usize::from(d[0].range.start());
+    assert!(start > bad.find("A -->").unwrap(), "{d:?}");
+    let spans = markdown::highlight(md);
+    assert!(spans.windows(2).all(|w| w[0].0.end <= w[1].0.start));
+    assert!(spans.iter().all(|(r, _)| !md[r.clone()].starts_with("> ")));
+}
+
+#[test]
+fn docs_markdown_at_many_offsets() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/src");
+    let mut pages: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    pages.sort();
+    assert!(pages.len() > 10);
+    for page in pages.iter().take(12) {
+        let md = std::fs::read_to_string(page).unwrap();
+        let valid = |r: &std::ops::Range<usize>| {
+            r.start <= r.end && md.is_char_boundary(r.start) && md.is_char_boundary(r.end)
+        };
+        for offset in (0..md.len()).step_by(61) {
+            for c in markdown::complete(&md, offset) {
+                assert!(
+                    valid(&c.replace) && c.replace.end <= offset,
+                    "{page:?} {offset}"
+                );
+                // The replaced text is what was typed, so the item fits it.
+                let typed = &md[c.replace.clone()];
+                assert!(
+                    c.label.to_lowercase().starts_with(&typed.to_lowercase()),
+                    "{page:?} {offset} {c:?}"
+                );
+            }
+            if let Some(h) = markdown::hover(&md, offset) {
+                assert!(valid(&h.range), "{page:?} {offset}");
+            }
+            assert!(markdown::references(&md, offset).iter().all(valid));
+        }
+        assert!(markdown::symbols(&md).iter().all(|s| valid(&s.range)));
+        let spans = markdown::highlight(&md);
+        assert!(
+            spans.windows(2).all(|w| w[0].0.end <= w[1].0.start),
+            "{page:?}"
+        );
+        for d in markdown::diagnostics(&md) {
+            assert!(valid(
+                &(usize::from(d.range.start())..usize::from(d.range.end()))
+            ));
+        }
+    }
+}

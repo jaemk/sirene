@@ -93,8 +93,22 @@ The web editor completes through the same engine, exported from `sirene-wasm` (W
 UTF-16 units. The docs' editors show the items under the caret after a letter or one of
 `\ ! # % : = @`, or on Ctrl+Space. Tests: `scripts/wasm-test.mjs`, the wasm crate's unit tests.
 
+## LSP-10 Markdown
+
+`ide::markdown` answers the same questions about a Markdown text: each diagram block and formula
+(MARKDO-5) is read on its own, in its language (a formula as TeX), and the ranges it gives are moved
+back into the Markdown past blockquote markers and list indentation. Names and references stay
+within their block. After an opening fence's run, completion offers the info words sirene reads
+(`mermaid`, `dot`, `graphviz`, `plantuml`, `puml`, `math`, `latex`, `tex`); elsewhere outside a
+block it offers nothing. It also gives each block's diagnostics and highlighting spans, the spans
+split at line ends. `sirene lsp` reads a document as Markdown when it is a `.md` or `.markdown`
+file or its language id is `markdown`, unless `--lang` is given. Tests:
+`ide::tests::markdown_blocks_and_formulas`, `ide::tests::docs_markdown_at_many_offsets`,
+`crates/sirene/tests/lsp.rs`, and the `ide` fuzz target.
+
 ## LSP-T Tasks
 
 - [x] LSP-T1 The engine (LSP-1 to LSP-6) and the GUI (LSP-7).
 - [x] LSP-T2 `sirene lsp` (LSP-8), with setup notes for common editors in the docs.
 - [x] LSP-T3 The web editor (LSP-9).
+- [x] LSP-T4 Markdown in `sirene lsp` (LSP-10).
