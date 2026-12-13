@@ -223,7 +223,8 @@ $ sirene check --json guide.md
 
 Serves the Language Server Protocol over stdin and stdout, for completion, hover, go to
 definition, references, document symbols, highlighting, and diagnostics in editors other than
-sirene's own. See [Editor integration](language-server.md) for each editor's setup.
+sirene's own, in diagram files and in the diagram blocks and formulas of Markdown files. See
+[Editor integration](language-server.md) for each editor's setup.
 
 ## `sirene update`
 

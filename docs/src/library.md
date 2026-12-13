@@ -54,6 +54,9 @@ fn main() -> sirene_core::Result<()> {
   on every machine.
 - `flowchart::parse` and `flowchart::edit` give the flowchart syntax tree and turn changes to the
   diagram into minimal source edits; the editor uses them.
+- `ide` answers an editor's questions about a source: `complete`, `hover`, `definition`,
+  `references`, and `symbols`, with byte offsets; `ide::markdown` does the same for the diagram
+  blocks and formulas of a Markdown text. `sirene lsp` and the GUI's source pane use them.
 - Errors are `sirene_core::Error`; `error.report()` formats the full chain of causes.
 - `sirene-core` builds for `wasm32-unknown-unknown`. For web pages, use the prebuilt module
   instead: see [JavaScript library](embedding.md).

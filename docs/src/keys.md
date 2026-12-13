@@ -37,6 +37,7 @@ Select All act on that text instead.
 | secondary-g (drawing) | Group the selected nodes in a subgraph |
 | alt-up, alt-down (drawing) | Move the selected statement earlier or later |
 | ctrl-space (source pane) | Show completions; they also show as you type |
+| secondary-click (source pane) | Go to the first mention of the name clicked |
 
 ## View
 

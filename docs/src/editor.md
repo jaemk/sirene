@@ -9,6 +9,11 @@ bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists t
 - Mermaid, DOT, PlantUML, and TeX source is syntax highlighted, in light or dark colors.
 - Every change to the source redraws the diagram. Errors and warnings are underlined in the
   source and the first one is shown in the status bar, with the zoom.
+- The source pane completes as you type (ctrl-space asks): diagram headers, keywords, the names
+  the diagram defines, shapes, `classDef` names, themes, DOT attributes and values, PlantUML
+  directives and settings, colors, and TeX commands in formulas. Hovering a word describes it,
+  and secondary-click on a name (or Go to Definition in the right-click menu) jumps to its first
+  mention. Other editors get the same through [`sirene lsp`](language-server.md).
 - Secondary-e shows or hides the source pane; the divider between the panes drags.
 - Click the drawing to give it the keyboard. It shows a frame in the accent color while it has
   it; keys such as enter, backspace, the arrows, and tab go to the drawing only then.
