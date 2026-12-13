@@ -30,6 +30,8 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
   images are the same on every machine.
 * Scripts and CI: `sirene check` exits 1 on errors, `svg` and `png` render the diagram blocks in
   Markdown files, and `--watch` renders again on each change.
+* Editor integration: `sirene lsp` is a Language Server for any editor, with completion, hover,
+  go to definition, and diagnostics in diagram files and in Markdown diagram blocks.
 
 ## Install
 
@@ -66,6 +68,7 @@ sirene png diagram.mmd       # write diagram.png (--quality, --scale, --theme, -
 sirene png --watch docs/     # write a .png beside each diagram under docs/, again on each change
 sirene svg README.md --link  # render each diagram block and link the images below it
 sirene check docs/ a.md      # report errors only; exit 1 if any
+sirene lsp                   # serve the Language Server Protocol to another editor
 sirene update                # replace sirene with the latest release
 ```
 
@@ -75,9 +78,10 @@ Use `sirene -v ...` for debug logs or `-vv` for trace logs on stderr. Set
 `SIRENE_LOG` takes precedence. Explicit module filters remain effective with verbose flags.
 Errors include the operation and its underlying causes.
 
-See [Command line](https://jaemk.github.io/sirene/guide/cli.html) for every option, and
+See [Command line](https://jaemk.github.io/sirene/guide/cli.html) for every option,
 [The editor](https://jaemk.github.io/sirene/guide/editor.html) and
-[Keys](https://jaemk.github.io/sirene/guide/keys.html) for the GUI. `examples/` has diagrams to
+[Keys](https://jaemk.github.io/sirene/guide/keys.html) for the GUI, and
+[Editor integration](https://jaemk.github.io/sirene/guide/language-server.html) for `sirene lsp`. `examples/` has diagrams to
 try: `sirene examples/login.mmd`.
 
 ## What it draws

@@ -18,6 +18,8 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene text
 - `sirene svg`, `sirene png`, `sirene ascii`, and `sirene text` render a diagram file, a Markdown file's
   diagram blocks, or stdin without opening a window, and can watch files for changes.
   `svg` and `png` also render directories of diagrams and watch for new files.
+- `sirene lsp` gives other editors completion, hover, go to definition, and diagnostics for
+  diagram files and Markdown diagram blocks: see [Editor integration](language-server.md).
 - The parser keeps every byte of the source, so the editor never reformats a file. Diagnostics
   point at a line and column, and a diagram with errors is still drawn.
 
