@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Complete in the docs' editors and playground, and add `complete(source, offset, { lang })` to the JavaScript library.
 - Add `sirene_core::ide`, the engine behind it: `complete`, `hover`, `definition`, `references`, and `symbols`.
 - Add a `render` fuzz target that draws each input as SVG and text, run in CI.
+- Read Markdown files in `sirene lsp`: completion, hover, references, symbols, highlighting, and diagnostics in each Mermaid, DOT, and PlantUML block and each formula, and the block names after an opening fence. Add `sirene_core::ide::markdown`.
 - Add an `ide` fuzz target that checks completion, hover, references, and symbols at any offset, run in CI.
 
 ### Fixed

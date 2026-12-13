@@ -17,6 +17,7 @@ use sirene_core::diagnostic::Severity;
 use sirene_core::diagram::{self, Lang};
 use sirene_core::highlight::{self, Class};
 use sirene_core::ide::{self, CompletionKind, SymbolKind};
+use sirene_core::markdown;
 
 /// The largest message read; a larger `Content-Length` is an error, not an allocation.
 const MAX_MESSAGE: usize = 256 << 20;
@@ -71,11 +72,71 @@ fn to_value(v: impl serde::Serialize) -> Result<Value, Failure> {
     serde_json::to_value(v).map_err(|e| Failure(INTERNAL_ERROR, e.to_string()))
 }
 
+/// How a document is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// One diagram, in a language, or detected when `None`.
+    Diagram(Option<Lang>),
+    /// Markdown, with any number of diagram blocks and formulas (LSP-10).
+    Markdown,
+}
+
 /// An open document.
 struct Doc {
     text: String,
-    lang: Option<Lang>,
+    read: Read,
     version: i32,
+}
+
+impl Doc {
+    fn complete(&self, offset: usize) -> Vec<ide::Completion> {
+        match self.read {
+            Read::Diagram(lang) => ide::complete(&self.text, offset, lang),
+            Read::Markdown => ide::markdown::complete(&self.text, offset),
+        }
+    }
+
+    fn hover(&self, offset: usize) -> Option<ide::Hover> {
+        match self.read {
+            Read::Diagram(lang) => ide::hover(&self.text, offset, lang),
+            Read::Markdown => ide::markdown::hover(&self.text, offset),
+        }
+    }
+
+    fn definition(&self, offset: usize) -> Option<Range<usize>> {
+        match self.read {
+            Read::Diagram(lang) => ide::definition(&self.text, offset, lang),
+            Read::Markdown => ide::markdown::definition(&self.text, offset),
+        }
+    }
+
+    fn references(&self, offset: usize) -> Vec<Range<usize>> {
+        match self.read {
+            Read::Diagram(lang) => ide::references(&self.text, offset, lang),
+            Read::Markdown => ide::markdown::references(&self.text, offset),
+        }
+    }
+
+    fn symbols(&self) -> Vec<ide::Symbol> {
+        match self.read {
+            Read::Diagram(lang) => ide::symbols(&self.text, lang),
+            Read::Markdown => ide::markdown::symbols(&self.text),
+        }
+    }
+
+    fn highlight(&self) -> Vec<(Range<usize>, Class)> {
+        match self.read {
+            Read::Diagram(lang) => highlight::highlight(&self.text, lang),
+            Read::Markdown => ide::markdown::highlight(&self.text),
+        }
+    }
+
+    fn diagnostics(&self) -> Vec<sirene_core::diagnostic::Diagnostic> {
+        match self.read {
+            Read::Diagram(lang) => diagram::lower_as(&self.text, lang).diagnostics,
+            Read::Markdown => ide::markdown::diagnostics(&self.text),
+        }
+    }
 }
 
 struct Server<W> {
@@ -206,17 +267,24 @@ fn write_message(out: &mut impl Write, msg: &Value) -> io::Result<()> {
     out.flush()
 }
 
-/// The language a document is read as: `--lang`, its file extension, or the client's language
-/// id, else detected.
-fn doc_lang(forced: Option<Lang>, uri: &str, language_id: &str) -> Option<Lang> {
-    forced.or_else(|| Lang::of_path(Path::new(uri))).or(
-        match language_id.to_ascii_lowercase().as_str() {
-            "mermaid" => Some(Lang::Mermaid),
-            "dot" | "graphviz" => Some(Lang::Dot),
-            "plantuml" | "puml" => Some(Lang::PlantUml),
-            "latex" | "tex" => Some(Lang::Latex),
-            _ => None,
-        },
+/// How a document is read: in `--lang`; as Markdown for a `.md` or `.markdown` file or the
+/// `markdown` language id; else in its file extension's language or the client's language id,
+/// or detected.
+fn doc_read(forced: Option<Lang>, uri: &str, language_id: &str) -> Read {
+    let id = language_id.to_ascii_lowercase();
+    if forced.is_none() && (markdown::is_markdown(Path::new(uri)) || id == "markdown") {
+        return Read::Markdown;
+    }
+    Read::Diagram(
+        forced
+            .or_else(|| Lang::of_path(Path::new(uri)))
+            .or(match id.as_str() {
+                "mermaid" => Some(Lang::Mermaid),
+                "dot" | "graphviz" => Some(Lang::Dot),
+                "plantuml" | "puml" => Some(Lang::PlantUml),
+                "latex" | "tex" => Some(Lang::Latex),
+                _ => None,
+            }),
     )
 }
 
@@ -313,27 +381,27 @@ impl<W: Write> Server<W> {
             "textDocument/completion" => {
                 let p: lsp::CompletionParams = serde_json::from_value(params).map_err(invalid)?;
                 self.at(&p.text_document_position, |doc, lines, offset| {
-                    let items: Vec<lsp::CompletionItem> =
-                        ide::complete(&doc.text, offset, doc.lang)
-                            .into_iter()
-                            .map(|c| lsp::CompletionItem {
-                                kind: Some(completion_kind(c.kind)),
-                                detail: c.detail,
-                                text_edit: Some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
-                                    range: lines.range(c.replace),
-                                    new_text: c.label.clone(),
-                                })),
-                                label: c.label,
-                                ..Default::default()
-                            })
-                            .collect();
+                    let items: Vec<lsp::CompletionItem> = doc
+                        .complete(offset)
+                        .into_iter()
+                        .map(|c| lsp::CompletionItem {
+                            kind: Some(completion_kind(c.kind)),
+                            detail: c.detail,
+                            text_edit: Some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
+                                range: lines.range(c.replace),
+                                new_text: c.label.clone(),
+                            })),
+                            label: c.label,
+                            ..Default::default()
+                        })
+                        .collect();
                     to_value(lsp::CompletionResponse::Array(items))
                 })
             }
             "textDocument/hover" => {
                 let p: lsp::HoverParams = serde_json::from_value(params).map_err(invalid)?;
                 self.at(&p.text_document_position_params, |doc, lines, offset| {
-                    to_value(ide::hover(&doc.text, offset, doc.lang).map(|h| lsp::Hover {
+                    to_value(doc.hover(offset).map(|h| lsp::Hover {
                         contents: lsp::HoverContents::Markup(lsp::MarkupContent {
                             kind: lsp::MarkupKind::Markdown,
                             value: h.text,
@@ -347,7 +415,7 @@ impl<W: Write> Server<W> {
                     serde_json::from_value(params).map_err(invalid)?;
                 let uri = p.text_document_position_params.text_document.uri.clone();
                 self.at(&p.text_document_position_params, |doc, lines, offset| {
-                    to_value(ide::definition(&doc.text, offset, doc.lang).map(|r| {
+                    to_value(doc.definition(offset).map(|r| {
                         lsp::GotoDefinitionResponse::Scalar(lsp::Location::new(
                             uri.clone(),
                             lines.range(r),
@@ -360,7 +428,8 @@ impl<W: Write> Server<W> {
                 let uri = p.text_document_position.text_document.uri.clone();
                 let skip = usize::from(!p.context.include_declaration);
                 self.at(&p.text_document_position, |doc, lines, offset| {
-                    let refs: Vec<lsp::Location> = ide::references(&doc.text, offset, doc.lang)
+                    let refs: Vec<lsp::Location> = doc
+                        .references(offset)
                         .into_iter()
                         .skip(skip)
                         .map(|r| lsp::Location::new(uri.clone(), lines.range(r)))
@@ -376,7 +445,8 @@ impl<W: Write> Server<W> {
                 };
                 let lines = self.lines(&doc.text);
                 #[allow(deprecated, reason = "`deprecated` is a required field")]
-                let symbols: Vec<lsp::DocumentSymbol> = ide::symbols(&doc.text, doc.lang)
+                let symbols: Vec<lsp::DocumentSymbol> = doc
+                    .symbols()
                     .into_iter()
                     .map(|s| lsp::DocumentSymbol {
                         detail: (s.label != s.name).then(|| s.label.replace('\n', " ")),
@@ -400,7 +470,7 @@ impl<W: Write> Server<W> {
                 let lines = self.lines(&doc.text);
                 to_value(lsp::SemanticTokens {
                     result_id: None,
-                    data: tokens(&lines, &highlight::highlight(&doc.text, doc.lang)),
+                    data: tokens(&lines, &doc.highlight()),
                 })
             }
             _ => Err(Failure(METHOD_NOT_FOUND, format!("no method `{method}`"))),
@@ -479,12 +549,12 @@ impl<W: Write> Server<W> {
                     return Ok(());
                 };
                 let d = p.text_document;
-                let lang = doc_lang(self.forced, d.uri.as_str(), &d.language_id);
+                let read = doc_read(self.forced, d.uri.as_str(), &d.language_id);
                 self.docs.insert(
                     d.uri.as_str().to_owned(),
                     Doc {
                         text: d.text,
-                        lang,
+                        read,
                         version: d.version,
                     },
                 );
@@ -534,8 +604,8 @@ impl<W: Write> Server<W> {
             return Ok(());
         };
         let lines = self.lines(&doc.text);
-        let diagnostics = diagram::lower_as(&doc.text, doc.lang)
-            .diagnostics
+        let diagnostics = doc
+            .diagnostics()
             .into_iter()
             .map(|d| lsp::Diagnostic {
                 range: lines.range(usize::from(d.range.start())..usize::from(d.range.end())),
@@ -681,16 +751,26 @@ mod tests {
 
     #[test]
     fn languages() {
+        let read = |uri, id| doc_read(None, uri, id);
         assert_eq!(
-            doc_lang(None, "file:///a/b.puml", "plaintext"),
-            Some(Lang::PlantUml)
+            read("file:///a/b.puml", "plaintext"),
+            Read::Diagram(Some(Lang::PlantUml))
         );
-        assert_eq!(doc_lang(None, "untitled:1", "graphviz"), Some(Lang::Dot));
         assert_eq!(
-            doc_lang(Some(Lang::Mermaid), "file:///a.dot", "dot"),
-            Some(Lang::Mermaid)
+            read("untitled:1", "graphviz"),
+            Read::Diagram(Some(Lang::Dot))
         );
-        assert_eq!(doc_lang(None, "untitled:1", "plaintext"), None);
+        assert_eq!(
+            doc_read(Some(Lang::Mermaid), "file:///a.dot", "dot"),
+            Read::Diagram(Some(Lang::Mermaid))
+        );
+        assert_eq!(read("untitled:1", "plaintext"), Read::Diagram(None));
+        assert_eq!(read("file:///a/README.md", "plaintext"), Read::Markdown);
+        assert_eq!(read("untitled:1", "markdown"), Read::Markdown);
+        assert_eq!(
+            doc_read(Some(Lang::Dot), "file:///a.md", "markdown"),
+            Read::Diagram(Some(Lang::Dot))
+        );
     }
 
     #[test]

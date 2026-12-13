@@ -228,5 +228,6 @@ Tests: `crates/sirene/tests/visio.rs`.
 ## CLI-18 `sirene lsp`
 
 `sirene lsp` serves the Language Server Protocol over stdin and stdout (LSP-8) until the client
-sends `exit`; the exit status is 0 after `shutdown`, 1 otherwise. `--lang` sets every document's
-language. It never opens a window. Tests: `crates/sirene/tests/lsp.rs`.
+sends `exit`; the exit status is 0 after `shutdown`, 1 otherwise. Markdown documents are read
+block by block (LSP-10). `--lang` sets every document's language, Markdown files included. It
+never opens a window. Tests: `crates/sirene/tests/lsp.rs`.

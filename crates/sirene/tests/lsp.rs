@@ -264,3 +264,67 @@ fn exit_without_shutdown_fails() {
     let (_, _, ok) = session(&[("exit", Value::Null, false)]);
     assert!(!ok);
 }
+
+#[test]
+fn markdown_documents() {
+    let uri = "file:///work/README.md";
+    let text = "# Notes\n\n```mermaid\nflowchart LR\n  Alpha --> Beta\n  Al\n```\n\n> ```dot\n> digraph { a -> }\n> ```\n";
+    let (results, notes, ok) = session(&[
+        ("initialize", json!({"capabilities": {}}), true),
+        (
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": "markdown", "version": 1, "text": text}}),
+            false,
+        ),
+        ("textDocument/completion", at(uri, 5, 4), true),
+        (
+            "textDocument/references",
+            json!({"textDocument": {"uri": uri},
+            "position": {"line": 4, "character": 3}, "context": {"includeDeclaration": true}}),
+            true,
+        ),
+        (
+            "textDocument/documentSymbol",
+            json!({"textDocument": {"uri": uri}}),
+            true,
+        ),
+        (
+            "textDocument/semanticTokens/full",
+            json!({"textDocument": {"uri": uri}}),
+            true,
+        ),
+        ("shutdown", Value::Null, true),
+        ("exit", Value::Null, false),
+    ]);
+    assert!(ok);
+    // `Al` on line 5 completes to `Alpha`, replacing columns 2 to 4.
+    let items = results[1].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["label"], "Alpha");
+    assert_eq!(
+        items[0]["textEdit"]["range"]["start"],
+        json!({"line": 5, "character": 2})
+    );
+    let refs = results[2].as_array().unwrap();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(
+        refs[0]["range"]["start"],
+        json!({"line": 4, "character": 2})
+    );
+    let names: Vec<&Value> = results[3]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["name"])
+        .collect();
+    assert_eq!(names, ["Alpha", "Beta", "Al", "a"]);
+    // The first token is `flowchart`, on line 3; the Markdown around it has none.
+    let data = results[4]["data"].as_array().unwrap();
+    assert_eq!(&data[..3], &[json!(3), json!(0), json!(9)]);
+    // The DOT block's error is on its line, past the `> `.
+    let diags = &notes[0]["params"]["diagnostics"];
+    let errors = diags.as_array().unwrap();
+    assert!(!errors.is_empty(), "{diags}");
+    assert_eq!(errors[0]["range"]["start"]["line"], 9);
+    assert!(errors[0]["range"]["start"]["character"].as_u64().unwrap() >= 2);
+}
