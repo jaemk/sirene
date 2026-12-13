@@ -239,7 +239,7 @@ fn mermaid(doc: &Doc, mut items: Items, before: &str) -> Vec<Completion> {
         }
         return items.out;
     }
-    if doc.inside(Class::String, items.replace.end) || in_label(before) {
+    if doc.inside(Class::String, items.replace.end) || doc.in_label(before) {
         return Vec::new();
     }
     // A direction, after `direction` or a flowchart's header.
@@ -684,11 +684,12 @@ impl<'a> Doc<'a> {
         }
         let src = self.src;
         let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        // The spans are in order and do not overlap: the one that can hold `r` starts last
+        // at or before it.
         let within = |r: &Range<usize>, class| {
-            self.spans
-                .iter()
-                .find(|(s, c)| *c == class && s.start <= r.start && r.end <= s.end)
-                .map(|(s, _)| s.clone())
+            let i = self.spans.partition_point(|(s, _)| s.start <= r.start);
+            let (s, c) = self.spans.get(i.checked_sub(1)?)?;
+            (*c == class && r.end <= s.end).then(|| s.clone())
         };
         src.match_indices(name)
             .map(|(i, _)| i..i + name.len())
@@ -697,11 +698,26 @@ impl<'a> Doc<'a> {
                 !joins(src[..r.start].chars().next_back())
                     && !joins(src[r.end..].chars().next())
                     && within(r, Class::Comment).is_none()
-                    && !in_label(&src[line_start..r.start])
+                    && !self.in_label(&src[line_start..r.start])
                     && within(r, Class::String)
                         .is_none_or(|s| src[s].trim_matches(|c| c == '"' || c == '\'') == name)
             })
             .collect()
+    }
+
+    /// Whether a line that starts with `before` is in label text: in DOT, inside `[...]`, where
+    /// `{` opens a block and `:` a port; in an ER diagram, where `{` and `}` are cardinalities
+    /// (`||--o{`), as [`in_label`] reads the rest; in a flowchart, also inside an edge's
+    /// `|label|`; elsewhere as [`in_label`] reads it.
+    fn in_label(&self, before: &str) -> bool {
+        match self.kind() {
+            k if k.lang() == Lang::Dot => before.matches('[').count() > before.matches(']').count(),
+            Kind::Er => in_label(&before.replace(['{', '}'], "")),
+            k if vocab::takes_direction(k) => {
+                in_label(before) || before.matches('|').count() % 2 == 1
+            }
+            _ => in_label(before),
+        }
     }
 
     /// The name whose mention holds `offset`: one named by the word there first.

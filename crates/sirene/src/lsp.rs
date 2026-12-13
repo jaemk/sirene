@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::ops::Range;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -21,10 +22,12 @@ use sirene_core::ide::{self, CompletionKind, SymbolKind};
 const MAX_MESSAGE: usize = 256 << 20;
 
 /// JSON-RPC error codes.
+const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
+const SERVER_NOT_INITIALIZED: i64 = -32002;
 
 /// The semantic token types, indexed by [`token_type`].
 const TOKEN_TYPES: [lsp::SemanticTokenType; 8] = [
@@ -81,6 +84,7 @@ struct Server<W> {
     /// Columns count UTF-8 bytes rather than UTF-16 units.
     utf8: bool,
     forced: Option<Lang>,
+    initialized: bool,
     shutdown: bool,
 }
 
@@ -96,9 +100,23 @@ pub(crate) fn serve(
         docs: HashMap::new(),
         utf8: false,
         forced,
+        initialized: false,
         shutdown: false,
     };
     while let Some(msg) = read_message(&mut input)? {
+        // A body that is not JSON, framed correctly, is answered and the next one read.
+        let msg = match msg {
+            Ok(msg) => msg,
+            Err(e) => {
+                let reply = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": {"code": PARSE_ERROR, "message": format!("bad message: {e}")},
+                });
+                write_message(&mut server.out, &reply)?;
+                continue;
+            }
+        };
         let method = msg.get("method").and_then(Value::as_str);
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         match (method, msg.get("id")) {
@@ -111,7 +129,13 @@ pub(crate) fn serve(
             }
             (Some(method), Some(id)) => {
                 log::debug!("request {method}");
-                let reply = match server.request(method, params) {
+                // A bug in answering one request fails that request, not the server.
+                let answer =
+                    panic::catch_unwind(AssertUnwindSafe(|| server.request(method, params)))
+                        .unwrap_or_else(|_| {
+                            Err(Failure(INTERNAL_ERROR, format!("`{method}` panicked")))
+                        });
+                let reply = match answer {
                     Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                     Err(Failure(code, message)) => json!({
                         "jsonrpc": "2.0",
@@ -123,7 +147,10 @@ pub(crate) fn serve(
             }
             (Some(method), None) => {
                 log::debug!("notification {method}");
-                server.notify(method, params)?;
+                match panic::catch_unwind(AssertUnwindSafe(|| server.notify(method, params))) {
+                    Ok(done) => done?,
+                    Err(_) => log::error!("`{method}` panicked"),
+                }
             }
             // A response to a request the server never sends.
             (None, _) => {}
@@ -136,8 +163,8 @@ pub(crate) fn serve(
     })
 }
 
-/// The next message, or `None` at the end of the input.
-fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
+/// The next message, or `None` at the end of the input; a body that is not JSON is an inner error.
+fn read_message(input: &mut impl BufRead) -> io::Result<Option<Result<Value, serde_json::Error>>> {
     let bad = |m: String| io::Error::new(io::ErrorKind::InvalidData, m);
     let mut len = None;
     let mut line = String::new();
@@ -170,9 +197,7 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     }
     let mut body = vec![0; len];
     input.read_exact(&mut body)?;
-    serde_json::from_slice(&body)
-        .map(Some)
-        .map_err(|e| bad(format!("bad message: {e}")))
+    Ok(Some(serde_json::from_slice(&body)))
 }
 
 fn write_message(out: &mut impl Write, msg: &Value) -> io::Result<()> {
@@ -236,10 +261,16 @@ impl<'a> Lines<'a> {
         let Some(&start) = self.starts.get(p.line as usize) else {
             return self.text.len();
         };
+        // A line ends before its `\n` or `\r\n`.
         let end = self
             .starts
             .get(p.line as usize + 1)
             .map_or(self.text.len(), |&e| e - 1);
+        let end = if self.text[start..end].ends_with('\r') {
+            end - 1
+        } else {
+            end
+        };
         let mut col = 0u32;
         for (i, c) in self.text[start..end].char_indices() {
             if col >= p.character {
@@ -264,7 +295,16 @@ impl<W: Write> Server<W> {
         if self.shutdown {
             return Err(Failure(INVALID_REQUEST, "the server is shut down".into()));
         }
+        if !self.initialized && method != "initialize" {
+            return Err(Failure(
+                SERVER_NOT_INITIALIZED,
+                "`initialize` comes first".into(),
+            ));
+        }
         match method {
+            "initialize" if self.initialized => {
+                Err(Failure(INVALID_REQUEST, "already initialized".into()))
+            }
             "initialize" => self.initialize(params),
             "shutdown" => {
                 self.shutdown = true;
@@ -383,6 +423,7 @@ impl<W: Write> Server<W> {
 
     fn initialize(&mut self, params: Value) -> Result<Value, Failure> {
         let p: lsp::InitializeParams = serde_json::from_value(params).map_err(invalid)?;
+        self.initialized = true;
         self.utf8 = p
             .capabilities
             .general
@@ -605,7 +646,11 @@ mod tests {
         let text = "a\nhé𝄞x\r\nlast";
         for utf8 in [false, true] {
             let lines = Lines::new(text, utf8);
-            for (offset, _) in text.char_indices() {
+            // Not between a `\r` and its `\n`, which no position names.
+            for (offset, _) in text
+                .char_indices()
+                .filter(|&(i, _)| !text[..i].ends_with('\r'))
+            {
                 assert_eq!(
                     lines.offset(lines.position(offset)),
                     offset,
@@ -626,6 +671,11 @@ mod tests {
         );
         // Past the end of a line or the text, clamped.
         assert_eq!(utf16.offset(lsp::Position::new(0, 9)), 1);
+        // Before a line's `\r\n`.
+        assert_eq!(
+            utf16.offset(lsp::Position::new(1, 9)),
+            text.find('\r').unwrap()
+        );
         assert_eq!(utf16.offset(lsp::Position::new(9, 0)), text.len());
     }
 
@@ -660,7 +710,43 @@ mod tests {
         let run = |input: &str| serve(input.as_bytes(), Vec::new(), None);
         assert!(run("Content-Length: x\r\n\r\n").is_err());
         assert!(run("Content-Length: 99999999999\r\n\r\n").is_err());
-        assert!(run("Content-Length: 2\r\n\r\n{]").is_err());
+        assert!(run("Content-Length: 5\r\n\r\n{]").is_err());
         assert_eq!(run("").ok(), Some(ExitCode::FAILURE));
+    }
+
+    /// The replies to `bodies`, each framed, and the exit code.
+    fn replies(bodies: &[&str]) -> (Vec<Value>, ExitCode) {
+        let input: String = bodies
+            .iter()
+            .map(|b| format!("Content-Length: {}\r\n\r\n{b}", b.len()))
+            .collect();
+        let mut out = Vec::new();
+        let code = serve(input.as_bytes(), &mut out, None).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let msgs = out
+            .split("Content-Length: ")
+            .filter_map(|m| m.split_once("\r\n\r\n"))
+            .map(|(_, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        (msgs, code)
+    }
+
+    #[test]
+    fn bad_bodies_and_order() {
+        let (got, code) = replies(&[
+            r#"{"jsonrpc":"2.0","id":1,"method":"shutdown"}"#,
+            "{]",
+            r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"capabilities":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"capabilities":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"shutdown"}"#,
+            r#"{"jsonrpc":"2.0","method":"exit"}"#,
+        ]);
+        assert_eq!(got[0]["error"]["code"], SERVER_NOT_INITIALIZED);
+        assert_eq!(got[1]["error"]["code"], PARSE_ERROR);
+        assert_eq!(got[1]["id"], Value::Null);
+        assert!(got[2]["result"]["capabilities"].is_object());
+        assert_eq!(got[3]["error"]["code"], INVALID_REQUEST);
+        assert_eq!(got[4]["result"], Value::Null);
+        assert_eq!(code, ExitCode::SUCCESS);
     }
 }

@@ -368,6 +368,21 @@ fn mentions_skip_labels_and_strings() {
     let (src, offset) =
         at_cursor("sequenceDiagram\n  |Alice->>Bob: hi Alice\n  Note over Bob: Alice");
     assert_eq!(references(&src, offset, None).len(), 1);
+    // Not inside a flowchart edge's `|label|`.
+    let src = "flowchart LR\n  subgraph one\n    A\n  end\n  B -->|one one| one";
+    assert_eq!(references(src, src.len(), None).len(), 2);
+    let src = "flowchart LR\n  A --> B\n  B -->|go to A| C\n  C -->|A";
+    assert!(complete(src, src.len(), None).is_empty());
+    // ER cardinalities are not brackets.
+    let src = "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  ORDER |o--|{ C";
+    let got: Vec<String> = complete(src, src.len(), None)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(got, ["CUSTOMER"]);
+    // A DOT cluster opened after a `{` on its line.
+    let (src, offset) = at_cursor("digraph { subgraph |cluster_a { a } a -> b }");
+    assert_eq!(references(&src, offset, None).len(), 1);
     // A quoted name is its own mention.
     let (src, offset) =
         at_cursor("@startuml\n\"Web Shop\" -> B\n|\"Web Shop\" -> B : Web Shop\n@enduml");

@@ -80,7 +80,11 @@ provider: after a letter, `\`, `!`, `#`, `%`, `:`, `=`, or `@`, and on ctrl-spac
 than sirene's own. It keeps the open documents, picks each one's language from its file extension
 (DOT-5) or the client's language id, and publishes diagnostics on open and change. It answers
 completion, hover, definition, references, document symbols, and full-document semantic tokens.
-Positions are converted between the protocol's UTF-16 columns and byte offsets.
+Positions are converted between the protocol's UTF-16 columns, or UTF-8 when the client offers
+it, and byte offsets. A request before `initialize` fails with `ServerNotInitialized`, a body that
+is not JSON is answered with a parse error, and a request whose answer panics fails with an
+internal error; the server keeps reading in each case. Tests: `crates/sirene/tests/lsp.rs`, the
+unit tests in `crates/sirene/src/lsp.rs`, and the `ide` fuzz target.
 
 ## LSP-9 Web editor
 

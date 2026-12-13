@@ -260,17 +260,26 @@ pub fn completions_json(bytes: &[u8], lang: u32, offset: usize) -> Option<String
             here
         })
         .map_or(src.len(), |(i, _)| i);
-    let utf16 = |b: usize| src[..b].encode_utf16().count();
+    // The items share one range: each range is converted once.
+    let mut last: Option<(std::ops::Range<usize>, usize, usize)> = None;
+    let mut units = |r: &std::ops::Range<usize>| match &last {
+        Some((at, start, end)) if at == r => (*start, *end),
+        _ => {
+            let start = src[..r.start].encode_utf16().count();
+            let end = start + src[r.clone()].encode_utf16().count();
+            last = Some((r.clone(), start, end));
+            (start, end)
+        }
+    };
     let items: Vec<String> = ide::complete(src, byte, lang)
         .into_iter()
         .map(|c| {
             let detail = c.detail.as_deref().map_or("null".to_owned(), json_string);
+            let (start, end) = units(&c.replace);
             format!(
-                r#"{{"label":{},"kind":"{}","detail":{detail},"start":{},"end":{}}}"#,
+                r#"{{"label":{},"kind":"{}","detail":{detail},"start":{start},"end":{end}}}"#,
                 json_string(&c.label),
                 c.kind.name(),
-                utf16(c.replace.start),
-                utf16(c.replace.end),
             )
         })
         .collect();

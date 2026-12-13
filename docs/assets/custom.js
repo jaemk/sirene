@@ -250,6 +250,12 @@
         top: parseFloat(style.paddingTop) + (row + 1) * line - e.scrollTop,
       };
     }
+    // Under the caret, which moves when the textarea scrolls.
+    function place() {
+      var at = caret();
+      menu.style.left = Math.max(0, at.left) + "px";
+      menu.style.top = at.top + "px";
+    }
     function show() {
       menu.replaceChildren();
       items.forEach(function (item, i) {
@@ -264,9 +270,7 @@
         });
         menu.append(li);
       });
-      var at = caret();
-      menu.style.left = Math.max(0, at.left) + "px";
-      menu.style.top = at.top + "px";
+      place();
       menu.hidden = false;
       if (menu.children[chosen]) menu.children[chosen].scrollIntoView({ block: "nearest" });
     }
@@ -294,6 +298,8 @@
       else close();
     });
     e.addEventListener("keydown", function (ev) {
+      // Keys an input method is composing with are its own.
+      if (ev.isComposing) return;
       if (menu.hidden) {
         if (ev.key === " " && ev.ctrlKey) {
           ev.preventDefault();
@@ -316,6 +322,11 @@
       }
     });
     e.addEventListener("blur", close);
+    // A click moves the caret away from the word.
+    e.addEventListener("mousedown", close);
+    e.addEventListener("scroll", function () {
+      if (!menu.hidden) place();
+    });
   }
 
   // An "edit" button on each sample: swaps the code block above it for an editor and redraws the
