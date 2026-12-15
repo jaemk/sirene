@@ -3,33 +3,37 @@
 class Sirene < Formula
   desc "Mermaid, PlantUML, and DOT diagram editor and viewer with terminal output"
   homepage "https://github.com/jaemk/sirene"
-  version "0.9.0"
+  version "0.10.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/jaemk/sirene/releases/download/v0.9.0/sirene-0.9.0-aarch64-apple-darwin.tar.gz"
-      sha256 "f99f4ca3e5a7f0ff924ea7bb9492183d5da0f9fcfde0e256c9cb6d5569f8627a"
+      url "https://github.com/jaemk/sirene/releases/download/v0.10.0/sirene-0.10.0-aarch64-apple-darwin.tar.gz"
+      sha256 "782dcb6b39a86ec435449d8ae0f22b646c5018325709c5694c1e837c3432fcc1"
     end
     on_intel do
-      url "https://github.com/jaemk/sirene/releases/download/v0.9.0/sirene-0.9.0-x86_64-apple-darwin.tar.gz"
-      sha256 "441c156467dc62c753e78eaf7af4b33dd632753c276a34819beaa28e0dde5348"
+      url "https://github.com/jaemk/sirene/releases/download/v0.10.0/sirene-0.10.0-x86_64-apple-darwin.tar.gz"
+      sha256 "e33647f8bdaccf440d5206f09c323c07c7398753d9a6970b86fe550789afa92f"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/jaemk/sirene/releases/download/v0.9.0/sirene-0.9.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "8a4e9a878069ac8d4e899d6b286d465b5c0ed28ac8b185044f949cf689c64739"
+      url "https://github.com/jaemk/sirene/releases/download/v0.10.0/sirene-0.10.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "9fbccdf2a91ffc53f84211b07e0962b0ed968b1e8ae0a19170f5cd3e9ae24fe8"
     end
     on_intel do
-      url "https://github.com/jaemk/sirene/releases/download/v0.9.0/sirene-0.9.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "509ba93c9ca995b784e93e02ab66dea92397caf3e7ee401c00c67866bffe6312"
+      url "https://github.com/jaemk/sirene/releases/download/v0.10.0/sirene-0.10.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "055214616c26bbe03934864614ae5d2544eebee239df20acca3fccd30549e245"
     end
   end
 
   def install
     bin.install "sirene"
+    man1.install "sirene.1"
+    bash_completion.install "completions/sirene.bash" => "sirene"
+    zsh_completion.install "completions/_sirene"
+    fish_completion.install "completions/sirene.fish"
   end
 
   test do
