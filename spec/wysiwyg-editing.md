@@ -1,8 +1,8 @@
 # WYSIWYG Editing
 
 Editing a diagram in its window: the source text in a pane beside the drawing, and edits made on
-the drawing itself, written back to the source. Tests: `crates/sirene-gui/tests/editor.rs`,
-`crates/sirene-gui/tests/drawing.rs`, and the unit tests in `crates/sirene-gui/src/document.rs`.
+the drawing itself, written back to the source. Tests: `crates/sirene-gui/src/window_tests/editor.rs`,
+`crates/sirene-gui/src/window_tests/drawing.rs`, and the unit tests in `crates/sirene-gui/src/document.rs`.
 
 ## WYSIWY-1 Source pane
 
@@ -158,7 +158,7 @@ every selected item of their kind, as one drawing change (WYSIWY-13):
   disabled at the limit for one edge).
 - Delete.
 
-The same edits are actions (GUISHE-5). Tests: `crates/sirene-gui/tests/context_menu.rs`.
+The same edits are actions (GUISHE-5). Tests: `crates/sirene-gui/src/window_tests/context_menu.rs`.
 
 ## WYSIWY-15 Shape bar and quick adds
 
@@ -173,8 +173,8 @@ do not reach the drawing.
 Double-clicking empty space on the drawing (or a subgraph) adds an unlinked node the same way.
 Dragging from a node and releasing on empty space inside the drawing adds a node with an edge
 from the dragged node; releasing outside the drawing, or on an edge, adds nothing. Each is one
-drawing change (WYSIWY-13). Tests: `crates/sirene-gui/tests/shape_bar.rs` and
-`dragging_connects_and_pans` in `crates/sirene-gui/tests/drawing.rs`.
+drawing change (WYSIWY-13). Tests: `crates/sirene-gui/src/window_tests/shape_bar.rs` and
+`dragging_connects_and_pans` in `crates/sirene-gui/src/window_tests/drawing.rs`.
 
 A node added by a double-click or a drag that ends inside a subgraph is added to that subgraph
 (`move_to_subgraph`, WYSIWY-16), except that a drag ending on another subgraph than the dragged
@@ -215,7 +215,7 @@ diagram's. The node menu adds Group (secondary-g), Keep Together (two nodes), Mo
 and each subgraph, the one node's place checked), and for one node Move Earlier (alt-up) and
 Move Later (alt-down), disabled when they make no edit; the edge menu adds Move Earlier and Move
 Later for one edge, which stays selected. Move To acts on each selected node in turn as one
-change. Tests: `crates/sirene-gui/tests/layout_hints.rs`, and `directions`, `keeping_together`,
+change. Tests: `crates/sirene-gui/src/window_tests/layout_hints.rs`, and `directions`, `keeping_together`,
 `grouping`, `ungrouping`, `moving_into_subgraphs`, and `moving_statements` in
 `crates/sirene-core/tests/flowchart_edit.rs`.
 
@@ -239,7 +239,7 @@ to the selected nodes, and edits it, as one change. The class being edited (on s
 panel, the first class of the selected nodes) has Fill, Stroke, and Text color pickers (written
 as `#rrggbb`, or `#rrggbbaa` when translucent; clearing one removes the property), Width 1 to
 4 (`stroke-width:Npx`), and Line Solid or Dashed (`stroke-dasharray:5 5`). Each change is one
-drawing change (WYSIWY-13). Tests: `crates/sirene-gui/tests/styles.rs`, and `class_styles` and
+drawing change (WYSIWY-13). Tests: `crates/sirene-gui/src/window_tests/styles.rs`, and `class_styles` and
 `applying_classes` in `crates/sirene-core/tests/flowchart_edit.rs`.
 
 ## WYSIWY-18 Edge styles
@@ -256,7 +256,7 @@ Edges are styled with `linkStyle`, which replaces an edge's earlier `linkStyle` 
 With edges selected, the styles panel (WYSIWY-17) has an Edge section, filled from the first
 selected edge: Color (`stroke`) and Text (`color`) pickers, Width 1 to 4, and Line Solid or
 Dashed. Each applies to every selected edge as one drawing change. Tests: `edges_get_link_styles`
-in `crates/sirene-gui/tests/styles.rs`, and `link_styles` in
+in `crates/sirene-gui/src/window_tests/styles.rs`, and `link_styles` in
 `crates/sirene-core/tests/flowchart_edit.rs`.
 
 ## WYSIWY-19 Refused edits
@@ -274,7 +274,7 @@ bar, the status bar shows `Can't ACTION: REASON` until the document changes. The
 - Move To, or a drag onto a subgraph: it would move other nodes too. A node already in the
   target is not refused.
 
-Tests: `crates/sirene-gui/tests/refusals.rs`.
+Tests: `crates/sirene-gui/src/window_tests/refusals.rs`.
 
 ## WYSIWY-20 Markdown files
 
@@ -299,7 +299,7 @@ the whole file, and disk changes and Reload work on the whole file, keeping the 
   language; a Save As that fails leaves the document on its old file, still edited.
 - Export suggests `STEM-N.png` or `.svg`, as `sirene png FILE.md` names block N.
 
-Tests: `crates/sirene-gui/tests/markdown.rs`.
+Tests: `crates/sirene-gui/src/window_tests/markdown.rs`.
 
 ## WYSIWY-21 Sequence diagrams
 
@@ -328,7 +328,7 @@ messages, as lowering counts them).
   right-click menu holds Add Participant, Rename, Arrow, Move Earlier, Move Later, Delete,
   Select All, and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/sequence/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/sequence/edit.rs`.
 
 ## WYSIWY-22 State diagrams
 
@@ -359,7 +359,7 @@ has the id `CONTAINER:[*]start` or `CONTAINER:[*]end`, with an empty container a
   the reason `state diagrams take only adding, renaming, connecting, and deleting states and
   transitions`. The right-click menu holds Add State, Rename, Delete, Select All, and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/state/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/state/edit.rs`.
 
 ## WYSIWY-23 Class diagrams
 
@@ -395,7 +395,7 @@ an id starting `note:`.
   relations), Add Attribute, Add Method, and Remove Member (on one class), Delete, Select All,
   and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/context_menu.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/context_menu.rs`,
 `crates/sirene-core/src/class/edit.rs`.
 
 ## WYSIWY-24 ER diagrams
@@ -421,7 +421,7 @@ without quotes.
   the reason `ER diagrams take only adding, renaming, connecting, and deleting entities and
   relationships, and setting cardinalities`.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/context_menu.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/context_menu.rs`,
 `crates/sirene-core/src/er/edit.rs`.
 
 ## WYSIWY-25 Requirement diagrams
@@ -445,7 +445,7 @@ A node's id is its name, without quotes.
   the reason `requirement diagrams take only adding, renaming, connecting, and deleting
   requirements and relationships, and setting relationship types`.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/context_menu.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/context_menu.rs`,
 `crates/sirene-core/src/requirement/edit.rs`.
 
 ## WYSIWY-26 Mindmaps
@@ -469,7 +469,7 @@ Edges are not selectable.
   `mindmaps take only adding, renaming, and deleting nodes`. The right-click menu holds Add Node
   (Add Child Node with one node selected), Rename, Delete, Select All, and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/mindmap/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/mindmap/edit.rs`.
 
 ## WYSIWY-27 Timelines
 
@@ -491,7 +491,7 @@ as edges by their place among every period's events, in order.
   menu holds Add Period (Add Event with one period selected), Rename, Delete, Select All, and
   Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/timeline/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/timeline/edit.rs`.
 
 ## WYSIWY-28 Lists of items
 
@@ -535,7 +535,7 @@ For every list:
   holds Add Slice (Add Slice After with one item selected), Rename, Delete, Select All, and Fit
   Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/pie/edit.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/pie/edit.rs`,
 `crates/sirene-core/src/quadrant/edit.rs`, `crates/sirene-core/src/journey/edit.rs`,
 `crates/sirene-core/src/gantt/edit.rs`, `crates/sirene-core/src/kanban/edit.rs`,
 `crates/sirene-core/src/packet/edit.rs`.
@@ -563,7 +563,7 @@ back.
 - Each is one undoable drawing change (WYSIWY-13). The flowchart-only edits stay refused, with
   the reason `DOT graphs take only adding, renaming, connecting, and deleting nodes and edges`.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/refusals.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/refusals.rs`,
 `crates/sirene-core/src/dot/edit.rs`.
 
 ## WYSIWY-30 PlantUML use case, component, and deployment diagrams
@@ -589,5 +589,5 @@ a sequence diagram).
   the reason `PlantUML diagrams take only adding, renaming, connecting, and deleting elements and
   links`. The other PlantUML kinds stay read-only (LANGS-5).
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/refusals.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/refusals.rs`,
 `crates/sirene-core/src/plantuml/edit.rs`.

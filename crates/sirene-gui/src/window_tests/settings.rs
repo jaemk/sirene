@@ -1,18 +1,18 @@
 //! Settings kept between launches, in gpui's headless test platform (GUISHE-10, GUISHE-11).
 
-mod common;
+use super::common;
 
 use std::path::{Path, PathBuf};
 
-use common::{open, open_another, write};
-use gpui::{Modifiers, MouseButton, OwnedMenuItem, TestAppContext, point, px, size};
-use sirene_core::scene::Theme;
-use sirene_gui::document::Document;
-use sirene_gui::settings::{self, Appearance, Settings};
-use sirene_gui::{
+use crate::document::Document;
+use crate::settings::{self, Appearance, Settings};
+use crate::{
     AppearanceDark, AppearanceLight, AppearanceSystem, ClearRecent, OpenRecent, SaveAs,
     ToggleSource,
 };
+use common::{open, open_another, write};
+use gpui::{Modifiers, MouseButton, OwnedMenuItem, TestAppContext, point, px, size};
+use sirene_core::scene::Theme;
 
 /// Keeps the settings in `dir/settings`.
 fn use_settings(cx: &mut TestAppContext, dir: &Path) -> PathBuf {
@@ -72,8 +72,8 @@ fn recent_files(cx: &mut TestAppContext) {
     let a = write(dir.path(), "a.mmd", "flowchart\nA\n");
     let b = write(dir.path(), "b.mmd", "flowchart\nB\n");
     cx.update(|cx| {
-        sirene_gui::init(cx);
-        sirene_gui::open_paths(&[a.clone(), b.clone()], cx);
+        crate::init(cx);
+        crate::open_paths(&[a.clone(), b.clone()], cx);
     });
     cx.run_until_parked();
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
@@ -189,7 +189,7 @@ fn windows_remember_their_layout(cx: &mut TestAppContext) {
     let area = other.read_with(ocx, |v, _| v.drawing_area());
     assert_eq!(area.origin.x, px(0.0));
 
-    vcx.dispatch_action(sirene_gui::CloseWindow);
+    vcx.dispatch_action(crate::CloseWindow);
     vcx.run_until_parked();
     let saved = Settings::load(file);
     assert_eq!(saved.window, Some((1000.0, 700.0)));

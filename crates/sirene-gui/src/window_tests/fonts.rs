@@ -1,14 +1,14 @@
 //! Editor and drawing fonts, in gpui's headless test platform (GUISHE-14).
 
-mod common;
+use super::common;
 
+use crate::ToggleFonts;
+use crate::document::Document;
+use crate::export::Format;
+use crate::settings::{self, Settings};
 use common::open;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use sirene_core::scene::{Primitive, Theme, font};
-use sirene_gui::ToggleFonts;
-use sirene_gui::document::Document;
-use sirene_gui::export::Format;
-use sirene_gui::settings::{self, Settings};
 
 fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     let bounds = vcx

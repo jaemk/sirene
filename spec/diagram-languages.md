@@ -105,7 +105,7 @@ A git graph, XY, or radar chart,
 sankey, block, architecture, C4, ZenUML, info, ishikawa, or venn diagram, Wardley map, tree view,
 railroad diagram, or treemap is drawn from `Document::other` and has nothing to select; a
 sequence diagram, mindmap, timeline, pie chart, quadrant chart, user journey, gantt chart, kanban board, or packet diagram is drawn from it too, with its elements owned so
-they can be selected (`Document::scene_edits`). Tests: `use_case_diagrams_are_read_only` in `crates/sirene-gui/tests/refusals.rs`.
+they can be selected (`Document::scene_edits`). Tests: `use_case_diagrams_are_read_only` in `crates/sirene-gui/src/window_tests/refusals.rs`.
 
 ## LANGS-6 Unsupported syntax
 

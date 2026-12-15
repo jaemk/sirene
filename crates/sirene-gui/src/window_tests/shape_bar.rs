@@ -1,18 +1,18 @@
 //! The shape bar, double-clicking empty space, and AddShape (WYSIWY-15).
 
-mod common;
+use super::common;
 
+use crate::AddShape;
+use crate::document::Document;
+use crate::drawing::Item;
+use crate::shape_bar::SHAPES;
+use crate::viewer::Viewer;
 use common::{SECONDARY, open, source};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
 };
 use sirene_core::flowchart::Shape;
-use sirene_gui::AddShape;
-use sirene_gui::document::Document;
-use sirene_gui::drawing::Item;
-use sirene_gui::shape_bar::SHAPES;
-use sirene_gui::viewer::Viewer;
 
 const SRC: &str = "flowchart TD\n    A[Alpha] --> B[Beta]\n";
 
@@ -159,7 +159,7 @@ fn the_bar_is_for_flowcharts(cx: &mut TestAppContext) {
     assert!(zoom < 1.0, "{zoom}");
     let bar = cx.debug_bounds("shape-0").unwrap();
     assert!(top >= bar.bottom(), "{top:?} {bar:?}");
-    assert!(top <= area.origin.y + px(sirene_gui::shape_bar::CLEARANCE) + px(1.0));
+    assert!(top <= area.origin.y + px(crate::shape_bar::CLEARANCE) + px(1.0));
 
     viewer.update_in(cx, |v, window, cx| {
         v.set_document(

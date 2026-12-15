@@ -1,7 +1,7 @@
 # GUI Shell
 
 The app window (`crates/sirene-gui`): one window per diagram file. Tests:
-`crates/sirene-gui/tests/viewer.rs`, the files each section names, and the unit tests in
+`crates/sirene-gui/src/window_tests/viewer.rs`, the files each section names, and the unit tests in
 `document.rs`, `settings.rs`, and `lib.rs`.
 
 ## GUISHE-1 Launching
@@ -21,7 +21,7 @@ is shown (WYSIWY-15): centered when it fits, and at the frame's top left when it
 Window and the fit on opening (GUISHE-8) fit the frame. The window's own lines (pane and bar
 borders) are in the GPUI Kit theme's border color. Scrolling pans; scrolling with the secondary
 modifier zooms. Zoom is clamped to 10%-800%. The window title is the file name, or `Untitled`.
-Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/tests/shape_bar.rs`.
+Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/src/window_tests/shape_bar.rs`.
 
 ## GUISHE-3 Documents and reload
 
@@ -107,7 +107,7 @@ message too long for it ends in an ellipsis. A diagnostic is in the GPUI Kit the
 color for an error and its warning color for a warning; clicking it shows the source pane if
 hidden and puts its cursor at the diagnostic's start. In the source pane, a diagnostic with an
 empty range underlines the character after it, or before it at the end of a line. Tests:
-`the_status_bar_shows_its_problem` in `crates/sirene-gui/tests/viewer.rs`, and
+`the_status_bar_shows_its_problem` in `crates/sirene-gui/src/window_tests/viewer.rs`, and
 `empty_ranges_underline_a_character` in `viewer.rs`.
 
 ## GUISHE-8 Navigation
@@ -121,7 +121,7 @@ SelectAll selects every node, then every edge. SelectNext and SelectPrevious sel
 after or before the last selected node in source order, wrapping around (the first or last node
 when no node is selected), and pan to center it when any of it is outside the drawing area.
 While a label is being edited these keys go to its field. Tests:
-`crates/sirene-gui/tests/navigation.rs`.
+`crates/sirene-gui/src/window_tests/navigation.rs`.
 
 ## GUISHE-9 Export and copy
 
@@ -133,7 +133,7 @@ there in the window's theme: PNG as `sirene png` writes it at fine quality (DISP
 it is the diagram's own file`) and left as it was. CopyImage puts the drawing on the clipboard as a PNG at normal quality. The
 status bar shows `exported PATH`, `copied the drawing as an image`, or the error (`cannot write
 PATH: REASON`) until the document next changes; a cancelled dialog changes nothing. Tests:
-`crates/sirene-gui/tests/export.rs`.
+`crates/sirene-gui/src/window_tests/export.rs`.
 
 ## GUISHE-10 Settings and recent files
 
@@ -152,7 +152,7 @@ kept in memory only.
 
 Opening a file (from the command line, Open, Open Recent, or the platform), showing one in a blank
 window, and Save As put its resolved path first in File > Open Recent, once. Open Recent opens the
-file as Open does; Clear Recent empties the list. Tests: `crates/sirene-gui/tests/settings.rs` and
+file as Open does; Clear Recent empties the list. Tests: `crates/sirene-gui/src/window_tests/settings.rs` and
 the unit tests in `settings.rs`.
 
 ## GUISHE-11 Window layout
@@ -161,12 +161,12 @@ New windows open at the last window size (1200x760 at first), shrunk to fit the 
 the active window's display (else the primary display's), and with the source pane shown or
 hidden as it last was. The first window is centered; later ones open 28px right of and below the
 active window, or centered when that would leave its display. Tests: `new_windows_cascade` in
-`crates/sirene-gui/tests/shell.rs`. The divider between the source pane and the drawing can be dragged; the
+`crates/sirene-gui/src/window_tests/shell.rs`. The divider between the source pane and the drawing can be dragged; the
 pane is 480px wide at first, at least 160px, keeps its width when the window is resized, and new
 windows use the width it was last dragged to, narrowed (to no less than 160px) when that would
 leave the drawing under 240px; the remembered width is kept for wider windows. Tests:
 `windows_remember_their_layout` and `remembered_sizes_fit_the_screen` in
-`crates/sirene-gui/tests/settings.rs`.
+`crates/sirene-gui/src/window_tests/settings.rs`.
 
 ## GUISHE-12 Menus, text editing, and focus
 
@@ -181,7 +181,7 @@ focused text and do nothing elsewhere.
 
 While the drawing has the keyboard (after clicking it, or hiding the source pane), a 2px frame
 in the theme's accent color is drawn just inside it; the keys marked "on the drawing" in
-GUISHE-5 go to it only then. Tests: `crates/sirene-gui/tests/shell.rs`.
+GUISHE-5 go to it only then. Tests: `crates/sirene-gui/src/window_tests/shell.rs`.
 
 ## GUISHE-13 Syntax highlighting
 
@@ -199,7 +199,7 @@ installed families, headed by `Default`, and a text size for the source pane and
 `-` and `+` step a size by 1px within 6 to 72, and Reset restores the default. The diagram's font
 and size apply to the drawing, its exports, and CopyImage (DISPLA-13), and leave the shape bar's
 icons alone. A saved family that is not installed makes export and copy errors. Changes apply to
-every window and are saved at once. Tests: `crates/sirene-gui/tests/fonts.rs`.
+every window and are saved at once. Tests: `crates/sirene-gui/src/window_tests/fonts.rs`.
 
 ## GUISHE-15 About and Help
 
@@ -208,4 +208,4 @@ The sirene menu starts with About sirene, which shows a dialog over the window t
 license, and the repository URL, and an OK button. On macOS it then has Hide sirene, Hide Others, and Show All. The Help menu opens in the
 browser: sirene Documentation (`https://jaemk.github.io/sirene/`), Keys (its
 `guide/keys.html`), and Report an Issue (`https://github.com/jaemk/sirene/issues`). Tests:
-`about_and_help` in `crates/sirene-gui/tests/shell.rs`.
+`about_and_help` in `crates/sirene-gui/src/window_tests/shell.rs`.

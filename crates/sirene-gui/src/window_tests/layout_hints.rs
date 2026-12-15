@@ -1,17 +1,17 @@
 //! Direction, grouping, keeping together, and moving statements from the drawing (WYSIWY-16).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::drawing::Item;
+use crate::viewer::Viewer;
+use crate::{Group, KeepTogether, MoveEarlier, MoveLater, MoveTo, SetDirection, Ungroup};
 use common::{open, source};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
 };
 use sirene_core::flowchart::Direction;
-use sirene_gui::document::Document;
-use sirene_gui::drawing::Item;
-use sirene_gui::viewer::Viewer;
-use sirene_gui::{Group, KeepTogether, MoveEarlier, MoveLater, MoveTo, SetDirection, Ungroup};
 
 fn open_src(
     cx: &mut TestAppContext,

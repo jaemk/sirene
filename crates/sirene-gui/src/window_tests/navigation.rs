@@ -1,14 +1,14 @@
 //! Moving around the drawing in gpui's headless test platform (GUISHE-8).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::drawing::Item;
+use crate::navigation::{PAN_FAR, PAN_STEP, SELECTION_ZOOM};
+use crate::viewer::Viewer;
+use crate::{ActualSize, Pan, ZoomToSelection};
 use common::{SECONDARY, open};
 use gpui::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
-use sirene_gui::document::Document;
-use sirene_gui::drawing::Item;
-use sirene_gui::navigation::{PAN_FAR, PAN_STEP, SELECTION_ZOOM};
-use sirene_gui::viewer::Viewer;
-use sirene_gui::{ActualSize, Pan, ZoomToSelection};
 
 fn node(id: &str) -> Item {
     Item::Node(id.to_owned())

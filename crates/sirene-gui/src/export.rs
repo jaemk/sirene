@@ -30,6 +30,7 @@ impl Format {
 
     /// `doc`'s diagram in this format, as `sirene png` and `sirene svg` write it, at `quality`
     /// for PNG.
+    #[cfg(test)]
     pub fn render(self, doc: &Document, theme: &Theme, quality: Quality) -> Result<Vec<u8>> {
         self.render_with_font(doc, theme, quality, None)
     }

@@ -1,14 +1,14 @@
 //! Menus drawn in the window, Edit menu actions on text, the drawing's focus ring, and where
 //! new windows open, in gpui's headless test platform (GUISHE-11, GUISHE-12).
 
-mod common;
+use super::common;
 
+use crate::document::{Document, STARTER};
+use crate::{CASCADE, IN_WINDOW_MENUS, Redo, SelectAll, Undo};
 use common::{open, open_another, source};
 use gpui::component::GlobalState;
 use gpui::component::input::Position;
 use gpui::{Modifiers, OwnedMenuItem, TestAppContext, point, px};
-use sirene_gui::document::{Document, STARTER};
-use sirene_gui::{CASCADE, IN_WINDOW_MENUS, Redo, SelectAll, Undo};
 
 fn names(items: &[OwnedMenuItem]) -> Vec<String> {
     items
@@ -55,7 +55,7 @@ fn windows_draw_the_menus_without_a_platform_menu_bar(cx: &mut TestAppContext) {
     // Open Recent follows the recent files.
     let dir = tempfile::tempdir().unwrap();
     let file = common::write(dir.path(), "a.mmd", "flowchart\nA\n");
-    cx.update(|cx| sirene_gui::note_recent(&file, cx));
+    cx.update(|cx| crate::note_recent(&file, cx));
     cx.run_until_parked();
     let drawn: Vec<String> = cx.update(|cx| {
         GlobalState::global(cx)
@@ -71,14 +71,14 @@ fn windows_draw_the_menus_without_a_platform_menu_bar(cx: &mut TestAppContext) {
 /// About shows the version in a dialog; Help names the docs and the issue tracker (GUISHE-15).
 #[gpui::test]
 fn about_and_help(cx: &mut TestAppContext) {
-    let (title, detail) = sirene_gui::about();
+    let (title, detail) = crate::about();
     assert_eq!(title, format!("sirene {}", env!("CARGO_PKG_VERSION")));
     assert!(
         detail.contains("https://github.com/jaemk/sirene"),
         "{detail}"
     );
     let (_viewer, vcx) = open(cx, Document::untitled());
-    vcx.dispatch_action(sirene_gui::About);
+    vcx.dispatch_action(crate::About);
     vcx.run_until_parked();
     assert!(vcx.has_pending_prompt());
     vcx.simulate_prompt_answer("OK");
@@ -93,8 +93,8 @@ fn about_and_help(cx: &mut TestAppContext) {
             .collect()
     });
     assert_eq!(menus, ["sirene", "File", "Edit", "View", "Help"]);
-    assert!(sirene_gui::DOCS_URL.starts_with("https://"));
-    assert!(sirene_gui::KEYS_URL.starts_with(sirene_gui::DOCS_URL));
+    assert!(crate::DOCS_URL.starts_with("https://"));
+    assert!(crate::KEYS_URL.starts_with(crate::DOCS_URL));
 }
 
 #[gpui::test]

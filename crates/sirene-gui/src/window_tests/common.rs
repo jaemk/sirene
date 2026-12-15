@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::document::Document;
+use crate::viewer::Viewer;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use sirene_core::scene::Primitive;
-use sirene_gui::document::Document;
-use sirene_gui::viewer::Viewer;
 
 /// The platform's secondary modifier, as written in keystrokes.
 pub const SECONDARY: &str = if cfg!(target_os = "macos") {
@@ -27,7 +27,7 @@ pub fn open(
     cx: &mut TestAppContext,
     doc: Document,
 ) -> (Entity<Viewer>, &'static mut VisualTestContext) {
-    cx.update(sirene_gui::init);
+    cx.update(crate::init);
     open_another(cx, doc)
 }
 
@@ -37,7 +37,7 @@ pub fn open_another(
     doc: Document,
 ) -> (Entity<Viewer>, &'static mut VisualTestContext) {
     let (handle, viewer) = cx
-        .update(|cx| sirene_gui::open_window(doc, cx))
+        .update(|cx| crate::open_window(doc, cx))
         .expect("open a window");
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.run_until_parked();

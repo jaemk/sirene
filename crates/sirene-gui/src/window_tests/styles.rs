@@ -1,14 +1,14 @@
 //! The styles panel: classes for the selected nodes, and a class editor (WYSIWY-17).
 
-mod common;
+use super::common;
 
+use crate::ToggleStyles;
+use crate::document::Document;
+use crate::drawing::Item;
+use crate::styles::{DASH, hex};
+use crate::viewer::Viewer;
 use common::{SECONDARY, open, source};
 use gpui::{Entity, Modifiers, Pixels, Point, Rgba, TestAppContext, VisualTestContext, hsla, px};
-use sirene_gui::ToggleStyles;
-use sirene_gui::document::Document;
-use sirene_gui::drawing::Item;
-use sirene_gui::styles::{DASH, hex};
-use sirene_gui::viewer::Viewer;
 
 const SRC: &str =
     "flowchart TD\n    A --> B\n    classDef hot fill:#f00,stroke:#900\n    class A hot\n";

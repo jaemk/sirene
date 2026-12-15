@@ -1,14 +1,14 @@
 //! The source pane and document editing in gpui's headless test platform (WYSIWY-*).
 
-mod common;
+use super::common;
 
+use crate::document::{Document, STARTER};
+use crate::viewer::{POLL, Viewer};
+use crate::{CloseWindow, New, Open, Reload, Save, SaveAs};
 use common::{SECONDARY, open, open_another, source, texts, write};
 use futures::FutureExt;
 use gpui::component::input::Position;
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use sirene_gui::document::{Document, STARTER};
-use sirene_gui::viewer::{POLL, Viewer};
-use sirene_gui::{CloseWindow, New, Open, Reload, Save, SaveAs};
 
 /// Types `text` at `line` and `column` (0-based) in the source pane.
 fn type_at(
@@ -279,20 +279,20 @@ fn closing_can_drop_the_edits(cx: &mut TestAppContext) {
 fn quitting_stops_at_cancel(cx: &mut TestAppContext) {
     let (_, vcx) = open(cx, Document::untitled());
     let unedited = vcx.update(|window, cx| {
-        let viewer = sirene_gui::viewer_in(window, cx).unwrap();
+        let viewer = crate::viewer_in(window, cx).unwrap();
         viewer.update(cx, |v, cx| v.should_close(window, cx))
     });
     assert!(unedited);
     let (edited, ecx) = open_another(cx, Document::untitled());
     type_at(&edited, ecx, 1, 11, " --> C");
 
-    let quit = cx.update(sirene_gui::confirm_quit);
+    let quit = cx.update(crate::confirm_quit);
     cx.run_until_parked();
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(quit.now_or_never(), Some(false));
 
-    let quit = cx.update(sirene_gui::confirm_quit);
+    let quit = cx.update(crate::confirm_quit);
     cx.run_until_parked();
     cx.simulate_prompt_answer("Don't Save");
     cx.run_until_parked();

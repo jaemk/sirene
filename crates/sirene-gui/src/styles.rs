@@ -206,11 +206,13 @@ impl StylePanel {
     }
 
     /// The color picker of each [`COLORS`] row.
+    #[cfg(test)]
     pub fn pickers(&self) -> &[Entity<ColorPickerState>] {
         &self.pickers
     }
 
     /// The color picker of each [`EDGE_COLORS`] row.
+    #[cfg(test)]
     pub fn edge_pickers(&self) -> &[Entity<ColorPickerState>] {
         &self.edge_pickers
     }

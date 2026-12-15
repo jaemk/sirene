@@ -392,11 +392,13 @@ impl Document {
     }
 
     /// Whether the document holds a Mermaid state diagram (WYSIWY-22).
+    #[cfg(test)]
     pub fn is_state(&self) -> bool {
         self.graph() == Some(Graph::State)
     }
 
     /// Whether the document holds a Mermaid class diagram (WYSIWY-23).
+    #[cfg(test)]
     pub fn is_class(&self) -> bool {
         self.graph() == Some(Graph::Class)
     }
@@ -722,6 +724,7 @@ impl Document {
 
     /// Writes the text to the file through a temporary file in the same directory
     /// (WYSIWY-4). On failure the document stays edited and records the error.
+    #[cfg(test)]
     pub fn save(&mut self) -> Result<()> {
         self.save_confirmed(None)
     }
@@ -767,6 +770,7 @@ impl Document {
     /// Saves to `path`, which the document then shows. Saving a diagram as Markdown writes it in
     /// a block named for its language; saving a Markdown file's block as a diagram writes the
     /// block alone. On failure the document keeps its file and records the error.
+    #[cfg(test)]
     pub fn save_as(&mut self, path: PathBuf) -> Result<()> {
         self.save_as_confirmed(path, None)
     }

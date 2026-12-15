@@ -602,6 +602,7 @@ impl Viewer {
     }
 
     /// The window bounds of subgraph `id` (top left, bottom right).
+    #[cfg(test)]
     pub fn subgraph_bounds(
         &mut self,
         id: &str,
