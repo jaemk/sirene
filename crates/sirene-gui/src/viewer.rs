@@ -874,6 +874,7 @@ impl Viewer {
     }
 
     /// The drawing area, in window coordinates, from the last paint.
+    #[cfg(test)]
     pub fn drawing_area(&self) -> Bounds<Pixels> {
         self.viewport.get()
     }

@@ -1,15 +1,15 @@
 //! The window's drawing in gpui's headless test platform (GUISHE-*).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::viewer::{MAX_ZOOM, MIN_ZOOM, POLL};
+use crate::{ActualSize, CloseWindow, FitWindow, Reload, ToggleSource};
 use common::{SECONDARY, open, texts, write};
 use gpui::{
     Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
 };
 use sirene_core::scene::{Primitive, Segment, Theme};
-use sirene_gui::document::Document;
-use sirene_gui::viewer::{MAX_ZOOM, MIN_ZOOM, POLL};
-use sirene_gui::{ActualSize, CloseWindow, FitWindow, Reload, ToggleSource};
 
 #[gpui::test]
 fn shows_a_file(cx: &mut TestAppContext) {
@@ -194,15 +194,15 @@ fn open_windows_for_paths(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let a = write(dir.path(), "a.mmd", "flowchart\nA\n");
     cx.update(|cx| {
-        sirene_gui::init(cx);
-        sirene_gui::open_paths(&[a.clone(), dir.path().join("missing.mmd")], cx);
+        crate::init(cx);
+        crate::open_paths(&[a.clone(), dir.path().join("missing.mmd")], cx);
     });
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
 
     // A file already open, however it is spelled, brings its window forward.
     let same = dir.path().join(".").join("a.mmd");
-    cx.update(|cx| sirene_gui::open_paths(&[a.clone(), same, a.clone()], cx));
+    cx.update(|cx| crate::open_paths(&[a.clone(), same, a.clone()], cx));
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
 

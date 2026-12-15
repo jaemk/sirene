@@ -1,13 +1,13 @@
 //! Consumer regressions for retained errors and recovery (ERRORH-1..5).
 
-mod common;
+use super::common;
 
 use std::error::Error as _;
 
+use crate::CopyImage;
+use crate::document::Document;
+use crate::export::Format;
 use gpui::{ClipboardEntry, ClipboardItem, TestAppContext};
-use sirene_gui::CopyImage;
-use sirene_gui::document::Document;
-use sirene_gui::export::Format;
 
 #[test]
 fn failed_save_as_preserves_document_and_retry_clears_error() {

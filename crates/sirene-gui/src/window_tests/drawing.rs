@@ -1,20 +1,20 @@
 //! Editing on the drawing in gpui's headless test platform (WYSIWY-9..13).
 
-mod common;
+use super::common;
 
+use crate::document::{Document, Graph, PLANTUML_EDITS};
+use crate::drawing::Item;
+use crate::viewer::Viewer;
+use crate::{
+    AddMember, AddNode, Delete, Deselect, MoveEarlier, MoveLater, RemoveMember, SetCardinality,
+    SetIdentifying, SetMessageArrow, SetRelationshipType,
+};
 use common::{SECONDARY, open, source};
 use gpui::{
     Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     TestAppContext, VisualTestContext, point, px,
 };
 use sirene_core::flowchart::Arrow;
-use sirene_gui::document::{Document, Graph, PLANTUML_EDITS};
-use sirene_gui::drawing::Item;
-use sirene_gui::viewer::Viewer;
-use sirene_gui::{
-    AddMember, AddNode, Delete, Deselect, MoveEarlier, MoveLater, RemoveMember, SetCardinality,
-    SetIdentifying, SetMessageArrow, SetRelationshipType,
-};
 
 const SRC: &str = "flowchart TD\n    A[Alpha] --> B[Beta]\n";
 

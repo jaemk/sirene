@@ -33,6 +33,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `markdown::Block`, `theme::ThemeConfig`, and `ide::{Completion, Hover, Symbol}` are
   `#[non_exhaustive]`: matches on them need a `_` arm, and they cannot be built with struct
   literals outside `sirene_core`.
+- `sirene_gui` exports only `run`; its modules, actions, and helpers are private.
 
 ### Fixed
 

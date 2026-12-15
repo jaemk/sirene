@@ -1,14 +1,14 @@
 //! Editing a Markdown file's diagram blocks (WYSIWY-20).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::export::Format;
+use crate::viewer::Viewer;
+use crate::{AddNode, Deselect, NextDiagram, PreviousDiagram, Reload, Save};
 use common::{SECONDARY, open, source, texts, write};
 use gpui::component::input::Position;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use sirene_gui::document::Document;
-use sirene_gui::export::Format;
-use sirene_gui::viewer::Viewer;
-use sirene_gui::{AddNode, Deselect, NextDiagram, PreviousDiagram, Reload, Save};
 
 const MD: &str = "# Notes\n\nIntro.\n\n```mermaid\nflowchart LR\n    A --> B\n```\n\n\
                   Between.\n\n- item\n\n  ```mermaid\n  graph TD\n    X --> Y\n  ```\n\nEnd.\n";
@@ -225,7 +225,7 @@ fn failed_save_as_keeps_the_file() {
     assert!(d.markdown.is_some());
     assert!(d.is_edited());
     assert!(d.text().contains("A --> C"));
-    assert_eq!(d.poll(), sirene_gui::document::Disk::Unchanged);
+    assert_eq!(d.poll(), crate::document::Disk::Unchanged);
     d.save().unwrap();
     assert_eq!(
         std::fs::read_to_string(&md).unwrap(),

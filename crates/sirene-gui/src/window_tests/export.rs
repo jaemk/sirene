@@ -1,14 +1,14 @@
 //! Exporting and copying the drawing in gpui's headless test platform (GUISHE-9).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::export::Format;
+use crate::viewer::POLL;
+use crate::{CopyImage, ExportPng, ExportSvg};
 use common::{SECONDARY, open, write};
 use gpui::{ClipboardEntry, ImageFormat, TestAppContext};
 use sirene_core::scene::png::Quality;
-use sirene_gui::document::Document;
-use sirene_gui::export::Format;
-use sirene_gui::viewer::POLL;
-use sirene_gui::{CopyImage, ExportPng, ExportSvg};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 

@@ -1,19 +1,19 @@
 //! Shape, line, and link edits from the drawing's right-click menu (WYSIWY-14).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::drawing::Item;
+use crate::viewer::Viewer;
+use crate::{
+    AddNodeBefore, ConnectFrom, ConnectTo, LongerEdge, ReverseEdge, SetArrows, SetShape, SetStroke,
+    ShorterEdge,
+};
 use common::{SECONDARY, open, source};
 use gpui::{
     Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use sirene_core::flowchart::{Arrow, Shape, Stroke};
-use sirene_gui::document::Document;
-use sirene_gui::drawing::Item;
-use sirene_gui::viewer::Viewer;
-use sirene_gui::{
-    AddNodeBefore, ConnectFrom, ConnectTo, LongerEdge, ReverseEdge, SetArrows, SetShape, SetStroke,
-    ShorterEdge,
-};
 
 const SRC: &str = "flowchart TD\n    A[Alpha] --> B[Beta]\n    B --> C\n";
 

@@ -1,19 +1,19 @@
 //! Why an edit changes nothing, beside disabled menu items and in the status bar (WYSIWY-19).
 
-mod common;
+use super::common;
 
+use crate::document::Document;
+use crate::drawing::Item;
+use crate::refusal;
+use crate::viewer::Viewer;
+use crate::{
+    AddNode, Delete, Group, LongerEdge, MoveEarlier, MoveLater, MoveTo, Rename, ShorterEdge,
+    Ungroup,
+};
 use common::{open, source};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use sirene_core::flowchart::edit::{Line, MAX_LENGTH};
 use sirene_core::flowchart::{self, Stroke};
-use sirene_gui::document::Document;
-use sirene_gui::drawing::Item;
-use sirene_gui::refusal;
-use sirene_gui::viewer::Viewer;
-use sirene_gui::{
-    AddNode, Delete, Group, LongerEdge, MoveEarlier, MoveLater, MoveTo, Rename, ShorterEdge,
-    Ungroup,
-};
 
 fn node(id: &str) -> Item {
     Item::Node(id.to_owned())
@@ -197,23 +197,20 @@ fn use_case_diagrams_are_read_only(cx: &mut TestAppContext) {
     assert!(class.is_class() && class.own_edits() && !class.is_state());
     assert_eq!(class.chart.edges.len(), 1);
     let er = Document::from_source(None, "erDiagram\n  A ||--o{ B : has\n".to_owned());
-    assert_eq!(er.read_only(), Some(sirene_gui::document::ER_EDITS));
-    assert_eq!(er.graph(), Some(sirene_gui::document::Graph::Er));
+    assert_eq!(er.read_only(), Some(crate::document::ER_EDITS));
+    assert_eq!(er.graph(), Some(crate::document::Graph::Er));
     assert!(er.own_edits());
     let req = Document::from_source(
         None,
         "requirementDiagram\n  element a {\n  }\n  a - traces -> a\n".to_owned(),
     );
-    assert_eq!(
-        req.read_only(),
-        Some(sirene_gui::document::REQUIREMENT_EDITS)
-    );
-    assert_eq!(req.graph(), Some(sirene_gui::document::Graph::Requirement));
+    assert_eq!(req.read_only(), Some(crate::document::REQUIREMENT_EDITS));
+    assert_eq!(req.graph(), Some(crate::document::Graph::Requirement));
     assert!(req.own_edits());
     assert_eq!(req.chart.edges.len(), 1);
     let dot = Document::from_source(None, "digraph { a -> b }\n".to_owned());
-    assert_eq!(dot.read_only(), Some(sirene_gui::document::DOT_EDITS));
-    assert_eq!(dot.graph(), Some(sirene_gui::document::Graph::Dot));
+    assert_eq!(dot.read_only(), Some(crate::document::DOT_EDITS));
+    assert_eq!(dot.graph(), Some(crate::document::Graph::Dot));
     assert!(dot.own_edits());
     assert_eq!(dot.chart.edges.len(), 1);
     // The extension or the Markdown block's name picks the language (DOT-5).
@@ -238,7 +235,7 @@ fn use_case_diagrams_are_read_only(cx: &mut TestAppContext) {
     assert_eq!(uc.chart.edges.len(), 1);
     // PlantUML use case diagrams take edits (WYSIWY-30); its other kinds don't yet.
     let puml = Document::from_source(None, "@startuml\nactor A\n(B)\nA --> B\n@enduml\n".into());
-    assert_eq!(puml.graph(), Some(sirene_gui::document::Graph::PlantUml));
+    assert_eq!(puml.graph(), Some(crate::document::Graph::PlantUml));
     let seq = Document::from_source(None, "@startuml\nA -> B\n@enduml\n".to_owned());
     assert_eq!(seq.graph(), None);
     assert_eq!(

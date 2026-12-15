@@ -188,7 +188,8 @@ CI's `semver` job runs `cargo semver-checks` on `sirene-core` with all features,
 latest crates.io release, on pull requests and pushes to `main`. A change that breaks the API
 bumps the workspace `-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`; a major once
 past 1.0) in the same change, which the check accepts. `sirene-gui` and `sirene` are not checked:
-the editor's API serves the binary only.
+`sirene-gui` exports only `run`, which the binary calls, and its window tests are unit tests
+(`crates/sirene-gui/src/window_tests/`).
 
 `sirene-core`'s documented API is the crate root and its `ascii`, `diagnostic`, `diagram`,
 `error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
