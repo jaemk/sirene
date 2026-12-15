@@ -34,13 +34,15 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/si
 ```
 brew tap jaemk/sirene https://github.com/jaemk/sirene
 brew trust jaemk/sirene
-brew install sirene          # the binary
+brew install sirene          # the binary, its man page, and shell completions
 brew install --cask sirene   # macOS: Sirene.app, with `sirene` linked onto the PATH
 ```
 
 The repo is not named `homebrew-sirene`, so the tap needs its clone URL. Install one of the
-formula or the cask, not both: each puts `sirene` on the PATH. The app is not signed, so macOS
-asks before the first launch.
+formula or the cask, not both: each puts `sirene` on the PATH. The formula also installs
+`man sirene` and the bash, zsh, and fish completions; with the cask, see
+[`sirene completions`](cli.md#sirene-completions). The app is not signed, so macOS asks before the
+first launch.
 
 ## RPM packages
 
@@ -92,6 +94,7 @@ then prints `error: built without the GUI; see sirene --help`.
 ## Release binaries
 
 Each [release](https://github.com/jaemk/sirene/releases) has binaries for Linux (musl and glibc,
-x86_64 and aarch64), macOS (x86_64 and aarch64), a universal `Sirene.app` zip, `.rpm` packages
+x86_64 and aarch64) and macOS (x86_64 and aarch64), each tarball with the man page and
+completions, a universal `Sirene.app` zip, `.rpm` packages
 and AppImages for Linux (x86_64 and aarch64), the AppImage runtime source archives, and
 `SHA256SUMS`.

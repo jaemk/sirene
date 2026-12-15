@@ -237,3 +237,12 @@ never opens a window. Tests: `crates/sirene/tests/lsp.rs`.
 `sirene completions SHELL` prints clap_complete's completion script for SHELL (`bash`, `zsh`,
 `fish`, `powershell`, or `elvish`) on stdout and exits 0; another SHELL is a usage error (exit
 2). It never opens a window. Tests: `prints_completions` in `crates/sirene/tests/cli.rs`.
+
+## CLI-20 The man page
+
+`sirene man`, hidden from `--help`, prints clap_mangen's roff man page (`sirene.1`) on stdout and
+exits 0. Each release tarball carries `sirene.1` and the bash, zsh, and fish completions
+(`completions/sirene.bash`, `completions/_sirene`, `completions/sirene.fish`, CLI-19), written
+by `bin/release-archive.sh`, and `Formula/sirene.rb` installs them. Tests: `prints_the_man_page`
+in `crates/sirene/tests/cli.rs`; the archive and formula tests in
+`xtask/tests/release_scripts.rs`.

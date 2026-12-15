@@ -107,7 +107,8 @@ Each release carries `sirene` for `aarch64-apple-darwin`, `x86_64-apple-darwin`,
 `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`, which are statically linked and
 built without it (`--no-default-features`, CLI-7).
 
-The repository is a Homebrew tap. `Formula/sirene.rb` installs the macOS and gnu binaries;
+The repository is a Homebrew tap. `Formula/sirene.rb` installs the macOS and gnu binaries,
+with the man page and the bash, zsh, and fish completions each tarball carries (CLI-20);
 `Casks/sirene.rb` installs `Sirene.app` (MACOSP-5). The gnu binaries are also packed as an
 `.rpm` and an AppImage for each architecture. Both packages use the same GNU executable
 and require glibc 2.39 or later (`spec/linux-packaging.md`).

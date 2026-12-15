@@ -24,6 +24,8 @@ gui = ["dep:sirene-gui"]
 clap = { version = "4.6.7", features = ["derive"] }
 # `sirene completions` (CLI-19).
 clap_complete = "4.6.12"
+# `sirene man`, the man page the release archives carry (CLI-20).
+clap_mangen = "0.3.4"
 log = { version = "0.4.35", features = ["std"] }
 # `sirene lsp` (LSP-8): the protocol's types, the version the GUI's editor uses.
 lsp-types = "=0.97.0"

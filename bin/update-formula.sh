@@ -66,6 +66,10 @@ class Sirene < Formula
 
   def install
     bin.install "sirene"
+    man1.install "sirene.1"
+    bash_completion.install "completions/sirene.bash" => "sirene"
+    zsh_completion.install "completions/_sirene"
+    fish_completion.install "completions/sirene.fish"
   end
 
   test do

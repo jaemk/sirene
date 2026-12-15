@@ -198,6 +198,9 @@ enum Command {
         /// The shell to complete in.
         shell: clap_complete::Shell,
     },
+    /// Print the man page (roff), for packages.
+    #[command(hide = true)]
+    Man,
     /// Replace this sirene with the latest release, or the one --to names.
     Update {
         /// Print whether an update is available, and change nothing.
@@ -466,6 +469,23 @@ fn completions(shell: clap_complete::Shell) -> ExitCode {
     }
 }
 
+/// `man`: prints the man page, `sirene(1)` in roff (CLI-20).
+fn man() -> ExitCode {
+    use clap::CommandFactory;
+    let mut page = Vec::new();
+    let written = clap_mangen::Man::new(Cli::command())
+        .render(&mut page)
+        .map_err(|e| Error::with_source("cannot render the man page", e))
+        .and_then(|()| write_output(None, &page, false));
+    match written {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            diagnostic!("error: {}", e.report());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run(cli: Cli) -> ExitCode {
     if cli.command.is_none()
         && let Some((name, cmd)) = misspelled_command(&cli.files)
@@ -480,6 +500,7 @@ fn run(cli: Cli) -> ExitCode {
         None => gui(cli.files),
         Some(Command::Lsp) => lsp::run(lang(None)),
         Some(Command::Completions { shell }) => completions(shell),
+        Some(Command::Man) => man(),
         Some(Command::Update { check, yes, to }) => update::run(update::Args { check, yes, to }),
         Some(Command::Check {
             files,
