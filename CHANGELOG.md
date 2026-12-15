@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-15
+
 ### Added
 
 - Complete as you type in the GUI's source pane: diagram headers, each Mermaid type's keywords, the names a diagram defines, `@{ shape }` names, `classDef` names, themes, DOT attributes, values, and colors, PlantUML keywords, `!` directives, `%` builtins, `skinparam` settings, and colors, and TeX commands in formulas. Hovering a word describes it, and go to definition jumps to a name's first mention.
@@ -18,7 +20,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Color the GUI status bar's error red and warning yellow; clicking it puts the source pane's cursor there.
 - Add About sirene to the GUI's sirene menu, showing the version, and a Help menu that opens the docs, the keys page, or the issue tracker. On macOS, add Hide sirene (cmd-h), Hide Others (cmd-alt-h), and Show All.
 - Add `sirene completions SHELL`, which prints a completion script for bash, zsh, fish, PowerShell, or elvish.
-- Release tarballs carry the man page `sirene.1` and bash, zsh, and fish completions, and the Homebrew formula installs them.
+- Ship the man page `sirene.1` and bash, zsh, and fish completions in the release tarballs, and install them with the Homebrew formula.
 
 ### Changed
 
