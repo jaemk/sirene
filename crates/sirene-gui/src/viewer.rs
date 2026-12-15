@@ -26,8 +26,8 @@ use crate::paint::{self, Metrics, Placement};
 use crate::settings::{self, FontChoice, Settings};
 use crate::styles::StylePanel;
 use crate::{
-    ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload, Save,
-    SaveAs, SelectAll, ToggleFonts, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
+    About, ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload,
+    Save, SaveAs, SelectAll, ToggleFonts, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -570,6 +570,17 @@ impl Viewer {
             }
         }
         cx.notify();
+    }
+
+    /// Shows the version, license, and home page in a dialog (GUISHE-15).
+    fn about(&mut self, _: &About, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, detail) = crate::about();
+        let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &["OK"], cx);
+        // The only answer is OK.
+        cx.spawn(async move |_, _| {
+            let _ = answer.await;
+        })
+        .detach();
     }
 
     fn toggle_fonts(&mut self, _: &ToggleFonts, window: &mut Window, cx: &mut Context<Self>) {
@@ -1166,6 +1177,7 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_styles))
             .on_action(cx.listener(Self::toggle_fonts))
+            .on_action(cx.listener(Self::about))
             .on_action(cx.listener(Self::next_diagram))
             .on_action(cx.listener(Self::previous_diagram))
             .on_action(cx.listener(Self::save_action))

@@ -2,7 +2,8 @@
 
 `sirene FILE` opens a window with the source on the left and a live drawing on the right.
 Secondary below is Cmd on macOS and Ctrl elsewhere. Every action is also in the menus: the menu
-bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all.
+bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all. Help
+opens these docs or the issue tracker, and sirene > About sirene shows the version.
 
 ## Source and drawing
 
