@@ -163,8 +163,38 @@ actions!(
         NextDiagram,
         /// Show a Markdown file's previous diagram block.
         PreviousDiagram,
+        /// Show the version, license, and home page.
+        About,
+        /// Open the documentation in the browser.
+        OpenDocs,
+        /// Open the list of keys in the browser.
+        OpenKeys,
+        /// Open the issue tracker in the browser.
+        ReportIssue,
+        /// Hide the app (macOS).
+        Hide,
+        /// Hide the other apps (macOS).
+        HideOthers,
+        /// Show every app (macOS).
+        ShowAll,
     ]
 );
+
+/// The documentation, its list of keys, and the issue tracker (GUISHE-15).
+pub const DOCS_URL: &str = "https://jaemk.github.io/sirene/";
+pub const KEYS_URL: &str = "https://jaemk.github.io/sirene/guide/keys.html";
+pub const ISSUES_URL: &str = "https://github.com/jaemk/sirene/issues";
+
+/// The About dialog's title and text (GUISHE-15).
+pub fn about() -> (String, String) {
+    (
+        format!("sirene {}", env!("CARGO_PKG_VERSION")),
+        format!(
+            "Diagram editor and viewer.\nMIT or Apache-2.0.\n{}",
+            env!("CARGO_PKG_REPOSITORY")
+        ),
+    )
+}
 
 /// Set the direction of the diagram, or of subgraph `subgraph` (WYSIWY-16).
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
@@ -373,6 +403,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", MoveLater, Some("Drawing")),
         KeyBinding::new(secondary!("shift-e"), ExportPng, None),
         KeyBinding::new(secondary!("shift-c"), CopyImage, None),
+        // The app menu's keys on macOS; elsewhere `ctrl-h` stays free.
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-h", Hide, None),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
         // Completion on request in the source pane (LSP-7).
         KeyBinding::new(
             "ctrl-space",
@@ -400,8 +435,21 @@ pub fn menus(recent: &[PathBuf]) -> Vec<Menu> {
         recent.push(MenuItem::separator());
     }
     recent.push(MenuItem::action("Clear Recent", ClearRecent));
+    let mut app = vec![
+        MenuItem::action("About sirene", About),
+        MenuItem::separator(),
+    ];
+    if cfg!(target_os = "macos") {
+        app.extend([
+            MenuItem::action("Hide sirene", Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+        ]);
+    }
+    app.push(MenuItem::action("Quit sirene", Quit));
     vec![
-        menu("sirene", vec![MenuItem::action("Quit sirene", Quit)]),
+        menu("sirene", app),
         menu(
             "File",
             vec![
@@ -478,6 +526,14 @@ pub fn menus(recent: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::action("Pan Down", Pan::new(0.0, -PAN_STEP)),
             ],
         ),
+        menu(
+            "Help",
+            vec![
+                MenuItem::action("sirene Documentation", OpenDocs),
+                MenuItem::action("Keys", OpenKeys),
+                MenuItem::action("Report an Issue", ReportIssue),
+            ],
+        ),
     ]
 }
 
@@ -511,6 +567,12 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &AppearanceSystem, cx| set_appearance(Appearance::System, cx));
     cx.on_action(|_: &AppearanceLight, cx| set_appearance(Appearance::Light, cx));
     cx.on_action(|_: &AppearanceDark, cx| set_appearance(Appearance::Dark, cx));
+    cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS_URL));
+    cx.on_action(|_: &OpenKeys, cx| cx.open_url(KEYS_URL));
+    cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
 }
 
 /// Whether windows draw the app menus themselves: everywhere but macOS, whose menu bar is the
@@ -926,11 +988,13 @@ mod tests {
                 .flat_map(|m| actions(&m.items))
                 .collect()
         };
-        assert_eq!(all(&[]).len(), 48);
+        // macOS adds Hide sirene, Hide Others, and Show All, and keys for the first two.
+        let mac = if cfg!(target_os = "macos") { 3 } else { 0 };
+        assert_eq!(all(&[]).len(), 52 + mac);
         let recent = [PathBuf::from("/a.mmd"), PathBuf::from("/b/c.mmd")];
         let names = all(&recent);
-        assert_eq!(names.len(), 50);
+        assert_eq!(names.len(), 54 + mac);
         assert!(names.contains(&"/b/c.mmd".to_owned()));
-        assert_eq!(key_bindings().len(), 41);
+        assert_eq!(key_bindings().len(), 41 + mac / 3 * 2);
     }
 }

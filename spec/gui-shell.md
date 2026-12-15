@@ -82,8 +82,11 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | ReverseEdge, LongerEdge, ShorterEdge | (menu) | reverse, lengthen, or shorten the selected edges (WYSIWY-14) |
 | SetShape, SetStroke, SetArrows | (right-click menu) | set the selected nodes' shape or edges' line (WYSIWY-14) |
 | ConnectTo, ConnectFrom | (right-click menu) | add edges to or from a node (WYSIWY-14) |
+| About | (menu) | show the version, license, and home page (GUISHE-15) |
+| OpenDocs, OpenKeys, ReportIssue | (menu) | open the docs, the keys page, or the issue tracker (GUISHE-15) |
+| Hide, HideOthers, ShowAll | cmd-h, cmd-alt-h, (menu) | hide sirene, hide the other apps, show them (macOS only) |
 
-The same actions are in the app menus (sirene, File, Edit, View; GUISHE-12). The window is built on GPUI Kit
+The same actions are in the app menus (sirene, File, Edit, View, Help; GUISHE-12). The window is built on GPUI Kit
 (`gpui-kit`: gpui-pre, gpui-base, gpui-component), whose light or dark theme follows GUISHE-6.
 
 ## GUISHE-6 Appearance
@@ -197,3 +200,12 @@ installed families, headed by `Default`, and a text size for the source pane and
 and size apply to the drawing, its exports, and CopyImage (DISPLA-13), and leave the shape bar's
 icons alone. A saved family that is not installed makes export and copy errors. Changes apply to
 every window and are saved at once. Tests: `crates/sirene-gui/tests/fonts.rs`.
+
+## GUISHE-15 About and Help
+
+The sirene menu starts with About sirene, which shows a dialog over the window titled
+`sirene VERSION`, with short lines (the dialog does not wrap on Linux) saying what it is, the
+license, and the repository URL, and an OK button. On macOS it then has Hide sirene, Hide Others, and Show All. The Help menu opens in the
+browser: sirene Documentation (`https://jaemk.github.io/sirene/`), Keys (its
+`guide/keys.html`), and Report an Issue (`https://github.com/jaemk/sirene/issues`). Tests:
+`about_and_help` in `crates/sirene-gui/tests/shell.rs`.

@@ -68,6 +68,35 @@ fn windows_draw_the_menus_without_a_platform_menu_bar(cx: &mut TestAppContext) {
     assert!(drawn.contains(&shown), "{drawn:?}");
 }
 
+/// About shows the version in a dialog; Help names the docs and the issue tracker (GUISHE-15).
+#[gpui::test]
+fn about_and_help(cx: &mut TestAppContext) {
+    let (title, detail) = sirene_gui::about();
+    assert_eq!(title, format!("sirene {}", env!("CARGO_PKG_VERSION")));
+    assert!(
+        detail.contains("https://github.com/jaemk/sirene"),
+        "{detail}"
+    );
+    let (_viewer, vcx) = open(cx, Document::untitled());
+    vcx.dispatch_action(sirene_gui::About);
+    vcx.run_until_parked();
+    assert!(vcx.has_pending_prompt());
+    vcx.simulate_prompt_answer("OK");
+    vcx.run_until_parked();
+    assert!(!vcx.has_pending_prompt());
+
+    let menus: Vec<String> = cx.update(|cx| {
+        cx.get_menus()
+            .expect("menus are set")
+            .iter()
+            .map(|m| m.name.to_string())
+            .collect()
+    });
+    assert_eq!(menus, ["sirene", "File", "Edit", "View", "Help"]);
+    assert!(sirene_gui::DOCS_URL.starts_with("https://"));
+    assert!(sirene_gui::KEYS_URL.starts_with(sirene_gui::DOCS_URL));
+}
+
 #[gpui::test]
 fn edit_menu_acts_on_the_source_text(cx: &mut TestAppContext) {
     let (viewer, vcx) = open(cx, Document::untitled());
