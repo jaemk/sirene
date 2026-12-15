@@ -611,7 +611,7 @@ impl<W: Write> Server<W> {
                 range: lines.range(usize::from(d.range.start())..usize::from(d.range.end())),
                 severity: Some(match d.severity {
                     Severity::Error => lsp::DiagnosticSeverity::ERROR,
-                    Severity::Warning => lsp::DiagnosticSeverity::WARNING,
+                    _ => lsp::DiagnosticSeverity::WARNING,
                 }),
                 source: Some("sirene".to_owned()),
                 message: d.message,
@@ -666,7 +666,8 @@ fn token_type(class: Class) -> Option<u32> {
         Class::Operator => 5,
         Class::Name => 6,
         Class::Attribute => 7,
-        Class::Punctuation => return None,
+        // Punctuation, and classes the protocol has no token type for.
+        _ => return None,
     })
 }
 

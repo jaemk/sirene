@@ -64,6 +64,7 @@ impl CompletionKind {
 }
 
 /// One completion item (LSP-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Completion {
     /// What the list shows, which is also the text inserted.
@@ -77,6 +78,7 @@ pub struct Completion {
 }
 
 /// What hovering a word shows (LSP-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hover {
     /// The word hovered.
@@ -109,6 +111,7 @@ impl SymbolKind {
 }
 
 /// A name a diagram defines (LSP-5).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
     pub name: String,

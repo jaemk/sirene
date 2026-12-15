@@ -62,4 +62,11 @@ for block in sirene_core::markdown::mermaid_blocks(md) {
 - Rendering returns `sirene_core::Result`. Errors retain typed causes through
   `std::error::Error::source()`; use `error.report()` to display the full causal chain.
 
+The documented API is the crate root and the `ascii`, `diagnostic`, `diagram`, `error`,
+`flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules. Modules
+hidden from these docs (each diagram type's parser and model, layout, math typesetting) are
+shared with sirene's editor and tests and are not covered by semver. `Kind`, `Lang`, `Diagram`,
+`Severity`, and `highlight::Class` are `#[non_exhaustive]`, so new diagram types and variants
+are not breaking changes.
+
 The behavior is specified in the repository's `spec/` directory.

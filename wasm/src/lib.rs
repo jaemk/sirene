@@ -29,7 +29,7 @@
 use std::cell::{Cell, RefCell};
 
 use sirene_core::ascii::Options;
-use sirene_core::diagnostic::{LineIndex, Severity};
+use sirene_core::diagnostic::LineIndex;
 use sirene_core::diagram::{self, Lang, Lowered};
 use sirene_core::highlight;
 use sirene_core::ide;
@@ -404,10 +404,7 @@ fn diagnostics_json(src: &str, lowered: &Lowered) -> String {
     let items: Vec<String> = (lowered.diagnostics.iter())
         .map(|d| {
             let (line, column) = index.line_col(d);
-            let severity = match d.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-            };
+            let severity = d.severity;
             format!(
                 r#"{{"severity":"{severity}","line":{line},"column":{column},"message":{}}}"#,
                 json_string(&d.message)

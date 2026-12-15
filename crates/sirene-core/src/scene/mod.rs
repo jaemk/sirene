@@ -46,40 +46,44 @@ mod xychart;
 
 use unicode_width::UnicodeWidthStr;
 
-pub use architecture::architecture;
-pub use block::block;
-pub use c4::c4;
-pub use cynefin::cynefin;
-pub use decor::decorated;
-pub use ditaa::ditaa;
-pub use equation::equation;
-pub use eventmodel::eventmodel;
-pub use gantt::gantt;
-pub use git::git_graph;
-pub use info::info;
-pub use ishikawa::ishikawa;
-pub use journey::journey;
-pub use kanban::kanban;
-pub use mindmap::mindmap;
-pub use packet::packet;
-pub use paint::{CONFIG, flowchart};
-pub use pie::pie;
-pub use quadrant::quadrant;
-pub use radar::radar;
-pub use railroad::railroad;
-pub use salt::salt;
-pub use sankey::sankey;
-pub use sequence::sequence;
+// Each diagram type's painter, for sirene-gui and the tests; not part of the documented API.
+#[doc(hidden)]
+pub use self::{
+    architecture::architecture,
+    block::block,
+    c4::c4,
+    cynefin::cynefin,
+    decor::decorated,
+    ditaa::ditaa,
+    equation::equation,
+    eventmodel::eventmodel,
+    gantt::gantt,
+    git::git_graph,
+    info::info,
+    ishikawa::ishikawa,
+    journey::journey,
+    kanban::kanban,
+    mindmap::mindmap,
+    packet::packet,
+    paint::{CONFIG, flowchart},
+    pie::pie,
+    quadrant::quadrant,
+    radar::radar,
+    railroad::railroad,
+    salt::salt,
+    sankey::sankey,
+    sequence::sequence,
+    timeline::timeline,
+    timing::timing,
+    treemap::treemap,
+    treeview::treeview,
+    venn::venn,
+    visio::visio,
+    wardley::wardley,
+    wire::wire,
+    xychart::xychart,
+};
 pub use style::parse_color;
-pub use timeline::timeline;
-pub use timing::timing;
-pub use treemap::treemap;
-pub use treeview::treeview;
-pub use venn::venn;
-pub use visio::visio;
-pub use wardley::wardley;
-pub use wire::wire;
-pub use xychart::xychart;
 
 /// A point in scene coordinates (pixels, y down).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

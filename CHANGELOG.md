@@ -25,6 +25,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show the GUI's shape bar only for flowcharts, the diagrams whose nodes take its shapes.
 - Draw the GUI's pane and bar borders in the window theme's border color instead of the diagram's subgraph color.
 - Keep a margin around the drawing in the GUI, and keep a fitted drawing below the shape bar.
+- `sirene_core`'s documented API is the crate root and the `ascii`, `diagnostic`, `diagram`,
+  `error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
+  The per-diagram parser and model modules, `layout`, `math`, `syntax`, and `scene`'s
+  per-diagram painters are hidden from the docs and not covered by semver.
+- `Kind`, `Lang`, `Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`,
+  `markdown::Block`, `theme::ThemeConfig`, and `ide::{Completion, Hover, Symbol}` are
+  `#[non_exhaustive]`: matches on them need a `_` arm, and they cannot be built with struct
+  literals outside `sirene_core`.
 
 ### Fixed
 

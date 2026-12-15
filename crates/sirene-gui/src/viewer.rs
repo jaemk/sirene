@@ -271,7 +271,7 @@ impl Viewer {
                     }
                     let severity = match p.severity {
                         Severity::Error => DiagnosticSeverity::Error,
-                        Severity::Warning => DiagnosticSeverity::Warning,
+                        _ => DiagnosticSeverity::Warning,
                     };
                     set.push(
                         Diagnostic::new(start..end, p.message.clone()).with_severity(severity),
@@ -906,7 +906,7 @@ impl Viewer {
         let theme = cx.theme();
         let color = match problem {
             Some(Severity::Error) => Some(theme.danger),
-            Some(Severity::Warning) => Some(theme.warning),
+            Some(_) => Some(theme.warning),
             None => None,
         };
         div()

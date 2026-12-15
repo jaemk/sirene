@@ -36,10 +36,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out

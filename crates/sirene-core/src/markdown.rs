@@ -8,6 +8,7 @@ pub use math::{MathBlock, MathKind, Part, parts};
 /// A fenced code block whose info string names a diagram language (`mermaid`, `dot`,
 /// `graphviz`, `plantuml`, or `puml`; see [`info_lang`]), at the top level or inside
 /// blockquotes and list items.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     /// The block's text, with the blockquote markers and the fence's indentation taken off

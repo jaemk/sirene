@@ -189,3 +189,11 @@ latest crates.io release, on pull requests and pushes to `main`. A change that b
 bumps the workspace `-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`; a major once
 past 1.0) in the same change, which the check accepts. `sirene-gui` and `sirene` are not checked:
 the editor's API serves the binary only.
+
+`sirene-core`'s documented API is the crate root and its `ascii`, `diagnostic`, `diagram`,
+`error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
+The other modules, and `scene`'s per-diagram painters, are `#[doc(hidden)]`: public for
+`sirene-gui`, `sirene-wasm`, and the tests, and outside the semver check. `Kind`, `Lang`,
+`Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown::Block`,
+`theme::ThemeConfig`, and `ide`'s `Completion`, `Hover`, and `Symbol` are `#[non_exhaustive]`.
+Tests: `crates/sirene-core/tests/root_api.rs`.

@@ -122,14 +122,9 @@ fn report_to(
     let lines = sirene_core::diagnostic::LineIndex::new(src);
     for d in &lowered.diagnostics {
         let (line, col) = lines.line_col(d);
-        let severity = match d.severity {
-            Severity::Error => {
-                errors = true;
-                "error"
-            }
-            Severity::Warning => "warning",
-        };
-        out.diagnostic(Some(name), Some(at(line, col)), severity, &d.message);
+        errors |= d.severity == Severity::Error;
+        let severity = d.severity.to_string();
+        out.diagnostic(Some(name), Some(at(line, col)), &severity, &d.message);
     }
     errors
 }
@@ -146,14 +141,9 @@ fn report_source_to(out: &mut Out, name: &str, source: &crate::Source, lowered: 
         crate::Source::Bytes(_) => {
             let mut errors = false;
             for d in &lowered.diagnostics {
-                let severity = match d.severity {
-                    Severity::Error => {
-                        errors = true;
-                        "error"
-                    }
-                    Severity::Warning => "warning",
-                };
-                out.diagnostic(Some(name), None, severity, &d.message);
+                errors |= d.severity == Severity::Error;
+                let severity = d.severity.to_string();
+                out.diagnostic(Some(name), None, &severity, &d.message);
             }
             errors
         }

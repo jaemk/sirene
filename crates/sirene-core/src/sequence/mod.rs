@@ -54,7 +54,7 @@ pub struct Participant {
     /// The alias, or the id.
     pub label: Text,
     pub kind: ParticipantKind,
-    /// The `box` it was declared in, an index into [`Sequence::boxes`].
+    /// The `box` it was declared in, an index into [`Sequence::groups`].
     pub group: Option<usize>,
 }
 
