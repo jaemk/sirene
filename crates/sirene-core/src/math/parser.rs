@@ -307,9 +307,10 @@ impl<'a> Parser<'a> {
         self.split_infix(body)
     }
 
-    /// A base and the scripts that follow it.
+    /// A base and the scripts that follow it. Groups recurse through here, so the scripts are
+    /// read in a function of their own to keep this frame small.
     fn parse_atom(&mut self) -> Result<Option<Node<'a>>, MathError> {
-        let mut base = self.parse_group("atom")?;
+        let base = self.parse_group("atom")?;
         // Nothing cannot take scripts; they find a base of their own next time.
         if matches!(
             base,
@@ -324,6 +325,11 @@ impl<'a> Parser<'a> {
         if self.mode == Mode::Text {
             return Ok(base);
         }
+        self.parse_scripts(base)
+    }
+
+    /// The scripts after `base`, and the limit controls of an operator.
+    fn parse_scripts(&mut self, mut base: Option<Node<'a>>) -> Result<Option<Node<'a>>, MathError> {
         let mut sup: Option<Node<'a>> = None;
         let mut sub: Option<Node<'a>> = None;
         loop {
@@ -1305,38 +1311,6 @@ mod tests {
         );
         assert_eq!(error("\\big{ab}"), "Invalid delimiter type 'ordgroup'");
         assert_eq!(error("\\left"), "Expected group as argument to '\\left'");
-    }
-
-    /// The deepest nesting the limits allow, braces and functions together, fits in the 2 MiB of a
-    /// test thread in a debug build (an optimized build needs a fraction of that, so a 1 MiB
-    /// WebAssembly stack is enough).
-    #[test]
-    fn the_deepest_allowed_nesting_fits_a_small_stack() {
-        let run = |source: String| {
-            std::thread::Builder::new()
-                .stack_size(2 * 1024 * 1024)
-                .spawn(move || {
-                    parse(&source)
-                        .map(|nodes| nodes.len())
-                        .map_err(|e| e.message)
-                })
-                .map(|handle| handle.join())
-        };
-        // Braces and `\left` together reach both limits.
-        let mixed = format!("{}x{}", "\\left({".repeat(60), "}\\right)".repeat(60));
-        assert!(matches!(run(mixed), Ok(Ok(_))));
-        for source in [
-            "{".repeat(100),
-            "\\left(".repeat(100),
-            "\\displaystyle ".repeat(100),
-            "\\bf ".repeat(100),
-            "\\color{red}".repeat(100),
-            "\\mathbf{".repeat(100),
-            "\\frac{".repeat(100),
-            "x^{".repeat(100),
-        ] {
-            assert!(matches!(run(source), Ok(Ok(_))));
-        }
     }
 
     #[test]

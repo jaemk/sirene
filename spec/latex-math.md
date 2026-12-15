@@ -69,7 +69,8 @@ silent difference.
 
 ## LMATH-6 Limits
 
-As LANGS-8: groups nest at most 64 deep, a formula is at most 64 KiB of source, macro expansion
+As LANGS-8: groups nest at most 32 deep (half of LANGS-8's depth, so the deepest formula is
+parsed, laid out, and drawn in a 1 MiB stack in a debug build), a formula is at most 64 KiB of source, macro expansion
 is at most 10,000 steps and 1 MiB of output (checked while a body is built, so an argument
 repeated many times in one body is stopped before it is allocated), the tokens a `\def`
 parameter must be followed by are at most 256, a table has at most 256 cells per side, and a
@@ -330,7 +331,7 @@ More deviations (LMATH-T9):
 | `\def` as a script argument | "Got function '\def' with no arguments as superscript" | the script reads what follows the definition (`2^\def\foo{1}2` is `2^2`) | definitions are macros (the row above) |
 | Parse nodes | JS objects with a `type` string | `Node { kind: NodeKind, mode, span }`, one enum | LMATH-13 |
 | Bare size text | the longest run of tokens that fits a size, without limit | at most 64 bytes (`MAX_SIZE_TEXT`) | each token is tested against the text so far; LMATH-6 |
-| Nesting depth | none | braces and functions together at most `MAX_DEPTH` (64) | the parser recurses; LMATH-6 |
+| Nesting depth | none | braces and functions together at most `MAX_DEPTH` (32) | the parser recurses; LMATH-6 |
 | `\@char` of a lone surrogate (`\@char{55296}`) | a string with that code unit | "\@char with invalid code point 55296" | a Rust `char` is a scalar value |
 | `\href`, `\url`, `\includegraphics`, `\htmlClass`, `\htmlId`, `\htmlStyle`, `\htmlData` | run if the `trust` setting allows | always as KaTeX does with `trust` off: the command's name in `#cc0000` | no `trust` setting; a link or an attribute from formula text is not wanted (LPA-2) |
 
@@ -409,9 +410,11 @@ Parser (`ast.rs`, `parser.rs`, `functions.rs`, `unicode_data.rs`), the first of 
   give the command's name in the error color, as KaTeX does when the formula is not trusted. `\sout` in math mode is a
   KaTeX strict-mode warning, which the parser does not report.
   Stack: braces and functions share one nesting budget of `MAX_DEPTH` (the parser reads both by
-  recursion), and the functions that read the rest of the group are built in a function of their
-  own so the frames of that recursion stay small. A test runs the deepest allowed mixes on a
-  2 MiB thread.
+  recursion). A debug build gives each temporary of a function its own stack slot, so the
+  functions on the recursive paths (`parse_atom`, `parse_argument`, `build_open`, and layout's
+  `build` and `supsub`) only dispatch, and each case is a function of its own.
+  `hardening_tests.rs` typesets and draws the deepest accepted nesting of each construct that
+  recurses on a 1 MiB thread.
   Environments (`parser/environments.rs`): `\begin{name} ... \end{name}` reads the name as text,
   the environment's arguments, and its body, then reads its own `\end` and checks the names
   ("Mismatch: \begin{x} matched by \end{y}"). Tables are `Array` nodes (`parse_array`): cells

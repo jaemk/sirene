@@ -31,9 +31,10 @@ use std::ops::Range;
 
 use super::{
     MathError,
-    ast::{MathClass, Node, NodeKind},
+    ast::{MathClass, Measurement, Node, NodeKind, StyleName},
     boxes::Bx,
     options::{Em, MathFont, Options},
+    symbols::Mode,
 };
 
 /// Lays out a formula: its nodes in display or text style at `\normalsize`.
@@ -328,24 +329,16 @@ fn group<'t>(atoms: Vec<Atom<'t>>, class: Option<Class>, options: &Options<'_>) 
     Built::One(Atom::new(bx, class, options))
 }
 
-/// One node, as the HTML builder of its KaTeX type.
+/// One node, as the HTML builder of its KaTeX type. Nodes nest through here, so an arm that needs
+/// more than one call has a function of its own: a debug build gives each temporary of a
+/// function its own stack slot, and this frame is on the stack once or twice per level.
 fn build<'t>(node: &'t Node<'_>, options: &Options<'t>) -> Result<Built<'t>, MathError> {
     let span = node.span.clone();
     let mode = node.mode;
     match &node.kind {
         NodeKind::Symbol { group, name } => symbol::symbol(*group, *name, mode, options, span),
-        NodeKind::CharCode(c) => {
-            let text = Cow::Owned(c.to_string());
-            symbol::ord(text, None, false, mode, options, span)
-        }
-        NodeKind::Group { body, semisimple } => {
-            if *semisimple {
-                Ok(Built::Many(expression(body, options, Grouping::Partial)?))
-            } else {
-                let atoms = expression(body, options, Grouping::Group)?;
-                Ok(group(atoms, Some(Class::Ord), options))
-            }
-        }
+        NodeKind::CharCode(c) => char_code(*c, mode, options, span),
+        NodeKind::Group { body, semisimple } => group_node(body, *semisimple, options),
         NodeKind::SupSub { base, sup, sub } => {
             scripts::supsub(base.as_deref(), sup.as_deref(), sub.as_deref(), options)
         }
@@ -375,51 +368,18 @@ fn build<'t>(node: &'t Node<'_>, options: &Options<'t>) -> Result<Built<'t>, Mat
             style,
             body,
             reset_font,
-        } => {
-            let mut inner = options.having_style((*style).into());
-            if *reset_font {
-                inner.font = None;
-            }
-            sizing_group(body, &inner, options)
-        }
-        NodeKind::Sizing { size, body } => sizing_group(body, &options.having_size(*size), options),
-        NodeKind::Color { color, body } => {
-            let inner = options.with_color(color);
-            Ok(Built::Many(expression(body, &inner, Grouping::Partial)?))
-        }
-        NodeKind::Kern { dimension } => Ok(Built::One(Atom::space(
-            Bx::kern(options.length(dimension, span)?),
-            options,
-        ))),
-        NodeKind::Font { font, body } => {
-            let Some(font) = MathFont::from_name(font) else {
-                return Err(not_yet(&format!("the font {font}"), span));
-            };
-            build(body, &options.with_font(font))
-        }
-        NodeKind::Text { body, font } => {
-            let inner = symbol::text_options(*font, options);
-            let atoms = expression(body, &inner, Grouping::Group)?;
-            Ok(group(atoms, Some(Class::Ord), &inner))
-        }
-        NodeKind::MClass { class, body, .. } => {
-            let atoms = expression(body, options, Grouping::Group)?;
-            Ok(group(atoms, Some((*class).into()), options))
-        }
+        } => styling(*style, body, *reset_font, options),
+        NodeKind::Sizing { size, body } => sizing(*size, body, options),
+        NodeKind::Color { color, body } => color_node(color, body, options),
+        NodeKind::Kern { dimension } => kern(dimension, options, span),
+        NodeKind::Font { font, body } => font_node(font, body, options, span),
+        NodeKind::Text { body, font } => text(body, *font, options),
+        NodeKind::MClass { class, body, .. } => mclass(*class, body, options),
         NodeKind::Rule {
             shift,
             width,
             height,
-        } => {
-            let width = options.length(width, span.clone())?;
-            let height = options.length(height, span.clone())?;
-            let shift = match shift {
-                Some(shift) => options.length(shift, span)?,
-                None => Em::ZERO,
-            };
-            let rule = Bx::rule(width, height + shift, -shift, options);
-            Ok(Built::One(Atom::new(rule, Some(Class::Ord), options)))
-        }
+        } => rule(shift.as_ref(), (width, height), options, span),
         NodeKind::Internal => Ok(Built::Many(Vec::new())),
 
         // Delimiters and roots.
@@ -548,11 +508,135 @@ fn build<'t>(node: &'t Node<'_>, options: &Options<'t>) -> Result<Built<'t>, Mat
         | NodeKind::ColorToken(_)
         | NodeKind::Environment { .. }
         | NodeKind::Raw { .. }
-        | NodeKind::Url { .. } => Err(MathError::new(
-            format!("Got group of unknown type: '{}'", node.kind.type_name()),
-            span,
-        )),
+        | NodeKind::Url { .. } => Err(unknown_type(node, span)),
     }
+}
+
+/// `\@char{65}`: the character as an ordinary symbol.
+fn char_code<'t>(
+    c: char,
+    mode: Mode,
+    options: &Options<'t>,
+    span: Range<usize>,
+) -> Result<Built<'t>, MathError> {
+    symbol::ord(Cow::Owned(c.to_string()), None, false, mode, options, span)
+}
+
+/// A braced group, an ordinary atom, or a semisimple one (`\begingroup`), whose atoms stay in
+/// the list around it.
+fn group_node<'t>(
+    body: &'t [Node<'_>],
+    semisimple: bool,
+    options: &Options<'t>,
+) -> Result<Built<'t>, MathError> {
+    if semisimple {
+        Ok(Built::Many(expression(body, options, Grouping::Partial)?))
+    } else {
+        let atoms = expression(body, options, Grouping::Group)?;
+        Ok(group(atoms, Some(Class::Ord), options))
+    }
+}
+
+/// The body in a style, with the font reset for `reset_font`.
+fn styling<'t>(
+    style: StyleName,
+    body: &'t [Node<'_>],
+    reset_font: bool,
+    options: &Options<'t>,
+) -> Result<Built<'t>, MathError> {
+    let mut inner = options.having_style(style.into());
+    if reset_font {
+        inner.font = None;
+    }
+    sizing_group(body, &inner, options)
+}
+
+/// The body in a size, 1 to 11.
+fn sizing<'t>(
+    size: u8,
+    body: &'t [Node<'_>],
+    options: &Options<'t>,
+) -> Result<Built<'t>, MathError> {
+    sizing_group(body, &options.having_size(size), options)
+}
+
+/// The body in a color, its atoms kept in the list around it.
+fn color_node<'t>(
+    color: &'t str,
+    body: &'t [Node<'_>],
+    options: &Options<'t>,
+) -> Result<Built<'t>, MathError> {
+    let inner = options.with_color(color);
+    Ok(Built::Many(expression(body, &inner, Grouping::Partial)?))
+}
+
+/// A kern: space of the given length.
+fn kern<'t>(
+    dimension: &Measurement,
+    options: &Options<'t>,
+    span: Range<usize>,
+) -> Result<Built<'t>, MathError> {
+    let space = Bx::kern(options.length(dimension, span)?);
+    Ok(Built::One(Atom::space(space, options)))
+}
+
+/// The body in a math font.
+fn font_node<'t>(
+    font: &str,
+    body: &'t Node<'_>,
+    options: &Options<'t>,
+    span: Range<usize>,
+) -> Result<Built<'t>, MathError> {
+    let Some(font) = MathFont::from_name(font) else {
+        return Err(not_yet(&format!("the font {font}"), span));
+    };
+    build(body, &options.with_font(font))
+}
+
+/// Text in the font of its command, as one ordinary atom.
+fn text<'t>(
+    body: &'t [Node<'_>],
+    font: Option<&str>,
+    options: &Options<'t>,
+) -> Result<Built<'t>, MathError> {
+    let inner = symbol::text_options(font, options);
+    let atoms = expression(body, &inner, Grouping::Group)?;
+    Ok(group(atoms, Some(Class::Ord), &inner))
+}
+
+/// The body as one atom of a class.
+fn mclass<'t>(
+    class: MathClass,
+    body: &'t [Node<'_>],
+    options: &Options<'t>,
+) -> Result<Built<'t>, MathError> {
+    let atoms = expression(body, options, Grouping::Group)?;
+    Ok(group(atoms, Some(class.into()), options))
+}
+
+/// A rule of a width and height, raised by `shift`.
+fn rule<'t>(
+    shift: Option<&Measurement>,
+    (width, height): (&Measurement, &Measurement),
+    options: &Options<'t>,
+    span: Range<usize>,
+) -> Result<Built<'t>, MathError> {
+    let width = options.length(width, span.clone())?;
+    let height = options.length(height, span.clone())?;
+    let shift = match shift {
+        Some(shift) => options.length(shift, span)?,
+        None => Em::ZERO,
+    };
+    let rule = Bx::rule(width, height + shift, -shift, options);
+    Ok(Built::One(Atom::new(rule, Some(Class::Ord), options)))
+}
+
+/// A node that only stands as a function's argument, which has no layout of its own.
+fn unknown_type(node: &Node<'_>, span: Range<usize>) -> MathError {
+    MathError::new(
+        format!("Got group of unknown type: '{}'", node.kind.type_name()),
+        span,
+    )
 }
 
 #[cfg(test)]

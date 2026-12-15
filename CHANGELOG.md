@@ -59,6 +59,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Read deeply nested `skinparam` and `<style>` blocks in linear time; the element part of a key is held to 128 bytes.
 - Stop PlantUML preprocessing at the first expression that passes the 16 MiB text or nesting bound, with one error, and keep the `@end` line after a stop, so it is not also reported missing.
 - Ignore a non-positive or non-finite size in `Theme::with_font_size`, and write the default fonts for an empty family in `svg::write_with_font`.
+- Nest math formulas at most 32 deep, down from 64, and use smaller stack frames in the math parser and layout, so the deepest formula fits a 1 MiB stack in a debug build instead of overflowing a 2 MiB thread.
 
 ## [0.9.0] - 2026-12-11
 

@@ -8,8 +8,10 @@ pub(crate) const MAX_SOURCE: usize = 64 * 1024;
 /// The TeX an AsciiMath source translates to is at most this long (the TeX lexer's own bound).
 pub(crate) const MAX_TRANSLATED_TEX: usize = MAX_SOURCE;
 
-/// Groups, scripts, and environments nest at most this deep (shared with every other language).
-pub(crate) const MAX_DEPTH: usize = crate::lines::MAX_DEPTH;
+/// Groups, scripts, and environments nest at most this deep: half the depth other languages
+/// allow, since a level of a formula is parsed, laid out, and drawn by recursion, and the deepest
+/// nesting must fit a 1 MiB stack in a debug build.
+pub(crate) const MAX_DEPTH: usize = 32;
 
 /// Macro expansion runs at most this many steps.
 pub(crate) const MAX_EXPANSIONS: usize = 10_000;

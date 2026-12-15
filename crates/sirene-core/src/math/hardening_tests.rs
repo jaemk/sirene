@@ -139,7 +139,7 @@ fn ascii_fails_where_layout_fails() {
 fn items_drawn_far_from_an_empty_box_are_an_error() {
     let rlap = format!("\\mathrlap{{{}x}}", "\\kern1000em".repeat(11));
     assert!(typeset_error(&rlap).contains("further than"), "{rlap:.60}");
-    let nested = "\\smash{\\raisebox{1000em}{".repeat(30) + "x" + &"}}".repeat(30);
+    let nested = "\\smash{\\raisebox{1000em}{".repeat(15) + "x" + &"}}".repeat(15);
     let message = typeset_error(&nested);
     assert!(message.contains("further than"), "{message}");
     // A shift inside the bound still draws.
@@ -196,6 +196,73 @@ fn a_raised_box_within_the_cap_is_kept_and_past_it_is_an_error() {
     assert!(formula.ascent >= 1000.0 && formula.ascent <= 10_000.0);
     let src = "\\kern1000em".repeat(11);
     assert!(typeset_error(&src).contains("larger than"));
+}
+
+/// The stack that the deepest nesting the limits allow must fit in, in a debug build: half the
+/// 2 MiB a spawned thread gets by default, so larger frames on another target still fit.
+const STACK: usize = 1024 * 1024;
+
+/// Each construct that recurses, as the text that opens a level and the text that closes it.
+const NESTING: &[(&str, &str)] = &[
+    ("{", "}"),
+    ("\\sqrt{", "}"),
+    ("\\frac{", "}{y}"),
+    ("\\binom{", "}{y}"),
+    ("x^{", "}"),
+    ("x_{", "}"),
+    ("\\left(", "\\right)"),
+    ("\\left({", "}\\right)"),
+    ("\\begin{matrix}", "\\end{matrix}"),
+    ("\\begin{array}{c}", "\\end{array}"),
+    ("\\begin{aligned}", "\\end{aligned}"),
+    ("\\color{red}", ""),
+    ("\\color{red}{", "}"),
+    ("\\textcolor{red}{", "}"),
+    ("\\bf ", ""),
+    ("\\Large ", ""),
+    ("\\displaystyle ", ""),
+    ("\\textbf{", "}"),
+    ("\\mathbf{", "}"),
+    ("\\text{$", "$}"),
+    ("\\text{\\(", "\\)}"),
+    ("\\raisebox{1em}{", "}"),
+    ("\\smash{", "}"),
+    ("\\boxed{", "}"),
+    ("\\overline{", "}"),
+    ("\\underbrace{", "}"),
+    ("\\hat{", "}"),
+    ("\\overset{a}{", "}"),
+    ("\\operatorname{", "}"),
+    ("\\mathop{", "}"),
+    ("\\cancel{", "}"),
+    ("\\xrightarrow{", "}"),
+];
+
+/// Typesets and renders the deepest nesting of each construct that is accepted, and the levels
+/// past it, which are an error, on a thread with `STACK` bytes of stack. A stack overflow aborts
+/// the test binary rather than failing this test.
+#[test]
+fn the_deepest_nesting_fits_in_a_small_stack() {
+    let run = || {
+        for &(open, close) in NESTING {
+            let accepted = (1..=super::limits::MAX_DEPTH + 1).rev().find(|&n| {
+                let src = format!("{}x{}", open.repeat(n), close.repeat(n));
+                [MathStyle::Display, MathStyle::Text]
+                    .into_iter()
+                    .all(|style| {
+                        let _ = ascii_formula(&src, style);
+                        typeset(&src, style).is_ok()
+                    })
+            });
+            assert!(accepted.is_some(), "no nesting of `{open}` is accepted");
+        }
+    };
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 fn piece() -> impl Strategy<Value = String> {
