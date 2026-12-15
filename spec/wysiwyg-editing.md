@@ -162,7 +162,8 @@ The same edits are actions (GUISHE-5). Tests: `crates/sirene-gui/tests/context_m
 
 ## WYSIWY-15 Shape bar and quick adds
 
-A bar at the top left of the drawing has a button for each of rect, rounded, stadium, diamond,
+In a Mermaid flowchart, whose nodes take shapes, a bar at the top left of the drawing has a
+button for each of rect, rounded, stadium, diamond,
 hexagon, circle, cylinder, and lean right, each showing that shape as the drawing draws it, with
 an "Add SHAPE" tooltip. A button runs AddShape: like AddNode (WYSIWY-11), a node labelled
 `New node`, linked from the one selected node if there is one, then selected with its label

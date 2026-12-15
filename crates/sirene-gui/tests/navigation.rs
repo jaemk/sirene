@@ -70,9 +70,10 @@ fn large_drawings_fit_on_open(cx: &mut TestAppContext) {
     assert!(zoom < 1.0, "{zoom}");
     assert_eq!(pan, Point::default());
     let width = vcx.update(|window, cx| viewer.update(cx, |v, _| v.scene(window).width));
-    let area = viewer.read_with(vcx, |v, _| v.drawing_area());
+    // Inside the frame: a margin all around, and below the shape bar.
+    let frame = viewer.read_with(vcx, |v, _| v.frame());
     assert!(
-        (zoom * width - f32::from(area.size.width)).abs() < 2.0,
+        (zoom * width - f32::from(frame.size.width)).abs() < 2.0,
         "{zoom} {width}"
     );
 
@@ -107,8 +108,7 @@ fn zoom_to_selection(cx: &mut TestAppContext) {
     let center = cx
         .update(|window, cx| viewer.update(cx, |v, _| v.item_center(&far, window)))
         .unwrap();
-    let area = viewer.read_with(cx, |v, _| v.drawing_area());
-    let mid = area.center();
+    let mid = viewer.read_with(cx, |v, _| v.frame()).center();
     assert!((center.x - mid.x).abs() < px(1.0) && (center.y - mid.y).abs() < px(1.0));
 
     // A wide selection zooms out to fit it.

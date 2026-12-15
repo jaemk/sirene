@@ -15,9 +15,20 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Add a `render` fuzz target that draws each input as SVG and text, run in CI.
 - Read Markdown files in `sirene lsp`: completion, hover, references, symbols, highlighting, and diagnostics in each Mermaid, DOT, and PlantUML block and each formula, and the block names after an opening fence. Add `sirene_core::ide::markdown`.
 - Add an `ide` fuzz target that checks completion, hover, references, and symbols at any offset, run in CI.
+- Color the GUI status bar's error red and warning yellow; clicking it puts the source pane's cursor there.
+
+### Changed
+
+- Show the GUI's shape bar only for flowcharts, the diagrams whose nodes take its shapes.
+- Draw the GUI's pane and bar borders in the window theme's border color instead of the diagram's subgraph color.
+- Keep a margin around the drawing in the GUI, and keep a fitted drawing below the shape bar.
 
 ### Fixed
 
+- Show which Width, Line, and Edit buttons are on in the GUI's styles panel.
+- Make secondary-shift-] and secondary-shift-[ step through a Markdown file's diagrams on Linux.
+- Underline a diagnostic at the end of a line in the GUI's source pane, where an empty range had nothing to underline.
+- Keep the GUI status bar's height when the diagram switcher shows.
 - List PlantUML and Graphviz DOT in the Homebrew formula and cask descriptions.
 - Keep edges between lanes of a left-right swimlane chart off the lane titles: the lanes start with a band as long as the widest title, as Mermaid's do.
 - Draw a PlantUML activity's `end` as a crossed circle, distinct from `stop`.

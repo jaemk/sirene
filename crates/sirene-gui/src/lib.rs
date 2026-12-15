@@ -319,8 +319,19 @@ macro_rules! secondary {
     };
 }
 
+/// Secondary-shift-] and secondary-shift-[ as the platform reports them: Linux and FreeBSD name
+/// a shifted symbol by the symbol it types, without shift (`ctrl-}`).
+const fn next_previous_keys() -> (&'static str, &'static str) {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        ("ctrl-}", "ctrl-{")
+    } else {
+        (secondary!("shift-]"), secondary!("shift-["))
+    }
+}
+
 /// Key bindings (GUISHE-5).
 pub fn key_bindings() -> Vec<KeyBinding> {
+    let (next, previous) = next_previous_keys();
     vec![
         KeyBinding::new(secondary!("="), ZoomIn, None),
         KeyBinding::new(secondary!("+"), ZoomIn, None),
@@ -334,8 +345,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary!("shift-s"), SaveAs, None),
         KeyBinding::new(secondary!("e"), ToggleSource, None),
         KeyBinding::new(secondary!("i"), ToggleStyles, None),
-        KeyBinding::new(secondary!("shift-]"), NextDiagram, None),
-        KeyBinding::new(secondary!("shift-["), PreviousDiagram, None),
+        KeyBinding::new(next, NextDiagram, None),
+        KeyBinding::new(previous, PreviousDiagram, None),
         KeyBinding::new(secondary!("w"), CloseWindow, None),
         KeyBinding::new(secondary!("q"), Quit, None),
         KeyBinding::new(secondary!("shift-n"), AddNode, None),

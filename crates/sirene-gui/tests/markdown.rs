@@ -109,6 +109,27 @@ fn blocks_are_edited_in_place(cx: &mut TestAppContext) {
     assert_eq!(status(&viewer, cx), "notes.md");
 }
 
+/// Secondary-shift-] and [ as the platform reports them: Linux names the symbol shift types.
+#[gpui::test]
+fn keys_step_through_blocks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "notes.md", MD);
+    let (viewer, cx) = open(cx, Document::open(&path));
+    let (next, previous) = if cfg!(target_os = "linux") {
+        ("ctrl-}".to_owned(), "ctrl-{".to_owned())
+    } else {
+        (
+            format!("{SECONDARY}-shift-]"),
+            format!("{SECONDARY}-shift-["),
+        )
+    };
+    let block = |cx: &mut VisualTestContext| viewer.read_with(cx, |v, _| v.doc.block_info());
+    cx.simulate_keystrokes(&next);
+    assert_eq!(block(cx), Some((2, 2, 15)));
+    cx.simulate_keystrokes(&previous);
+    assert_eq!(block(cx), Some((1, 2, 6)));
+}
+
 #[gpui::test]
 fn a_file_without_blocks_gets_one(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

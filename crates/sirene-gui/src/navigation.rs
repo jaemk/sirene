@@ -8,8 +8,9 @@ use crate::drawing::Item;
 use crate::viewer::{MAX_ZOOM, MIN_ZOOM, Viewer};
 use crate::{Pan, SelectAll, SelectNext, SelectPrevious, ZoomToSelection};
 
-/// Room left around the selection by ZoomToSelection, in screen pixels.
-const MARGIN: f32 = 40.0;
+/// Room left around the selection by ZoomToSelection, in screen pixels, inside the frame
+/// (`viewer::PAD`), so 40px in all from the edges of the drawing area.
+const MARGIN: f32 = 24.0;
 /// ZoomToSelection never zooms past this.
 pub const SELECTION_ZOOM: f32 = 2.0;
 /// How far an arrow key pans, and with shift.
@@ -70,7 +71,7 @@ impl Viewer {
         let Some((lo, hi)) = self.scene_bounds(&items, window) else {
             return;
         };
-        let view = self.viewport.get();
+        let view = self.frame();
         let room = |side: Pixels| (f32::from(side) - 2.0 * MARGIN).max(1.0);
         let zoom = (room(view.size.width) / (hi.x - lo.x).max(1.0))
             .min(room(view.size.height) / (hi.y - lo.y).max(1.0))
@@ -85,7 +86,7 @@ impl Viewer {
         let Some((lo, hi)) = self.item_bounds(item, window) else {
             return;
         };
-        let view = self.viewport.get();
+        let view = self.frame();
         let (vlo, vhi) = (
             view.origin,
             view.origin + point(view.size.width, view.size.height),
