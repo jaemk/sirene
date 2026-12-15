@@ -237,6 +237,9 @@ sirene completions zsh > ~/.zfunc/_sirene        # with ~/.zfunc in $fpath
 sirene completions fish > ~/.config/fish/completions/sirene.fish
 ```
 
+Each release tarball has these three under `completions/`, with the man page `sirene.1`; the
+Homebrew formula installs them.
+
 ## `sirene update`
 
 Replaces the running binary with the latest release, or the one `--to VERSION` names, after

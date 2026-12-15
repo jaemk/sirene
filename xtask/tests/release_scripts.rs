@@ -373,6 +373,14 @@ const FORMULA_TARGETS: [&str; 4] = [
     "x86_64-unknown-linux-gnu",
 ];
 
+/// The formula's installs of the man page and completions `release-archive.sh` packs.
+const DOCS_INSTALLS: [&str; 4] = [
+    "man1.install \"sirene.1\"",
+    "bash_completion.install \"completions/sirene.bash\" => \"sirene\"",
+    "zsh_completion.install \"completions/_sirene\"",
+    "fish_completion.install \"completions/sirene.fish\"",
+];
+
 #[test]
 fn update_formula_writes_each_tarball_checksum() {
     let dir = scratch_dir();
@@ -395,6 +403,9 @@ fn update_formula_writes_each_tarball_checksum() {
     assert!(text.contains("class Sirene < Formula\n"), "{text}");
     assert!(text.contains("  version \"1.2.3\"\n"), "{text}");
     assert!(text.contains("    bin.install \"sirene\"\n"), "{text}");
+    for line in DOCS_INSTALLS {
+        assert!(text.contains(&format!("    {line}\n")), "{line}:\n{text}");
+    }
     for target in FORMULA_TARGETS {
         let sum = sha256(&dist.join(format!("sirene-1.2.3-{target}.tar.gz")));
         let url = format!(
@@ -817,6 +828,25 @@ fn the_release_tarballs_carry_the_notices() {
     }
 }
 
+/// The Intel macOS leg cross-builds on an Apple Silicon runner, so its man page and completions
+/// come from a host build named by `SIRENE_DOCS_BIN`.
+#[test]
+fn the_cross_built_tarball_takes_its_docs_from_a_host_build() {
+    let workflow = read(&repo_root().join(".github/workflows/release.yml"));
+    assert!(
+        workflow.contains("          - target: x86_64-apple-darwin\n            os: macos-15\n")
+    );
+    let leg = &workflow[workflow
+        .find("          - target: x86_64-apple-darwin\n")
+        .unwrap()..];
+    let leg = &leg[..leg
+        .find("          - target: aarch64-unknown-linux-gnu\n")
+        .unwrap()];
+    assert!(leg.contains("            docs: host\n"), "{leg}");
+    assert!(workflow.contains("        if: matrix.docs == 'host'\n"));
+    assert!(workflow.contains("echo \"SIRENE_DOCS_BIN=target/release/sirene\" >> \"$GITHUB_ENV\""));
+}
+
 /// The release carries sirene-wasm: the `release` job waits for the `wasm` job and
 /// uploads its tarball with the others, so SHA256SUMS lists it.
 #[test]
@@ -911,25 +941,44 @@ fn release_assembly_rejects_missing_and_extra_linux_assets() {
     assert!(!invoke().status.success());
 }
 
+/// A stand-in `sirene` that answers `man` and `completions SHELL` with `NAME: ARGS`.
+fn stub_sirene(path: &Path, name: &str) {
+    write_exec(path, &format!("#!/bin/sh\necho \"{name}: $*\"\n"));
+}
+
+/// Packs `binary` for x86_64-unknown-linux-gnu into `dir/archives`, with `docs_bin` as
+/// `SIRENE_DOCS_BIN` when given, and returns the archive.
+fn pack(dir: &Path, binary: &Path, docs_bin: Option<&Path>) -> PathBuf {
+    let dest = dir.join("archives");
+    let mut cmd = Command::new("bash");
+    cmd.arg(repo_root().join("bin/release-archive.sh"))
+        .args(["pack", "1.2.3", "x86_64-unknown-linux-gnu"])
+        .arg(binary)
+        .arg(&dest)
+        .current_dir(repo_root())
+        .env_remove("SIRENE_DOCS_BIN");
+    if let Some(docs_bin) = docs_bin {
+        cmd.env("SIRENE_DOCS_BIN", docs_bin);
+    }
+    let packed = output(&mut cmd);
+    assert!(packed.status.success(), "{}", stderr(&packed));
+    dest.join("sirene-1.2.3-x86_64-unknown-linux-gnu.tar.gz")
+}
+
+/// The file at `name` in `archive`.
+fn archived(archive: &Path, name: &str) -> String {
+    let out = output(Command::new("tar").arg("-xzOf").arg(archive).arg(name));
+    assert!(out.status.success(), "{name}: {}", stderr(&out));
+    stdout(&out)
+}
+
 #[test]
 fn release_archive_round_trip() {
     let dir = scratch_dir();
     let binary = dir.path().join("binary");
-    std::fs::write(&binary, b"binary fixture").unwrap();
-    let dest = dir.path().join("archives");
+    stub_sirene(&binary, "binary");
     let unpack = dir.path().join("unpack");
-    let packed = run(
-        "release-archive.sh",
-        &[
-            "pack",
-            "1.2.3",
-            "x86_64-unknown-linux-gnu",
-            binary.to_str().unwrap(),
-            dest.to_str().unwrap(),
-        ],
-    );
-    assert!(packed.status.success(), "{}", stderr(&packed));
-    let archive = dest.join("sirene-1.2.3-x86_64-unknown-linux-gnu.tar.gz");
+    let archive = pack(dir.path(), &binary, None);
     let extracted = run(
         "release-archive.sh",
         &[
@@ -939,9 +988,66 @@ fn release_archive_round_trip() {
         ],
     );
     assert!(extracted.status.success(), "{}", stderr(&extracted));
+    assert_eq!(read(&unpack.join("sirene")), read(&binary));
+}
+
+/// The archive carries the man page and the bash, zsh, and fish completions the formula installs
+/// (CLI-20), written by the packed binary.
+#[test]
+fn release_archive_carries_the_man_page_and_completions() {
+    let dir = scratch_dir();
+    let binary = dir.path().join("binary");
+    stub_sirene(&binary, "binary");
+    let archive = pack(dir.path(), &binary, None);
+    let listed = output(Command::new("tar").arg("-tzf").arg(&archive));
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    let mut names: Vec<String> = stdout(&listed)
+        .lines()
+        .map(|l| l.trim_start_matches("./").to_owned())
+        .collect();
+    names.sort();
     assert_eq!(
-        std::fs::read(unpack.join("sirene")).unwrap(),
-        b"binary fixture"
+        names,
+        [
+            "LICENSE-APACHE",
+            "LICENSE-MIT",
+            "THIRD-PARTY-NOTICES",
+            "completions/",
+            "completions/_sirene",
+            "completions/sirene.bash",
+            "completions/sirene.fish",
+            "sirene",
+            "sirene.1",
+        ]
+    );
+    assert_eq!(archived(&archive, "sirene.1"), "binary: man\n");
+    for (file, shell) in [
+        ("completions/sirene.bash", "bash"),
+        ("completions/_sirene", "zsh"),
+        ("completions/sirene.fish", "fish"),
+    ] {
+        assert_eq!(
+            archived(&archive, file),
+            format!("binary: completions {shell}\n")
+        );
+    }
+}
+
+/// A cross build's binary cannot run, so `SIRENE_DOCS_BIN` names a host build to write the man
+/// page and completions; the archive still carries the cross-built binary.
+#[test]
+fn release_archive_takes_the_docs_from_sirene_docs_bin() {
+    let dir = scratch_dir();
+    let binary = dir.path().join("binary");
+    std::fs::write(&binary, b"cross-built fixture").unwrap();
+    let host = dir.path().join("host");
+    stub_sirene(&host, "host");
+    let archive = pack(dir.path(), &binary, Some(&host));
+    assert_eq!(archived(&archive, "sirene"), "cross-built fixture");
+    assert_eq!(archived(&archive, "sirene.1"), "host: man\n");
+    assert_eq!(
+        archived(&archive, "completions/_sirene"),
+        "host: completions zsh\n"
     );
 }
 
@@ -1169,6 +1275,15 @@ fn the_committed_formula_matches_the_script() {
     let mut regenerated = read(&out_file);
     for sum in sums {
         regenerated = regenerated.replacen(empty, sum, 1);
+    }
+    // 0.9.0's tarballs predate the man page and completions, so its formula cannot install them;
+    // the next release rewrites the formula with them.
+    if version == "0.9.0" {
+        regenerated = regenerated
+            .lines()
+            .filter(|l| !DOCS_INSTALLS.contains(&l.trim()))
+            .map(|l| format!("{l}\n"))
+            .collect();
     }
     assert_eq!(text, regenerated);
 }

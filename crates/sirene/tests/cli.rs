@@ -250,6 +250,26 @@ fn prints_completions() {
         .stderr(predicate::str::contains("invalid value 'tcsh'"));
 }
 
+/// CLI-20: the man page, which `--help` does not list.
+#[test]
+fn prints_the_man_page() {
+    sirene()
+        .arg("man")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::starts_with(".ie")
+                .and(predicate::str::contains(".TH sirene 1"))
+                .and(predicate::str::contains("completions")),
+        )
+        .stderr("");
+    sirene()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\n  man ").not());
+}
+
 /// `--verbose` (before or after the command) reports each step on stderr and leaves stdout
 /// alone; without it nothing extra is printed.
 #[test]
