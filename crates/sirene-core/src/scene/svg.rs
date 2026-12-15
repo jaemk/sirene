@@ -11,8 +11,8 @@ pub fn write(scene: &Scene) -> String {
     document(scene, FONT)
 }
 
-/// [`write`] with text in the font `family`, falling back to the default fonts. An empty
-/// family is [`write`].
+/// [`write()`] with text in the font `family`, falling back to the default fonts. An empty
+/// family is [`write()`].
 pub fn write_with_font(scene: &Scene, family: &str) -> String {
     // Quoted, so that a name with spaces or commas stays one family. CSS has no escape that
     // every renderer reads, so quotes and backslashes are dropped, and XML allows no control

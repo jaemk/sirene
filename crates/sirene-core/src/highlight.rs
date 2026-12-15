@@ -9,6 +9,7 @@ use crate::diagram::{self, Lang};
 use crate::syntax::SyntaxKind::{self, *};
 
 /// What a span of source is, for coloring it.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     Keyword,

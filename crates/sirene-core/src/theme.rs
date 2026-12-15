@@ -29,6 +29,7 @@ pub const NAMES: &[&str] = &[
 ];
 
 /// The theme settings a diagram's source gives.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThemeConfig {
     /// The theme name and its byte range in the source.

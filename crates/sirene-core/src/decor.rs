@@ -134,7 +134,7 @@ pub struct Line {
 
 /// Reads the source `lines` as Creole lines. A list line is `*` or `#` (repeated for a deeper
 /// level) and a space, then text; `== text` is a bold heading; `----` is a rule; `|a|b|` is a
-/// table row. Runs are read by [`creole::styled`]: bold, italic, and the other styles carry from
+/// table row. Runs are read by `creole::styled`: bold, italic, and the other styles carry from
 /// one run to the next within a line, and formulas are runs of their own.
 pub fn lines(lines: &[String]) -> Vec<Line> {
     let mut out = Vec::new();

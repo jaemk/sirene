@@ -21,9 +21,9 @@ pub fn factory(lang: Option<Lang>) -> InputHighlighterFactory {
     })
 }
 
-/// The editor theme's name for `class`.
-fn name(class: Class) -> &'static str {
-    match class {
+/// The editor theme's name for `class`; a class it has no name for is plain text.
+fn name(class: Class) -> Option<&'static str> {
+    Some(match class {
         Class::Keyword => "keyword",
         Class::Comment => "comment",
         Class::Meta => "preproc",
@@ -33,7 +33,8 @@ fn name(class: Class) -> &'static str {
         Class::Punctuation => "punctuation",
         Class::Name => "variable",
         Class::Attribute => "attribute",
-    }
+        _ => return None,
+    })
 }
 
 struct Highlighter {
@@ -58,7 +59,12 @@ fn runs(
         if start > at {
             out.push((at..start, HighlightStyle::default()));
         }
-        out.push((start..end, resolver.style(name(*class)).unwrap_or_default()));
+        out.push((
+            start..end,
+            name(*class)
+                .and_then(|n| resolver.style(n))
+                .unwrap_or_default(),
+        ));
         at = end;
     }
     if at < range.end {
@@ -120,7 +126,7 @@ mod tests {
                 assert_eq!(at, range.end);
             }
             for class in [Class::Keyword, Class::Comment, Class::String] {
-                let style = theme.style(name(class));
+                let style = name(class).and_then(|n| theme.style(n));
                 assert!(style.is_some_and(|s| s.color.is_some()), "{class:?}");
             }
         }

@@ -2,6 +2,8 @@
 
 use rowan::TextRange;
 
+/// How serious a [`Diagnostic`] is.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     /// Mermaid would fail to render the diagram.
@@ -20,6 +22,7 @@ impl std::fmt::Display for Severity {
 }
 
 /// A problem found in the source, located by byte range.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub range: TextRange,

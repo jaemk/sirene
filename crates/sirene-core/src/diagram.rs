@@ -42,6 +42,7 @@ use crate::{class, dot, er, plantuml, requirement, state, usecase, zenuml};
 use rowan::TextRange;
 
 /// A Mermaid diagram type sirene draws, picked by the header keyword (LANGS-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
     #[default]
@@ -92,6 +93,7 @@ pub enum Kind {
 }
 
 /// A diagram language (LANGS-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Mermaid,
@@ -380,6 +382,11 @@ pub const DRAWN: &str = "flowchart, sequence, state, class, ER, git graph, timel
 pub const NO_TEXT_FORM: &str = "a Visio drawing has no text form";
 
 /// A lowered diagram of any type (LANGS-2).
+///
+/// Only [`Diagram::Graph`] holds a model from the documented API ([`crate::flowchart`]); the
+/// other variants' models are implementation details, not covered by semver. Draw any variant
+/// with [`Diagram::scene`] and [`Diagram::ascii`].
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Diagram {
     /// Flowcharts, and the state, class, and ER diagrams lowered to the graph model.
@@ -530,6 +537,7 @@ impl Diagram {
 }
 
 /// A diagram and the problems found reading it.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lowered {
     pub diagram: Diagram,

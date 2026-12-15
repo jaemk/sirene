@@ -78,14 +78,10 @@ pub struct Problem {
 
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let severity = match self.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
         write!(
             f,
-            "{}:{}: {severity}: {}",
-            self.line, self.column, self.message
+            "{}:{}: {}: {}",
+            self.line, self.column, self.severity, self.message
         )
     }
 }
@@ -317,6 +313,7 @@ impl Document {
             Kind::PlantUml if plantuml::edit::editable(&self.source) => Some(PLANTUML_EDITS),
             Kind::PlantUml => Some("drawing edits are not supported for PlantUML yet"),
             Kind::Requirement => Some(REQUIREMENT_EDITS),
+            _ => Some("drawing edits are not supported for this diagram type yet"),
         }
     }
 

@@ -171,7 +171,7 @@ pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
     draw(scene, options, None)
 }
 
-/// [`write`] with text in `font`. The scene should have been laid out with `font` as its
+/// [`write()`] with text in `font`. The scene should have been laid out with `font` as its
 /// [`TextMetrics`].
 pub fn write_with_font(scene: &Scene, options: Options, font: &Font) -> crate::Result<Vec<u8>> {
     draw(scene, options, Some(font))
