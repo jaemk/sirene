@@ -17,6 +17,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Add an `ide` fuzz target that checks completion, hover, references, and symbols at any offset, run in CI.
 - Color the GUI status bar's error red and warning yellow; clicking it puts the source pane's cursor there.
 - Add About sirene to the GUI's sirene menu, showing the version, and a Help menu that opens the docs, the keys page, or the issue tracker. On macOS, add Hide sirene (cmd-h), Hide Others (cmd-alt-h), and Show All.
+- Add `sirene completions SHELL`, which prints a completion script for bash, zsh, fish, PowerShell, or elvish.
 
 ### Changed
 
