@@ -125,6 +125,7 @@ main { max-width: 1160px; margin: 0 auto; padding: 0 16px; }
 .install { max-width: 860px; margin: 56px auto 0; }
 .install h2, .features h3 { letter-spacing: -0.4px; }
 .install h2 { text-align: center; margin: 0 0 16px; font-size: 26px; }
+.install h3 { text-align: center; margin: 32px 0 12px; font-size: 18px; letter-spacing: -0.4px; }
 .tabs { display: flex; justify-content: center; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
 .tab {
   padding: 6px 14px;

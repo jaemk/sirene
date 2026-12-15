@@ -91,6 +91,16 @@ sudo apt-get install libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwaylan
 A build without the default `gui` feature does not link any of these; `sirene` with no command
 then prints `error: built without the GUI; see sirene --help`.
 
+## Agent skill
+
+```
+mind meld jaemk/sirene
+```
+
+Installs the `sirene:render` skill, which teaches coding agents to check and render diagrams
+with `sirene` and to install it when it is missing. It needs
+[mind](https://jaemk.github.io/mind/guide/install.html); see [Agents](agents.md).
+
 ## Release binaries
 
 Each [release](https://github.com/jaemk/sirene/releases) has binaries for Linux (musl and glibc,

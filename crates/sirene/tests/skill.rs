@@ -24,6 +24,41 @@ fn frontmatter() {
     );
 }
 
+/// The install commands under Setup are the install guide's, so they do not drift from it: each
+/// line, comments dropped, is a line of `docs/src/install.md`. The script, Homebrew (with its
+/// `brew trust`), and the command-line-only Cargo build are all there.
+#[test]
+fn install_commands_match_the_install_guide() {
+    let skill = skill();
+    let block = skill
+        .split_once("## Setup\n")
+        .and_then(|(_, s)| s.split_once("```\n"))
+        .and_then(|(_, s)| s.split_once("```"))
+        .expect("a code block under ## Setup")
+        .0;
+    let guide_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/src/install.md");
+    let guide = std::fs::read_to_string(guide_path).expect("docs/src/install.md");
+    let command = |line: &str| {
+        line.split_once('#')
+            .map_or(line, |(c, _)| c)
+            .trim()
+            .to_string()
+    };
+    let guide: Vec<String> = guide.lines().map(command).collect();
+    let lines: Vec<String> = block.lines().map(command).collect();
+    for line in &lines {
+        assert!(guide.contains(line), "not in the install guide: {line}");
+    }
+    for wanted in [
+        "/bin/install.sh | sh",
+        "brew trust jaemk/sirene",
+        "brew install sirene",
+        "cargo install sirene --no-default-features",
+    ] {
+        assert!(lines.iter().any(|l| l.ends_with(wanted)), "{wanted}");
+    }
+}
+
 /// Each line of the ```sh block, comments dropped, runs and succeeds in a directory holding the
 /// files it names.
 #[test]

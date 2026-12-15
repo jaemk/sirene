@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Give the agent skill install command, `mind meld jaemk/sirene`, on the homepage, in the README, and on the Install page, with a link to mind's install guide.
+
+### Fixed
+
+- Install `sirene` from the `sirene:render` skill with the install guide's commands: the Homebrew steps now include `brew trust`, and the skill says to run `~/.local/bin/sirene` when the install script's directory is not on the PATH.
+
 ## [0.10.0] - 2026-12-15
 
 ### Added
