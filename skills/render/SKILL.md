@@ -13,14 +13,26 @@ block name (`mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), or `--lang mermai
 
 ## Setup
 
-Check that `sirene` is on the PATH with `sirene --version`. If it is not, ask the user before
-installing it. Any of these gives the CLI:
+Check that `sirene` is on the PATH with `sirene --version`. If it is missing, ask the user
+before installing it, then install it one of these ways and run `sirene --version` again:
 
 ```
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/sirene/main/bin/install.sh | sh
-brew tap jaemk/sirene https://github.com/jaemk/sirene && brew install sirene
+brew tap jaemk/sirene https://github.com/jaemk/sirene
+brew trust jaemk/sirene
+brew install sirene
 cargo install sirene --no-default-features
 ```
+
+- The install script (Linux and macOS, no root) downloads the release binary, checks its
+  checksum, and puts it in `~/.local/bin`. If that directory is not on the PATH, run
+  `~/.local/bin/sirene` and tell the user to add the directory to their PATH.
+- With Homebrew, run the three `brew` lines in order: the tap is this repo, and it must be
+  trusted before `brew install`.
+- With a Rust toolchain on any platform, `cargo install` builds the command line only, without
+  the editor's system libraries. It takes a few minutes.
+
+Install details: <https://jaemk.github.io/sirene/guide/install.html>.
 
 ## Commands
 

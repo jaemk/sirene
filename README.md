@@ -51,6 +51,9 @@ brew install --cask sirene   # or, on macOS, Sirene.app with `sirene` on the PAT
 Or with Cargo: `cargo install sirene` (`--no-default-features` for the CLI only). Binaries are
 also on the [releases page](https://github.com/jaemk/sirene/releases).
 
+For coding agents, `mind meld jaemk/sirene` installs the `sirene:render` skill (see
+[Agents](#agents)).
+
 Note that the install script puts the CLI-only build in `~/.local/bin` on Linux; set
 `SIRENE_TARGET=x86_64-unknown-linux-gnu` (or `aarch64-...`) for the GUI build, which needs the
 system's X11/Wayland and Vulkan libraries. See [Install](https://jaemk.github.io/sirene/guide/install.html)
@@ -146,11 +149,14 @@ option, and `examples/web/index.html` for a complete page.
 ## Agents
 
 The repo is a [mind](https://jaemk.github.io/mind/) source with one skill, `sirene:render`, that
-teaches agents to check and render diagrams with the CLI (`skills/render/SKILL.md`):
+teaches agents to check and render diagrams with the CLI, and to install it when it is missing
+(`skills/render/SKILL.md`):
 
 ```
 mind meld jaemk/sirene
 ```
+
+This needs `mind` on the PATH; see mind's [install guide](https://jaemk.github.io/mind/guide/install.html).
 
 ## Development
 
