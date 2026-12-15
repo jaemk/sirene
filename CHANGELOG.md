@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-15
+
 ### Added
 
 - Give the agent skill install command, `mind meld jaemk/sirene`, on the homepage, in the README, and on the Install page, with a link to mind's install guide.
