@@ -435,7 +435,9 @@ impl<'a> Parser<'a> {
         Ok(args)
     }
 
-    /// One argument, read as its kind says (`Function::arg_types`).
+    /// One argument, read as its kind says (`Function::arg_types`). Arguments recurse through
+    /// here, so each kind that needs more than a call is read in a function of its own to keep
+    /// this frame small.
     fn parse_argument(
         &mut self,
         name: &str,
@@ -448,59 +450,74 @@ impl<'a> Parser<'a> {
             b't' => self.parse_argument_group(optional, Some(Mode::Text)),
             b's' => self.parse_size_group(optional),
             b'c' => self.parse_color_group(optional),
-            // The string of the tokens, with `%` a character in it. A raw argument skips the
-            // spaces and comments before it first.
-            b'u' | b'r' => {
-                if kind == b'r' {
-                    self.expander.consume_spaces()?;
-                }
-                let before = self.expander.set_plain_percent(true);
-                let found = self.parse_string_group(optional);
-                self.expander.set_plain_percent(before);
-                let Some((text, span)) = found? else {
-                    return Ok(None);
-                };
-                let (kind, mode) = if kind == b'u' {
-                    (NodeKind::Url { url: text }, self.mode)
-                } else {
-                    (NodeKind::Raw { string: text }, Mode::Text)
-                };
-                Ok(Some(Node { kind, mode, span }))
-            }
-            b'h' => {
-                // A box argument is text, set in the text style with the font reset.
-                let Some(group) = self.parse_argument_group(optional, Some(Mode::Text))? else {
-                    return Ok(None);
-                };
-                let (mode, span) = (group.mode, group.span.clone());
-                Ok(Some(Node {
-                    kind: NodeKind::Styling {
-                        style: StyleName::Text,
-                        body: vec![group],
-                        reset_font: true,
-                    },
-                    mode,
-                    span,
-                }))
-            }
-            b'p' => {
-                if optional {
-                    return Err(MathError::new(
-                        "A primitive argument cannot be optional",
-                        0..0,
-                    ));
-                }
-                let context = format!("argument to '{name}'");
-                let ahead = self.fetch()?;
-                match self.parse_group(&context)? {
-                    Some(group) => Ok(Some(group)),
-                    None => Err(MathError::new(
-                        format!("Expected group as {context}"),
-                        ahead.span,
-                    )),
-                }
-            }
-            _ => Err(MathError::new(format!("{name} is not supported yet"), 0..0)),
+            b'u' | b'r' => self.parse_string_argument(kind == b'r', optional),
+            b'h' => self.parse_box_argument(optional),
+            b'p' => self.parse_primitive_argument(name, optional),
+            _ => Err(unsupported_argument(name)),
+        }
+    }
+
+    /// The string of the tokens, with `%` a character in it, as a `Url` or (`raw`) a `Raw` node.
+    /// A raw argument skips the spaces and comments before it first.
+    fn parse_string_argument(
+        &mut self,
+        raw: bool,
+        optional: bool,
+    ) -> Result<Option<Node<'a>>, MathError> {
+        if raw {
+            self.expander.consume_spaces()?;
+        }
+        let before = self.expander.set_plain_percent(true);
+        let found = self.parse_string_group(optional);
+        self.expander.set_plain_percent(before);
+        let Some((text, span)) = found? else {
+            return Ok(None);
+        };
+        let (kind, mode) = if raw {
+            (NodeKind::Raw { string: text }, Mode::Text)
+        } else {
+            (NodeKind::Url { url: text }, self.mode)
+        };
+        Ok(Some(Node { kind, mode, span }))
+    }
+
+    /// A box argument: text, set in the text style with the font reset.
+    fn parse_box_argument(&mut self, optional: bool) -> Result<Option<Node<'a>>, MathError> {
+        let Some(group) = self.parse_argument_group(optional, Some(Mode::Text))? else {
+            return Ok(None);
+        };
+        let (mode, span) = (group.mode, group.span.clone());
+        Ok(Some(Node {
+            kind: NodeKind::Styling {
+                style: StyleName::Text,
+                body: vec![group],
+                reset_font: true,
+            },
+            mode,
+            span,
+        }))
+    }
+
+    /// One group or symbol, read as it stands, as `\sqrt` without an index reads its body.
+    fn parse_primitive_argument(
+        &mut self,
+        name: &str,
+        optional: bool,
+    ) -> Result<Option<Node<'a>>, MathError> {
+        if optional {
+            return Err(MathError::new(
+                "A primitive argument cannot be optional",
+                0..0,
+            ));
+        }
+        let context = format!("argument to '{name}'");
+        let ahead = self.fetch()?;
+        match self.parse_group(&context)? {
+            Some(group) => Ok(Some(group)),
+            None => Err(MathError::new(
+                format!("Expected group as {context}"),
+                ahead.span,
+            )),
         }
     }
 
@@ -558,180 +575,225 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The functions that read the rest of the group, and so recurse: kept in a function of
-    /// their own so the frames of that recursion stay small.
+    /// The functions that read the rest of the group, and so recurse: kept apart from `build`,
+    /// and each in a function of its own, so the frames of that recursion stay small (a debug
+    /// build gives each temporary of a function its own stack slot).
     fn build_open(
         &mut self,
         build: Build,
         name: &str,
         token: &Token<'a>,
-        mut args: Arguments<'a>,
+        args: Arguments<'a>,
     ) -> Result<Node<'a>, MathError> {
-        let start = token.span.start;
-        let mode = self.mode;
         match build {
-            Build::Styling(style) => {
-                // The body is the rest of the group; an infix command ends it.
-                let body = self.parse_expression_until(true, self.break_on)?;
-                let end = body.last().map_or(token.span.end, |n| n.span.end);
-                Ok(Node {
-                    kind: NodeKind::Styling {
-                        style,
-                        body,
-                        reset_font: false,
-                    },
-                    mode,
-                    span: start..end,
-                })
-            }
-            Build::OldFont(font) => {
-                // The rest of the group is set in the font.
-                let body = self.parse_expression_until(true, self.break_on)?;
-                let span = body
-                    .first()
-                    .zip(body.last())
-                    .map_or(token.span.end..token.span.end, |(first, last)| {
-                        first.span.start..last.span.end
-                    });
-                let group = Node {
-                    kind: NodeKind::Group {
-                        body,
-                        semisimple: false,
-                    },
-                    mode: self.mode,
-                    span: span.clone(),
-                };
-                Ok(Node {
-                    kind: NodeKind::Font {
-                        font,
-                        body: Box::new(group),
-                    },
-                    mode,
-                    span: start..span.end,
-                })
-            }
-            Build::Color => {
-                let Some(color) = args.required.pop() else {
-                    return Err(missing(name));
-                };
-                let color = color_token(color, name)?;
-                // A `\right` after this reads the color; it lasts to the end of the group.
-                self.current_color = Some(color.clone());
-                // The rest of the group is in the color; an infix command ends it.
-                let body = self.parse_expression_until(true, self.break_on)?;
-                let end = body.last().map_or(token.span.end, |n| n.span.end);
-                Ok(Node {
-                    kind: NodeKind::Color { color, body },
-                    mode,
-                    span: start..end,
-                })
-            }
-            Build::Sizing(size) => {
-                let body = self.parse_expression_until(false, self.break_on)?;
-                let end = body.last().map_or(token.span.end, |n| n.span.end);
-                Ok(Node {
-                    kind: NodeKind::Sizing { size, body },
-                    mode,
-                    span: start..end,
-                })
-            }
-            Build::Left => {
-                let Some(arg) = args.required.pop() else {
-                    return Err(missing(name));
-                };
-                let left = check_delimiter(&arg, name)?;
-                // The body runs to the matching `\right`, which ends an expression.
-                self.leftright_depth += 1;
-                let body = self.parse_expression(false);
-                self.leftright_depth -= 1;
-                let body = body?;
-                // The `\right` is read here, as the `\left` reads it, not by the expression.
-                let close = self.fetch()?;
-                if token_text(&close.kind) != "\\right" {
-                    return Err(MathError::new(
-                        format!("Expected '\\right', got '{}'", token_text(&close.kind)),
-                        close.span,
-                    ));
-                }
-                self.consume();
-                let right_arg = self.parse_argument("\\right", b'p', false)?;
-                let Some(right_arg) = right_arg else {
-                    return Err(missing("\\right"));
-                };
-                let right = check_delimiter(&right_arg, "\\right")?;
-                Ok(Node {
-                    kind: NodeKind::LeftRight {
-                        body,
-                        left,
-                        right,
-                        right_color: self.current_color.clone(),
-                    },
-                    mode,
-                    span: start..right_arg.span.end,
-                })
-            }
-            Build::MathShift => {
-                let close = if name == "\\(" { "\\)" } else { "$" };
-                self.switch_mode(Mode::Math);
-                let body = self.parse_expression_until(false, Some(close))?;
-                let end = self.expect(close)?;
-                self.switch_mode(mode);
-                Ok(Node {
-                    kind: NodeKind::Styling {
-                        style: StyleName::Text,
-                        body,
-                        reset_font: true,
-                    },
-                    mode,
-                    span: start..end.span.end,
-                })
-            }
-            Build::Begin => {
-                let Some(name_group) = args.required.pop() else {
-                    return Err(missing(name));
-                };
-                let message = "Environment name should contain only text characters and spaces";
-                let env_name = environments::character_group(&name_group, message, true)?;
-                let name_span = name_group.span.clone();
-                let Some(count) = environments::environment_args(&env_name) else {
-                    return Err(MathError::new(
-                        format!("No such environment: {env_name}"),
-                        name_span,
-                    ));
-                };
-                let function = environments::environment_function(count);
-                let env_args =
-                    self.parse_arguments(&format!("\\begin{{{env_name}}}"), &function)?;
-                let mut result = self.build_environment(&env_name, &name_span, env_args)?;
-                result.span.start = start;
-                // The table stops at its `\end`, which is read here, as `\left` reads `\right`.
-                let close = self.fetch()?;
-                if token_text(&close.kind) != "\\end" {
-                    return Err(MathError::new(
-                        format!("Expected '\\end', got '{}'", token_text(&close.kind)),
-                        close.span,
-                    ));
-                }
-                let ended = self.parse_function(&close, "atom")?;
-                let Some(Node {
-                    kind: NodeKind::Environment { name: end_name },
-                    span: end_span,
-                    ..
-                }) = ended
-                else {
-                    return Err(missing("\\end"));
-                };
-                if end_name != env_name {
-                    return Err(MathError::new(
-                        format!("Mismatch: \\begin{{{env_name}}} matched by \\end{{{end_name}}}"),
-                        close.span,
-                    ));
-                }
-                set_end(&mut result, end_span.end);
-                Ok(result)
-            }
+            Build::Styling(style) => self.build_styling(style, token),
+            Build::OldFont(font) => self.build_old_font(font, token),
+            Build::Color => self.build_color(name, token, args),
+            Build::Sizing(size) => self.build_sizing(size, token),
+            Build::Left => self.build_left(name, token, args),
+            Build::MathShift => self.build_math_shift(name, token),
+            Build::Begin => self.build_begin(name, token, args),
             _ => Err(missing(name)),
         }
+    }
+
+    /// `\displaystyle` and the other styles: the body is the rest of the group, and an infix
+    /// command ends it.
+    fn build_styling(
+        &mut self,
+        style: StyleName,
+        token: &Token<'a>,
+    ) -> Result<Node<'a>, MathError> {
+        let mode = self.mode;
+        let body = self.parse_expression_until(true, self.break_on)?;
+        let end = body.last().map_or(token.span.end, |n| n.span.end);
+        Ok(Node {
+            kind: NodeKind::Styling {
+                style,
+                body,
+                reset_font: false,
+            },
+            mode,
+            span: token.span.start..end,
+        })
+    }
+
+    /// `\bf` and the other old fonts: the rest of the group is set in the font.
+    fn build_old_font(
+        &mut self,
+        font: &'static str,
+        token: &Token<'a>,
+    ) -> Result<Node<'a>, MathError> {
+        let mode = self.mode;
+        let body = self.parse_expression_until(true, self.break_on)?;
+        let span = body
+            .first()
+            .zip(body.last())
+            .map_or(token.span.end..token.span.end, |(first, last)| {
+                first.span.start..last.span.end
+            });
+        let group = Node {
+            kind: NodeKind::Group {
+                body,
+                semisimple: false,
+            },
+            mode: self.mode,
+            span: span.clone(),
+        };
+        Ok(Node {
+            kind: NodeKind::Font {
+                font,
+                body: Box::new(group),
+            },
+            mode,
+            span: token.span.start..span.end,
+        })
+    }
+
+    /// `\color`: the rest of the group is in the color, and an infix command ends it.
+    fn build_color(
+        &mut self,
+        name: &str,
+        token: &Token<'a>,
+        mut args: Arguments<'a>,
+    ) -> Result<Node<'a>, MathError> {
+        let mode = self.mode;
+        let Some(color) = args.required.pop() else {
+            return Err(missing(name));
+        };
+        let color = color_token(color, name)?;
+        // A `\right` after this reads the color; it lasts to the end of the group.
+        self.current_color = Some(color.clone());
+        let body = self.parse_expression_until(true, self.break_on)?;
+        let end = body.last().map_or(token.span.end, |n| n.span.end);
+        Ok(Node {
+            kind: NodeKind::Color { color, body },
+            mode,
+            span: token.span.start..end,
+        })
+    }
+
+    /// `\large` and the other sizes: the rest of the group is in the size.
+    fn build_sizing(&mut self, size: u8, token: &Token<'a>) -> Result<Node<'a>, MathError> {
+        let mode = self.mode;
+        let body = self.parse_expression_until(false, self.break_on)?;
+        let end = body.last().map_or(token.span.end, |n| n.span.end);
+        Ok(Node {
+            kind: NodeKind::Sizing { size, body },
+            mode,
+            span: token.span.start..end,
+        })
+    }
+
+    /// `\left`: the body runs to the matching `\right`, which is read here, not by the
+    /// expression.
+    fn build_left(
+        &mut self,
+        name: &str,
+        token: &Token<'a>,
+        mut args: Arguments<'a>,
+    ) -> Result<Node<'a>, MathError> {
+        let mode = self.mode;
+        let Some(arg) = args.required.pop() else {
+            return Err(missing(name));
+        };
+        let left = check_delimiter(&arg, name)?;
+        self.leftright_depth += 1;
+        let body = self.parse_expression(false);
+        self.leftright_depth -= 1;
+        let body = body?;
+        let close = self.fetch()?;
+        if token_text(&close.kind) != "\\right" {
+            return Err(MathError::new(
+                format!("Expected '\\right', got '{}'", token_text(&close.kind)),
+                close.span,
+            ));
+        }
+        self.consume();
+        let right_arg = self.parse_argument("\\right", b'p', false)?;
+        let Some(right_arg) = right_arg else {
+            return Err(missing("\\right"));
+        };
+        let right = check_delimiter(&right_arg, "\\right")?;
+        Ok(Node {
+            kind: NodeKind::LeftRight {
+                body,
+                left,
+                right,
+                right_color: self.current_color.clone(),
+            },
+            mode,
+            span: token.span.start..right_arg.span.end,
+        })
+    }
+
+    /// `$ ... $` and `\( ... \)` in text mode: math in the text style, with the font reset.
+    fn build_math_shift(&mut self, name: &str, token: &Token<'a>) -> Result<Node<'a>, MathError> {
+        let mode = self.mode;
+        let close = if name == "\\(" { "\\)" } else { "$" };
+        self.switch_mode(Mode::Math);
+        let body = self.parse_expression_until(false, Some(close))?;
+        let end = self.expect(close)?;
+        self.switch_mode(mode);
+        Ok(Node {
+            kind: NodeKind::Styling {
+                style: StyleName::Text,
+                body,
+                reset_font: true,
+            },
+            mode,
+            span: token.span.start..end.span.end,
+        })
+    }
+
+    /// `\begin{name}`: the environment, which stops at its `\end`, read here as `\left` reads
+    /// `\right`.
+    fn build_begin(
+        &mut self,
+        name: &str,
+        token: &Token<'a>,
+        mut args: Arguments<'a>,
+    ) -> Result<Node<'a>, MathError> {
+        let Some(name_group) = args.required.pop() else {
+            return Err(missing(name));
+        };
+        let message = "Environment name should contain only text characters and spaces";
+        let env_name = environments::character_group(&name_group, message, true)?;
+        let name_span = name_group.span.clone();
+        let Some(count) = environments::environment_args(&env_name) else {
+            return Err(MathError::new(
+                format!("No such environment: {env_name}"),
+                name_span,
+            ));
+        };
+        let function = environments::environment_function(count);
+        let env_args = self.parse_arguments(&format!("\\begin{{{env_name}}}"), &function)?;
+        let mut result = self.build_environment(&env_name, &name_span, env_args)?;
+        result.span.start = token.span.start;
+        let close = self.fetch()?;
+        if token_text(&close.kind) != "\\end" {
+            return Err(MathError::new(
+                format!("Expected '\\end', got '{}'", token_text(&close.kind)),
+                close.span,
+            ));
+        }
+        let ended = self.parse_function(&close, "atom")?;
+        let Some(Node {
+            kind: NodeKind::Environment { name: end_name },
+            span: end_span,
+            ..
+        }) = ended
+        else {
+            return Err(missing("\\end"));
+        };
+        if end_name != env_name {
+            return Err(MathError::new(
+                format!("Mismatch: \\begin{{{env_name}}} matched by \\end{{{end_name}}}"),
+                close.span,
+            ));
+        }
+        set_end(&mut result, end_span.end);
+        Ok(result)
     }
 
     fn build(
@@ -1928,6 +1990,11 @@ impl<'a> Parser<'a> {
 /// A function's handler found fewer arguments than the table says it takes.
 fn missing(name: &str) -> MathError {
     MathError::new(format!("Missing arguments for {name}"), 0..0)
+}
+
+/// A function whose table entry names an argument kind the parser does not read.
+fn unsupported_argument(name: &str) -> MathError {
+    MathError::new(format!("{name} is not supported yet"), 0..0)
 }
 
 #[cfg(test)]

@@ -156,6 +156,8 @@ more than 64 deep`, which is reported once per diagram (once per rule in a railr
   syntax error in a rule does.
 - JSON (use case sources, `%%{init}%%` directives): a deeper value is invalid JSON. A directive
   that is not valid JSON is ignored, as Mermaid ignores it.
+- Math formulas nest 32 deep, since each level is parsed, laid out, and drawn by recursion
+  (LMATH-6).
 
 Flowchart and use case metadata closers are cached, so repeated unclosed `@{` lines do not
 each rescan the remaining source. Test: `crates/sirene-core/tests/usecase_limits.rs`.
