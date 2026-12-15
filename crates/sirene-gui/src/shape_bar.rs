@@ -27,6 +27,12 @@ pub const SHAPES: [Shape; 8] = [
 
 /// The size of a button's icon.
 const ICON: (f32, f32) = (26.0, 16.0);
+/// The bar's distance from the top left of the drawing area, and its height.
+const INSET: f32 = 8.0;
+const HEIGHT: f32 = 36.0;
+/// How far below the top of the drawing area a drawing is placed while the bar is shown
+/// (GUISHE-2).
+pub const CLEARANCE: f32 = INSET + HEIGHT + INSET;
 
 /// One single-node scene per bar shape, drawn by the diagram renderer in `theme`.
 pub fn icons(theme: &Theme, metrics: &impl TextMetrics) -> Vec<Scene> {
@@ -107,10 +113,12 @@ pub(crate) fn bar(
     div()
         .id("shape-bar")
         .absolute()
-        .top(px(8.0))
-        .left(px(8.0))
+        .top(px(INSET))
+        .left(px(INSET))
+        .h(px(HEIGHT))
         .flex()
         .flex_row()
+        .items_center()
         .gap_0p5()
         .p_0p5()
         .rounded_md()

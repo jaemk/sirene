@@ -143,6 +143,36 @@ fn the_bar_adds_its_shapes(cx: &mut TestAppContext) {
     assert!(after - before <= 2, "{}", source(&viewer, cx));
 }
 
+/// The bar shows for flowcharts only, and a fitted drawing starts below it (GUISHE-2).
+#[gpui::test]
+fn the_bar_is_for_flowcharts(cx: &mut TestAppContext) {
+    let chain: Vec<String> = (0..30).map(|i| format!("N{i}[Step {i}]")).collect();
+    let tall = format!("flowchart TD\n{}\n", chain.join(" --> "));
+    let (viewer, cx) = open_src(cx, &tall);
+    assert!(cx.debug_bounds("shape-0").is_some());
+    let (area, top, zoom) = cx.update(|window, cx| {
+        viewer.update(cx, |v, _| {
+            let at = v.placement(window);
+            (v.drawing_area(), at.origin.y, v.zoom)
+        })
+    });
+    assert!(zoom < 1.0, "{zoom}");
+    let bar = cx.debug_bounds("shape-0").unwrap();
+    assert!(top >= bar.bottom(), "{top:?} {bar:?}");
+    assert!(top <= area.origin.y + px(sirene_gui::shape_bar::CLEARANCE) + px(1.0));
+
+    viewer.update_in(cx, |v, window, cx| {
+        v.set_document(
+            Document::from_source(None, "sequenceDiagram\n    A->>B: hi\n".into()),
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(!viewer.read_with(cx, |v, _| v.shows_shape_bar()));
+    assert!(cx.debug_bounds("shape-0").is_none());
+}
+
 #[gpui::test]
 fn double_clicking_empty_space_adds_a_node(cx: &mut TestAppContext) {
     let (viewer, cx) = open_src(cx, SRC);

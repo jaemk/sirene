@@ -15,9 +15,13 @@ opening another, however it is opened. The app quits when its last window closes
 ## GUISHE-2 Viewer
 
 A window shows its diagram drawn from the display list (`display-list.md`), with labels measured
-by gpui's text system, right of the source pane (WYSIWY-1) and over a status bar. The drawing is centered when it fits and starts at the
-top left when it does not. Scrolling pans; scrolling with the secondary modifier zooms. Zoom is
-clamped to 10%-800%. The window title is the file name, or `Untitled`.
+by gpui's text system, right of the source pane (WYSIWY-1) and over a status bar. The drawing is
+placed in a frame 16px in from each edge of the drawing area, and below the shape bar when it
+is shown (WYSIWY-15): centered when it fits, and at the frame's top left when it does not. Fit
+Window and the fit on opening (GUISHE-8) fit the frame. The window's own lines (pane and bar
+borders) are in the GPUI Kit theme's border color. Scrolling pans; scrolling with the secondary
+modifier zooms. Zoom is clamped to 10%-800%. The window title is the file name, or `Untitled`.
+Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/tests/shape_bar.rs`.
 
 ## GUISHE-3 Documents and reload
 
@@ -51,8 +55,8 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | Quit | secondary-q | quit (WYSIWY-6) |
 | ToggleSource | secondary-e | show or hide the source pane (WYSIWY-1) |
 | ToggleStyles | secondary-i | show or hide the styles panel (WYSIWY-17) |
-| NextDiagram | secondary-shift-] | a Markdown file's next diagram block (WYSIWY-20) |
-| PreviousDiagram | secondary-shift-[ | a Markdown file's previous diagram block (WYSIWY-20) |
+| NextDiagram | secondary-shift-] (bound as ctrl-} on Linux and FreeBSD, which report the symbol shift types) | a Markdown file's next diagram block (WYSIWY-20) |
+| PreviousDiagram | secondary-shift-[ (ctrl-{ on Linux and FreeBSD) | a Markdown file's previous diagram block (WYSIWY-20) |
 | AddNode | secondary-shift-n | add a node (WYSIWY-11) |
 | Rename | enter on the drawing | edit the selected item's label (WYSIWY-10) |
 | Delete | backspace or delete on the drawing | delete the selection (WYSIWY-12) |
@@ -95,14 +99,20 @@ The status bar shows the first of: the outcome of the last export or copy until 
 changes (GUISHE-9), a save error (WYSIWY-4), a change on disk under unsaved edits
 (WYSIWY-5), the read error, the first error (else first warning) as `LINE:COL: SEVERITY: MESSAGE`
 with `(+N more)` when there are others, or the window title (WYSIWY-3); and the zoom as a
-percentage.
+percentage. The bar is 32px high, with or without the diagram switcher (WYSIWY-20), and a
+message too long for it ends in an ellipsis. A diagnostic is in the GPUI Kit theme's danger
+color for an error and its warning color for a warning; clicking it shows the source pane if
+hidden and puts its cursor at the diagnostic's start. In the source pane, a diagnostic with an
+empty range underlines the character after it, or before it at the end of a line. Tests:
+`the_status_bar_shows_its_problem` in `crates/sirene-gui/tests/viewer.rs`, and
+`empty_ranges_underline_a_character` in `viewer.rs`.
 
 ## GUISHE-8 Navigation
 
 The first time a document is drawn in a window (on opening, or shown in a blank window), a
 drawing larger than the drawing area is zoomed to fit it; smaller drawings stay at 100%.
 ZoomToSelection zooms (up to 200%, and no lower than 10%) so the selection's bounds fit the
-drawing area with a 40px margin, centered; it does nothing with no selection. The arrow keys pan
+frame (GUISHE-2) with a 24px margin, centered in it; it does nothing with no selection. The arrow keys pan
 by 40px, with shift by 200px, showing more of the drawing on the side the arrow points to.
 SelectAll selects every node, then every edge. SelectNext and SelectPrevious select the node
 after or before the last selected node in source order, wrapping around (the first or last node

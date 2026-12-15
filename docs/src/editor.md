@@ -8,7 +8,8 @@ bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists t
 
 - Mermaid, DOT, PlantUML, and TeX source is syntax highlighted, in light or dark colors.
 - Every change to the source redraws the diagram. Errors and warnings are underlined in the
-  source and the first one is shown in the status bar, with the zoom.
+  source and the first one is shown in the status bar (red for an error, yellow for a warning),
+  with the zoom. Click it to put the cursor there.
 - The source pane completes as you type (ctrl-space asks): diagram headers, keywords, the names
   the diagram defines, shapes, `classDef` names, themes, DOT attributes and values, PlantUML
   directives and settings, colors, and TeX commands in formulas. Hovering a word describes it,
@@ -29,8 +30,8 @@ spacing, and statement order are kept, and secondary-z undoes it.
   `<br>` is a line break. Enter applies, escape cancels. An empty edge label removes it.
 - Add: secondary-shift-n adds a node labeled `New node`, linked from the selected node when
   there is one, and opens its label. Double-click empty space to add a node there.
-- Shape bar: the buttons at the top left of the drawing add a node of that shape, linked from
-  the selected node when there is one.
+- Shape bar: in a flowchart, the buttons at the top left of the drawing add a node of that
+  shape, linked from the selected node when there is one.
 - Connect: drag from one node to another (or to itself). Drag from a node to empty space to add
   a new node linked from it.
 - Delete: backspace or delete removes the selection, with the edges that touch removed nodes.

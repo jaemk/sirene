@@ -76,7 +76,7 @@ impl Viewer {
     /// Where the drawing lands in the drawing area from the last paint.
     pub fn placement(&mut self, window: &Window) -> Placement {
         let scene = self.scene(window);
-        place(&scene, self.zoom, self.pan, self.viewport.get())
+        place(&scene, self.zoom, self.pan, self.frame())
     }
 
     /// The item drawn at window position `p`.

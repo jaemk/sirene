@@ -9,7 +9,7 @@ use gpui::{
 use sirene_core::scene::{Primitive, Segment, Theme};
 use sirene_gui::document::Document;
 use sirene_gui::viewer::{MAX_ZOOM, MIN_ZOOM, POLL};
-use sirene_gui::{ActualSize, CloseWindow, FitWindow, Reload};
+use sirene_gui::{ActualSize, CloseWindow, FitWindow, Reload, ToggleSource};
 
 #[gpui::test]
 fn shows_a_file(cx: &mut TestAppContext) {
@@ -46,6 +46,44 @@ fn reloads_when_the_file_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let status = viewer.read_with(cx, |v, _| v.status());
     assert!(status.starts_with("2:11: error: "), "{status}");
+}
+
+/// A click on a problem in the status bar puts the source pane's cursor there, showing the
+/// pane (GUISHE-7).
+#[gpui::test]
+fn the_status_bar_shows_its_problem(cx: &mut TestAppContext) {
+    let src = "flowchart TD\n    A --> B\n    B --> C{Ok?\n";
+    let (viewer, cx) = open(cx, Document::from_source(None, src.into()));
+    cx.dispatch_action(ToggleSource);
+    let start = viewer.read_with(cx, |v, _| {
+        assert!(!v.show_source);
+        let p = v.doc.status_problem().expect("an error");
+        assert_eq!(p.severity, sirene_core::Severity::Error);
+        p.range.start
+    });
+    let status = cx.debug_bounds("status").expect("the status is drawn");
+    cx.simulate_click(
+        status.origin + point(px(20.0), px(10.0)),
+        Default::default(),
+    );
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let v = viewer.read(cx);
+        assert!(v.show_source);
+        let editor = v.source.read(cx);
+        assert_eq!(editor.cursor(), start);
+        assert!(gpui::Focusable::focus_handle(editor, cx).is_focused(window));
+    });
+
+    // A status without a problem has nothing to show.
+    viewer.update_in(cx, |v, window, cx| {
+        v.set_document(
+            Document::from_source(None, "flowchart TD\n    A --> B\n".into()),
+            window,
+            cx,
+        );
+        assert!(v.doc.status_problem().is_none());
+    });
 }
 
 #[gpui::test]

@@ -862,26 +862,44 @@ impl Document {
         if let Some(e) = &self.read_error {
             return e.report();
         }
-        if self
-            .markdown
-            .as_ref()
-            .is_some_and(|md| md.blocks.is_empty())
-        {
+        if self.has_no_blocks() {
             return format!(
                 "{} has no diagram blocks; editing adds one at the end",
                 self.name()
             );
         }
-        let first = self
-            .problems
-            .iter()
-            .find(|p| p.severity == Severity::Error)
-            .or(self.problems.first());
-        match first {
+        match self.status_problem() {
             None => self.title(),
             Some(p) if self.problems.len() == 1 => p.to_string(),
             Some(p) => format!("{p} (+{} more)", self.problems.len() - 1),
         }
+    }
+
+    /// The problem `status` shows, when it shows one: the first error, else the first warning.
+    pub fn status_problem(&self) -> Option<&Problem> {
+        if self.write_error.is_some()
+            || self.disk_changed
+            || self.read_error.is_some()
+            || self.has_no_blocks()
+        {
+            return None;
+        }
+        self.problems
+            .iter()
+            .find(|p| p.severity == Severity::Error)
+            .or(self.problems.first())
+    }
+
+    /// Whether this is a Markdown file without diagram blocks.
+    fn has_no_blocks(&self) -> bool {
+        self.markdown
+            .as_ref()
+            .is_some_and(|md| md.blocks.is_empty())
+    }
+
+    /// Whether the diagram's nodes take shapes, as a Mermaid flowchart's do (WYSIWY-15).
+    pub fn takes_shapes(&self) -> bool {
+        !self.package && Kind::of_lang(&self.source, self.lang()) == Kind::Flowchart
     }
 }
 
