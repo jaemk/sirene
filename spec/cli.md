@@ -231,3 +231,9 @@ Tests: `crates/sirene/tests/visio.rs`.
 sends `exit`; the exit status is 0 after `shutdown`, 1 otherwise. Markdown documents are read
 block by block (LSP-10). `--lang` sets every document's language, Markdown files included. It
 never opens a window. Tests: `crates/sirene/tests/lsp.rs`.
+
+## CLI-19 `sirene completions`
+
+`sirene completions SHELL` prints clap_complete's completion script for SHELL (`bash`, `zsh`,
+`fish`, `powershell`, or `elvish`) on stdout and exits 0; another SHELL is a usage error (exit
+2). It never opens a window. Tests: `prints_completions` in `crates/sirene/tests/cli.rs`.

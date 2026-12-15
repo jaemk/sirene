@@ -8,10 +8,11 @@ sirene svg [FILE|DIR|-]       print or write SVG
 sirene png [FILE|DIR|-]       write PNG
 sirene check [FILE|DIR|-]...  print diagnostics only
 sirene lsp                    serve the Language Server Protocol to another editor
+sirene completions SHELL      print a shell completion script
 sirene update                 replace sirene with the latest release
 ```
 
-`svg`, `png`, `ascii`, `text`, `check`, and `lsp` never open a window, and work in a build without the GUI.
+`svg`, `png`, `ascii`, `text`, `check`, `lsp`, and `completions` never open a window, and work in a build without the GUI.
 With `-`, they read stdin; `svg`, `png`, `ascii`, and `text` also read stdin with no FILE.
 
 ## Languages
@@ -225,6 +226,16 @@ Serves the Language Server Protocol over stdin and stdout, for completion, hover
 definition, references, document symbols, highlighting, and diagnostics in editors other than
 sirene's own, in diagram files and in the diagram blocks and formulas of Markdown files. See
 [Editor integration](language-server.md) for each editor's setup.
+
+## `sirene completions`
+
+Prints a completion script for `bash`, `zsh`, `fish`, `powershell`, or `elvish` on stdout, e.g:
+
+```
+sirene completions bash > ~/.local/share/bash-completion/completions/sirene
+sirene completions zsh > ~/.zfunc/_sirene        # with ~/.zfunc in $fpath
+sirene completions fish > ~/.config/fish/completions/sirene.fish
+```
 
 ## `sirene update`
 

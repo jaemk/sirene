@@ -226,6 +226,30 @@ fn prints_help() {
         ));
 }
 
+/// CLI-19: a completion script per shell, naming the commands.
+#[test]
+fn prints_completions() {
+    for (shell, marker) in [
+        ("bash", "_sirene()"),
+        ("zsh", "#compdef sirene"),
+        ("fish", "complete -c sirene"),
+        ("powershell", "Register-ArgumentCompleter"),
+        ("elvish", "edit:completion:arg-completer[sirene]"),
+    ] {
+        sirene()
+            .args(["completions", shell])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(marker).and(predicate::str::contains("check")))
+            .stderr("");
+    }
+    sirene()
+        .args(["completions", "tcsh"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("invalid value 'tcsh'"));
+}
+
 /// `--verbose` (before or after the command) reports each step on stderr and leaves stdout
 /// alone; without it nothing extra is printed.
 #[test]

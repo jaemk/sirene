@@ -193,6 +193,11 @@ enum Command {
     /// Serve the Language Server Protocol over stdin and stdout, for completion, hover, go to
     /// definition, references, symbols, highlighting, and diagnostics in other editors.
     Lsp,
+    /// Print a shell completion script, e.g. `sirene completions zsh > ~/.zfunc/_sirene`.
+    Completions {
+        /// The shell to complete in.
+        shell: clap_complete::Shell,
+    },
     /// Replace this sirene with the latest release, or the one --to names.
     Update {
         /// Print whether an update is available, and change nothing.
@@ -359,10 +364,19 @@ fn misspelled_command(files: &[PathBuf]) -> Option<(String, &'static str)> {
         return None;
     }
     // One edit from a short command (so `pdf` is not `png`), two from a longer one.
-    ["ascii", "svg", "png", "check", "lsp", "update", "help"]
-        .into_iter()
-        .find(|cmd| edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 })
-        .map(|cmd| (name.to_owned(), cmd))
+    [
+        "ascii",
+        "svg",
+        "png",
+        "check",
+        "lsp",
+        "completions",
+        "update",
+        "help",
+    ]
+    .into_iter()
+    .find(|cmd| edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 })
+    .map(|cmd| (name.to_owned(), cmd))
 }
 
 /// The edits between `a` and `b`: insertions, deletions, substitutions, and swaps of two
@@ -438,6 +452,20 @@ fn print_text(args: TextArgs, default: CharsetArg) -> ExitCode {
     code
 }
 
+/// `completions`: prints the completion script for `shell` (CLI-19).
+fn completions(shell: clap_complete::Shell) -> ExitCode {
+    use clap::CommandFactory;
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "sirene", &mut script);
+    match write_output(None, &script, false) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            diagnostic!("error: {}", e.report());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run(cli: Cli) -> ExitCode {
     if cli.command.is_none()
         && let Some((name, cmd)) = misspelled_command(&cli.files)
@@ -451,6 +479,7 @@ fn run(cli: Cli) -> ExitCode {
     match cli.command {
         None => gui(cli.files),
         Some(Command::Lsp) => lsp::run(lang(None)),
+        Some(Command::Completions { shell }) => completions(shell),
         Some(Command::Update { check, yes, to }) => update::run(update::Args { check, yes, to }),
         Some(Command::Check {
             files,

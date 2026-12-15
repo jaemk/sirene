@@ -69,6 +69,7 @@ sirene png --watch docs/     # write a .png beside each diagram under docs/, aga
 sirene svg README.md --link  # render each diagram block and link the images below it
 sirene check docs/ a.md      # report errors only; exit 1 if any
 sirene lsp                   # serve the Language Server Protocol to another editor
+sirene completions zsh       # print a shell completion script (bash, zsh, fish, ...)
 sirene update                # replace sirene with the latest release
 ```
 
