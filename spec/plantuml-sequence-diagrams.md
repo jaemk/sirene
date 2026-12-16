@@ -98,7 +98,7 @@ and `legend` ... `endlegend` are drawn around the diagram (PCOM-1). These are wa
 ignored: `skinparam` and `!theme` (PUML-4); colors and stereotypes;
 `newpage` (everything is on one page); `!pragma`; creole and HTML markup in
 text, which is drawn as written. `!include`, `!includeurl`, and `!import` are errors (PUML-4);
-`!define`, `!function`, variables, and conditionals are a warning and their lines ignored.
+`!define`, `!function`, variables, and conditionals are evaluated (PPRE-1).
 Unknown lines are errors, as in Mermaid (LANGS-6).
 
 ## PSEQ-7 Choosing the language

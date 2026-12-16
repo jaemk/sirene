@@ -26,8 +26,9 @@ PACT-1.
 - The name is a word (`a.b.C` and `a::B` included), `"Display" as Id`, `Id as "Display"`, or a
   quoted string; generics (`Box<T>`) are part of the label, not the id.
 - After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill,
-  `extends A` and `implements B, C` (solid and dotted inheritance links), and `{` to open a
-  body. Anything else is a warning.
+  `extends A` and `implements B, C` (solid and dotted inheritance links; a comma inside
+  `<...>` is part of a generic parent, `extends Map<K, V>`), and `{` to open a body. Anything
+  else is a warning.
 - A class declared twice is one class; a later declaration adds to it.
 
 ## PCLS-3 Members
@@ -54,8 +55,9 @@ not declared yet is a new class. Association classes (`(A, B) .. C`) are a warni
 
 ## PCLS-5 Objects and maps
 
-`object o` has one compartment of fields (`name = value`). `map M { key => value }` has one
-compartment of two-column rows; `key *-> Target` is a row with a link to `Target`.
+`object o` has one compartment of fields (`name = value`); every row is a field, one with `(`
+included. `map M { key => value }` has one compartment of two-column rows; `key *-> Target` is
+a row with a link to `Target`.
 
 ## PCLS-6 Packages
 

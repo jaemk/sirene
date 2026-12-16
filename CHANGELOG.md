@@ -9,6 +9,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - The install script uses the glibc build only when a release lists no musl build; a failed download is now an error instead of a switch to the glibc build. Ctrl-C now removes its temporary files under `dash`.
+- The PlantUML preprocessor bounds nested expressions (no stack overflow), define and `!includedef` chains, unclosed calls, nested `!if`, and the memory held by variables.
+- PlantUML directives inside `/' ... '/` comments are ignored; one-line `!function $f($a) !return ...` works; an unclosed `!if` and an unknown `%builtin(...)` in text are reported.
+- Creole tags before non-ASCII text are recognized.
+- PlantUML JSON, YAML, and regex bodies lower in linear time.
+- PlantUML object fields containing `(` are kept; `extends`/`implements` with generic arguments make one parent.
+- PlantUML gantt dates must be full dates; timing dates past the month's end are errors.
+- Editing PlantUML use case, component, and deployment diagrams quotes ids containing `-`, labels `-up->` links, and keeps actor styles.
 - The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
 - `bin/check-versions.sh` requires every published crate to carry the root version.
 - The browser loader no longer fails when choosing a font grows the module's memory.
