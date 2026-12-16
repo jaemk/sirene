@@ -28,7 +28,8 @@ spacing, and statement order are kept, and secondary-z undoes it.
 - Select: click a node or edge; shift-click adds or removes. Escape or a click on empty space
   clears the selection. Selecting one item highlights its source.
 - Rename: double-click an item, or press enter with one selected, to edit its label in place.
-  `<br>` is a line break. Enter applies, escape cancels. An empty edge label removes it.
+  `<br>` is a line break. Enter applies, escape cancels; enter on an unchanged label changes
+  nothing. An empty edge label removes it.
 - Add: secondary-shift-n adds a node labeled `New node`, linked from the selected node when
   there is one, and opens its label. Double-click empty space to add a node there.
 - Shape bar: in a flowchart, the buttons at the top left of the drawing add a node of that
@@ -96,7 +97,8 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 - Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further.
 - Secondary-scroll zooms. Secondary-= and secondary-- zoom in and out, secondary-0 is 100%,
   secondary-9 fits the window, secondary-8 fits the selection.
-- Tab and shift-tab step through the nodes in source order.
+- Tab and shift-tab step through the nodes in source order: participants, mindmap nodes,
+  timeline periods, and chart items too.
 - A drawing larger than the window is zoomed to fit when it is first shown.
 
 ## Files
@@ -106,8 +108,9 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 - The window title says `(edited)` while there are unsaved changes, and closing or quitting asks
   whether to save them.
 - A file changed on disk is reloaded when there are no unsaved edits. Otherwise the status bar
-  says so; Reload (secondary-r) asks before discarding the edits, and Save asks before
-  overwriting the newer file.
+  says so until the file goes back to the saved text; Reload (secondary-r) asks before
+  discarding the edits, and Save asks before overwriting the newer file. Untitled documents
+  have nothing to reload.
 - File > Open Recent lists the last 10 files.
 
 ## Markdown files

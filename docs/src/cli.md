@@ -195,8 +195,13 @@ skipped with one warning per file.
 `align`, `gather`, and the other math environments are passed through. `%` starts a comment. A
 file with `\documentclass` or `\begin{document}` is refused with `full LaTeX documents are not
 supported; give one formula` on its first line, unless the text between `\begin{document}` and
-`\end{document}` is one math block. A formula that does not typeset is drawn as its source, with
-one error at the offending command.
+`\end{document}` is one math block. A byte order mark before the formula is skipped. A formula
+that does not typeset is drawn as its source, with one error at the offending command.
+
+The math fonts (KaTeX's) cover Latin, Greek, and the math symbols. A character of another script
+(Cyrillic, CJK, Hangul, ...), e.g. in `\text{...}`, takes the room of an `M` and draws nothing
+in SVG and PNG; ASCII prints it. A `.tex` file or a Markdown formula with such characters gets
+one warning naming them.
 
 ## `sirene check`
 

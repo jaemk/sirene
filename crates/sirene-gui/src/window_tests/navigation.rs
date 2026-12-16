@@ -207,6 +207,98 @@ fn keyboard_selection(cx: &mut TestAppContext) {
     assert_eq!(selection(&viewer, cx), [node("C")]);
 }
 
+/// Select All and Tab work on the diagrams drawn from `other` that take drawing edits: lists of
+/// items, sequence diagrams, mindmaps, and timelines (GUISHE-8, WYSIWY-21, WYSIWY-26..28).
+#[gpui::test]
+fn keyboard_selection_on_scene_diagrams(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_src(cx, "pie\n\"A\" : 1\n\"B\" : 2\n\"C\" : 3\n");
+    keys(cx, &format!("{SECONDARY}-a"));
+    assert_eq!(selection(&viewer, cx), [node("0"), node("1"), node("2")]);
+    viewer.update(cx, |v, cx| v.select(Vec::new(), cx));
+    keys(cx, "tab");
+    assert_eq!(selection(&viewer, cx), [node("0")]);
+    keys(cx, "shift-tab");
+    keys(cx, "shift-tab");
+    assert_eq!(selection(&viewer, cx), [node("1")]);
+
+    let show = |viewer: &Entity<Viewer>, cx: &mut VisualTestContext, src: &str| {
+        viewer.update_in(cx, |v, window, cx| {
+            v.set_document(Document::from_source(None, src.to_owned()), window, cx);
+            window.focus(&v.drawing_focus, cx);
+        });
+        cx.run_until_parked();
+    };
+    show(&viewer, cx, "sequenceDiagram\nA->>B: hi\nB->>A: ok\n");
+    keys(cx, &format!("{SECONDARY}-a"));
+    assert_eq!(
+        selection(&viewer, cx),
+        [node("A"), node("B"), Item::Edge(0), Item::Edge(1)]
+    );
+    viewer.update(cx, |v, cx| v.select(vec![Item::Edge(1)], cx));
+    keys(cx, "tab");
+    assert_eq!(selection(&viewer, cx), [node("A")]);
+    keys(cx, "tab");
+    keys(cx, "tab");
+    assert_eq!(selection(&viewer, cx), [node("A")]);
+
+    show(&viewer, cx, "mindmap\n  root\n    a\n    b\n");
+    keys(cx, "shift-tab");
+    assert_eq!(selection(&viewer, cx), [node("2")]);
+    keys(cx, &format!("{SECONDARY}-a"));
+    assert_eq!(selection(&viewer, cx), [node("0"), node("1"), node("2")]);
+
+    show(&viewer, cx, "timeline\n2020 : a : b\n2021 : c\n");
+    keys(cx, &format!("{SECONDARY}-a"));
+    assert_eq!(
+        selection(&viewer, cx),
+        [
+            node("0"),
+            node("1"),
+            Item::Edge(0),
+            Item::Edge(1),
+            Item::Edge(2)
+        ]
+    );
+    keys(cx, "tab");
+    assert_eq!(selection(&viewer, cx), [node("0")]);
+}
+
+/// Looking up many items on a scene diagram gives what looking each up does.
+#[gpui::test]
+fn owners_on_scene_diagrams(cx: &mut TestAppContext) {
+    use sirene_core::scene::Owner;
+    let (viewer, cx) = open_src(cx, "sequenceDiagram\nA->>B: hi\nB->>A: ok\n");
+    let items = [
+        node("B"),
+        Item::Edge(1),
+        node("gone"),
+        Item::Edge(2),
+        node("A"),
+    ];
+    let expected = [Owner::Node(1), Owner::Edge(1), Owner::Node(0)];
+    let (owners, one) = viewer.read_with(cx, |v, _| {
+        let one: Vec<_> = items.iter().filter_map(|i| v.owner(i)).collect();
+        (v.owners(&items), one)
+    });
+    assert_eq!(owners, expected);
+    assert_eq!(one, expected);
+
+    viewer.update_in(cx, |v, window, cx| {
+        let src = "timeline\n2020 : a : b\n2021 : c\n";
+        v.set_document(Document::from_source(None, src.into()), window, cx)
+    });
+    cx.run_until_parked();
+    let items = [
+        node("1"),
+        node("2"),
+        Item::Edge(2),
+        Item::Edge(3),
+        node("x"),
+    ];
+    let owners = viewer.read_with(cx, |v, _| v.owners(&items));
+    assert_eq!(owners, [Owner::Node(1), Owner::Edge(2)]);
+}
+
 #[gpui::test]
 fn tab_brings_the_node_into_view(cx: &mut TestAppContext) {
     let (viewer, cx) = open_src(cx, &wide(40));

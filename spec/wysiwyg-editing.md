@@ -41,13 +41,18 @@ write leaves the document edited and shows the error in the status bar.
 The file poll of GUISHE-3 keeps running. When the file changes and the document is not edited, the
 new text replaces the editor's text, keeping the cursor line where it still exists. When the
 document is edited, the editor keeps its text and the status bar says the file changed on disk;
-Reload replaces the edits with the file's text. Reload on an edited document first asks
-("Discard your changes to NAME?", Reload or Cancel), and Save after the file changed on disk
+Reload replaces the edits with the file's text; undoing the edits takes the file's text too, and
+the status clears when the file goes back to the saved text. Reload on an edited document first
+asks ("Discard your changes to NAME?", Reload or Cancel); on an Untitled document it does nothing.
+Save after the file changed on disk
 first checks the current file and asks before overwriting changes or a file that could not be read (Overwrite or Cancel); Cancel changes nothing. The check also applies before the next poll and when Save As selects an alias of the current file. A file that could not be read may instead be saved to a different path. A confirmed save checks again that the file has not changed while the prompt was open.
 
 A poll reads the file only when its metadata moved since the last read: size, modification time,
 and on Unix device, inode, and change time. A file modified within 2 seconds of the last read is
-read on every poll, since a same-size write in that window may leave the time unchanged.
+read on every poll, since a same-size write in that window may leave the time unchanged; a
+modification time more than 2 seconds in the future is trusted, since no write since the last
+read can have landed on it. A file that changed under unsaved edits is read once per change, not
+on every poll. A Visio package's bytes are compared before it is drawn again.
 
 ## WYSIWY-6 Closing with unsaved edits
 
@@ -118,8 +123,9 @@ as they exist. Clicking the drawing gives it focus.
 
 Double-clicking a node or an edge, or Rename (enter) with one item selected, opens a text field
 over it holding its label, with line breaks shown as `<br>`. Enter applies the label (WYSIWY-8),
-turning `<br>` back into line breaks; escape or leaving the field cancels. An empty edge label
-removes the label.
+turning `<br>` back into line breaks; escape or leaving the field cancels. Enter on the text the
+field opened with makes no edit, so a label holding a literal `<br>` keeps it. An empty edge
+label removes the label.
 
 ## WYSIWY-11 Adding and connecting
 

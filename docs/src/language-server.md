@@ -80,4 +80,5 @@ eglot runs one server for a mode, so leave `markdown-mode` out to keep another M
 ## Other editors
 
 Any LSP client that starts a server command works: run `sirene lsp` over stdio. Positions are
-UTF-16 columns, or UTF-8 when the client offers it.
+UTF-16 columns, or UTF-8 when the client offers it, and lines end at `\n`, `\r\n`, or a lone
+`\r`.

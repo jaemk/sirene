@@ -235,7 +235,13 @@ pub fn highlight(md: &str) -> Vec<(Range<usize>, Class)> {
     let mut out = Vec::new();
     for e in embeds(md) {
         for (r, class) in highlight::highlight(&e.code, Some(e.lang)) {
-            for &(code, start, len) in &e.lines {
+            // Only the lines the span overlaps: from the first that ends past its start, to
+            // the last that starts before its end.
+            let first = e
+                .lines
+                .partition_point(|&(code, _, len)| code + len <= r.start);
+            let overlapped = e.lines.get(first..).unwrap_or_default();
+            for &(code, start, len) in overlapped.iter().take_while(|&&(code, _, _)| code < r.end) {
                 let (s, t) = (r.start.max(code), r.end.min(code + len));
                 if s < t {
                     out.push((start + (s - code)..start + (t - code), class));

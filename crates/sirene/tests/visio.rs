@@ -165,6 +165,27 @@ fn a_directory_scan_picks_up_vsdx_files() {
     assert!(tmp.path().join("a.svg").exists());
 }
 
+/// A drawing's `STEM-N` page that another file in the directory writes skips the drawing (CLI-9).
+#[test]
+fn a_directory_page_collision_skips_the_drawing() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("deck.vsdx"), two_pages()).unwrap();
+    std::fs::write(tmp.path().join("deck-1.mmd"), "flowchart LR\n  A --> B\n").unwrap();
+    sirene()
+        .arg("svg")
+        .arg(tmp.path())
+        .assert()
+        .failure()
+        .stderr(
+            predicate::str::contains("error: skipping ")
+                .and(predicate::str::contains("deck.vsdx; "))
+                .and(predicate::str::contains("deck-1.mmd also writes ")),
+        );
+    let first = std::fs::read_to_string(tmp.path().join("deck-1.svg")).unwrap();
+    assert!(!first.contains("576"), "{first}");
+    assert!(!tmp.path().join("deck-2.svg").exists());
+}
+
 #[test]
 fn check_reports_package_errors_without_a_position() {
     let tmp = tempfile::tempdir().unwrap();

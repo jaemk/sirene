@@ -505,3 +505,56 @@ fn docs_markdown_at_many_offsets() {
         }
     }
 }
+
+/// A span over several code lines is split at each, past the quote markers, and a large block's
+/// spans are its code's, moved by the opening fence.
+#[test]
+fn markdown_spans_by_line() {
+    let md = "> ```dot\n> /* one\n> two */ a\n> ```\n";
+    let got: Vec<(&str, Class)> = markdown::highlight(md)
+        .into_iter()
+        .map(|(r, c)| (&md[r], c))
+        .collect();
+    assert!(
+        got.starts_with(&[("/* one", Class::Comment), ("two */", Class::Comment)]),
+        "{got:?}"
+    );
+
+    let code: String = (0..3000).map(|i| format!("a{i}->b{i};\n")).collect();
+    let md = format!("```dot\ndigraph{{\n{code}}}\n```\n");
+    let shift = "```dot\n".len();
+    let want: Vec<(Range<usize>, Class)> =
+        highlight::highlight(&md[shift..md.len() - "```\n".len()], Some(Lang::Dot))
+            .into_iter()
+            .map(|(r, c)| (r.start + shift..r.end + shift, c))
+            .collect();
+    assert_eq!(markdown::highlight(&md), want);
+}
+
+/// Names are found in one pass over the words, and a name with other characters by search.
+#[test]
+#[allow(
+    clippy::single_range_in_vec_init,
+    reason = "lists of one byte range each"
+)]
+fn names_from_one_word_pass() {
+    let words = word_runs("a_b c1 é a_b-x");
+    assert_eq!(words["a_b"], [0..3, 10..13]);
+    assert_eq!(words["é"], [7..9]);
+    assert_eq!(words["x"], [14..15]);
+
+    let src: String = std::iter::once("sequenceDiagram\n".to_owned())
+        .chain((0..2000).map(|i| format!("  p{i}->>q{i}: hi p{i}\n")))
+        .collect();
+    let got = symbols(&src, None);
+    assert_eq!(got.len(), 4000);
+    assert!(got.iter().all(|s| src[s.range.clone()] == s.name));
+    let at = src.find("p7->>").unwrap();
+    assert_eq!(references(&src, at, None), [at..at + 2]);
+
+    let (src, offset) =
+        at_cursor("gitGraph\n  commit\n  branch feat-1\n  checkout |feat-1\n  commit\n");
+    let refs = references(&src, offset, None);
+    assert_eq!(refs.len(), 2, "{refs:?}");
+    assert!(refs.iter().all(|r| &src[r.clone()] == "feat-1"), "{refs:?}");
+}

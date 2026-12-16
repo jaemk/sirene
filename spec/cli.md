@@ -8,8 +8,9 @@ The `sirene` binary. Tests: `crates/sirene/tests/cli.rs` and the unit tests in
 `sirene [FILE...]` with no subcommand opens each FILE in an editor window, or one new document
 with a starter flowchart (WYSIWY-7) when no FILE is given (`gui-shell.md`). It exits 0 when the
 last window closes. A FILE named like a subcommand is given with a path prefix, e.g. `./ascii`.
-A first FILE that does not exist, has no `/`, `\`, or `.`, and is within two edits of a
-subcommand is taken as a mistyped command: `error: no file or command named 'NAME'; did you mean
+A first FILE that does not exist, has no `/`, `\`, or `.`, and is within one edit of a
+subcommand of four letters or fewer (`text`, `svg`, `png`, `lsp`, `help`) or two edits of a longer
+one is taken as a mistyped command: `error: no file or command named 'NAME'; did you mean
 'sirene CMD'? (to open a new file with that name, use './NAME')`, exit 2, and no window opens.
 Tests: `suggests_a_misspelled_command`, and `misspelled_commands` in `main.rs`.
 
@@ -111,7 +112,9 @@ macOS and Windows, and with regard to case on other platforms. When two diagrams
 the same output (`a.mmd` beside `a.mermaid`, or `A.mmd` beside `a.mmd` on macOS and Windows),
 the first in path order is rendered and each later one is
 skipped with `error: skipping LATER; FIRST also writes OUTPUT`, which fails the run (in a watch,
-the line is printed again only when the set of skipped files changes). Output directory symlinks
+the line is printed again only when the set of skipped files changes). A Visio drawing's
+`STEM-N.EXT` page outputs (VISIO-11) are known once it is read; when another diagram writes one,
+the drawing writes no page and fails with the same error naming that page. Output directory symlinks
 are resolved for collision checks. An output that would replace any
 discovered input (including a symlink's target) is skipped with an error; a final output symlink
 is replaced rather than followed. A source or output path that cannot be resolved is reported.
@@ -120,7 +123,9 @@ These are errors that render nothing: a DIR with no diagrams (`error: no .mmd, .
 cannot be listed (`error: cannot read DIR: REASON`), an OUTDIR that exists and is not a directory
 (`error: OUTDIR is not a directory; a DIR renders into one`), and a directory given to
 `sirene ascii` and `sirene text` (`error: DIR is a directory; ascii and text read one file`). Tests: `directories`,
-`directory_output_collisions`, and `unreadable_directory` in `crates/sirene/tests/cli.rs`.
+`directory_output_collisions`, and `unreadable_directory` in `crates/sirene/tests/cli.rs`,
+`a_directory_page_collision_skips_the_drawing` in `crates/sirene/tests/visio.rs`, and
+`page_outputs_are_claimed` in `main.rs`.
 
 ## CLI-10 Watching
 

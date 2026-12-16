@@ -4,6 +4,7 @@
 //! Messages are JSON-RPC with `Content-Length` headers, handled one at a time. Documents are
 //! synced whole; positions are UTF-16 columns unless the client offers UTF-8.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::ops::Range;
@@ -178,6 +179,17 @@ pub(crate) fn serve(
                 continue;
             }
         };
+        // Not a request, notification, or response (a batch, a non-string method): answered
+        // as JSON-RPC asks, with the message's id when it has one.
+        if let Some(why) = malformed(&msg) {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": msg.get("id").cloned().unwrap_or(Value::Null),
+                "error": {"code": INVALID_REQUEST, "message": why},
+            });
+            write_message(&mut server.out, &reply)?;
+            continue;
+        }
         let method = msg.get("method").and_then(Value::as_str);
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         match (method, msg.get("id")) {
@@ -206,6 +218,10 @@ pub(crate) fn serve(
                 };
                 write_message(&mut server.out, &reply)?;
             }
+            // Notifications before `initialize` are dropped, `exit` aside.
+            (Some(method), None) if !server.initialized => {
+                log::debug!("dropping notification {method} before `initialize`");
+            }
             (Some(method), None) => {
                 log::debug!("notification {method}");
                 match panic::catch_unwind(AssertUnwindSafe(|| server.notify(method, params))) {
@@ -222,6 +238,20 @@ pub(crate) fn serve(
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Why `msg` is not a valid request, notification, or response, if it is not.
+fn malformed(msg: &Value) -> Option<&'static str> {
+    let Some(obj) = msg.as_object() else {
+        return Some("a message is one JSON object; batches are not supported");
+    };
+    match obj.get("method") {
+        Some(Value::String(_)) => None,
+        Some(_) => Some("`method` is not a string"),
+        // A response to a request the server never sends.
+        None if obj.contains_key("result") || obj.contains_key("error") => None,
+        None => Some("no `method`"),
+    }
 }
 
 /// The next message, or `None` at the end of the input; a body that is not JSON is an inner error.
@@ -288,18 +318,35 @@ fn doc_read(forced: Option<Lang>, uri: &str, language_id: &str) -> Read {
     )
 }
 
-/// Converts between byte offsets and protocol positions in one text.
+/// Converts between byte offsets and protocol positions in one text. Lines end at `\n`, `\r\n`,
+/// or a lone `\r`, as the protocol counts them.
 struct Lines<'a> {
     text: &'a str,
     starts: Vec<usize>,
     utf8: bool,
+    /// The last position found: its line, offset, and column, so a later offset on the same
+    /// line counts from there rather than from the line start.
+    last: Cell<(usize, usize, u32)>,
 }
 
 impl<'a> Lines<'a> {
     fn new(text: &'a str, utf8: bool) -> Self {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        Lines { text, starts, utf8 }
+        let bytes = text.as_bytes();
+        let starts = std::iter::once(0)
+            .chain(
+                (bytes.iter().enumerate())
+                    .filter(|&(i, &b)| {
+                        b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
+                    })
+                    .map(|(i, _)| i + 1),
+            )
+            .collect();
+        Lines {
+            text,
+            starts,
+            utf8,
+            last: Cell::new((0, 0, 0)),
+        }
     }
 
     /// The width of `s` in columns.
@@ -313,10 +360,26 @@ impl<'a> Lines<'a> {
     }
 
     fn position(&self, offset: usize) -> lsp::Position {
-        let offset = offset.min(self.text.len());
-        let line = self.starts.partition_point(|&s| s <= offset) - 1;
-        let start = self.starts[line];
-        let col = self.text.get(start..offset).map_or(0, |s| self.width(s));
+        let mut offset = offset.min(self.text.len());
+        while !self.text.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line = self
+            .starts
+            .partition_point(|&s| s <= offset)
+            .saturating_sub(1);
+        let start = self.starts.get(line).copied().unwrap_or(0);
+        let (last_line, last_offset, last_col) = self.last.get();
+        let col = if last_line == line && (start..=offset).contains(&last_offset) {
+            last_col.saturating_add(
+                self.text
+                    .get(last_offset..offset)
+                    .map_or(0, |s| self.width(s)),
+            )
+        } else {
+            self.text.get(start..offset).map_or(0, |s| self.width(s))
+        };
+        self.last.set((line, offset, col));
         lsp::Position::new(u32::try_from(line).unwrap_or(u32::MAX), col)
     }
 
@@ -329,7 +392,7 @@ impl<'a> Lines<'a> {
         let Some(&start) = self.starts.get(p.line as usize) else {
             return self.text.len();
         };
-        // A line ends before its `\n` or `\r\n`.
+        // A line ends before its `\n`, `\r\n`, or lone `\r`.
         let end = self
             .starts
             .get(p.line as usize + 1)
@@ -681,11 +744,12 @@ fn tokens(lines: &Lines, spans: &[(Range<usize>, Class)]) -> Vec<lsp::SemanticTo
         };
         let mut start = range.start;
         while start < range.end {
-            let end = lines.text[start..range.end]
-                .find('\n')
-                .map_or(range.end, |i| start + i);
+            let Some(rest) = lines.text.get(start..range.end) else {
+                break;
+            };
+            let end = rest.find(['\n', '\r']).map_or(range.end, |i| start + i);
             let piece = lines.text.get(start..end).unwrap_or("");
-            let length = lines.width(piece.trim_end_matches('\r'));
+            let length = lines.width(piece);
             if length > 0 {
                 let p = lines.position(start);
                 let delta_start = if p.line == prev_line {
@@ -702,7 +766,9 @@ fn tokens(lines: &Lines, spans: &[(Range<usize>, Class)]) -> Vec<lsp::SemanticTo
                 });
                 (prev_line, prev_col) = (p.line, p.character);
             }
-            start = end + 1;
+            // Past the line break, `\r\n` as one.
+            let crlf = lines.text.get(end..).is_some_and(|s| s.starts_with("\r\n"));
+            start = end + if crlf { 2 } else { 1 };
         }
     }
     out
@@ -784,6 +850,101 @@ mod tests {
             .map(|t| (t.delta_line, t.delta_start, t.length))
             .collect();
         assert_eq!(got, [(0, 0, 2), (1, 0, 2)]);
+    }
+
+    /// `\n`, `\r\n`, and a lone `\r` each end a line, as LSP counts them.
+    #[test]
+    fn lone_cr_ends_a_line() {
+        let text = "ab\rcd\r\ne\r";
+        let lines = Lines::new(text, false);
+        assert_eq!(lines.position(3), lsp::Position::new(1, 0));
+        assert_eq!(lines.position(4), lsp::Position::new(1, 1));
+        assert_eq!(lines.position(7), lsp::Position::new(2, 0));
+        assert_eq!(lines.position(9), lsp::Position::new(3, 0));
+        assert_eq!(lines.offset(lsp::Position::new(0, 9)), 2);
+        assert_eq!(lines.offset(lsp::Position::new(1, 9)), 5);
+        assert_eq!(lines.offset(lsp::Position::new(2, 0)), 7);
+        let got: Vec<(u32, u32, u32)> = tokens(&lines, &[(0..text.len(), Class::Comment)])
+            .iter()
+            .map(|t| (t.delta_line, t.delta_start, t.length))
+            .collect();
+        assert_eq!(got, [(0, 0, 2), (1, 0, 2), (1, 0, 1)]);
+        // The parser's lone-`\r` line break is where the diagnostic lands.
+        let (got, _) = replies(&[
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#,
+            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.mmd","languageId":"mermaid","version":1,"text":"flowchart LR\r  a --> \r"}}}"#,
+        ]);
+        let start = &got[1]["params"]["diagnostics"][0]["range"]["start"];
+        assert_eq!(
+            (&start["line"], &start["character"]),
+            (&json!(1), &json!(7)),
+            "{start}"
+        );
+    }
+
+    /// A position found after another on its line counts from it, and agrees with a fresh index
+    /// in any order.
+    #[test]
+    fn positions_reuse_the_last_one() {
+        let text = "ab\r\nhé𝄞x y\rz\n\nlong é line\r\n";
+        for utf8 in [false, true] {
+            let lines = Lines::new(text, utf8);
+            let offsets = (0..=text.len() + 2).chain((0..=text.len()).rev());
+            for o in offsets.chain([12, 14, 13, 20, 16, 1]) {
+                let fresh = Lines::new(text, utf8).position(o);
+                assert_eq!(lines.position(o), fresh, "offset {o} utf8 {utf8}");
+            }
+        }
+        // Many tokens on one long line take linear time.
+        let text: String = (0..20_000).map(|i| format!("a{i}->b{i};")).collect();
+        let lines = Lines::new(&text, false);
+        let spans: Vec<(Range<usize>, Class)> = (0..text.len() - 2)
+            .step_by(4)
+            .map(|i| (i..i + 2, Class::Name))
+            .collect();
+        assert_eq!(tokens(&lines, &spans).len(), spans.len());
+    }
+
+    /// JSON-RPC's Invalid Request answers a message that is not a request, notification, or
+    /// response; a response is ignored.
+    #[test]
+    fn invalid_requests_are_answered() {
+        let (got, _) = replies(&[
+            r#"{"jsonrpc":"2.0","id":4,"method":5}"#,
+            r#"[{"jsonrpc":"2.0","id":5,"method":"shutdown"}]"#,
+            r#"{"jsonrpc":"2.0","id":6}"#,
+            r#"{"jsonrpc":"2.0","id":7,"result":null}"#,
+            r#"{"jsonrpc":"2.0","method":[]}"#,
+        ]);
+        let got: Vec<(Value, Value)> = got
+            .iter()
+            .map(|m| (m["id"].clone(), m["error"]["code"].clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (json!(4), json!(INVALID_REQUEST)),
+                (Value::Null, json!(INVALID_REQUEST)),
+                (json!(6), json!(INVALID_REQUEST)),
+                (Value::Null, json!(INVALID_REQUEST)),
+            ]
+        );
+    }
+
+    /// Notifications before `initialize` are dropped, and nothing is sent before its reply.
+    #[test]
+    fn notifications_wait_for_initialize() {
+        let (got, code) = replies(&[
+            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.mmd","languageId":"mermaid","version":1,"text":"flowchart LR\n  a -->\n"}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"file:///a.mmd"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"exit"}"#,
+        ]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0]["id"], 1);
+        // The document was never opened.
+        assert_eq!(got[1]["result"], Value::Null);
+        assert_eq!(code, ExitCode::FAILURE);
     }
 
     #[test]

@@ -36,6 +36,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The docs pages for diagram kinds with drawing edits list those edits instead of calling the drawing side read-only.
 - `bin/check-versions.sh` requires every published crate to carry the root version.
 - The browser loader no longer fails when choosing a font grows the module's memory.
+- The language server answers malformed requests with `Invalid Request`, ignores notifications before `initialize`, treats a lone `\r` as a line break, and computes semantic tokens, Markdown highlighting, and completions in linear time.
+- `sirene tetx` is refused as a mistyped `text`; a directory batch reports a Visio page output that collides with another file's output.
+- The editor reads a file changed on disk under unsaved edits once, not on every poll, and no longer re-reads a file with a future modification time.
+- Renaming a label without changes makes no edit; Select All and Tab work on sequence diagrams, mindmaps, timelines, and lists.
+- The editor opens a ZIP file without a `.vsdx` extension as Visio, makes a Visio source pane read-only, and does nothing on Reload of an untitled document.
+- The status clears "changed on disk" when the file returns to the saved text; saving settings keeps a symlinked settings file.
 - The docs build checks mdBook's archive against a pinned SHA-256.
 
 ## [0.10.1] - 2026-12-15
