@@ -58,6 +58,10 @@ set follows `--charset` (LMATH-4 glyph policy, `math/glyphs.rs`, one `ALLOWED` t
   subscripts, sum and integral signs, bracket pieces). Many fonts draw these wider than a cell, which shifts
   rows.
 
+A length (`\kern`, `\hspace`, `\rule`) is two cells to the em, converted to em as layout
+converts it (every TeX unit), at most 40 cells. A table's vertical rules are drawn in every row,
+a short row included, and a rule at the left or right edge takes a cell and a space there.
+
 ASCII is lossy by nature; the SVG is the reference.
 
 ## LMATH-5 Compatibility
@@ -67,13 +71,21 @@ LaTeX's Computer Modern output by small amounts. The reference for syntax is KaT
 functions list; a command KaTeX supports and this lacks is a gap noted in the diagnostics, not a
 silent difference.
 
+The KaTeX fonts cover Latin, Greek, and the math symbols. A character of another script KaTeX
+lays out (Cyrillic, CJK, Hangul, and the rest of `supported_script`) borrows `M`'s metrics in
+text mode, as in KaTeX, but no embedded face has its outline, so SVG and PNG leave its room blank
+where KaTeX's browser draws it with a fallback font; the ASCII renderer prints it.
+`Formula::missing_glyphs` lists such characters, and a `.tex` file or a Markdown formula
+(`equation::tex`) reports them as one warning on the first of them, naming up to 16. The bundled
+Noto Sans text face exists only with the `png` feature (and has no CJK), so it is not a fallback.
+
 ## LMATH-6 Limits
 
 As LANGS-8: groups nest at most 32 deep (half of LANGS-8's depth, so the deepest formula is
 parsed, laid out, and drawn in a 1 MiB stack in a debug build), a formula is at most 64 KiB of source, macro expansion
 is at most 10,000 steps and 1 MiB of output (checked while a body is built, so an argument
 repeated many times in one body is stopped before it is allocated), the tokens a `\def`
-parameter must be followed by are at most 256, a table has at most 256 cells per side, and a
+parameter must be followed by are at most 256, a table has at most 1024 rows and 16384 cells, a
 `\left` ... `\right` stretches to at most 16 times the font size, and a length in the source is
 at most 1000 em either way. A formula past a limit reports
 one error and is drawn as text. The fuzz targets cover the parser and the expander (LANGS-11).
@@ -480,7 +492,13 @@ Box tree (`boxes.rs`, LMATH-T3):
   `vlist_shifted` (`individualShift`). A stack's height and depth count its kerns, as
   `makeVList`'s do.
 - `items` flattens a tree into glyphs and rules at absolute positions in the root's em (y down),
-  the display list of LMATH-4.
+  the display list of LMATH-4. It stops at `ITEM_CAP`, one item past the display list limit
+  (`MAX_ITEMS`, 100,000), so a tree whose list is far longer (each nested `\pmb` doubles it) fails
+  on that limit without being flattened.
+- `DashedRule` is a rule drawn as dashes along its height or width (`\hdashline`, a `:` column
+  separator): one box however long, split into rule items by `dash_runs` when flattened (a dash
+  and a gap three rule thicknesses each, at most 1,000 dashes, longer ones beyond that). A table
+  with many long dashed rules thus has a box tree the size of its source.
 - A glyph's width includes a positive italic correction, which KaTeX draws as a right margin.
 - `Path` is an SVG path over the whole box (KaTeX's `SvgSpan`), with a view box and a fit:
   `Crop` scales to the box's height and crops to its width at the left, middle, or right
@@ -488,7 +506,8 @@ Box tree (`boxes.rs`, LMATH-T3):
   paths), `Stretch` fills the box both ways (`none`). `Mirrored` draws its child left to right
   reversed (`\reflectbox`), and `Shadowed` draws an offset copy (0.02em right, 0.01em down)
   behind its child at the child's size (`\pmb`'s text shadow). `items` yields `Path` items with
-  their rectangle, which outputs clip to, and a `mirrored` flag on glyphs and paths.
+  their rectangle, which outputs clip to, and a `mirrored` flag on glyphs and paths. A mirrored
+  glyph's `x` is its right end, and `Formula::left` counts its ink from `x` less its advance.
 
 Layout (`layout/`, KaTeX's `buildHTML.ts` and the HTML builders of `functions/`):
 

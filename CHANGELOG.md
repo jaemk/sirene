@@ -8,6 +8,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Nested `\pmb`, many dashed table rules, and AsciiMath `text(...)` retries are bounded by the formula's work limits instead of running for minutes or exhausting memory; an unclosed `\verb` no longer makes lexing quadratic.
+- A `.tex` file that starts with a byte order mark reads its `$$...$$` wrapper.
+- Text in scripts the math fonts lack (Cyrillic, CJK, and others) gets a warning naming the characters instead of drawing nothing silently.
+- ASCII formulas convert `in`, `cm`, `mm`, and other absolute units, draw `\not` before wide characters without an extra cell, and draw the outer and ragged-row rules of arrays.
+- `\cr` and `\def` at the start of a table body now apply inside the table; `mspace(1em)` is 18mu.
+- Mirrored glyphs stay inside their node's box.
 - The install script uses the glibc build only when a release lists no musl build; a failed download is now an error instead of a switch to the glibc build. Ctrl-C now removes its temporary files under `dash`.
 - The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
 - `bin/check-versions.sh` requires every published crate to carry the root version.

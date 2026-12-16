@@ -48,6 +48,17 @@ pub(crate) struct Lexer<'a> {
     at: usize,
     /// `%` is a character, not the start of a comment, as in the argument of `\url`.
     plain_percent: bool,
+    /// The rest of the line a `\verb` body was last looked for on, so that a `\verb` with no
+    /// closing delimiter does not scan the line again.
+    verb_line: Option<VerbLine>,
+}
+
+/// The characters of a line from an offset on: the last offset of each, before the line
+/// terminator (or the end of the source) at `end`.
+struct VerbLine {
+    from: usize,
+    end: usize,
+    last: std::collections::HashMap<char, usize>,
 }
 
 fn is_space(c: char) -> bool {
@@ -81,7 +92,35 @@ impl<'a> Lexer<'a> {
             src,
             at: 0,
             plain_percent: false,
+            verb_line: None,
         })
+    }
+
+    /// Whether `delimiter` occurs on the line from `from` on. The line's characters are recorded
+    /// once (from the first offset asked about), so each `\verb` on a line costs a lookup, and
+    /// only one that closes scans its body.
+    fn closes_on_line(&mut self, from: usize, delimiter: char) -> bool {
+        let known = self
+            .verb_line
+            .as_ref()
+            .is_some_and(|line| line.from <= from && from <= line.end);
+        if !known {
+            let rest = self.src.get(from..).unwrap_or("");
+            let mut last = std::collections::HashMap::new();
+            let mut end = self.src.len();
+            for (i, c) in rest.char_indices() {
+                if is_line_terminator(c) {
+                    end = from + i;
+                    break;
+                }
+                last.insert(c, from + i);
+            }
+            self.verb_line = Some(VerbLine { from, end, last });
+        }
+        self.verb_line
+            .as_ref()
+            .and_then(|line| line.last.get(&delimiter))
+            .is_some_and(|&at| at >= from)
     }
 
     /// Makes `%` a character (or a comment again), for the tokens read from now on. Returns the
@@ -168,8 +207,8 @@ impl<'a> Lexer<'a> {
             });
         }
 
-        if let Some(rest) = rest.strip_prefix("verb")
-            && let Some((token, end)) = verb(rest, after + 4)
+        if rest.starts_with("verb")
+            && let Some((token, end)) = self.verb(after + 4)
         {
             self.at = end;
             return Ok(Token {
@@ -212,28 +251,46 @@ impl<'a> Lexer<'a> {
         };
         self.skip_while(after_newline, blank)
     }
+
+    /// `\verb` forms, from `offset`, just after `\verb`. Returns the token and the offset after
+    /// its closing delimiter, or `None` when there is no closing delimiter on the line (then the
+    /// lexer reads `\verb` as a control word, as KaTeX's does).
+    fn verb(&mut self, offset: usize) -> Option<(TokenKind<'a>, usize)> {
+        let src = self.src;
+        let rest = src.get(offset..)?;
+        let (star, after_star) = match rest.strip_prefix('*') {
+            Some(after) => (true, after),
+            None => (false, rest),
+        };
+        let delimiter = after_star.chars().next()?;
+        // Unstarred, the delimiter is not `*` and not a letter, or it would be part of a name.
+        if is_line_terminator(delimiter)
+            || (!star && (delimiter == '*' || delimiter.is_ascii_alphabetic()))
+        {
+            return None;
+        }
+        let body_start = after_star.strip_prefix(delimiter)?;
+        // Without the delimiter later on the line, the scan below would read the line for
+        // nothing, at every `\verb`.
+        if !self.closes_on_line(src.len() - body_start.len(), delimiter) {
+            return None;
+        }
+        verb_body(star, delimiter, body_start, offset)
+    }
 }
 
 fn unexpected_backslash(start: usize) -> MathError {
     MathError::new("Unexpected character: '\\'", start..start + 1)
 }
 
-/// `\verb` forms. `rest` is the source after `\verb`, which starts at `offset`. Returns the token
-/// and the offset after its closing delimiter, or `None` when there is no closing delimiter on the
-/// line (then the lexer reads `\verb` as a control word, as KaTeX's does).
-fn verb(rest: &str, offset: usize) -> Option<(TokenKind<'_>, usize)> {
-    let (star, after_star) = match rest.strip_prefix('*') {
-        Some(after) => (true, after),
-        None => (false, rest),
-    };
-    let delimiter = after_star.chars().next()?;
-    // Unstarred, the delimiter is not `*` and not a letter, or it would be part of a name.
-    if is_line_terminator(delimiter)
-        || (!star && (delimiter == '*' || delimiter.is_ascii_alphabetic()))
-    {
-        return None;
-    }
-    let body_start = after_star.strip_prefix(delimiter)?;
+/// The body of a `\verb` form that starts at `offset` (after `\verb`), from `body_start`, just
+/// after the opening delimiter, up to the closing one on the same line.
+fn verb_body(
+    star: bool,
+    delimiter: char,
+    body_start: &str,
+    offset: usize,
+) -> Option<(TokenKind<'_>, usize)> {
     let mut length = 0;
     for c in body_start.chars() {
         if c == delimiter {
@@ -411,6 +468,71 @@ mod tests {
         );
         // A letter cannot delimit an unstarred `\verb`: it reads as a longer name.
         assert_eq!(kinds("\\verbatim"), [ControlWord("verbatim")]);
+    }
+
+    #[test]
+    fn verbs_on_one_line_close_where_the_delimiter_follows() {
+        // The `!` before the second `\verb` cannot close it; the `|` after the first can.
+        assert_eq!(
+            kinds("!\\verb|a|\\verb!b"),
+            [
+                Char("!"),
+                Verb {
+                    star: false,
+                    delimiter: '|',
+                    body: "a"
+                },
+                ControlWord("verb"),
+                Char("!"),
+                Char("b")
+            ]
+        );
+        // An unclosed `\verb` on one line, then one that closes on the next.
+        assert_eq!(
+            kinds("\\verb+a\n\\verb+b+"),
+            [
+                ControlWord("verb"),
+                Char("+"),
+                Char("a"),
+                Space,
+                Verb {
+                    star: false,
+                    delimiter: '+',
+                    body: "b"
+                }
+            ]
+        );
+        assert_eq!(
+            kinds("\\verb*+a\\verb*+b+"),
+            [
+                Verb {
+                    star: true,
+                    delimiter: '+',
+                    body: "a\\verb*"
+                },
+                Char("b"),
+                Char("+")
+            ]
+        );
+    }
+
+    /// Thousands of unclosed `\verb`s on one long line, each with a delimiter that occurs
+    /// nowhere else, are read in one pass over the line, not one pass each.
+    #[test]
+    fn unclosed_verbs_on_a_long_line_are_read_in_linear_time() {
+        let src: String = ('\u{4e00}'..)
+            .take(6000)
+            .map(|c| format!("\\verb{c}"))
+            .collect();
+        let started = std::time::Instant::now();
+        let tokens = tokens(&src);
+        assert_eq!(tokens.len(), 12_000);
+        assert_eq!(tokens[0].kind, ControlWord("verb"));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

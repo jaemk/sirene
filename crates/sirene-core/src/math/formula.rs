@@ -210,6 +210,7 @@ pub(super) fn checked_layout<'t>(
     display: bool,
 ) -> Result<super::boxes::Bx<'t>, MathError> {
     let bx = layout(nodes, display)?;
+    // `items` stops one past the limit, so a tree that would draw far more is not flattened.
     let items = bx.items();
     if items.len() > limits::MAX_ITEMS {
         return Err(MathError::new(
@@ -253,12 +254,19 @@ pub(super) fn checked_layout<'t>(
     Ok(bx)
 }
 
-/// How far the items start left of x = 0, in em; 0 when none does. Items at a position that is
-/// not finite are skipped.
+/// How far the items start left of x = 0, in em; 0 when none does. A mirrored glyph runs
+/// leftward from its `x` by its advance. Items at a position that is not finite are skipped.
 fn left_overhang(items: &[Item<'_>]) -> f32 {
     let min = items
         .iter()
         .map(|item| match item {
+            Item::Glyph {
+                x,
+                scale,
+                glyph,
+                mirrored: true,
+                ..
+            } => *x - super::draw::advance(glyph, *scale),
             Item::Glyph { x, .. } | Item::Rule { x, .. } | Item::Path { x, .. } => *x,
         })
         .filter(|x| x.is_finite())
@@ -279,6 +287,26 @@ fn extent(em: f64) -> Result<f32, MathError> {
 }
 
 impl Formula {
+    /// The characters the formula sets that no embedded font has a glyph for, each once, in
+    /// order: the KaTeX fonts cover Latin, Greek and the math symbols, so text in another script
+    /// (Cyrillic, CJK, Hangul) takes the room of an `M` per character and draws nothing. A
+    /// consumer reports them as a warning (LMATH-5).
+    pub fn missing_glyphs(&self) -> Vec<char> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut missing = Vec::new();
+        for owned in &self.items {
+            let Item::Glyph { glyph, .. } = &owned.item else {
+                continue;
+            };
+            for ch in glyph.text.chars() {
+                if !super::draw::has_glyph(glyph.face, ch) && seen.insert(ch) {
+                    missing.push(ch);
+                }
+            }
+        }
+        missing
+    }
+
     /// The formula as filled paths with its left edge on the baseline at `origin`, one em being
     /// `size` pixels. Anything without a color of its own is drawn in `color`. A non-finite or
     /// non-positive `size` draws nothing.
@@ -364,6 +392,46 @@ mod tests {
     }
 
     #[test]
+    fn a_mirrored_glyph_reaching_left_is_a_left_overhang() {
+        // `\mathllap` puts the text left of x = 0; mirrored, each glyph's `x` is its right end.
+        for src in [r"\mathllap{\reflectbox{WWW}}", r"\mathllap{WWW}"] {
+            let f = typeset(src, MathStyle::Display).unwrap();
+            let prims = f.place(Pt::new(0.0, 0.0), 100.0, BLACK);
+            let (x0, ..) = bounds(&prims).unwrap();
+            // Italic ink may pass a glyph's start by a little.
+            assert!(x0 >= -f.left * 100.0 - 2.0, "{src}: {x0} {}", f.left);
+        }
+    }
+
+    #[test]
+    fn characters_no_font_has_are_listed_once() {
+        let f = typeset(
+            "\\text{\u{416}\u{436} \u{100}\u{141}\u{416}}x",
+            MathStyle::Text,
+        );
+        assert_eq!(
+            f.unwrap().missing_glyphs(),
+            vec!['\u{416}', '\u{436}', '\u{141}']
+        );
+        let f = typeset("\\text{\u{4e2d}\u{6587}}", MathStyle::Text).unwrap();
+        assert_eq!(f.missing_glyphs(), vec!['\u{4e2d}', '\u{6587}']);
+        for src in [
+            r"a \not= b \notin c",
+            "\\text{caf\u{e9} --- `x' } \\mathbb{R}\\mathcal{A}\\mathfrak{g}",
+            r"\sum_{i=0}^n \int \left( \frac12 \right) \sqrt[3]{x} \vec{v} \alpha\Omega",
+            r"\begin{pmatrix} a & b \end{pmatrix} \xrightarrow{f} \overbrace{x}^{n}",
+            r"\texttt{a\~{}b} \textsf{x} \mathscr{L} \vdots \ddots \copyright \S \dag",
+        ] {
+            let f = typeset(src, MathStyle::Display).unwrap();
+            assert!(
+                f.missing_glyphs().is_empty(),
+                "{src}: {:?}",
+                f.missing_glyphs()
+            );
+        }
+    }
+
+    #[test]
     fn a_letter_has_a_box_and_draws() {
         let f = typeset("x", MathStyle::Text).unwrap();
         assert!(f.width > 0.4 && f.width < 0.8, "{}", f.width);
@@ -443,6 +511,20 @@ mod tests {
         assert!(typeset(&src, MathStyle::Display).is_err());
         let src = format!("{}x{}", r"\frac{1}{".repeat(5_000), "}".repeat(5_000));
         assert!(typeset(&src, MathStyle::Text).is_err());
+    }
+
+    #[test]
+    fn nested_pmb_stops_at_the_item_limit() {
+        // Each `\pmb` doubles the display list: the deepest accepted nesting would draw 2^31 or
+        // more glyphs, and fails on the item limit without building them.
+        let deepest = (20..=40)
+            .rev()
+            .map(|n| format!("{}x{}", r"\pmb{".repeat(n), "}".repeat(n)))
+            .map(|src| typeset(&src, MathStyle::Text))
+            .find(|r| !r.as_ref().is_err_and(|e| e.message.contains("nest")))
+            .expect("a nesting the parser accepts");
+        let e = deepest.unwrap_err();
+        assert!(e.message.contains("glyphs and rules"), "{e}");
     }
 
     #[test]

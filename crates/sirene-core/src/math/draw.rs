@@ -83,17 +83,7 @@ pub(crate) fn right_edge(items: &[Item<'_>]) -> Option<f64> {
                 if *mirrored {
                     *x
                 } else {
-                    let advance: f64 = glyph
-                        .text
-                        .chars()
-                        .filter_map(|ch| {
-                            let (font, id) = lookup(glyph.face, ch)?;
-                            let units = f64::from(font.units_per_em());
-                            let adv = f64::from(font.glyph_hor_advance(id)?);
-                            (units > 0.0).then_some(adv / units * scale)
-                        })
-                        .sum();
-                    *x + advance
+                    *x + advance(glyph, *scale)
                 }
             }
             Item::Rule { x, width, .. } | Item::Path { x, width, .. } => *x + *width,
@@ -103,6 +93,30 @@ pub(crate) fn right_edge(items: &[Item<'_>]) -> Option<f64> {
         }
     }
     edge
+}
+
+/// The advances of a glyph run's characters at `scale`, in em of the root: how far it runs
+/// from its `x` (rightward, or leftward when mirrored). A character no face has adds nothing.
+pub(crate) fn advance(glyph: &Glyph<'_>, scale: f64) -> f64 {
+    glyph
+        .text
+        .chars()
+        .filter_map(|ch| {
+            let (font, id) = lookup(glyph.face, ch)?;
+            let units = f64::from(font.units_per_em());
+            let adv = f64::from(font.glyph_hor_advance(id)?);
+            (units > 0.0).then_some(adv / units * scale)
+        })
+        .sum()
+}
+
+/// Whether `ch` in `face` draws, from its own face or the Main-Regular fallback. A space or a
+/// character of no width (a joiner, a format character) counts as drawn: it has nothing to show.
+pub(crate) fn has_glyph(face: Face, ch: char) -> bool {
+    ch.is_whitespace()
+        || ch.is_control()
+        || matches!(ch, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+        || lookup(face, ch).is_some()
 }
 
 /// The item's own color if it names one that parses, else the default.
@@ -1234,5 +1248,17 @@ mod tests {
             BLACK,
         );
         assert!(drawn.is_empty());
+    }
+
+    #[test]
+    fn has_glyph_is_false_for_scripts_no_face_draws() {
+        assert!(has_glyph(Face::MainRegular, 'x'));
+        // Math-Italic falls back to Main-Regular.
+        assert!(has_glyph(Face::MathItalic, '!'));
+        // Nothing to show: drawn.
+        assert!(has_glyph(Face::MainRegular, ' ') && has_glyph(Face::MainRegular, '\u{200d}'));
+        for ch in ['\u{4e2d}', '\u{416}', '\u{141}', '\u{ac00}'] {
+            assert!(!has_glyph(Face::MainRegular, ch), "{ch}");
+        }
     }
 }

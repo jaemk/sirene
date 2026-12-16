@@ -17,6 +17,7 @@ use super::{
     error::MathError,
     formula::MathStyle,
     glyphs, limits,
+    options::Options,
     parser::{Settings, parse_with},
     symbols::{AtomGroup, Mode, Name, lookup},
 };
@@ -182,10 +183,11 @@ impl Block {
         self.rows.is_empty()
     }
 
-    /// The single row of the block, if it has one.
+    /// The single row of the block as text, if it has one; the `WIDE_FILL` cells are dropped, so
+    /// `Block::text` of it gives the same cells back.
     fn one_row(&self) -> Option<String> {
         match self.rows.as_slice() {
-            [row] => Some(row.iter().collect()),
+            [row] => Some(row.iter().filter(|c| **c != WIDE_FILL).collect()),
             _ => None,
         }
     }
@@ -1192,8 +1194,20 @@ impl Renderer<'_> {
                     + rule
             }
         };
-        let total: usize = widths.iter().sum::<usize>()
-            + (0..columns.saturating_sub(1)).map(&spacing).sum::<usize>();
+        // A rule at the left or right edge takes a cell and a space on that side.
+        let edge = |at: usize| {
+            if columns > 0 && rules.get(at).copied().unwrap_or(false) {
+                2
+            } else {
+                0
+            }
+        };
+        let (lead, trail) = (edge(0), edge(columns));
+        let total: usize = lead
+            + widths.iter().sum::<usize>()
+            + (0..columns.saturating_sub(1)).map(&spacing).sum::<usize>()
+            + trail;
+        let ruled = rules.iter().any(|r| *r);
         let mut rows: Vec<Block> = Vec::new();
         let mut table_width = 0;
         let hline = |at: usize| {
@@ -1203,7 +1217,8 @@ impl Renderer<'_> {
                 .is_some_and(|h| !h.is_empty())
         };
         for (i, row) in cells.into_iter().enumerate() {
-            let mut parts: Vec<Block> = Vec::new();
+            let mut parts: Vec<Block> = vec![blank(lead)];
+            let short = row.len();
             for (j, cell) in row.into_iter().enumerate() {
                 let align = aligns.get(j).map_or(Align::Center, |a| a.0);
                 let w = widths.get(j).copied().unwrap_or(0);
@@ -1213,8 +1228,22 @@ impl Renderer<'_> {
                 parts.push(cell.padded(w, align));
             }
             let mut block = Block::hcat(parts);
-            if rules.iter().any(|r| *r) {
-                block = with_rules(block, &widths, &rules, &spacing, self.vbar());
+            if ruled {
+                // A short row runs to the table's width, so the rules past its cells are drawn,
+                // and an empty one is a blank row for them.
+                let mut rest = vec![block];
+                for j in short..columns {
+                    if j > 0 {
+                        rest.push(blank(spacing(j - 1)));
+                    }
+                    rest.push(blank(widths.get(j).copied().unwrap_or(0)));
+                }
+                rest.push(blank(trail));
+                block = Block::hcat(rest);
+                if block.is_empty() {
+                    block = Block::filled(' ', block.width, 1, 0);
+                }
+                block = with_rules(block, &widths, &rules, &spacing, lead, self.vbar());
             }
             table_width = table_width.max(block.width);
             if i > 0 && tall {
@@ -1240,24 +1269,45 @@ impl Renderer<'_> {
     }
 }
 
-/// Vertical rules between the columns of one row, drawn the height of the row.
+/// An empty block of a width, which `Block::hcat` fills with spaces.
+fn blank(width: usize) -> Block {
+    Block {
+        width,
+        ..Block::default()
+    }
+}
+
+/// Vertical rules of one row, drawn the height of the row: `rules[0]` in the first of the `lead`
+/// cells before the first column, `rules[j]` between columns `j - 1` and `j`, and the rule after
+/// the last column in the second cell after it.
 fn with_rules(
     mut row: Block,
     widths: &[usize],
     rules: &[bool],
     spacing: &dyn Fn(usize) -> usize,
+    lead: usize,
     rule: char,
 ) -> Block {
-    let mut x = 0;
+    let mut put = |at: usize| {
+        for cells in &mut row.rows {
+            if let Some(c) = cells.get_mut(at) {
+                *c = rule;
+            }
+        }
+    };
+    if lead > 0 && rules.first().copied().unwrap_or(false) {
+        put(0);
+    }
+    let last = widths.len().saturating_sub(1);
+    let mut x = lead;
     for (j, w) in widths.iter().enumerate() {
         let gap = spacing(j);
         if rules.get(j + 1).copied().unwrap_or(false) {
-            let at = x + w + gap / 2;
-            for cells in &mut row.rows {
-                if let Some(c) = cells.get_mut(at) {
-                    *c = rule;
-                }
-            }
+            put(if j == last {
+                x + w + 1
+            } else {
+                x + w + gap / 2
+            });
         }
         x += w + gap;
     }
@@ -1726,14 +1776,10 @@ fn plain_delim_char(c: char, at: Piece, r: usize, height: usize, charset: Charse
     }
 }
 
-/// The length of a measurement in em.
+/// The length of a measurement in em, as layout measures it at the normal size (absolute units
+/// by TeX's table, `ex` by the x-height, `mu` as 1/18 em). A unit layout rejects is 0.
 fn em_of(m: &Measurement) -> f64 {
-    match m.unit.as_str() {
-        "em" => m.number,
-        "ex" => m.number * 0.43,
-        "mu" => m.number / 18.0,
-        _ => m.number / 10.0,
-    }
+    Options::new(false).length(m, 0..0).map_or(0.0, |em| em.0)
 }
 
 /// The length of a measurement in cells (two to the em).
@@ -1950,6 +1996,40 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "\n{bad}");
+    }
+
+    #[test]
+    fn a_negated_wide_character_keeps_its_cells() {
+        let src = "a \\not\\text{\u{5b57}} b";
+        let draw = |charset| super::ascii_formula(src, MathStyle::Text, charset).unwrap();
+        assert_eq!(draw(Charset::Unicode), "a/\u{5b57}b");
+        assert_eq!(draw(Charset::UnicodeMath), "a/\u{5b57}b");
+        // ASCII maps the character to one `?` as it is built, which reads as a relation.
+        assert_eq!(draw(Charset::Ascii), "a!?b");
+    }
+
+    #[test]
+    fn absolute_units_are_measured_as_layout_does() {
+        // 1in is 72.27pt, 7.227em: 14 cells at two to the em.
+        let wide = format!("a{}b", " ".repeat(14));
+        assert_eq!(text(r"a\kern1in b"), wide);
+        assert_eq!(text(r"a\kern72.27pt b"), wide);
+        // 2cm is 5.69em.
+        assert_eq!(text(r"a\hspace{2cm}b"), format!("a{}b", " ".repeat(11)));
+        assert_eq!(text(r"a\kern2em b"), format!("a{}b", " ".repeat(4)));
+    }
+
+    #[test]
+    fn array_rules_at_the_edges_and_on_short_rows() {
+        assert_eq!(
+            text(r"\begin{array}{|c|c|} a & bbbb \\ cccc & d \\ e \end{array}"),
+            "\u{2502}  a   \u{2502} bbbb \u{2502}\n\u{2502} cccc \u{2502}  d   \u{2502}\n\u{2502}  e   \u{2502}      \u{2502}"
+        );
+        // An `\hline` spans the edge rules too.
+        assert_eq!(
+            text(r"\begin{array}{|c} a \\ \hline b \end{array}"),
+            "\u{2502} a\n\u{2500}\u{2500}\u{2500}\n\u{2502} b"
+        );
     }
 
     #[test]

@@ -256,6 +256,30 @@ fn the_deepest_nesting_fits_in_a_small_stack() {
             });
             assert!(accepted.is_some(), "no nesting of `{open}` is accepted");
         }
+        // Recursion the group depth does not count, inside the deepest groups: an accent node
+        // for each combining mark, and the expander's own nesting, which each `\expandafter`
+        // of `\expandafter a\expandafter a...` deepens by one.
+        let depth = super::limits::MAX_DEPTH;
+        let marks = format!("x{}", "\u{301}".repeat(depth));
+        let chain = format!("{} x", "\\expandafter a".repeat(depth - 1));
+        for inner in [marks, chain] {
+            let accepted = (0..=depth).rev().find(|&n| {
+                let src = format!("{}{inner}{}", "{".repeat(n), "}".repeat(n));
+                [MathStyle::Display, MathStyle::Text]
+                    .into_iter()
+                    .all(|style| {
+                        let _ = ascii_formula(&src, style);
+                        typeset(&src, style).is_ok()
+                    })
+            });
+            assert!(
+                accepted.is_some_and(|n| n + 2 >= depth),
+                "{accepted:?} groups around {inner:.24}"
+            );
+        }
+        // One `\expandafter` more is past the expander's nesting.
+        let past = format!("{} x", "\\expandafter a".repeat(depth));
+        assert!(typeset_error(&past).contains("nested"), "{past:.24}");
     };
     std::thread::Builder::new()
         .stack_size(STACK)
