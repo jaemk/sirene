@@ -306,7 +306,10 @@ impl Viewer {
 
     /// Checks the file for changes (WYSIWY-5).
     pub fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let conflicted = self.doc.disk_changed;
         match self.doc.poll() {
+            // A conflict that went away changes the status bar.
+            Disk::Unchanged if conflicted != self.doc.disk_changed => cx.notify(),
             Disk::Unchanged => {}
             Disk::Reloaded => self.load_source(window, cx),
             Disk::Conflict => cx.notify(),
@@ -512,7 +515,11 @@ impl Viewer {
     }
 
     /// Re-reads the file, asking first when that would drop unsaved edits.
-    fn reload(&mut self, _: &Reload, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reload(&mut self, _: &Reload, window: &mut Window, cx: &mut Context<Self>) {
+        // An Untitled document has no file to re-read, so nothing to ask about.
+        if self.doc.path.is_none() {
+            return;
+        }
         if !self.doc.is_edited() {
             self.reload_now(window, cx);
             return;
@@ -1123,6 +1130,8 @@ impl Render for Viewer {
                             .child(
                                 Editor::new(&self.source)
                                     .bordered(false)
+                                    // A Visio drawing has no text to edit (VISIO-12).
+                                    .readonly(self.doc.is_package())
                                     .size_full()
                                     .when_some(editor_font.family, |e, family| {
                                         e.font_family(family)

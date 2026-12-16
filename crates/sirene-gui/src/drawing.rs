@@ -53,6 +53,9 @@ pub struct LabelEdit {
     pub input: Entity<InputState>,
     /// The field adds a member to class `item` instead of renaming it (WYSIWY-23).
     pub member: bool,
+    /// The text the field opened with: committing it unchanged makes no edit (WYSIWY-8), so a
+    /// literal `<br>` in a label is not turned into a line break.
+    initial: String,
     _subscription: Subscription,
 }
 
@@ -125,11 +128,8 @@ impl Viewer {
     /// The scene owners of those `items` that exist, in order, looking nodes up by id once
     /// rather than per item.
     pub fn owners(&self, items: &[Item]) -> Vec<Owner> {
-        if self.doc.scene_edits() {
-            return items
-                .iter()
-                .filter_map(|i| self.sequence_owner(i))
-                .collect();
+        if let Some(scene) = self.scene_items() {
+            return items.iter().filter_map(|i| scene.owner(i)).collect();
         }
         let chart = &self.doc.chart;
         let mut ids: Option<std::collections::HashMap<&str, usize>> = None;
@@ -147,7 +147,7 @@ impl Viewer {
                     });
                     ids.get(id.as_str()).copied().map(Owner::Node)
                 }
-                Item::Edge(_) => self.owner(item),
+                Item::Edge(i) => (*i < chart.edges.len()).then_some(Owner::Edge(*i)),
             })
             .collect()
     }
@@ -194,19 +194,20 @@ impl Viewer {
 
     /// Drops selected items that no longer exist, and a label field whose item is gone.
     pub(crate) fn prune(&mut self) {
-        if self.doc.scene_edits() {
-            let mut selection = std::mem::take(&mut self.selection);
-            selection.retain(|i| self.sequence_owner(i).is_some());
-            self.selection = selection;
+        // The document's items are read once, not per selected item.
+        let mut selection = std::mem::take(&mut self.selection);
+        if let Some(scene) = self.scene_items() {
+            selection.retain(|i| scene.owner(i).is_some());
         } else {
             let ids: std::collections::HashSet<&str> =
                 self.doc.chart.nodes.iter().map(|n| n.id.as_str()).collect();
             let edges = self.doc.chart.edges.len();
-            self.selection.retain(|i| match i {
+            selection.retain(|i| match i {
                 Item::Node(id) => ids.contains(id.as_str()),
                 Item::Edge(e) => *e < edges,
             });
         }
+        self.selection = selection;
         if self
             .label
             .as_ref()
@@ -1006,6 +1007,7 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         let text = text.replace('\n', "<br>");
+        let initial = text.clone();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
         // The field takes focus after the event that opened it, which may focus the drawing.
         let field = input.clone();
@@ -1030,6 +1032,7 @@ impl Viewer {
             item,
             input,
             member,
+            initial,
             _subscription: subscription,
         });
         cx.notify();
@@ -1040,9 +1043,13 @@ impl Viewer {
         let Some(label) = self.label.take() else {
             return;
         };
-        let text = label.input.read(cx).value().replace("<br>", "\n");
+        let value = label.input.read(cx).value();
+        let unchanged = !label.member && *value == *label.initial;
+        let text = value.replace("<br>", "\n");
         let src = &self.doc.source;
-        if label.member {
+        if unchanged {
+            // A rename to the text the field opened with makes no edit (WYSIWY-8).
+        } else if label.member {
             if let Item::Node(id) = &label.item
                 && let Some(edit) = sirene_core::class::edit::add_member(src, id, &text)
             {

@@ -206,6 +206,43 @@ fn disk_changes_reach_the_editor(cx: &mut TestAppContext) {
     assert_eq!(source(&viewer, cx), "flowchart LR\nA --> Again\n");
 }
 
+/// Reload on an Untitled document has no file to re-read: it neither asks nor drops the edits.
+#[gpui::test]
+fn reload_on_untitled_does_nothing(cx: &mut TestAppContext) {
+    let (viewer, cx) = open(cx, Document::untitled());
+    type_at(&viewer, cx, 1, 11, " --> C");
+    cx.dispatch_action(Reload);
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(source(&viewer, cx), "flowchart TD\n    A --> B --> C\n");
+    assert_eq!(title(cx), "Untitled (edited)");
+}
+
+/// VISIO-12: a Visio drawing's source pane is read-only; another document shown in the same
+/// window can be typed in again.
+#[gpui::test]
+fn package_source_pane_is_read_only(cx: &mut TestAppContext) {
+    use crate::document::testpkg::{Builder, rect_geometry, shape, xform};
+    let sh = shape(
+        1,
+        "",
+        &format!("{}{}", xform(1.0, 1.0, 2.0, 1.0), rect_geometry(2.0, 1.0)),
+    );
+    let bytes = Builder::new().page(6.0, 4.0, &sh).build();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.vsdx");
+    std::fs::write(&path, &bytes).unwrap();
+    let (viewer, cx) = open(cx, Document::open(&path));
+    type_at(&viewer, cx, 0, 0, "flowchart");
+    assert_eq!(source(&viewer, cx), "");
+    viewer.update_in(cx, |v, window, cx| {
+        v.set_document(Document::untitled(), window, cx)
+    });
+    cx.run_until_parked();
+    type_at(&viewer, cx, 1, 11, " --> C");
+    assert_eq!(source(&viewer, cx), "flowchart TD\n    A --> B --> C\n");
+}
+
 /// Saving over changes made on disk asks first.
 #[gpui::test]
 fn saving_over_disk_changes_asks(cx: &mut TestAppContext) {

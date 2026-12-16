@@ -10,6 +10,7 @@ pub mod markdown;
 mod tests;
 mod vocab;
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::diagram::{self, Diagram, Kind, Lang, Lowered};
@@ -558,6 +559,33 @@ struct Name {
     mentions: Vec<Range<usize>>,
 }
 
+/// The ranges of each word (a run of letters, digits, and `_`) in a source, built on first use.
+type WordIndex<'a> = std::cell::OnceCell<HashMap<&'a str, Vec<Range<usize>>>>;
+
+/// The ranges of each word of `src`, in order.
+fn word_runs(src: &str) -> HashMap<&str, Vec<Range<usize>>> {
+    let mut out: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
+    let mut start = None;
+    let ends = src.char_indices().map(Some).chain([None]);
+    for c in ends {
+        let at = c.map_or(src.len(), |(i, _)| i);
+        match (
+            start,
+            c.is_some_and(|(_, c)| c.is_alphanumeric() || c == '_'),
+        ) {
+            (None, true) => start = Some(at),
+            (Some(s), false) => {
+                if let Some(word) = src.get(s..at) {
+                    out.entry(word).or_default().push(s..at);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 impl<'a> Doc<'a> {
     fn new(src: &'a str, lang: Option<Lang>) -> Self {
         Doc {
@@ -619,6 +647,8 @@ impl<'a> Doc<'a> {
                 });
             }
         };
+        let index = WordIndex::new();
+        let words = |name: &str| self.words(name, &index);
         let mut diagram = &self.lowered.diagram;
         while let Diagram::Decorated(d) = diagram {
             diagram = &d.diagram;
@@ -641,7 +671,7 @@ impl<'a> Doc<'a> {
                         })
                         .collect();
                     if mentions.is_empty() {
-                        mentions = self.words(&n.id);
+                        mentions = words(&n.id);
                     }
                     push(&n.id, SymbolKind::Node, n.label.text.clone(), mentions);
                 }
@@ -650,7 +680,7 @@ impl<'a> Doc<'a> {
                         &s.id,
                         SymbolKind::Cluster,
                         s.title.text.clone(),
-                        self.words(&s.id),
+                        words(&s.id),
                     );
                 }
             }
@@ -660,18 +690,13 @@ impl<'a> Doc<'a> {
                         &p.id,
                         SymbolKind::Participant,
                         p.label.join(" "),
-                        self.words(&p.id),
+                        words(&p.id),
                     );
                 }
             }
             Diagram::Git(g) => {
                 for b in &g.branches {
-                    push(
-                        &b.name,
-                        SymbolKind::Branch,
-                        String::new(),
-                        self.words(&b.name),
-                    );
+                    push(&b.name, SymbolKind::Branch, String::new(), words(&b.name));
                 }
             }
             _ => {}
@@ -682,12 +707,22 @@ impl<'a> Doc<'a> {
 
     /// The whole-word occurrences of `name` outside comments and label text: not after a `:` or
     /// inside brackets on its line, and not in a string other than one holding just the name.
-    fn words(&self, name: &str) -> Vec<Range<usize>> {
+    /// A name made of word characters is looked up in `index`, the source's words, built on the
+    /// first such lookup, so many names cost one pass over the source.
+    fn words(&self, name: &str, index: &WordIndex<'a>) -> Vec<Range<usize>> {
         if name.is_empty() {
             return Vec::new();
         }
         let src = self.src;
         let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let found: Vec<Range<usize>> = if name.chars().all(|c| joins(Some(c))) {
+            let index = index.get_or_init(|| word_runs(src));
+            index.get(name).cloned().unwrap_or_default()
+        } else {
+            src.match_indices(name)
+                .map(|(i, _)| i..i + name.len())
+                .collect()
+        };
         // The spans are in order and do not overlap: the one that can hold `r` starts last
         // at or before it.
         let within = |r: &Range<usize>, class| {
@@ -695,8 +730,8 @@ impl<'a> Doc<'a> {
             let (s, c) = self.spans.get(i.checked_sub(1)?)?;
             (*c == class && r.end <= s.end).then(|| s.clone())
         };
-        src.match_indices(name)
-            .map(|(i, _)| i..i + name.len())
+        found
+            .into_iter()
             .filter(|r| {
                 let line_start = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
                 !joins(src[..r.start].chars().next_back())

@@ -208,6 +208,27 @@ fn editing_labels(cx: &mut TestAppContext) {
     );
 }
 
+/// WYSIWY-8: committing the field unchanged makes no edit, so a label holding a literal `<br>`
+/// keeps it rather than gaining a line break.
+#[gpui::test]
+fn unchanged_labels_make_no_edit(cx: &mut TestAppContext) {
+    for (src, id) in [
+        ("flowchart TD\n    A[\"x#lt;br#gt;y\"] --> B\n", "A"),
+        ("digraph { a [label=\"x<br>y\"] }\n", "a"),
+    ] {
+        let (viewer, cx) = open_src(cx, src);
+        viewer.update_in(cx, |v, window, cx| v.edit_label(node(id), window, cx));
+        cx.run_until_parked();
+        assert_eq!(field(&viewer, cx).as_deref(), Some("x<br>y"));
+        keys(cx, "enter");
+        assert_eq!(field(&viewer, cx), None);
+        assert_eq!(source(&viewer, cx), src);
+        viewer.read_with(cx, |v, _| {
+            assert!(v.history.is_empty() && !v.doc.is_edited());
+        });
+    }
+}
+
 #[gpui::test]
 fn leaving_the_field_cancels(cx: &mut TestAppContext) {
     let (viewer, cx) = open_src(cx, SRC);

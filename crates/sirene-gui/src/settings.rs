@@ -272,16 +272,29 @@ impl Settings {
         let Some(file) = &self.file else {
             return Ok(());
         };
-        // Create an exclusive temporary file beside the destination, then atomically replace it.
-        let parent = file
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
         let written = (|| -> std::io::Result<()> {
+            // A symlink is followed, so the link stays and its target changes; a dangling one is
+            // never replaced.
+            let target = match std::fs::canonicalize(file) {
+                Ok(target) => target,
+                Err(e) if std::fs::symlink_metadata(file).is_ok_and(|m| m.is_symlink()) => {
+                    return Err(e);
+                }
+                Err(_) => file.clone(),
+            };
+            // Create an exclusive temporary file beside the destination, then atomically
+            // replace it, keeping the destination's permissions.
+            let parent = target
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             std::fs::create_dir_all(parent)?;
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            if let Ok(meta) = std::fs::metadata(&target) {
+                temp.as_file().set_permissions(meta.permissions())?;
+            }
             temp.write_all(self.to_text().as_bytes())?;
-            temp.persist(file).map_err(|e| e.error)?;
+            temp.persist(&target).map_err(|e| e.error)?;
             Ok(())
         })();
         written.map_err(|e| {
@@ -533,6 +546,43 @@ mod tests {
         s.appearance = Appearance::Dark;
         s.save().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"appearance = light\n\xff\n");
+    }
+
+    /// A symlinked settings file stays a link: the save writes its target, keeping its mode, and
+    /// a dangling link is not replaced.
+    #[cfg(unix)]
+    #[test]
+    fn save_writes_through_a_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        std::fs::create_dir(&dotfiles).unwrap();
+        let target = dotfiles.join("sirene-settings");
+        std::fs::write(&target, "appearance = dark\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let conf = dir.path().join("conf");
+        std::fs::create_dir(&conf).unwrap();
+        let link = conf.join("settings");
+        symlink(&target, &link).unwrap();
+        let mut s = Settings::load(link.clone());
+        assert_eq!(s.appearance, Appearance::Dark);
+        s.appearance = Appearance::Light;
+        s.save().unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(Settings::load(target.clone()).appearance, Appearance::Light);
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+        assert_eq!(std::fs::read_dir(&conf).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&dotfiles).unwrap().count(), 1);
+
+        let dangling = conf.join("dangling");
+        symlink(dir.path().join("missing"), &dangling).unwrap();
+        let s = Settings {
+            file: Some(dangling.clone()),
+            ..Settings::default()
+        };
+        assert!(s.save().is_err());
+        assert!(std::fs::symlink_metadata(&dangling).unwrap().is_symlink());
     }
 
     #[cfg(unix)]

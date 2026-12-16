@@ -369,6 +369,7 @@ fn misspelled_command(files: &[PathBuf]) -> Option<(String, &'static str)> {
     // One edit from a short command (so `pdf` is not `png`), two from a longer one.
     [
         "ascii",
+        "text",
         "svg",
         "png",
         "check",
@@ -931,8 +932,16 @@ fn convert(
         }
         log::info!("rendering {} file(s)", jobs.len());
         let mut ok = skipped.is_empty();
+        let claims = Claims::new(&jobs);
+        let claims = make_dirs.then_some(&claims);
         for (input, output) in &jobs {
-            let done = render_one(input.as_deref(), output.as_deref(), make_dirs, &render);
+            let done = render_one(
+                input.as_deref(),
+                output.as_deref(),
+                make_dirs,
+                claims,
+                &render,
+            );
             ok &= done.written && done.clean;
         }
         return if ok {
@@ -998,6 +1007,8 @@ fn watch_pass_at(
     let inputs: std::collections::HashSet<_> =
         jobs.iter().filter_map(|(i, _)| i.as_ref()).collect();
     seen.retain(|p, _| inputs.contains(p));
+    let claims = Claims::new(jobs);
+    let claims = make_dirs.then_some(&claims);
     let mut lines = Vec::new();
     for (input, output) in jobs {
         let Some(input) = input.as_ref() else {
@@ -1013,7 +1024,7 @@ fn watch_pass_at(
             continue;
         }
         log::debug!("{} changed", input.display());
-        let done = render_one(Some(input), output.as_deref(), make_dirs, render);
+        let done = render_one(Some(input), output.as_deref(), make_dirs, claims, render);
         if done.written || missing {
             seen.insert(
                 input.clone(),
@@ -1298,6 +1309,62 @@ fn safe_batch_by(found: Vec<(PathBuf, PathBuf)>, fold: bool) -> (Vec<Job>, Vec<S
     (jobs, skipped)
 }
 
+/// The outputs of a directory batch by resolved path, and the input that writes each, so a Visio
+/// drawing's `STEM-N.EXT` pages, known only once it is read, are checked against them (CLI-9).
+/// Built on the first check.
+struct Claims<'a> {
+    jobs: &'a [Job],
+    fold: bool,
+    by: std::cell::RefCell<Option<HashMap<PathBuf, PathBuf>>>,
+}
+
+impl<'a> Claims<'a> {
+    fn new(jobs: &'a [Job]) -> Self {
+        Claims {
+            jobs,
+            fold: cfg!(any(target_os = "macos", target_os = "windows")),
+            by: std::cell::RefCell::new(None),
+        }
+    }
+
+    fn key(&self, path: &Path) -> Option<PathBuf> {
+        let key = output_key(path).ok()?;
+        Some(if self.fold {
+            PathBuf::from(key.to_string_lossy().to_lowercase())
+        } else {
+            key
+        })
+    }
+
+    /// Claims `pages` for `input`, or, writing none, the error for the first another input
+    /// already writes.
+    fn claim(&self, input: &Path, pages: &[&Path]) -> std::result::Result<(), String> {
+        let mut by = self.by.borrow_mut();
+        let by = by.get_or_insert_with(|| {
+            (self.jobs.iter())
+                .filter_map(|(i, o)| Some((self.key(o.as_deref()?)?, i.clone()?)))
+                .collect()
+        });
+        let keys: Vec<(&Path, Option<PathBuf>)> = pages.iter().map(|&p| (p, self.key(p))).collect();
+        for (page, key) in &keys {
+            if let Some(first) = key.as_ref().and_then(|k| by.get(k))
+                && first != input
+            {
+                return Err(format!(
+                    "error: skipping {}; {} also writes {}",
+                    input.display(),
+                    first.display(),
+                    page.display()
+                ));
+            }
+        }
+        for key in keys.into_iter().filter_map(|(_, key)| key) {
+            by.insert(key, input.to_path_buf());
+        }
+        Ok(())
+    }
+}
+
 /// How a render went.
 struct Done {
     /// The output was written.
@@ -1380,11 +1447,13 @@ fn pages(
 }
 
 /// Reports diagnostics on stderr and writes `render`'s output to `output` (stdout when `None`),
-/// creating its directory first when `make_dirs` is set.
+/// creating its directory first when `make_dirs` is set. In a directory batch, `claims` holds the
+/// batch's outputs: a drawing whose pages another input writes is skipped.
 fn render_one(
     file: Option<&Path>,
     output: Option<&Path>,
     make_dirs: bool,
+    claims: Option<&Claims>,
     render: &impl Fn(&Lowered) -> Result<Vec<u8>>,
 ) -> Done {
     let failed = Done {
@@ -1405,17 +1474,33 @@ fn render_one(
     let errors = markdown::report_source(&name, &src, &lowered);
     let start = Instant::now();
     let chosen = PAGE.get().copied().flatten();
-    let written = pages(lowered, output, chosen).and_then(|targets| {
-        for (page, target) in &targets {
-            let bytes = render(page)?;
-            log::debug!("rendered {} bytes in {:.1?}", bytes.len(), start.elapsed());
-            write_output(target.as_deref(), &bytes, make_dirs)?;
+    let targets = match pages(lowered, output, chosen) {
+        Ok(targets) => targets,
+        Err(message) => {
+            diagnostic!("error: {}", message.report());
+            return failed;
         }
-        Ok(())
-    });
-    if let Err(message) = written {
-        diagnostic!("error: {}", message.report());
+    };
+    // Page outputs are known only now; the job's own output was checked with the batch.
+    let paged: Vec<&Path> = (targets.iter())
+        .filter_map(|(_, t)| t.as_deref())
+        .filter(|&t| Some(t) != output)
+        .collect();
+    if let (Some(claims), Some(file), false) = (claims, file, paged.is_empty())
+        && let Err(line) = claims.claim(file, &paged)
+    {
+        diagnostic!("{line}");
         return failed;
+    }
+    for (page, target) in &targets {
+        let written = render(page).and_then(|bytes| {
+            log::debug!("rendered {} bytes in {:.1?}", bytes.len(), start.elapsed());
+            write_output(target.as_deref(), &bytes, make_dirs)
+        });
+        if let Err(message) = written {
+            diagnostic!("error: {}", message.report());
+            return failed;
+        }
     }
     Done {
         written: true,
@@ -1554,10 +1639,12 @@ mod tests {
         assert_eq!(check(&["hlep"]), Some(("hlep".into(), "help")));
         assert_eq!(check(&["acsii"]), Some(("acsii".into(), "ascii")));
         assert_eq!(check(&["chekc"]), Some(("chekc".into(), "check")));
+        assert_eq!(check(&["tetx"]), Some(("tetx".into(), "text")));
+        assert_eq!(check(&["test"]), Some(("test".into(), "text")));
         // Short names two edits from a command are new files.
         for ok in [
             &["pdf"][..],
-            &["test"],
+            &["tests"],
             &["pu"],
             &["gv"],
             &["hello"],
@@ -1770,6 +1857,36 @@ mod tests {
         let (jobs, skipped) = safe_batch_by(found(), false);
         assert_eq!(jobs.len(), 2);
         assert!(skipped.is_empty());
+    }
+
+    /// A drawing's pages are checked against the batch's outputs and each other's pages, and an
+    /// input may claim its own outputs again (CLI-9).
+    #[test]
+    fn page_outputs_are_claimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |name| dir.path().join(name);
+        let jobs = [
+            (Some(p("x-1.mmd")), Some(p("x-1.svg"))),
+            (Some(p("x.vsdx")), Some(p("x.svg"))),
+            (Some(p("y.vsdx")), Some(p("y.svg"))),
+        ];
+        let claims = Claims::new(&jobs);
+        let (x1, x2, x3) = (p("x-1.svg"), p("x-2.svg"), p("x-3.svg"));
+        let err = claims.claim(&p("x.vsdx"), &[&x2, &x1]).unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "error: skipping {}; {} also writes {}",
+                p("x.vsdx").display(),
+                p("x-1.mmd").display(),
+                x1.display()
+            )
+        );
+        // Nothing was claimed by the skipped drawing.
+        assert!(claims.claim(&p("y.vsdx"), &[&x2]).is_ok());
+        assert!(claims.claim(&p("y.vsdx"), &[&x2]).is_ok());
+        assert!(claims.claim(&p("x.vsdx"), &[&x3, &x2]).is_err());
+        assert!(claims.claim(&p("x.vsdx"), &[&x3]).is_ok());
     }
 
     #[test]

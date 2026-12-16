@@ -187,19 +187,24 @@ impl Stamp {
         })
     }
 
-    /// Whether `now` describes the same file contents as this stamp, and this stamp was taken
-    /// long enough after the file's modification time to tell.
+    /// Whether `now` describes the same file contents as this stamp: the metadata matches, and
+    /// either this stamp was taken long enough after the file's modification time to tell, or
+    /// the modification time is still far enough in the future that no write since this stamp
+    /// can have landed on it.
     fn holds(&self, now: &Stamp) -> bool {
         #[cfg(unix)]
         let same = self.identity == now.identity;
         #[cfg(not(unix))]
         let same = true;
-        same && self.len == now.len
-            && self.modified == now.modified
-            && self
-                .modified
-                .checked_add(RACY)
-                .is_some_and(|settled| settled <= self.taken)
+        let settled = self
+            .modified
+            .checked_add(RACY)
+            .is_some_and(|settled| settled <= self.taken);
+        let future = now
+            .taken
+            .checked_add(RACY)
+            .is_some_and(|soon| soon < self.modified);
+        same && self.len == now.len && self.modified == now.modified && (settled || future)
     }
 }
 
@@ -492,8 +497,8 @@ impl Document {
     fn read(path: &Path) -> Self {
         // Taken first, so a change during the read moves the stamp the next poll sees.
         let stamp = Stamp::of(path);
-        if Lang::of_path(path) == Some(Lang::Visio) {
-            return Self::read_package(path, stamp);
+        if is_package(path) {
+            return Self::read_package(path, stamp, Self::read_bytes(path));
         }
         let (text, error) = Self::read_text(path);
         Self {
@@ -503,24 +508,23 @@ impl Document {
         }
     }
 
-    /// A Visio `.vsdx` file read as bytes and drawn read-only; a file that cannot be read gives an
-    /// empty document that records the error.
-    fn read_package(path: &Path, stamp: Option<Stamp>) -> Self {
+    /// The bytes of a package file, with an error naming it.
+    fn read_bytes(path: &Path) -> Result<Vec<u8>> {
         let context = || format!("cannot read {}", path.display());
-        let bytes = std::fs::File::open(path)
+        std::fs::File::open(path)
             .map_err(|e| Error::with_source(context(), e))
-            .and_then(|f| sirene_core::source::read_bytes(f).map_err(|e| e.context(context())));
+            .and_then(|f| sirene_core::source::read_bytes(f).map_err(|e| e.context(context())))
+    }
+
+    /// A Visio `.vsdx` file's `bytes` drawn read-only; a file that could not be read gives an
+    /// empty document that records the error.
+    fn read_package(path: &Path, stamp: Option<Stamp>, bytes: Result<Vec<u8>>) -> Self {
         let mut doc = Self::from_source(Some(path.to_owned()), String::new());
         doc.package = true;
         doc.stamp = stamp;
         match bytes {
             Ok(bytes) => {
-                doc.fingerprint = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    bytes.hash(&mut h);
-                    h.finish()
-                };
+                doc.fingerprint = fingerprint(&bytes);
                 let lowered = diagram::lower_bytes(&bytes, Some(Lang::Visio));
                 let lines = sirene_core::diagnostic::LineIndex::new("");
                 doc.problems = lowered
@@ -593,22 +597,27 @@ impl Document {
         // This runs every 500ms: skip reading a file whose metadata has not moved, and compare
         // the text before parsing it.
         let stamp = Stamp::of(path);
+        // After a conflict, the disk text is read again once the edits are undone, to take it.
+        let undone = self.disk_changed && !self.is_edited();
         if let (Some(old), Some(new)) = (&self.stamp, &stamp)
             && old.holds(new)
+            && !undone
         {
             return Disk::Unchanged;
         }
         if self.package {
-            // Nothing is edited, so changed bytes are always taken.
-            let path = path.clone();
-            let next = Self::read(&path);
-            if next.fingerprint == self.fingerprint
-                && next.read_error.as_ref().map(Error::report)
-                    == self.read_error.as_ref().map(Error::report)
-            {
-                self.stamp = next.stamp;
+            // Nothing is edited, so changed bytes are always taken. The bytes are compared
+            // before they are lowered.
+            let bytes = Self::read_bytes(path);
+            let same = match &bytes {
+                Ok(bytes) => self.read_error.is_none() && fingerprint(bytes) == self.fingerprint,
+                Err(e) => self.read_error.as_ref().map(Error::report) == Some(e.report()),
+            };
+            if same {
+                self.stamp = stamp;
                 return Disk::Unchanged;
             }
+            let next = Self::read_package(&path.clone(), stamp, bytes);
             self.replace(next);
             return Disk::Reloaded;
         }
@@ -616,15 +625,17 @@ impl Document {
         if text == self.saved
             && error.as_ref().map(Error::report) == self.read_error.as_ref().map(Error::report)
         {
+            // The file is back to the saved text: no conflict remains.
             self.stamp = stamp;
+            self.disk_changed = false;
             return Disk::Unchanged;
         }
-        let next = Self {
-            read_error: error,
-            stamp: stamp.clone(),
-            ..Self::from_source(Some(path.clone()), text)
-        };
         if !self.is_edited() {
+            let next = Self {
+                read_error: error,
+                stamp,
+                ..Self::from_source(Some(path.clone()), text)
+            };
             log::debug!(
                 "{} changed on disk; took the new text ({} bytes){}",
                 path.display(),
@@ -636,8 +647,9 @@ impl Document {
             self.replace(next);
             return Disk::Reloaded;
         }
-        // The stamp stays, so each poll reads again and takes the disk text once the edits are
-        // undone.
+        // The text seen on disk is recorded, so later polls read the file only when it moves
+        // again (or the edits are undone).
+        self.stamp = stamp;
         if self.disk_changed {
             return Disk::Unchanged;
         }
@@ -898,6 +910,12 @@ impl Document {
             .is_some_and(|md| md.blocks.is_empty())
     }
 
+    /// Whether the document is a binary package (a Visio drawing), whose source pane is
+    /// read-only (VISIO-12).
+    pub fn is_package(&self) -> bool {
+        self.package
+    }
+
     /// Whether the diagram's nodes take shapes, as a Mermaid flowchart's do (WYSIWY-15).
     pub fn takes_shapes(&self) -> bool {
         !self.package && Kind::of_lang(&self.source, self.lang()) == Kind::Flowchart
@@ -923,6 +941,33 @@ pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
 
 /// Why a Visio drawing cannot be edited or saved.
 const PACKAGE_READ_ONLY: &str = "a Visio drawing is read-only";
+
+/// Whether `path` is read as a Visio package: a `.vsdx`, or a file whose name is not another
+/// language's and whose bytes start with the ZIP magic (VISIO-12).
+fn is_package(path: &Path) -> bool {
+    match Lang::of_path(path) {
+        Some(lang) => lang == Lang::Visio,
+        None => !is_markdown(path) && starts_with_zip_magic(path),
+    }
+}
+
+/// Whether the file at `path` starts with `PK\x03\x04`. A file that cannot be read does not.
+fn starts_with_zip_magic(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(4);
+    std::fs::File::open(path)
+        .and_then(|f| f.take(4).read_to_end(&mut head))
+        .is_ok_and(|_| head == b"PK\x03\x04")
+}
+
+/// A hash of a package's bytes, so `poll` can tell a rewrite of the same bytes without lowering
+/// them.
+fn fingerprint(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
 
 /// The info string of a Markdown block holding `source`, read as `lang` when given: `dot`,
 /// `plantuml`, or `mermaid` (MARKDO-1).
@@ -1087,7 +1132,7 @@ pub(crate) fn error_scene(error: &Error, theme: &Theme) -> Scene {
 /// The test-only `.vsdx` package writer, shared with `sirene-core`'s tests.
 #[cfg(test)]
 #[path = "../../sirene-core/src/visio/testpkg.rs"]
-mod testpkg;
+pub(crate) mod testpkg;
 
 #[cfg(test)]
 mod tests {
@@ -1339,6 +1384,118 @@ mod tests {
         assert!(!d.disk_changed);
         assert!(!d.is_edited());
         assert!(!d.reload());
+    }
+
+    /// Under unsaved edits, a conflict records the stamp of the text seen on disk, so later polls
+    /// do not read the file again; undoing the edits takes the disk text, and a file put back to
+    /// the saved text clears the conflict.
+    #[test]
+    fn conflicts_read_the_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mmd");
+        let write = |text: &str, ago: u64| {
+            let f = std::fs::File::create(&path).unwrap();
+            std::io::Write::write_all(&mut &f, text.as_bytes()).unwrap();
+            let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+            f.set_modified(modified).unwrap();
+        };
+        write("flowchart LR\nA\n", 60);
+        let mut d = Document::open(&path);
+        d.set_source("flowchart LR\nA --> Mine\n".into());
+        write("flowchart LR\nA --> Theirs\n", 50);
+        assert_eq!(d.poll(), Disk::Conflict);
+        // The stamp now describes the file, so the next poll does not read it.
+        let now = Stamp::of(&path).unwrap();
+        assert!(d.stamp.as_ref().is_some_and(|s| s.holds(&now)));
+        assert_eq!(d.poll(), Disk::Unchanged);
+        assert_eq!(d.source, "flowchart LR\nA --> Mine\n");
+
+        // Undoing the edits takes the disk text.
+        d.set_source("flowchart LR\nA\n".into());
+        assert_eq!(d.poll(), Disk::Reloaded);
+        assert_eq!(d.source, "flowchart LR\nA --> Theirs\n");
+        assert!(!d.disk_changed && !d.is_edited());
+
+        // A file put back to the saved text clears the conflict and its status.
+        d.set_source("flowchart LR\nA --> Mine\n".into());
+        write("flowchart LR\nA --> Other\n", 40);
+        assert_eq!(d.poll(), Disk::Conflict);
+        write("flowchart LR\nA --> Theirs\n", 30);
+        assert_eq!(d.poll(), Disk::Unchanged);
+        assert!(!d.disk_changed);
+        assert_eq!(d.status(), "a.mmd (edited)");
+        assert!(d.save_conflict(&path).is_none());
+    }
+
+    /// A modification time in the future is trusted while it stays far enough ahead, so polls
+    /// do not read the file every time.
+    #[test]
+    fn future_modification_times_are_not_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mmd");
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let write = |text: &str| {
+            let f = std::fs::File::create(&path).unwrap();
+            std::io::Write::write_all(&mut &f, text.as_bytes()).unwrap();
+            f.set_modified(ahead).unwrap();
+        };
+        write("flowchart LR\nA --> B\n");
+        let mut d = Document::open(&path);
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // Same size and time: not read, so the change is not seen.
+        write("flowchart LR\nA --> C\n");
+        #[cfg(unix)]
+        {
+            // Rewriting moved the change time; put the stamp back to match it.
+            d.stamp = Stamp::of(&path);
+        }
+        assert_eq!(d.poll(), Disk::Unchanged);
+        assert_eq!(d.source, "flowchart LR\nA --> B\n");
+        // A time just ahead of now is not trusted.
+        let soon = Stamp {
+            modified: std::time::SystemTime::now() + RACY / 2,
+            ..Stamp::of(&path).unwrap()
+        };
+        assert!(!soon.holds(&soon));
+    }
+
+    /// VISIO-12: a file whose name is not another language's and whose bytes start with the ZIP
+    /// magic is read as a Visio drawing; a Markdown file is not.
+    #[test]
+    fn zip_magic_files_open_as_packages() {
+        use crate::document::testpkg::{Builder, rect_geometry, shape, xform};
+        let sh = shape(
+            1,
+            "",
+            &format!("{}{}", xform(1.0, 1.0, 2.0, 1.0), rect_geometry(2.0, 1.0)),
+        );
+        let bytes = Builder::new().page(6.0, 4.0, &sh).build();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drawing");
+        std::fs::write(&path, &bytes).unwrap();
+        let mut d = Document::open(&path);
+        assert!(
+            d.read_error.is_none() && d.problems.is_empty(),
+            "{:?}",
+            d.problems
+        );
+        assert!(d.is_package());
+        assert_eq!(d.read_only(), Some("a Visio drawing is read-only"));
+        assert_eq!(d.block_info(), Some((1, 1, 0)));
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // Rewriting the same bytes is not a change.
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // Text files are not packages.
+        let text = dir.path().join("notes");
+        std::fs::write(&text, "flowchart\nA\n").unwrap();
+        assert!(!Document::open(&text).is_package());
+        let md = dir.path().join("notes.md");
+        std::fs::write(&md, &bytes).unwrap();
+        assert!(!Document::open(&md).is_package());
+        let mmd = dir.path().join("a.mmd");
+        std::fs::write(&mmd, &bytes).unwrap();
+        assert!(!Document::open(&mmd).is_package());
     }
 
     #[test]
