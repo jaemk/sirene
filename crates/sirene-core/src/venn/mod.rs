@@ -3,6 +3,8 @@
 pub mod layout;
 mod parser;
 
+use std::collections::{HashMap, HashSet};
+
 use rowan::GreenNode;
 
 pub(crate) use parser::HEADERS;
@@ -19,6 +21,10 @@ const MAX_UNION: usize = 8;
 /// The most sets: placing each one tries every point its overlaps give against every pair, so
 /// the layout's work grows with the fifth power of the sets (200 took 16 s).
 const MAX_SETS: usize = 64;
+
+/// The most unions: each is a term the layout's loss computes thousands of times, and a region
+/// whose label is placed with its own search.
+const MAX_UNIONS: usize = 128;
 
 /// The largest size: the layout squares areas, and a larger one overflows to NaN geometry.
 const MAX_SIZE: f64 = 1e100;
@@ -84,13 +90,14 @@ impl Venn {
     /// that is not declared, sized a quarter of the smaller set, so the union has room (MVENN-3).
     pub fn regions(&self) -> Vec<Subset> {
         let mut out = self.subsets.clone();
-        let size = |set: &String| {
-            self.subsets
-                .iter()
-                .rev()
-                .find(|s| s.sets.len() == 1 && &s.sets[0] == set)
-                .map(|s| s.size)
-        };
+        let mut sizes: HashMap<&str, f64> = HashMap::new();
+        for s in &self.subsets {
+            if let [set] = &s.sets[..] {
+                sizes.insert(set, s.size);
+            }
+        }
+        let size = |set: &String| sizes.get(set.as_str()).copied();
+        let mut seen: HashSet<Vec<String>> = self.subsets.iter().map(|s| s.sets.clone()).collect();
         for s in &self.subsets {
             if s.sets.len() < 3 {
                 continue;
@@ -98,7 +105,7 @@ impl Venn {
             for (i, a) in s.sets.iter().enumerate() {
                 for b in &s.sets[i + 1..] {
                     let pair = vec![a.clone(), b.clone()];
-                    if out.iter().any(|o| o.sets == pair) {
+                    if !seen.insert(pair.clone()) {
                         continue;
                     }
                     let size = match (size(a), size(b)) {
@@ -209,6 +216,9 @@ impl Parse {
         let mut diagnostics = self.diagnostics.clone();
         let mut known: Vec<String> = Vec::new();
         let mut current: Option<Vec<String>> = None;
+        // Each subset's place by its sorted sets, and how many are unions.
+        let mut index: HashMap<Vec<String>, usize> = HashMap::new();
+        let mut unions = 0;
         for el in root.children_with_tokens() {
             if el.kind() == FRONTMATTER
                 && let Some(tok) = el.as_token()
@@ -236,6 +246,23 @@ impl Parse {
                         .first_token()
                         .is_some_and(|t| t.text().eq_ignore_ascii_case("union"));
                     if union {
+                        sets.sort();
+                        let twice: Vec<String> = (sets.windows(2))
+                            .filter(|w| w[0] == w[1])
+                            .map(|w| format!("`{}`", w[0]))
+                            .collect();
+                        if !twice.is_empty() {
+                            let mut names = twice;
+                            names.dedup();
+                            diagnostics.push(Diagnostic::new(
+                                node.text_range(),
+                                format!(
+                                    "a union names {} more than once; ignoring it",
+                                    names.join(", ")
+                                ),
+                            ));
+                            continue;
+                        }
                         if sets.len() < 2 {
                             diagnostics.push(Diagnostic::new(
                                 node.text_range(),
@@ -261,6 +288,13 @@ impl Parse {
                                     "unknown set {}: declare it with `set` first",
                                     names.join(", ")
                                 ),
+                            ));
+                            continue;
+                        }
+                        if unions == MAX_UNIONS && !index.contains_key(&sets) {
+                            diagnostics.push(Diagnostic::new(
+                                node.text_range(),
+                                format!("more than {MAX_UNIONS} unions; ignoring it"),
                             ));
                             continue;
                         }
@@ -294,10 +328,22 @@ impl Parse {
                     };
                     let size = given.unwrap_or(10.0 / (sets.len() * sets.len()) as f64);
                     current = Some(sets.clone());
+                    let given_label = label(&node);
+                    // A repeated set or union keeps its place; the last size and label given win.
+                    if let Some(&i) = index.get(&sets) {
+                        let s = &mut chart.subsets[i];
+                        s.size = size;
+                        if given_label.is_some() {
+                            s.label = given_label;
+                        }
+                        continue;
+                    }
+                    unions += usize::from(sets.len() > 1);
+                    index.insert(sets.clone(), chart.subsets.len());
                     chart.subsets.push(Subset {
                         sets,
                         size,
-                        label: label(&node),
+                        label: given_label,
                     });
                 }
                 TEXT_STMT => {
@@ -363,9 +409,85 @@ mod tests {
         src.push_str("set S0 : 5\n");
         let (venn, d) = parse(&src).lower();
         let sets = venn.subsets.iter().filter(|s| s.sets.len() == 1).count();
-        assert_eq!(sets, MAX_SETS + 1, "a known set can be set again");
+        assert_eq!(sets, MAX_SETS);
+        assert_eq!(venn.subsets[0].size, 5.0, "a known set can be set again");
         assert_eq!(d.len(), 2, "{d:?}");
         assert!(d[0].message.contains("more than 64 sets"));
+    }
+
+    /// A repeated set or union is one subset, in its first place, with the last size and label
+    /// given; so repeating a union adds no work to the layout.
+    #[test]
+    fn repeats_merge() {
+        let mut src = String::from("venn-beta\nset A[\"Apple\"]\nset B\nset C\n");
+        for _ in 0..1000 {
+            src.push_str("union C,B,A\n");
+        }
+        src.push_str("union A,B[\"both\"]:2\nset A:5\nunion B,A\n");
+        let (venn, d) = parse(&src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let got: Vec<(Vec<&str>, f64, Option<&str>)> = (venn.subsets.iter())
+            .map(|s| {
+                let sets = s.sets.iter().map(String::as_str).collect();
+                (sets, s.size, s.label.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (vec!["A"], 5.0, Some("Apple")),
+                (vec!["B"], 10.0, None),
+                (vec!["C"], 10.0, None),
+                (vec!["A", "B", "C"], 10.0 / 9.0, None),
+                (vec!["A", "B"], 2.5, Some("both")),
+            ]
+        );
+        // The union's pairs other than `A & B` are added once each.
+        let regions = venn.regions();
+        assert_eq!(regions.len(), 7);
+        assert_eq!(regions[5].sets, ["A", "C"]);
+        assert_eq!(regions[6].sets, ["B", "C"]);
+    }
+
+    #[test]
+    fn a_union_naming_a_set_twice_is_an_error() {
+        let src = "venn-beta\nset A:10\nset B:10\nunion A,A:5\nunion B,A,B:2\nunion A,B\n";
+        let (venn, d) = parse(src).lower();
+        let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "a union names `A` more than once; ignoring it",
+                "a union names `B` more than once; ignoring it",
+            ]
+        );
+        assert_eq!(venn.subsets.len(), 3);
+        assert_eq!(venn.regions().len(), 3);
+    }
+
+    #[test]
+    fn unions_are_bounded() {
+        let mut src = String::from("venn-beta\n");
+        for i in 0..MAX_SETS {
+            src.push_str(&format!("set S{i}\n"));
+        }
+        let mut unions = 0;
+        'all: for i in 0..MAX_SETS {
+            for j in i + 1..MAX_SETS {
+                src.push_str(&format!("union S{i},S{j}\n"));
+                unions += 1;
+                if unions == MAX_UNIONS + 2 {
+                    break 'all;
+                }
+            }
+        }
+        // A union already given can be given again.
+        src.push_str("union S0,S1:1\n");
+        let (venn, d) = parse(&src).lower();
+        assert_eq!(venn.subsets.len(), MAX_SETS + MAX_UNIONS);
+        assert_eq!(venn.subsets[MAX_SETS].size, 1.0);
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(d[0].message.contains("more than 128 unions"));
     }
 
     #[test]

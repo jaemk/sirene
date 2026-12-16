@@ -19,7 +19,8 @@ quadrantChart
     Campaign F: [0.35, 0.78]
 ```
 
-In the editor a quadrant chart is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting points. A new point is
+`NAME: [0.5, 0.5]`.
 
 ## What is read
 

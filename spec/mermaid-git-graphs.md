@@ -32,7 +32,9 @@ head as parents; `cherry-pick` adds a commit on the current branch tagged `cherr
 `|parent:ID` for a merge). A `tag` replaces that one, and `tag: ""` leaves none.
 
 A commit without an `id` gets `N-XXXXXXX`: its index in source order and seven hex digits derived
-from that index and its branch, so the same source always draws the same ids.
+from that index and its branch, so the same source always draws the same ids. When an earlier
+commit already has that id, the digits are rehashed with a counter until the id is free. Test:
+`generated_ids_skip_written_ones`.
 
 Branches are ordered as Mermaid orders them: `main` has order 0, a branch with `order: N` has N,
 and the k-th branch declared without one has `0.k` read as a decimal (so the tenth comes before

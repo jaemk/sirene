@@ -16,7 +16,8 @@ kanban
   done[Done]
 ```
 
-In the editor a kanban board is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting columns and cards. A new
+item is a card (a column in an empty board), and deleting a column deletes its cards.
 
 ## What is read
 

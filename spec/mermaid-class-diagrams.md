@@ -57,6 +57,8 @@ warnings (LANGS-6). Tests: `unsupported_is_a_warning`.
 A class belongs to the namespace whose body declares it with `class`, wherever it was first
 mentioned; a later declaration in another namespace moves it. A relation or `A : member` line
 inside a namespace body is a warning (Mermaid rejects it) and places nothing in the namespace.
+A namespace and a class may share an id (`namespace A { class A }`): the namespace's cluster
+then takes the id `namespace:A`, keeping its title, so each is drawn where it is declared.
 Tests: `namespace_membership`.
 
 ## MCLASS-6 Links and callbacks

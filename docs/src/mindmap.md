@@ -16,7 +16,9 @@ mindmap
       Mermaid
 ```
 
-In the editor a mindmap is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting nodes. A new node is the
+last child of the selected or dragged-from node (or the root), and deleting a node deletes its
+subtree.
 
 ## What is read
 

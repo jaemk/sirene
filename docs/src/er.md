@@ -12,7 +12,8 @@ erDiagram
   }
 ```
 
-In the editor an ER diagram is read-only on the drawing side, as state and class diagrams are.
+In the editor the drawing side takes adding, renaming, connecting, and deleting entities and
+relationships, and setting cardinalities.
 
 ## What is read
 

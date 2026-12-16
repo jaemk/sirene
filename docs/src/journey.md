@@ -14,7 +14,8 @@ journey
       Sit down: 5: Me
 ```
 
-In the editor a user journey is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting tasks. A new task takes
+the score and actors of the task it follows, or a score of 3 at the end.
 
 ## What is read
 

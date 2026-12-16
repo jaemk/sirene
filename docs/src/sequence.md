@@ -9,7 +9,8 @@ sequenceDiagram
     Alice-)John: See you later!
 ```
 
-In the editor a sequence diagram is read-only on the drawing side.
+In the editor the drawing side takes adding, renaming, moving, and deleting participants and
+messages, and setting message arrows. Dragging from one participant to another adds a message.
 
 ## What is read
 

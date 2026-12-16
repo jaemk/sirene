@@ -261,10 +261,17 @@ impl Lowerer {
             }
             None => {
                 let branch = &self.branches[self.current].name;
-                format!(
-                    "{index}-{:07x}",
-                    hash(&format!("{index}:{branch}")) & 0x0fff_ffff
-                )
+                // Rehash with a counter past ids already written, so ids stay unique.
+                let mut seed = format!("{index}:{branch}");
+                let mut n = 0u32;
+                loop {
+                    let id = format!("{index}-{:07x}", hash(&seed) & 0x0fff_ffff);
+                    if !self.ids.contains_key(&id) {
+                        break id;
+                    }
+                    n += 1;
+                    seed = format!("{index}:{branch}:{n}");
+                }
             }
         };
         let mut parents: Vec<usize> = self.branches[self.current].head.into_iter().collect();
@@ -413,5 +420,29 @@ mod tests {
     fn hashes_are_stable() {
         assert_eq!(hash(""), 0x811c_9dc5);
         assert_ne!(hash("0:main"), hash("1:main"));
+    }
+
+    #[test]
+    fn generated_ids_skip_written_ones() {
+        let taken = format!("1-{:07x}", hash("1:main") & 0x0fff_ffff);
+        let src = format!(
+            "gitGraph\n  commit id: \"{taken}\"\n  commit\n  branch dev\n  commit\n  cherry-pick id: \"{taken}\"\n"
+        );
+        let (graph, d) = crate::git::parse(&src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let ids: Vec<&str> = graph.commits.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        assert_eq!(ids[0], taken);
+        assert_ne!(ids[1], taken);
+        assert!(ids[1].starts_with("1-"), "{ids:?}");
+        // The cherry-pick copies the written commit, not the generated one.
+        assert_eq!(
+            graph.commits[3].cherry_pick.as_deref(),
+            Some(taken.as_str())
+        );
+        assert_eq!(graph.commits[3].parents, [2]);
+        // Same source, same ids (MGIT-2).
+        let (again, _) = crate::git::parse(&src).lower();
+        assert_eq!(again.commits[1].id, ids[1]);
     }
 }

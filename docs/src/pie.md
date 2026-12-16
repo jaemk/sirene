@@ -9,7 +9,8 @@ pie title Pets adopted by volunteers
     "Rats" : 15
 ```
 
-In the editor a pie chart is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting slices. A new slice
+takes the mean value (at least 1).
 
 ## What is read
 

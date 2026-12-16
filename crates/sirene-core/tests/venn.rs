@@ -77,7 +77,7 @@ fn errors(src: &str) -> Vec<String> {
 fn model() {
     let v = lowered(
         "venn-beta\n  title \"T\"\n  set B[\"Beta\"]:12\n  set \"A x\"\n    text a1\n  \
-         union B,\"A x\"[AB]\n    text ab[\"Both\"]\n  union \"A x\",B,B\n  text B q\n  \
+         union B,\"A x\"[AB]\n    text ab[\"Both\"]\n  text B q\n  \
          style B,\"A x\" fill:#f00, color: red\n",
     );
     assert_eq!(v.title.as_deref(), Some("T"));
@@ -98,7 +98,6 @@ fn model() {
             (vec!["B"], 12.0, Some("Beta")),
             (vec!["A x"], 10.0, None),
             (vec!["A x", "B"], 2.5, Some("AB")),
-            (vec!["A x", "B", "B"], 10.0 / 9.0, None),
         ]
     );
     let texts: Vec<(String, &str)> = v

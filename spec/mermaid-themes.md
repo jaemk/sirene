@@ -8,7 +8,10 @@ and `diagram_themes` in `crates/sirene/tests/cli.rs`.
 
 `theme` and `themeVariables` are read from the frontmatter's `config:` map and from every
 `%%{init: ...}%%` or `%%{initialize: ...}%%` directive, in any diagram type. Directives take
-precedence over the frontmatter, and a later directive over an earlier one. Directive bodies are
+precedence over the frontmatter, and a later directive over an earlier one. In the frontmatter, a
+`#` after whitespace and outside a quoted value starts a YAML comment (`theme: forest # greens` is
+`forest`); the same holds for the `title:` and diagram `config:` sections other diagrams read.
+Directive bodies are
 JSON or a lenient form with single quotes and bare words. Quote values that contain spaces.
 Quoted keys and values use JSON escapes. Single-quoted strings also accept an escaped apostrophe.
 A bad escape makes the directive unreadable. Diagnostic spans refer to the original source.

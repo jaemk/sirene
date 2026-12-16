@@ -241,9 +241,13 @@ impl Lowerer {
         direction
     }
 
-    /// Starts region `k` of `container`, opened at `range`, and returns its id.
+    /// Starts region `k` of `container`, opened at `range`, and returns its id. A composite
+    /// state declared again adds to the regions it already has.
     fn open_region(&mut self, container: &str, k: usize, range: TextRange) -> String {
         let id = format!("{container}:{k}");
+        if self.subgraph_index.contains_key(&id) {
+            return id;
+        }
         self.push_subgraph(Subgraph {
             id: id.clone(),
             title: Label::default(),
@@ -626,5 +630,28 @@ impl Lowerer {
         }
         self.chart.subgraphs = self.subgraphs;
         (self.chart, self.diagnostics)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn composite_declared_twice_keeps_its_regions() {
+        let src = "stateDiagram-v2\n  state A {\n    a --> b\n    --\n    c --> d\n  }\n  state A {\n    e --> f\n    --\n    g --> h\n  }\n";
+        let lowered = crate::state::parse(src).lower();
+        let chart = lowered.flowchart;
+        let members = |id: &str| -> Vec<&str> {
+            let s = chart
+                .subgraphs
+                .iter()
+                .filter(|s| s.id == id)
+                .collect::<Vec<_>>();
+            assert_eq!(s.len(), 1, "one subgraph `{id}`");
+            s[0].members.iter().map(String::as_str).collect()
+        };
+        assert_eq!(members("A"), ["A:0", "A:1"]);
+        assert_eq!(members("A:0"), ["a", "b", "e", "f"]);
+        assert_eq!(members("A:1"), ["c", "d", "g", "h"]);
+        assert_eq!(chart.subgraphs.len(), 3);
     }
 }

@@ -801,12 +801,27 @@ impl Lowerer {
         for (id, body, range) in std::mem::take(&mut self.assignments) {
             self.assign(&id, &body, range);
         }
+        // Relationships to an edge id, which have no element to draw from or to.
+        let mut dropped = vec![false; self.chart.edges.len()];
         for (index, rule, range) in std::mem::take(&mut self.relations) {
             let e = &self.chart.edges[index];
             let (from, to) = (
                 self.kinds.get(&e.from).copied(),
                 self.kinds.get(&e.to).copied(),
             );
+            if from == Some(Kind::Edge) || to == Some(Kind::Edge) {
+                let id = if from == Some(Kind::Edge) {
+                    &e.from
+                } else {
+                    &e.to
+                };
+                let m = format!(
+                    "`{id}` is an edge id; a relationship cannot join an edge, ignoring it"
+                );
+                self.warning(range, m);
+                dropped[index] = true;
+                continue;
+            }
             let message = match rule {
                 _ if from == Some(Kind::Boundary) || to == Some(Kind::Boundary) => {
                     Some("a relationship cannot join a system boundary".to_owned())
@@ -830,6 +845,10 @@ impl Lowerer {
                 self.warning(range, m);
             }
         }
+        let mut dropped = dropped.into_iter();
+        self.chart
+            .edges
+            .retain(|_| !dropped.next().unwrap_or(false));
         // Element shapes, stereotypes, and flags.
         for (n, el) in self.chart.nodes.iter_mut().zip(&self.elements) {
             let kind = self.kinds.get(&n.id).copied();
@@ -974,5 +993,22 @@ mod tests {
         assert_eq!(generated_id("a-b.c"), "a_b_c");
         assert_eq!(generated_id("é"), "_");
         assert_eq!(generated_id("😀x"), "__x");
+    }
+
+    #[test]
+    fn relationship_to_an_edge_id_is_dropped() {
+        let lowered =
+            crate::usecase::parse("usecase-beta\nA e1@--> B\nB --> e1\ne1 --> A\n").lower();
+        let warnings: Vec<&str> = lowered
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().all(|m| m.contains("`e1` is an edge id")));
+        let chart = lowered.flowchart;
+        assert_eq!(chart.edges.len(), 1);
+        assert_eq!(chart.edges[0].id.as_deref(), Some("e1"));
+        assert!(chart.validate_edge_endpoints().is_ok());
     }
 }

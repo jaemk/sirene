@@ -13,17 +13,18 @@ the corpus under `crates/sirene-core/tests/fixtures/block/` (LANGS-6).
   optional width `:N`; several per line.
 - `space` and `space:N`.
 - Block arrows: `id<["label"]>(dir, ...)` with `right`, `left`, `up`, `down`, `x`, `y`.
-- Groups: `block:id["label"]` or `block` alone, up to `end`, nested freely.
+- Groups: `block:id["label"]` or `block` alone, up to `end`, nested up to 8 deep (LANGS-8).
 - Edges between blocks, with the flowchart strokes and labels (`a --> b`, `a -- "x" --- b`),
   chained.
 - `classDef`, `class`, `style`, `accTitle`, `accDescr`, comments, directives, frontmatter `title`
   and `config.block.padding`.
 
 The parser shares `crate::lines` with the other Mermaid parsers and is lossless. An unclosed
-`block`, an `end` with nothing to close, `columns` without a number or `auto`, an unclosed shape
+`block`, an `end` with nothing to close, a ninth nested `block` (skipped through its `end`),
+`columns` without a number or `auto`, an unclosed shape
 or quote, a block arrow without directions or with an unknown one, an edge without a block after
 it, `block:` without an id, and a line that is none of the above are errors. Tests: `snapshots`,
-`syntax_errors`, and the parser's unit tests.
+`syntax_errors`, `block_blocks` in `tests/limits.rs`, and the parser's unit tests.
 
 ## MBLOCK-2 Model
 

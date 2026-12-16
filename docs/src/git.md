@@ -30,8 +30,22 @@ read-only on the drawing side.
 | `merge name` (with `id`, `tag`, `type`) | a ringed merge commit (`◉`), joined to the merged branch |
 | `cherry-pick id: "x"` (with `parent`, `tag`) | a commit tagged `cherry-pick:x` |
 
-`msg:` is read but not drawn. Lanes are ordered as in Mermaid: `main`, then branches without
-`order` in the order declared, then the others by `order`.
+`msg:` is read but not drawn. Lanes are ordered as in Mermaid: `main` has order 0, a branch with
+`order: N` has N, and the k-th branch declared without one has `0.k` read as a decimal (so the
+tenth comes before the second). Ties keep declaration order.
+
+`mainBranchName` and `mainBranchOrder`, in frontmatter (`config: gitGraph:`) or an `init`
+directive, rename `main` and set its order:
+
+```mermaid
+---
+config:
+  gitGraph:
+    mainBranchName: trunk
+---
+gitGraph
+  commit
+```
 
 ## Errors
 
@@ -41,5 +55,5 @@ a merge without `parent:` are errors on that line; the rest of the graph is draw
 
 ## Not drawn
 
-`gitGraph` settings in frontmatter `config` (`showBranches`, `mainBranchName`, and the others)
-are ignored, and ids are never rotated.
+`gitGraph` settings other than `mainBranchName` and `mainBranchOrder` (`showBranches` and the
+others) are ignored, and ids are never rotated.

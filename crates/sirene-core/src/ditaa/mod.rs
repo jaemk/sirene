@@ -180,9 +180,43 @@ pub(crate) fn parse(body: &str, options: &str, options_at: usize) -> (Drawing, V
         ));
         return (Drawing::default(), d);
     }
+    let Some(holders) = holders(&drawing.boxes, cols, grid.len()) else {
+        d.push(Diagnostic::new(
+            TextRange::default(),
+            "the drawing has too many outlines to read",
+        ));
+        return (Drawing::default(), d);
+    };
     finder.lines(&mut drawing);
-    finder.texts(&mut drawing);
+    finder.texts(&mut drawing, &holders);
     (drawing, d)
+}
+
+/// The innermost box holding each cell, by index: the smallest by area, the first on a tie.
+/// None when the boxes' interiors add up to more than the step budget.
+fn holders(boxes: &[Shape], cols: usize, rows: usize) -> Option<Vec<Vec<Option<usize>>>> {
+    let inner = |b: &Shape| b.w.saturating_sub(1) * b.h.saturating_sub(1);
+    if boxes.iter().map(inner).sum::<usize>() > MAX_STEPS {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    // Larger boxes first, so smaller ones overwrite them; on a tie the earlier index last.
+    order.sort_by_key(|&i| {
+        (
+            std::cmp::Reverse(boxes.get(i).map_or(0, |b| b.w * b.h)),
+            std::cmp::Reverse(i),
+        )
+    });
+    let mut grid = vec![vec![None; cols]; rows];
+    for i in order {
+        let Some(b) = boxes.get(i) else { continue };
+        for row in grid.iter_mut().take(b.y + b.h).skip(b.y + 1) {
+            for cell in row.iter_mut().take(b.x + b.w).skip(b.x + 1) {
+                *cell = Some(i);
+            }
+        }
+    }
+    Some(grid)
 }
 
 struct Finder<'a> {
@@ -385,7 +419,7 @@ impl Finder<'_> {
 
     /// The text outside outlines and lines, in runs split at two spaces, with `cXXX` and `{x}`
     /// tags taken out of the run and put on the box that holds it.
-    fn texts(&mut self, out: &mut Drawing) {
+    fn texts(&mut self, out: &mut Drawing, holders: &[Vec<Option<usize>>]) {
         for y in 0..self.grid.len() {
             let mut x = 0;
             while x < out.cols {
@@ -410,13 +444,7 @@ impl Finder<'_> {
                     x += 1;
                 }
                 let text = text.trim_end().to_owned();
-                let holder = out
-                    .boxes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, b)| start > b.x && start < b.x + b.w && y > b.y && y < b.y + b.h)
-                    .min_by_key(|(_, b)| b.w * b.h)
-                    .map(|(i, _)| i);
+                let holder = holders.get(y).and_then(|r| r.get(start)).copied().flatten();
                 let mut kept: Vec<&str> = Vec::new();
                 let mut tagged = false;
                 let mut col = start;
@@ -538,6 +566,38 @@ mod tests {
         let (d, _) = parse("{s} {x}\n", "", 0);
         assert!(d.boxes.is_empty());
         assert_eq!(d.texts[0].text, "{s} {x}");
+    }
+
+    #[test]
+    fn text_goes_to_the_innermost_box() {
+        let d = read(
+            "+------------+\n| +----+ cBLU|\n| |cRED|     |\n| +----+  a  |\n+------------+\n",
+        );
+        assert_eq!(d.boxes.len(), 2, "{d:?}");
+        let inner = d.boxes.iter().find(|b| b.w == 5).map(|b| b.fill);
+        let outer = d.boxes.iter().find(|b| b.w == 13).map(|b| b.fill);
+        assert_eq!(inner, Some(Some([0xE3, 0x26, 0x36])));
+        assert_eq!(outer, Some(Some([0x4F, 0x8F, 0xD0])));
+        assert_eq!(d.texts.len(), 1, "{:?}", d.texts);
+    }
+
+    #[test]
+    fn many_boxes_with_text_are_cheap() {
+        let n = 133;
+        let mut src = String::new();
+        for _ in 0..n {
+            src.push_str(&"+-+".repeat(n));
+            src.push('\n');
+            src.push_str(&"|a|".repeat(n));
+            src.push('\n');
+            src.push_str(&"+-+".repeat(n));
+            src.push('\n');
+        }
+        let started = std::time::Instant::now();
+        let d = read(&src);
+        assert!(d.boxes.len() >= n * n, "{}", d.boxes.len());
+        assert_eq!(d.texts.len(), n * n);
+        assert!(started.elapsed().as_secs() < 5);
     }
 
     #[test]

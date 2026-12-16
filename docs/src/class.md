@@ -15,7 +15,8 @@ classDiagram
   Shape <|.. Circle
 ```
 
-In the editor a class diagram is read-only on the drawing side, as state diagrams are.
+In the editor the drawing side takes adding, renaming, connecting, and deleting classes and
+relations, setting relation kinds, and adding and removing members.
 
 ## What is read
 
