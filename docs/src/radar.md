@@ -37,8 +37,8 @@ A value outside `min` to `max` sits on the center or the rim.
 
 ## Errors
 
-A curve with fewer values than axes is an error, and the missing values sit at the minimum;
-extra values are ignored. With keyed values, an id that is not an axis, a repeated id, a value
+A curve with fewer or more values than axes is an error: missing values sit at the minimum,
+and extra values are ignored. With keyed values, an id that is not an axis, a repeated id, a value
 without an id, and a missing axis are errors. A repeated axis id, a `max` at or under `min`, and
 an option with a bad value (`graticule square`, `ticks 0`) are errors; a bad `config.radar`
 value is a warning.

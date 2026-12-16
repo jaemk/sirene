@@ -32,6 +32,13 @@ library's `Options::default()` stays `unicode`. `--width N` fails a drawing wide
 Diagnostics are printed to stderr as `NAME:LINE:COL: error: MESSAGE` (or `warning:`), where NAME
 is the file path or `<stdin>`, and LINE and COL count from 1 (COL in characters). The diagram is
 printed even when there are errors. The exit status is 1 when there is an error and 0 otherwise.
+Every line sirene prints to stderr shows terminal controls escaped as Rust escapes (`\u{1b}`,
+`\r`): C0 controls other than newline and tab, DEL, C1 controls, and the bidirectional
+embeddings, overrides, and isolates (U+202A to U+202E, U+2066 to U+2069), so source text quoted
+in a message cannot retitle, recolor, clear, or reorder the terminal. `check --json` escapes
+them as JSON (CLI-16). Test: `diagnostics_escape_terminal_controls` in
+`crates/sirene/src/output.rs`, `diagnostics_escape_terminal_controls` in
+`crates/sirene/tests/cli.rs`.
 
 ## CLI-4 Read failures
 
@@ -47,11 +54,18 @@ standalone SVG document (`display-list.md`), with text measured by the monospace
 `--theme light|dark` picks the colors; the default is `light`. `-o, --output PATH` writes the
 SVG to PATH instead of stdout, and `-o -` is stdout (refused, exit 2, for a directory or
 Markdown FILE); a PATH that is FILE itself is refused before anything is read
-(`error: refusing to overwrite the input FILE; use --output`, exit 1). Diagnostics and exit
+(`error: refusing to overwrite the input FILE; use --output`, exit 1), as is a Visio page path
+(`STEM-N.EXT`, CLI-17) that is FILE, before any page is written. Diagnostics and exit
 status follow CLI-3 and CLI-4.
 
 Regular output files are written through an exclusively created temporary file beside the
 destination, synced, then renamed into place. Existing output permissions are kept. An
+existing regular file that cannot be opened for writing (read-only) is refused with
+`error: cannot write PATH: REASON` (Permission denied) and left as it is, as a shell redirect
+would; this holds for Markdown `--link` rewrites too. A missing output directory is
+`error: cannot write PATH: the directory DIR does not exist`; errors never name the temporary
+file. Tests: `writes_refuse_read_only_files_and_name_missing_directories` in `main.rs`,
+`write_errors_name_the_output` in `crates/sirene/tests/cli.rs`. An
 existing output symlink is replaced rather than written through; Markdown `--link` rewrites
 instead follow the Markdown file's symlink. Unrelated files, including ones named like an old
 staging file, are left alone. Tests: `output_keeps_unrelated_staging_file` in
@@ -67,7 +81,9 @@ cannot be loaded, or a size out of range, exits 2.
 (DISPLA-11), with text measured by the embedded font, without opening a window. `--theme` is as
 for `sirene svg`; `--quality draft|normal|fine` (default `fine`) picks the detail (DISPLA-12),
 drawn at that quality's scale, shrunk to fit when the image would be too large; `--scale N` sets
-pixels per diagram unit instead, and a scale too large is an error. `--font` and `--font-size` are
+pixels per diagram unit instead, and a scale too large is an error. A `--scale` that is not a
+finite number above 0 (`0`, `-1`, `NaN`, `inf`) is a usage error, exit 2, before any input is
+read (test: `scale_is_checked_when_parsed` in `main.rs`). `--font` and `--font-size` are
 as for `sirene svg`. The PNG goes to
 `-o, --output PATH` (`-o -` is stdout, as for `sirene svg`); without it, to FILE with its
 extension replaced by `.png`, or to stdout when reading stdin. Writing a PNG to a terminal, or over FILE (as for `sirene svg`), is
@@ -102,12 +118,14 @@ in `crates/sirene/tests/cli.rs` and `arguments` in `crates/sirene/src/main.rs`.
 ## CLI-9 Directories
 
 `sirene svg DIR` and `sirene png DIR` render every diagram file under DIR (by `Lang::of_path`:
-`.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`, `.pu`, and `.iuml`, in any case; `.tex` and `.latex` files are not picked up, LEMB-3), recursing
+`.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`, `.pu`, `.iuml`, and `.vsdx`, in any case; `.tex` and `.latex` files are not picked up, LEMB-3), recursing
 into subdirectories but skipping hidden entries and symlinked directories, in path order. Scanning
 does not resolve unrelated symlinks; an unresolvable diagram-file symlink is reported. Each is
 written as `.svg` or `.png` beside it, or with `-o OUTDIR` to the same relative path under OUTDIR
 (directories are created as needed). Diagnostics follow CLI-3 for each file; one file's errors
-fail the run without stopping the others. Output paths compare without regard to case on
+fail the run without stopping the others. A file that reads but cannot be drawn (a `--page` out
+of range, an image too large, several pages without `--page`) prints
+`error: cannot render FILE: REASON`. Output paths compare without regard to case on
 macOS and Windows, and with regard to case on other platforms. When two diagrams would write
 the same output (`a.mmd` beside `a.mermaid`, or `A.mmd` beside `a.mmd` on macOS and Windows),
 the first in path order is rendered and each later one is
@@ -124,12 +142,13 @@ cannot be listed (`error: cannot read DIR: REASON`), an OUTDIR that exists and i
 (`error: OUTDIR is not a directory; a DIR renders into one`), and a directory given to
 `sirene ascii` and `sirene text` (`error: DIR is a directory; ascii and text read one file`). Tests: `directories`,
 `directory_output_collisions`, and `unreadable_directory` in `crates/sirene/tests/cli.rs`,
-`a_directory_page_collision_skips_the_drawing` in `crates/sirene/tests/visio.rs`, and
-`page_outputs_are_claimed` in `main.rs`.
+`a_directory_page_collision_skips_the_drawing` in `crates/sirene/tests/visio.rs`,
+`page_outputs_are_claimed` in `main.rs`, and `directory_render_errors_name_the_file` in
+`crates/sirene/tests/cli.rs`.
 
 ## CLI-10 Watching
 
-`-w, --watch` on `ascii`, `svg`, and `png` renders as usual, then keeps running until interrupted:
+`-w, --watch` on `ascii`, `text`, `svg`, and `png` renders as usual, then keeps running until interrupted:
 every 500ms it renders again each input whose modification time or length changed, and in a
 directory, each diagram that appeared. It prints `watching PATH (Ctrl-C to stop)` to stderr at
 start, then `wrote OUTPUT` (or `printed FILE` for stdout) after each render, along with any
@@ -189,8 +208,9 @@ filename backslashes as percent escapes, keeping directory separators, so a file
 
 ## CLI-13 `--lang`
 
-`--lang mermaid|dot|plantuml|latex` (`tex` is an alias of `latex`), a global option given before or after the command, reads every diagram
-`check`, `ascii`, `svg`, and `png` read (files, directory entries, Markdown blocks, and stdin)
+`--lang mermaid|dot|plantuml|latex|visio` (`graphviz`, `puml`, `tex`, and `vsdx` are aliases of
+`dot`, `plantuml`, `latex`, and `visio`), a global option given before or after the command,
+reads every diagram `check`, `ascii`, `text`, `svg`, and `png` read (files, directory entries, Markdown blocks, and stdin)
 as that language. Without it, a file's extension or a block's info string picks the language,
 and other sources are detected (LANGS-1, DOT-5). Tests: `forced_languages` in
 `crates/sirene/tests/cli.rs`.
@@ -225,8 +245,11 @@ A `.vsdx` file, or any input starting with the ZIP magic `PK\x03\x04`, or any in
 `--lang visio` (alias `vsdx`), is read as bytes and drawn as a Visio package (VISIO-12). `svg` and
 `png` take `--page N` (from 1) to write one page. Without it a drawing of several pages needs
 `--output`, and writes `STEM-N.EXT` beside it; to stdout it is `error: the drawing has N pages;
-...`. A page past the last is `error: --page N is out of range; ...`. `ascii` is
-`error: a Visio drawing has no text form`, exit 1. A package that cannot be read is printed as
+...`. A page past the last is `error: --page N is out of range; ...`. A page path that is
+the input itself is refused as in CLI-5. `ascii` and `text`, which have no `--page` or
+`--output`, print `error: a Visio drawing has no text form`, exit 1, for a drawing of any
+number of pages. `--page` with a Markdown FILE is a usage error (`error: --page picks a page of
+a Visio drawing; FILE is a Markdown file`, exit 2). A package that cannot be read is printed as
 `FILE: error: MESSAGE` (no line or column) and fails the run. A DIR scan includes `.vsdx` files.
 Tests: `crates/sirene/tests/visio.rs`.
 
@@ -241,13 +264,17 @@ never opens a window. Tests: `crates/sirene/tests/lsp.rs`.
 
 `sirene completions SHELL` prints clap_complete's completion script for SHELL (`bash`, `zsh`,
 `fish`, `powershell`, or `elvish`) on stdout and exits 0; another SHELL is a usage error (exit
-2). It never opens a window. Tests: `prints_completions` in `crates/sirene/tests/cli.rs`.
+2). Hidden subcommands (`man`) are not offered. It never opens a window. Tests:
+`prints_completions` in `crates/sirene/tests/cli.rs`, `completions_leave_out_hidden_commands`
+in `main.rs`.
 
 ## CLI-20 The man page
 
-`sirene man`, hidden from `--help`, prints clap_mangen's roff man page (`sirene.1`) on stdout and
-exits 0. Each release tarball carries `sirene.1` and the bash, zsh, and fish completions
+`sirene man`, hidden from `--help`, prints the roff man page `sirene.1` on stdout and exits 0:
+clap_mangen's top-level page, whose SUBCOMMANDS section has a `.SS sirene SUB` entry for each
+visible subcommand with its synopsis, description, and options, so the one page documents every
+option and refers to no other page. Each release tarball carries `sirene.1` and the bash, zsh, and fish completions
 (`completions/sirene.bash`, `completions/_sirene`, `completions/sirene.fish`, CLI-19), written
 by `bin/release-archive.sh`, and `Formula/sirene.rb` installs them. Tests: `prints_the_man_page`
-in `crates/sirene/tests/cli.rs`; the archive and formula tests in
+in `crates/sirene/tests/cli.rs`, `man_page_documents_subcommand_options` in `main.rs`; the archive and formula tests in
 `xtask/tests/release_scripts.rs`.

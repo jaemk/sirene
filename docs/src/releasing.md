@@ -16,7 +16,9 @@ so older installations can still update.
 
 `main` carries the next `-dev` version between releases. CI's `semver` job compares
 `sirene-core`'s API with its latest crates.io release; a change that breaks it also bumps the
-`-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`), so the release is numbered for it.
+`-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`), so the release is numbered for it,
+and sets the `sirene-core` dependency line in `docs/src/library.md` to the new `X.Y` (a
+`sirene-core` test checks they match).
 
 To release `X.Y.Z`:
 

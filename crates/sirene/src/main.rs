@@ -70,7 +70,8 @@ fn lang(named: Option<Lang>) -> Option<Lang> {
     FORCED_LANG.get().copied().flatten().or(named)
 }
 
-/// The page of a multi-page drawing to write, from 1, set once at startup (VISIO-11).
+/// The page of a multi-page drawing to write, from 1, set once at startup by `svg` and `png`
+/// (VISIO-11). Unset for `ascii` and `text`, which print a drawing whole, never by page.
 static PAGE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
 
 /// What a diagram input held: UTF-8 text, or the bytes of a binary package such as `.vsdx`.
@@ -179,7 +180,7 @@ enum Command {
         #[arg(long, value_enum, default_value_t = QualityArg::Fine)]
         quality: QualityArg,
         /// Pixels per diagram unit, instead of the quality's own.
-        #[arg(long)]
+        #[arg(long, value_parser = scale)]
         scale: Option<f32>,
         /// Where to write the PNG (`-` is stdout); defaults to FILE with a .png extension, or
         /// stdout for stdin. For a directory, the directory to write into.
@@ -232,6 +233,14 @@ fn font_size(s: &str) -> std::result::Result<f32, String> {
         .ok()
         .filter(|n| (4.0..=200.0).contains(n))
         .ok_or_else(|| "expected a size from 4 to 200".to_owned())
+}
+
+/// `--scale`: a finite number above 0, refused before any input is read.
+fn scale(s: &str) -> std::result::Result<f32, String> {
+    s.parse::<f32>()
+        .ok()
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .ok_or_else(|| "expected a positive number".to_owned())
 }
 
 impl TextFont {
@@ -458,9 +467,7 @@ fn print_text(args: TextArgs, default: CharsetArg) -> ExitCode {
 
 /// `completions`: prints the completion script for `shell` (CLI-19).
 fn completions(shell: clap_complete::Shell) -> ExitCode {
-    use clap::CommandFactory;
-    let mut script = Vec::new();
-    clap_complete::generate(shell, &mut Cli::command(), "sirene", &mut script);
+    let script = completion_script(shell);
     match write_output(None, &script, false) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -470,14 +477,79 @@ fn completions(shell: clap_complete::Shell) -> ExitCode {
     }
 }
 
+/// The completion script for `shell`.
+fn completion_script(shell: clap_complete::Shell) -> Vec<u8> {
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut visible_command(), "sirene", &mut script);
+    script
+}
+
+/// The command line without its hidden subcommands, which clap_complete's zsh and fish scripts
+/// would otherwise offer.
+fn visible_command() -> clap::Command {
+    use clap::CommandFactory;
+    let full = Cli::command();
+    let mut cmd = clap::Command::new("sirene").version(env!("CARGO_PKG_VERSION"));
+    if let Some(about) = full.get_about() {
+        cmd = cmd.about(about.clone());
+    }
+    if let Some(about) = full.get_long_about() {
+        cmd = cmd.long_about(about.clone());
+    }
+    cmd.args(full.get_arguments().cloned())
+        .subcommands(full.get_subcommands().filter(|s| !s.is_hide_set()).cloned())
+}
+
+/// `sirene(1)` in roff: the top-level page, with each visible subcommand's synopsis,
+/// description, and options in its SUBCOMMANDS section, so the one page shipped documents them
+/// all.
+fn man_page() -> std::io::Result<Vec<u8>> {
+    use clap::CommandFactory;
+    let top = clap_mangen::Man::new(Cli::command());
+    let mut page = Vec::new();
+    top.render_title(&mut page)?;
+    top.render_name_section(&mut page)?;
+    top.render_synopsis_section(&mut page)?;
+    top.render_description_section(&mut page)?;
+    top.render_options_section(&mut page)?;
+    page.extend_from_slice(b".SH SUBCOMMANDS\n");
+    for sub in Cli::command()
+        .get_subcommands()
+        .filter(|s| !s.is_hide_set())
+    {
+        let name = format!("sirene {}", sub.get_name());
+        let man = clap_mangen::Man::new(
+            sub.clone()
+                .bin_name(name.clone())
+                .disable_help_flag(true)
+                .disable_version_flag(true),
+        );
+        let mut section = Vec::new();
+        man.render_synopsis_section(&mut section)?;
+        section.extend_from_slice(b".PP\n");
+        man.render_description_section(&mut section)?;
+        man.render_options_section(&mut section)?;
+        page.extend_from_slice(format!(".SS \"{name}\"\n").as_bytes());
+        // Drop the subcommand's own `.SH` headings, so its parts sit under the `.SS`, and the
+        // quote-string preamble each render repeats, which the page has already defined.
+        for line in section.split_inclusive(|&b| b == b'\n') {
+            if ![&b".SH "[..], b".ie \\n(.g .ds Aq", b".el .ds Aq"]
+                .iter()
+                .any(|p| line.starts_with(p))
+            {
+                page.extend_from_slice(line);
+            }
+        }
+    }
+    top.render_version_section(&mut page)?;
+    Ok(page)
+}
+
 /// `man`: prints the man page, `sirene(1)` in roff (CLI-20).
 fn man() -> ExitCode {
-    use clap::CommandFactory;
-    let mut page = Vec::new();
-    let written = clap_mangen::Man::new(Cli::command())
-        .render(&mut page)
+    let written = man_page()
         .map_err(|e| Error::with_source("cannot render the man page", e))
-        .and_then(|()| write_output(None, &page, false));
+        .and_then(|page| write_output(None, &page, false));
     match written {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -543,6 +615,10 @@ fn run(cli: Cli) -> ExitCode {
             output,
             page,
         }) => {
+            if let Err(e) = page_markdown(&file, page) {
+                diagnostic!("error: {}", e.report());
+                return ExitCode::from(2);
+            }
             let _ = PAGE.set(page);
             let (theme, font) = match text.load(theme.theme()) {
                 Ok(loaded) => loaded,
@@ -583,6 +659,10 @@ fn run(cli: Cli) -> ExitCode {
             output,
             page,
         }) => {
+            if let Err(e) = page_markdown(&file, page) {
+                diagnostic!("error: {}", e.report());
+                return ExitCode::from(2);
+            }
             let _ = PAGE.set(page);
             let (theme, font) = match text.load(theme.theme()) {
                 Ok(loaded) => loaded,
@@ -656,6 +736,17 @@ fn stdout_dash(file: &Option<PathBuf>, output: Option<PathBuf>) -> Result<Option
         ));
     }
     Ok(None)
+}
+
+/// An error for `--page` with a Markdown `file`, whose blocks each have one page.
+fn page_markdown(file: &Option<PathBuf>, page: Option<usize>) -> Result<()> {
+    match (page, markdown_file(file)) {
+        (Some(_), Some(md)) => Err(Error::new(format!(
+            "--page picks a page of a Visio drawing; {} is a Markdown file",
+            md.display()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// `file` when it names a Markdown file (a directory named like one is a directory).
@@ -818,9 +909,11 @@ fn metadata(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
 }
 
 /// Writes `bytes` to a temporary file beside `path`, then renames it over `path`, so a failed
-/// write leaves the old file whole. The file keeps its permissions. A symlink at `path` is
-/// replaced, not written through, unless `follow`, when its target is written instead. Anything
-/// other than a regular file, such as `/dev/stdout`, is written in place.
+/// write leaves the old file whole. The file keeps its permissions, and one that cannot be
+/// opened for writing (read-only) is refused as a shell redirect would refuse it. A symlink at
+/// `path` is replaced, not written through, unless `follow`, when its target is written instead.
+/// Anything other than a regular file, such as `/dev/stdout`, is written in place. Errors never
+/// name the temporary file.
 pub(crate) fn write_file(path: &Path, bytes: &[u8], follow: bool) -> std::io::Result<()> {
     let link = metadata(path)?;
     let path = match &link {
@@ -834,10 +927,29 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8], follow: bool) -> std::io::Re
     {
         return std::fs::write(&path, bytes);
     }
+    if meta.as_ref().is_some_and(|m| m.is_file()) {
+        // Renaming needs only the directory to be writable; the file's own mode decides.
+        std::fs::OpenOptions::new().write(true).open(&path)?;
+    }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    match std::fs::metadata(parent) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(std::io::Error::new(
+                e.kind(),
+                format!("the directory {} does not exist", parent.display()),
+            ));
+        }
+        Ok(m) if !m.is_dir() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                format!("{} is not a directory", parent.display()),
+            ));
+        }
+        _ => {}
+    }
     let mut builder = tempfile::Builder::new();
     builder.prefix(".sirene-");
     #[cfg(unix)]
@@ -846,13 +958,25 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8], follow: bool) -> std::io::Re
         // Match ordinary output-file creation, including the caller's umask.
         builder.permissions(std::fs::Permissions::from_mode(0o666));
     }
-    let mut tmp = builder.tempfile_in(parent)?;
+    let tmp = builder.tempfile_in(parent).map_err(unstaged)?;
+    let file = tmp.as_file();
     if let Some(m) = meta.as_ref().filter(|m| m.is_file()) {
-        tmp.as_file().set_permissions(m.permissions())?;
+        file.set_permissions(m.permissions())?;
     }
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(&path).map(|_| ()).map_err(|e| e.error)
+    (&*file).write_all(bytes)?;
+    file.sync_all()?;
+    tmp.persist(&path)
+        .map(|_| ())
+        .map_err(|e| unstaged(e.error))
+}
+
+/// `e` without the ` at path "..."` tempfile appends, which names the random staging file.
+fn unstaged(e: std::io::Error) -> std::io::Error {
+    let text = e.to_string();
+    match text.rsplit_once(" at path ") {
+        Some((reason, _)) => std::io::Error::new(e.kind(), reason.to_owned()),
+        None => e,
+    }
 }
 
 /// How often `--watch` looks for changes.
@@ -1473,11 +1597,23 @@ fn render_one(
     log::debug!("parsed and lowered in {:.1?}", start.elapsed());
     let errors = markdown::report_source(&name, &src, &lowered);
     let start = Instant::now();
-    let chosen = PAGE.get().copied().flatten();
-    let targets = match pages(lowered, output, chosen) {
+    // In a directory batch, render failures name the input they belong to (CLI-9).
+    let named = |e: Error| {
+        if make_dirs {
+            e.context(format!("cannot render {name}"))
+        } else {
+            e
+        }
+    };
+    let targets = match PAGE.get() {
+        // `ascii` and `text` print the whole drawing; the renderer refuses one it cannot print.
+        None => Ok(vec![(lowered, output.map(Path::to_path_buf))]),
+        Some(chosen) => pages(lowered, output, *chosen),
+    };
+    let targets = match targets {
         Ok(targets) => targets,
         Err(message) => {
-            diagnostic!("error: {}", message.report());
+            diagnostic!("error: {}", named(message).report());
             return failed;
         }
     };
@@ -1486,6 +1622,20 @@ fn render_one(
         .filter_map(|(_, t)| t.as_deref())
         .filter(|&t| Some(t) != output)
         .collect();
+    // A page path (`STEM-N.EXT` beside the output) may be the input itself. A page that is a
+    // symlink is replaced, not followed, so its own path is what counts.
+    if let Some(src) = file.filter(|f| f.as_os_str() != "-")
+        && let Ok(input) = std::fs::canonicalize(src)
+        && paged
+            .iter()
+            .any(|p| output_key(p).is_ok_and(|key| key == input))
+    {
+        diagnostic!(
+            "error: refusing to overwrite the input {}; use --output",
+            src.display()
+        );
+        return failed;
+    }
     if let (Some(claims), Some(file), false) = (claims, file, paged.is_empty())
         && let Err(line) = claims.claim(file, &paged)
     {
@@ -1493,7 +1643,7 @@ fn render_one(
         return failed;
     }
     for (page, target) in &targets {
-        let written = render(page).and_then(|bytes| {
+        let written = render(page).map_err(named).and_then(|bytes| {
             log::debug!("rendered {} bytes in {:.1?}", bytes.len(), start.elapsed());
             write_output(target.as_deref(), &bytes, make_dirs)
         });
@@ -1572,6 +1722,119 @@ mod tests {
         assert_eq!(cli.files, [PathBuf::from("./ascii")]);
         assert_eq!(parse(&["-vv", "ascii"]).verbose, 2);
         assert_eq!(parse(&["ascii", "--verbose", "--verbose"]).verbose, 2);
+    }
+
+    /// `--scale` takes only a finite number above 0, so a bad one is a usage error (CLI-6).
+    #[test]
+    fn scale_is_checked_when_parsed() {
+        for bad in ["0", "-1", "NaN", "inf", "-inf", "x"] {
+            let arg = format!("--scale={bad}");
+            let err = Cli::try_parse_from(["sirene", "png", &arg]).unwrap_err();
+            assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{bad}");
+            assert_eq!(err.exit_code(), 2, "{bad}");
+        }
+        assert!(matches!(
+            parse(&["png", "--scale", "1.5"]).command,
+            Some(Command::Png { scale: Some(s), .. }) if s == 1.5
+        ));
+    }
+
+    /// `--page` with a Markdown file is refused rather than ignored.
+    #[test]
+    fn page_is_refused_for_markdown() {
+        let md = Some(PathBuf::from("doc.md"));
+        assert_eq!(
+            page_markdown(&md, Some(5)).unwrap_err().report(),
+            "--page picks a page of a Visio drawing; doc.md is a Markdown file"
+        );
+        assert!(page_markdown(&md, None).is_ok());
+        assert!(page_markdown(&Some(PathBuf::from("a.vsdx")), Some(2)).is_ok());
+    }
+
+    /// CLI-19: no shell offers the hidden `man` command.
+    #[test]
+    fn completions_leave_out_hidden_commands() {
+        for shell in [
+            clap_complete::Shell::Bash,
+            clap_complete::Shell::Zsh,
+            clap_complete::Shell::Fish,
+            clap_complete::Shell::PowerShell,
+            clap_complete::Shell::Elvish,
+        ] {
+            let script = String::from_utf8(completion_script(shell)).unwrap();
+            assert!(script.contains("check"), "{shell}");
+            assert!(script.contains("theme"), "{shell}");
+            assert!(!script.contains("man page"), "{shell}");
+            assert!(!script.contains("'man:"), "{shell}");
+            assert!(!script.contains("-a \"man\""), "{shell}");
+            assert!(!script.contains("sirene__man"), "{shell}");
+        }
+    }
+
+    /// CLI-20: the one shipped page documents every visible subcommand's options and refers to
+    /// no other page.
+    #[test]
+    fn man_page_documents_subcommand_options() {
+        let page = String::from_utf8(man_page().unwrap()).unwrap();
+        assert!(page.contains(".TH sirene 1"), "{page}");
+        for heading in [
+            "sirene check",
+            "sirene ascii",
+            "sirene text",
+            "sirene svg",
+            "sirene png",
+            "sirene lsp",
+            "sirene completions",
+            "sirene update",
+        ] {
+            assert!(page.contains(&format!(".SS \"{heading}\"\n")), "{heading}");
+        }
+        assert!(!page.contains(".SS \"sirene man\""));
+        for option in [
+            "output", "theme", "scale", "quality", "page", "charset", "width", "json", "markdown",
+            "link", "watch", "font", "check", "yes",
+        ] {
+            assert!(page.contains(&format!("\\-\\-{option}")), "{option}");
+        }
+        assert!(!page.contains("sirene\\-check(1)") && !page.contains("sirene-check(1)"));
+        // NAME, SYNOPSIS, DESCRIPTION, OPTIONS, SUBCOMMANDS, VERSION.
+        assert_eq!(page.matches("\n.SH ").count(), 6, "{page}");
+    }
+
+    /// CLI-5: a read-only output is refused, not renamed over, and a missing directory is
+    /// named; no error names the temporary file.
+    #[cfg(unix)]
+    #[test]
+    fn writes_refuse_read_only_files_and_name_missing_directories() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("ro.svg");
+        std::fs::write(&out, "old").unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Root may write anything; the check only holds where a redirect would fail.
+        if std::fs::OpenOptions::new().write(true).open(&out).is_err() {
+            let err = write_file(&out, b"new", false).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), "old");
+        }
+        let missing = tmp.path().join("missing/dir/a.svg");
+        let err = write_file(&missing, b"new", false).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the directory {} does not exist",
+                tmp.path().join("missing/dir").display()
+            )
+        );
+        let staged = std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Permission denied (os error 13) at path \"/x/.sirene-He8an6\"",
+        );
+        let err = unstaged(staged);
+        assert_eq!(err.to_string(), "Permission denied (os error 13)");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 
     /// ERRORH-4: a readable sibling does not erase descendant or directory-entry failures.

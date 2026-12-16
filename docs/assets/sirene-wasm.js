@@ -6,6 +6,7 @@
 //   var sirene = await SireneWasm.load(fetch("sirene.wasm"));
 //   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "dark" });
 //   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics, r.pages
+//   // r.diagnostics: [{ severity, line, column, message }], column in UTF-16 units from 1
 //   // options.font names a font family for the SVG's text, and options.fontSize sets its pixels.
 //   sirene.highlight(source, { lang: "mermaid" }); // [{ start, end, class }], to color source
 //   sirene.complete(source, offset, { lang: "mermaid" }); // [{ label, kind, detail, start, end }]

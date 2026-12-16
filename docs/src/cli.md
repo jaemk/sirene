@@ -32,7 +32,8 @@ A `.tex` or `.latex` file (or `--lang latex`, also spelled `tex`) is one formula
 [LaTeX formulas](#latex-formulas). Directories do not pick up `.tex` files.
 
 A `.vsdx` file (or `--lang visio`) is a [Visio drawing](visio.md): `svg` and `png` write each
-page, or one with `--page N`; `ascii` and `text` are refused.
+page, or one with `--page N`; `ascii` and `text` are refused. `--page` is for Visio drawings
+only; with a Markdown file it is a usage error.
 
 ## Opening files
 
@@ -127,7 +128,9 @@ machine, or in the font `--font` names.
 | `--scale N` | pixels per diagram unit, instead of `--quality` |
 
 sirene refuses to write a PNG to a terminal, or to overwrite the input file. Directory and
-Markdown inputs refuse `-o -` with exit status 2.
+Markdown inputs refuse `-o -` with exit status 2. `--scale` takes a finite number above 0.
+
+`svg` and `png` refuse to replace a read-only output file, as a shell redirect would.
 
 ## Directories
 
@@ -242,8 +245,8 @@ sirene completions zsh > ~/.zfunc/_sirene        # with ~/.zfunc in $fpath
 sirene completions fish > ~/.config/fish/completions/sirene.fish
 ```
 
-Each release tarball has these three under `completions/`, with the man page `sirene.1`; the
-Homebrew formula installs them.
+Each release tarball has these three under `completions/`, with the man page `sirene.1`, which
+documents every command's options; the Homebrew formula installs them.
 
 ## `sirene update`
 
@@ -279,8 +282,12 @@ wrote docs/a.png
 ## Diagnostics and exit status
 
 Problems are printed to stderr as `NAME:LINE:COL: error: MESSAGE` (or `warning:`), with LINE and
-COL counting from 1. The diagram is still drawn when there are errors. The exit status is 1 when
-there is an error (in the diagram, or reading or writing a file) and 0 otherwise. Input is read
+COL counting from 1. The diagram is still drawn when there are errors. Terminal control
+characters quoted from the source (escape sequences, bidirectional overrides) print escaped, as
+`\u{1b}`. The exit status is 1 when there is an error (in the diagram, or reading or writing a
+file), 2 for a usage error (an unknown command or option, a bad option value such as
+`--scale 0`, a `--font` that cannot be loaded, `-o -` with a directory or Markdown file, `--page`
+with a Markdown file, or a bad `SIRENE_LOG`), and 0 otherwise. Input is read
 as UTF-8; UTF-16 or other text is an error that says so (exit 1). Each input file or stdin stream
 is limited to 64 MiB (67,108,864 bytes); larger inputs are refused with exit status 1. For a
 Markdown input, the limit applies to the whole file, not each diagram block.
@@ -302,7 +309,7 @@ stderr:
 ```
 $ sirene -v svg diagram.mmd -o diagram.svg
 [     0.0ms] DEBUG sirene: sirene 0.6.0 (linux, x86_64): ...
-[     0.1ms] DEBUG sirene: rendering 1 file(s)
+[     0.1ms] INFO  sirene: rendering 1 file(s)
 [     0.1ms] DEBUG sirene: reading diagram.mmd
 [     0.2ms] DEBUG sirene: read diagram.mmd: 23 bytes
 [     0.4ms] DEBUG sirene_core::flowchart: parsed 23 bytes, 2 lines; 0 syntax diagnostics
@@ -313,7 +320,7 @@ $ sirene -v svg diagram.mmd -o diagram.svg
 [     0.8ms] DEBUG sirene_core::scene::paint: drew a 65x145 scene of 6 elements
 [     0.9ms] DEBUG sirene: rendered 731 bytes in 327.9µs
 [     0.9ms] DEBUG sirene: writing diagram.svg
-[     1.0ms] DEBUG sirene: exit with success
+[     1.0ms] INFO  sirene: exit with success
 ```
 
 Repeat the flag (`-vv`) for trace logging. For GUI launches and scripts, logging can also be

@@ -153,7 +153,9 @@ date).
 UTF-8 source into its memory (`input(len)` returns where), calls `render(format, lang, theme)`
 (SVG, ASCII, or PNG with feature `png`; detected, Mermaid, DOT, or PlantUML; light or dark),
 and reads the drawing or an error message, and the diagnostics as a JSON array with 1-based
-line and column (`output_ptr`/`output_len`, `diagnostics_ptr`/`diagnostics_len`). `font(len)` and
+line and column, the column in UTF-16 code units, as JavaScript counts a string, and not
+counting a leading byte order mark (`output_ptr`/`output_len`,
+`diagnostics_ptr`/`diagnostics_len`). `font(len)` and
 `set_font_size(px)` choose the font family named in a drawn SVG and its text size (empty and 0
 keep the defaults), and `highlight(lang)` writes the source's spans as a JSON array of
 `[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`). A panic traps;
@@ -198,8 +200,11 @@ past 1.0) in the same change, which the check accepts. `sirene-gui` and `sirene`
 
 `sirene-core`'s documented API is the crate root and its `ascii`, `diagnostic`, `diagram`,
 `error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
-The other modules, and `scene`'s per-diagram painters, are `#[doc(hidden)]`: public for
-`sirene-gui`, `sirene-wasm`, and the tests, and outside the semver check. `Kind`, `Lang`,
+The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `scene`'s
+per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
+tests, and outside the semver check. docs.rs builds the reference with all features
+(`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
+names the `math` and `png` features. `Kind`, `Lang`,
 `Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown::Block`,
 `theme::ThemeConfig`, and `ide`'s `Completion`, `Hover`, and `Symbol` are `#[non_exhaustive]`.
 Tests: `crates/sirene-core/tests/root_api.rs`.
