@@ -81,31 +81,42 @@ url="https://github.com/${REPO}/releases/download/v${version}/${asset}"
 tmp="$(mktemp -d)"
 staged=""
 trap 'rm -rf "$tmp"; if [ -n "$staged" ]; then rm -f "$staged"; fi' EXIT
+# dash skips the EXIT trap when a signal kills the shell; exit instead.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-# This script is served from `main` but installs the latest RELEASE, whose
-# asset set may predate what main builds. If the musl leg is missing, fall back
-# to the gnu leg once, on Linux only, unless SIRENE_TARGET asked for a target.
-echo "sirene-install: downloading ${asset}"
-if ! fetch_to "$url" "$tmp/$asset"; then
-	if [ "$os" = "Linux" ] && [ -z "${SIRENE_TARGET:-}" ]; then
-		echo "sirene-install: musl asset unavailable for ${version}, retrying with gnu"
-		target="${arch_part}-unknown-linux-gnu"
-		asset="sirene-${version}-${target}.tar.gz"
-		url="https://github.com/${REPO}/releases/download/v${version}/${asset}"
-		fetch_to "$url" "$tmp/$asset" || err "download failed: $url"
-	else
-		err "download failed: $url"
-	fi
-fi
-
-# Verify the tarball against the published checksums.
+# The published checksums list the release's assets.
 sums_url="https://github.com/${REPO}/releases/download/v${version}/SHA256SUMS"
 echo "sirene-install: downloading SHA256SUMS"
 fetch_to "$sums_url" "$tmp/SHA256SUMS" || err "could not download SHA256SUMS"
-# Exact match on the filename field (awk field splitting, not a grep regex),
-# so a `.` in the asset name is never a metacharacter and a same-prefix asset
-# name can never match.
-expected="$(awk -v f="$asset" '$2 == f { print $1 }' "$tmp/SHA256SUMS")"
+
+# The checksum listed for asset $1, if any. Exact match on the filename field
+# (awk field splitting, not a grep regex), so a `.` in the asset name is never
+# a metacharacter and a same-prefix asset name can never match.
+listed() {
+	awk -v f="$1" '$2 == f { print $1 }' "$tmp/SHA256SUMS"
+}
+
+# This script is served from `main` but installs the latest RELEASE, whose
+# asset set may predate what main builds. If the release lists no musl leg,
+# use the gnu leg, on Linux only, unless SIRENE_TARGET asked for a target.
+# Only a missing asset switches: a failed download is an error.
+if [ "$os" = "Linux" ] && [ -z "${SIRENE_TARGET:-}" ] && [ -z "$(listed "$asset")" ]; then
+	gnu_asset="sirene-${version}-${arch_part}-unknown-linux-gnu.tar.gz"
+	if [ -n "$(listed "$gnu_asset")" ]; then
+		echo "sirene-install: musl asset unavailable for ${version}, using gnu"
+		target="${arch_part}-unknown-linux-gnu"
+		asset="$gnu_asset"
+		url="https://github.com/${REPO}/releases/download/v${version}/${asset}"
+	fi
+fi
+
+echo "sirene-install: downloading ${asset}"
+fetch_to "$url" "$tmp/$asset" || err "download failed: $url"
+
+# Verify the tarball against the published checksums.
+expected="$(listed "$asset")"
 [ -n "$expected" ] || err "SHA256SUMS has no entry for ${asset}"
 if command -v sha256sum >/dev/null 2>&1; then
 	actual="$(sha256sum "$tmp/$asset" | awk '{print $1}')"

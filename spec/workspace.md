@@ -64,8 +64,9 @@ patch's `-dev` version. To release, set the version (`[workspace.package]` and t
 a re-run of a version whose `vX.Y.Z` tag exists fails in `decide` unless `main` is at the
 tagged commit):
 
-1. `decide`: `bin/check-versions.sh` requires every dependency between publishable members to pin
-   exactly that member's version, and no stable crate to depend on a pre-release. A `-dev`
+1. `decide`: `bin/check-versions.sh` requires every publishable member to carry the root
+   version, every dependency between publishable members to pin exactly that member's version,
+   and no stable crate to depend on a pre-release. A `-dev`
    version, or one whose `vX.Y.Z` GitHub release exists, ends the run there. A release also
    needs its changelog section (`bin/changelog-section.sh`).
 2. `ci` (Linux) and `ci-macos` run `scripts/ci.sh`; `audit` runs the RustSec scan, with the
@@ -89,11 +90,13 @@ tagged commit):
 5. `publish`, in the `release` environment (approval required): `bin/publish.sh` publishes
    `sirene-core`, `sirene-gui`, then `sirene` with `--no-verify` (step 3 verified them, and a
    build here would run every build script with the token in its environment), treating an
-   already-published version as a skip and any other failure as fatal. Then one commit to
-   `main` writes `Formula/sirene.rb` (`bin/update-formula.sh`), `Casks/sirene.rb`, and, if
-   `main` is still on `X.Y.Z`, the next `-dev` version (`bin/bump-dev.sh`). Last,
+   already-published version as a skip and any other failure as fatal. Then
    `bin/npm-publish.sh` publishes `@jaemk/sirene` `X.Y.Z` with provenance, skipping a version
-   already on npm.
+   already on npm. Last, one commit to `main` writes `Formula/sirene.rb`
+   (`bin/update-formula.sh`), `Casks/sirene.rb`, and, if `main` is still on `X.Y.Z`, the next
+   `-dev` version (`bin/bump-dev.sh`); it comes after every publish because a dispatched re-run
+   finds nothing to release once `main` is on `-dev`. A failure inside `publish` is retried with
+   "Re-run failed jobs" on the same run.
 
 crates.io authentication is trusted publishing (`rust-lang/crates-io-auth-action`) only, and so
 is npm's: the `@jaemk/sirene` trusted publisher names `release.yml` and the `release`
@@ -116,7 +119,9 @@ and require glibc 2.39 or later (`spec/linux-packaging.md`).
 `bin/install.sh` installs the binary for the host into `SIRENE_INSTALL_DIR` (default
 `~/.local/bin`): the latest release unless `SIRENE_VERSION` is set (a leading `v` is dropped),
 and the musl build on Linux unless `SIRENE_TARGET` names another. If a release has no musl
-build and `SIRENE_TARGET` is unset, Linux falls back once to the gnu build. It refuses an unsupported OS or architecture before any request, and a tarball
+build (its `SHA256SUMS` lists none) and `SIRENE_TARGET` is unset, Linux uses the gnu build; a
+failed download of a listed build is an error. A signal ends the script through its cleanup. It
+refuses an unsupported OS or architecture before any request, and a tarball
 whose checksum is not in `SHA256SUMS` or does not match. When `gh` is present it checks the
 build provenance attestation, reporting but not failing on a mismatch.
 The verified executable is copied to an exclusively created temporary file in the install

@@ -38,8 +38,8 @@ release-only steps.
 The `release` job creates the `vX.Y.Z` release with the signed tarballs, app, `sirene-wasm`
 tarball, Linux packages, their runtime source archives, and checksums.
 After approval in the `release` environment, `publish` publishes `sirene-core`, `sirene-gui`,
-and `sirene` to crates.io, commits the Homebrew formula, the cask, and the next `-dev` version
-to `main`, then publishes `@jaemk/sirene` to npm.
+and `sirene` to crates.io, publishes `@jaemk/sirene` to npm, then commits the Homebrew formula,
+the cask, and the next `-dev` version to `main`.
 
 ## npm setup
 
@@ -50,6 +50,8 @@ trusted publisher (GitHub Actions, `jaemk/sirene`, workflow `release.yml`, envir
 To retry a failed release, dispatch the release workflow from `main`. If the release already
 exists, `main` must still be at the commit named by its `vX.Y.Z` tag; the workflow refuses to
 rebuild that version from a different commit. Dispatches from other branches skip the release.
+A failure inside `publish` is retried with "Re-run failed jobs" on the same run: every step in
+it skips what is already published.
 
 See `spec/workspace.md` (WORKSP-8, WORKSP-9), `spec/macos-packaging.md`, and
 `spec/linux-packaging.md` for the details.

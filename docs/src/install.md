@@ -20,7 +20,7 @@ copy keeps the existing binary; a symlink at `sirene` is replaced without changi
 A directory at that path, including a symlink to a directory, is refused.
 
 On Linux the default is the static musl build, which runs on any distribution but has no GUI.
-For the editor, install the glibc build, which needs the system's X11 or Wayland and Vulkan
+A release without a musl build gets the glibc build instead. For the editor, install the glibc build, which needs the system's X11 or Wayland and Vulkan
 libraries:
 
 ```

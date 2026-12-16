@@ -196,6 +196,24 @@ fn an_unbumped_crate_fails_the_check() {
     );
 }
 
+/// A crate and every pin on it left behind together: the pins agree, but the
+/// crate would be skipped as already published.
+#[test]
+fn a_crate_behind_the_root_version_fails_the_check() {
+    let out = check_versions_with(&metadata(
+        ["0.2.0", "0.1.0", "0.2.0"],
+        ["^0.1.0", "^0.2.0"],
+        "^0.1.0",
+    ));
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("Version mismatch: sirene-core is 0.1.0, but sirene is 0.2.0."),
+        "{err}"
+    );
+    assert!(err.contains("refusing to publish"), "{err}");
+}
+
 /// A stable release must not depend on a pre-release.
 #[test]
 fn a_stable_crate_on_a_prerelease_fails_the_check() {
@@ -713,36 +731,54 @@ fn install_failed_staging_preserves_the_old_binary_and_cleans_up() {
 }
 
 #[test]
-fn install_falls_back_to_gnu_once_when_musl_is_missing() {
+fn install_falls_back_to_gnu_when_the_release_lists_no_musl() {
     let fx = Install::new("Linux", "aarch64");
     let gnu = fx.publish("aarch64-unknown-linux-gnu", "GNU");
     fx.sums(&[&gnu], None);
     let out = fx.run(&[]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(fx.installed().as_deref(), Some("GNU"));
-    assert_eq!(
-        fx.assets_requested(),
-        [
-            "sirene-9.9.9-aarch64-unknown-linux-musl.tar.gz",
-            gnu.as_str()
-        ]
-    );
-    assert!(stdout(&out).contains("musl asset unavailable for 9.9.9, retrying with gnu"));
+    assert_eq!(fx.assets_requested(), [gnu]);
+    assert!(stdout(&out).contains("musl asset unavailable for 9.9.9, using gnu"));
 
     let fx = Install::new("Linux", "x86_64");
     let out = fx.run(&[]);
     assert!(!out.status.success());
-    assert_eq!(fx.assets_requested().len(), 2);
+    assert!(fx.assets_requested().is_empty());
     assert!(
-        stderr(&out).contains("download failed: "),
+        stderr(&out).contains("could not download SHA256SUMS"),
         "{}",
         stderr(&out)
     );
 }
 
+/// A listed musl asset whose download fails is an error, never a switch to
+/// the gnu build, which needs a newer glibc and the GUI's libraries.
+#[test]
+fn install_does_not_fall_back_when_a_listed_musl_download_fails() {
+    let fx = Install::new("Linux", "x86_64");
+    let musl = fx.publish("x86_64-unknown-linux-musl", "MUSL");
+    let gnu = fx.publish("x86_64-unknown-linux-gnu", "GNU");
+    fx.sums(&[&musl, &gnu], None);
+    std::fs::remove_file(fx.path("assets").join(&musl)).unwrap();
+    std::fs::create_dir_all(fx.path("install")).unwrap();
+    std::fs::write(fx.path("install/sirene"), "OLD").unwrap();
+    let out = fx.run(&[]);
+    assert!(!out.status.success());
+    assert_eq!(fx.assets_requested(), [musl]);
+    assert!(
+        stderr(&out).contains("download failed: "),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fx.installed().as_deref(), Some("OLD"));
+}
+
 #[test]
 fn install_does_not_fall_back_on_macos() {
     let fx = Install::new("Darwin", "arm64");
+    let gnu = fx.publish("aarch64-unknown-linux-gnu", "GNU");
+    fx.sums(&[&gnu], None);
     let out = fx.run(&[]);
     assert!(!out.status.success());
     assert_eq!(
@@ -1275,15 +1311,6 @@ fn the_committed_formula_matches_the_script() {
     let mut regenerated = read(&out_file);
     for sum in sums {
         regenerated = regenerated.replacen(empty, sum, 1);
-    }
-    // 0.9.0's tarballs predate the man page and completions, so its formula cannot install them;
-    // the next release rewrites the formula with them.
-    if version == "0.9.0" {
-        regenerated = regenerated
-            .lines()
-            .filter(|l| !DOCS_INSTALLS.contains(&l.trim()))
-            .map(|l| format!("{l}\n"))
-            .collect();
     }
     assert_eq!(text, regenerated);
 }
