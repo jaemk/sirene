@@ -99,6 +99,7 @@ pub(crate) fn parse(body: &str) -> (Wireframe, Vec<Diagnostic>) {
         text: body,
         at: 0,
         d: Vec::new(),
+        deep: false,
     };
     p.skip_blank();
     let root = if p.peek() == Some(b'{') {
@@ -142,6 +143,8 @@ struct Parser<'a> {
     text: &'a str,
     at: usize,
     d: Vec<Diagnostic>,
+    /// Whether the `MAX_DEPTH` error was reported.
+    deep: bool,
 }
 
 impl Parser<'_> {
@@ -181,11 +184,13 @@ impl Parser<'_> {
         self.at += 1;
         let mut grid = Grid::default();
         if depth > MAX_DEPTH {
-            self.d.push(Diagnostic::new(
-                self.range(open, open + 1),
-                format!("grids nest more than {MAX_DEPTH} levels deep"),
-            ));
-            self.at = self.src.len();
+            if !std::mem::replace(&mut self.deep, true) {
+                self.d.push(Diagnostic::new(
+                    self.range(open, open + 1),
+                    format!("grids nest more than {MAX_DEPTH} levels deep"),
+                ));
+            }
+            self.skip_grid();
             return grid;
         }
         match self.peek() {
@@ -257,6 +262,35 @@ impl Parser<'_> {
             }
         }
         grid
+    }
+
+    /// Moves past the rest of a grid that is not read, through its matching `}`, as `grid` and
+    /// `row` would read it: a `{` opens a deeper grid only where a cell starts.
+    fn skip_grid(&mut self) {
+        let mut depth = 1usize;
+        let mut cell_start = true;
+        while let Some(c) = self.peek() {
+            self.at += 1;
+            match c {
+                b'{' if cell_start => {
+                    depth += 1;
+                    continue;
+                }
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return;
+                    }
+                }
+                b'|' | b'\n' => {
+                    cell_start = true;
+                    continue;
+                }
+                b' ' | b'\t' | b'\r' => continue,
+                _ => {}
+            }
+            cell_start = false;
+        }
     }
 
     /// Whether the byte `n` ahead of the cursor ends a style word: a space, a newline, or the end.
@@ -554,6 +588,32 @@ mod tests {
         let deep = "{".repeat(200);
         let (_, d) = parse(&deep);
         assert!(d.iter().any(|d| d.message.contains("nest more than")));
+    }
+
+    #[test]
+    fn too_deep_grid_is_skipped_to_its_closer() {
+        let n = MAX_DEPTH + 6;
+        let deep = format!("grids nest more than {MAX_DEPTH} levels deep");
+        // Rows after the deep grid, in it, and around it; `{` inside a cell is text.
+        let src = format!(
+            "{{\n[Top]\n{}a {{ b\n{{T\n+ x\n}}\n{}[After]\n}}",
+            "{\n".repeat(n),
+            "}\n".repeat(n)
+        );
+        let (w, d) = parse(&src);
+        let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, [deep.as_str()]);
+        assert_eq!(w.root.rows.len(), 3, "{:?}", w.root.rows);
+        assert_eq!(w.root.rows[0], [Widget::Button("Top".into())]);
+        assert_eq!(w.root.rows[2], [Widget::Button("After".into())]);
+        // Two deep siblings: still one error.
+        let sibling = format!(
+            "{}{{\n}}\n{{\n}}\n{}",
+            "{\n".repeat(MAX_DEPTH),
+            "}\n".repeat(MAX_DEPTH)
+        );
+        let (_, d) = parse(&sibling);
+        assert_eq!(d.len(), 1, "{d:?}");
     }
 
     #[test]

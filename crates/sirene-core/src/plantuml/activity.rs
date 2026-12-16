@@ -143,12 +143,93 @@ struct Lower {
     last: Option<String>,
     /// Whether the `MAX_EDGES` error was reported.
     capped: bool,
+    /// How many blocks deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
+    skip: usize,
+    /// Whether the `MAX_DEPTH` error was reported.
+    deep: bool,
+}
+
+/// Whether a line opens (`Some(true)`) or closes (`Some(false)`) a block, as `statement`
+/// reads it.
+fn nesting(line: &Line) -> Option<bool> {
+    if line.text == "}" {
+        return Some(false);
+    }
+    let s = line.squeezed();
+    if matches!(
+        s.as_str(),
+        "endif" | "end if" | "endswitch" | "end switch" | "end group" | "endgroup" | "end split"
+    ) || [
+        "end fork",
+        "end merge",
+        "endwhile",
+        "end while",
+        "repeat while",
+        "repeatwhile",
+    ]
+    .iter()
+    .any(|c| s.starts_with(c))
+    {
+        return Some(false);
+    }
+    if matches!(s.as_str(), "fork" | "split") {
+        return Some(true);
+    }
+    match line.word().as_str() {
+        "if" | "switch" | "while" => parens(line.after_word()).map(|_| true),
+        "repeat" | "partition" | "group" | "package" | "rectangle" | "card" | "folder"
+        | "frame" => Some(true),
+        _ => None,
+    }
+}
+
+/// Reads past the rest of a skipped statement that runs over several lines: an action to its
+/// closing `;` (or other end), or a note block to `end note`.
+fn skip_rest(line: &Line, cursor: &mut Cursor) {
+    let t = line.text.as_str();
+    let w = line.word();
+    let body = match w.as_str() {
+        "repeat" | "backward" => line.after_word(),
+        _ => t,
+    };
+    let action = body.starts_with(':') || (body.starts_with('#') && body.contains(':'));
+    if action {
+        let Some(colon) = body.find(':') else {
+            return;
+        };
+        if action_end(&body[colon + 1..]).is_some() {
+            return;
+        }
+        while let Some(next) = cursor.next() {
+            if action_end(&next.text).is_some() {
+                return;
+            }
+        }
+    } else if matches!(w.as_str(), "note" | "floating") && !t.contains(':') {
+        cursor.until(&["end note", "endnote"]);
+    }
 }
 
 pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
     let mut l = Lower::new();
     let mut cursor = Cursor::new(lines::read(root));
     while let Some(line) = cursor.next() {
+        // A block past `MAX_DEPTH` is not read, through its matching closer.
+        if l.skip > 0 {
+            match nesting(&line) {
+                Some(true) => l.skip += 1,
+                Some(false) => l.skip -= 1,
+                None => {}
+            }
+            skip_rest(&line, &mut cursor);
+            continue;
+        }
+        if l.stack.len() >= MAX_DEPTH && nesting(&line) == Some(true) {
+            l.too_deep(line.range);
+            l.skip = 1;
+            skip_rest(&line, &mut cursor);
+            continue;
+        }
         l.statement(&line, &mut cursor);
         // The rest of an older-syntax diagram would only add errors after the first one.
         if line.text.starts_with("(*)") {
@@ -249,6 +330,15 @@ impl Lower {
             lanes: HashMap::new(),
             last: None,
             capped: false,
+            skip: 0,
+            deep: false,
+        }
+    }
+
+    /// Reports the `MAX_DEPTH` error, once per diagram.
+    fn too_deep(&mut self, range: TextRange) {
+        if !std::mem::replace(&mut self.deep, true) {
+            self.error(range, crate::lines::too_deep("blocks", MAX_DEPTH));
         }
     }
 
@@ -369,8 +459,9 @@ impl Lower {
     }
 
     fn push(&mut self, open: Open, range: TextRange) -> bool {
+        // `lower` skips deeper blocks before they get here; this is a backstop.
         if self.stack.len() >= MAX_DEPTH {
-            self.error(range, crate::lines::too_deep("blocks", MAX_DEPTH));
+            self.too_deep(range);
             return false;
         }
         self.stack.push(open);
@@ -1128,6 +1219,41 @@ mod tests {
                 None => format!("{}>{}", name(&e.from), name(&e.to)),
             })
             .collect()
+    }
+
+    #[test]
+    fn too_deep_block_is_skipped_to_its_closer() {
+        let n = MAX_DEPTH + 3;
+        let deep = crate::lines::too_deep("blocks", MAX_DEPTH);
+        for (open, middle, close) in [
+            ("if (x) then (y)", "else", "endif"),
+            ("while (x)", ":w;", "endwhile"),
+            ("fork", "fork again", "end fork"),
+            ("split", "split again", "end split"),
+            ("switch (x)", "case (a)", "endswitch"),
+            ("repeat", ":r;", "repeat while (x)"),
+            ("partition p {", ":c;", "}"),
+            ("group g", ":c;", "end group"),
+        ] {
+            let mut body = String::from("start\n");
+            for _ in 0..n {
+                body.push_str(&format!("{open}\n{middle}\n"));
+            }
+            // Closers inside a skipped action or note do not count.
+            body.push_str(":a\nendif\n}\nend group;\nnote left\nendwhile\nend note\n");
+            for _ in 0..n {
+                body.push_str(&format!("{close}\n"));
+            }
+            body.push_str(":after;\nstop");
+            let (c, d) = lower_src(&body);
+            assert_eq!(d, std::slice::from_ref(&deep), "{open}");
+            assert!(c.nodes.iter().any(|x| x.label.text == "after"), "{open}");
+            assert!(
+                !c.nodes
+                    .iter()
+                    .any(|x| x.label.text.starts_with('a') && x.label.text != "after")
+            );
+        }
     }
 
     #[test]

@@ -18,13 +18,15 @@ not the goal. The useful subset reuses sirene's models.
 ## PUML-1 Documents
 
 A document is the text between `@startuml` and `@enduml` (or another `@start...` pair); a file
-can hold several, which the editor steps through as it steps through Markdown blocks
-(WYSIWY-20). Text outside them is ignored. The kind is detected as PlantUML does
+can hold several, but only the first is drawn and the others are a warning. Text outside them
+is ignored. The kind is detected as PlantUML does
 (`plantuml::kind`): the `@start` word first (`@startmindmap`, `@startgantt`, `@startwbs`,
 `@startjson`, `@startyaml`, `@startsalt`, and the like), then the first line only one kind
 accepts (`start` or `:action;` for activity, `class` for class, `[*]` or `state` for state,
 `(x)` or `[x]` links for description diagrams, `@0` for timing), then weaker hints (`package`,
-`rectangle`), and otherwise sequence. A kind that is not drawn yet is an error naming it.
+`rectangle`), and otherwise sequence. A keyword that is a link's whole first end is a name, not
+the keyword: `File --> Server : bytes` and `Node -> B` are sequence messages. A kind that is not
+drawn yet is an error naming it.
 
 ## PUML-2 Kinds and models
 
@@ -68,8 +70,9 @@ by PSEQ.
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` read
 other files or the network and are not followed: each is an error naming it. `!define`,
 `!function`, variables, conditionals, and the other preprocessor lines are a warning naming the
-directive (`` `!define` is not supported; ignoring the line ``) and are skipped. `skinparam` is a
-warning, except `actorStyle` in use case diagrams, and `!theme` is a warning. Tests:
+directive (`` `!define` is not supported; ignoring the line ``) and are skipped. `skinparam` and
+`<style>` settings are read as `plantuml-skinparam.md` says (PSKIN-1); the others, and `!theme`,
+are a warning. Tests:
 `common_preprocessor_lines` in `crates/sirene-core/src/plantuml/lines.rs`.
 
 ## PCOM-1 Header, footer, caption, legend

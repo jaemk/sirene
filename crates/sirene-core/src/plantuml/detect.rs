@@ -224,6 +224,12 @@ fn word_len(s: &str) -> usize {
         .unwrap_or(s.len())
 }
 
+/// Whether `word` is the whole first end of a link line, so a name, not a keyword:
+/// `File --> Server : bytes` is a message from `File`.
+fn first_end(line: &str, word: &str) -> bool {
+    super::link::link(line).is_some_and(|l| (if l.turned { l.to } else { l.from }) == word)
+}
+
 /// What one statement line says about the kind: a kind it alone belongs to, or one it hints at.
 fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
     let word = &line[..word_len(line)];
@@ -313,7 +319,9 @@ fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
     if word.eq_ignore_ascii_case("note") && rest.to_ascii_lowercase().starts_with("over") {
         return strong(Kind::Sequence);
     }
-    if let Some(&(_, k)) = STRONG.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)) {
+    if let Some(&(_, k)) = STRONG.iter().find(|(w, _)| w.eq_ignore_ascii_case(word))
+        && !first_end(line, word)
+    {
         return strong(k);
     }
     if description_link(line) {
@@ -522,6 +530,27 @@ mod tests {
         assert_eq!(kind("@startsalt\n{}\n@endsalt\n"), Kind::Other("salt"));
         assert_eq!(kind("start\n:a;\n"), Kind::Activity);
         assert_eq!(kind("text\n@startuml\nstate A\n@enduml\n"), Kind::State);
+    }
+
+    #[test]
+    fn keyword_named_participants_are_messages() {
+        let k = |s: &str| kind(&format!("@startuml\n{s}\n@enduml\n"));
+        assert_eq!(
+            k("Browser -> Server\nServer -> File : read\nFile --> Server : bytes"),
+            Kind::Sequence
+        );
+        assert_eq!(k("Node -> B : hi"), Kind::Sequence);
+        assert_eq!(
+            k("Client -> Server\nState -> Server : read"),
+            Kind::Sequence
+        );
+        assert_eq!(k("participant Start\nStart -> Stop : go"), Kind::Sequence);
+        assert_eq!(k("Person ->x B\nB <- Card"), Kind::Sequence);
+        assert_eq!(k("Node <-up- B"), Kind::Sequence);
+        // A keyword before a name still decides.
+        assert_eq!(k("node N\nN -> M"), Kind::Description);
+        assert_eq!(k("state A --> B"), Kind::State);
+        assert_eq!(k("file -> b\nstart"), Kind::Activity);
     }
 
     #[test]

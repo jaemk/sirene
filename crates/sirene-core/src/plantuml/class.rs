@@ -94,6 +94,29 @@ struct Lower {
     implicit: HashSet<String>,
     /// The package each node was created in.
     placed: HashMap<String, usize>,
+    /// How many `{` deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
+    skip: usize,
+    /// Whether the `MAX_DEPTH` error was reported.
+    deep: bool,
+}
+
+/// The depth of a skipped `{` block after one more of its lines: one more for a line whose last
+/// brace is an unclosed `{`, one less for `}`. A note block is read through its `end note`.
+pub(super) fn skipped_depth(depth: usize, line: &Line, cursor: &mut Cursor) -> usize {
+    let t = line.text.as_str();
+    if line.word() == "note" {
+        if !t.contains(':') && !line.after_word().starts_with('"') {
+            cursor.until(&["end note", "endnote"]);
+        }
+        return depth;
+    }
+    if t == "}" {
+        return depth.saturating_sub(1);
+    }
+    match (t.rfind('{'), t.rfind('}')) {
+        (Some(open), close) if close.is_none_or(|c| c < open) => depth.saturating_add(1),
+        _ => depth,
+    }
 }
 
 pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
@@ -108,9 +131,16 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         hide: Hide::default(),
         implicit: HashSet::new(),
         placed: HashMap::new(),
+        skip: 0,
+        deep: false,
     };
     let mut cursor = Cursor::new(lines::read(root));
     while let Some(line) = cursor.next() {
+        // A block past `MAX_DEPTH` is not read, through its matching `}`.
+        if l.skip > 0 {
+            l.skip = skipped_depth(l.skip, &line, &mut cursor);
+            continue;
+        }
         l.statement(&line, &mut cursor);
     }
     for open in std::mem::take(&mut l.stack) {
@@ -342,15 +372,30 @@ impl Lower {
         true
     }
 
-    fn open(&mut self, subgraph: Option<usize>, range: TextRange) {
-        if self.stack.len() >= MAX_DEPTH {
-            return self.error(range, crate::lines::too_deep("packages", MAX_DEPTH));
+    /// Whether a block opened now is past `MAX_DEPTH`: then its text is skipped through its
+    /// `}`, with the error once per diagram.
+    fn too_deep(&mut self, range: TextRange) -> bool {
+        if self.stack.len() < MAX_DEPTH {
+            return false;
         }
-        self.stack.push(Open { subgraph, range });
+        if !std::mem::replace(&mut self.deep, true) {
+            self.error(range, crate::lines::too_deep("packages", MAX_DEPTH));
+        }
+        self.skip = 1;
+        true
+    }
+
+    fn open(&mut self, subgraph: Option<usize>, range: TextRange) {
+        if !self.too_deep(range) {
+            self.stack.push(Open { subgraph, range });
+        }
     }
 
     /// `package name [<<style>>] [#color] {` (PCLS-6).
     fn package_decl(&mut self, line: &Line) {
+        if line.text.ends_with('{') && self.too_deep(line.range) {
+            return;
+        }
         let body = line.after_word().trim_end_matches('{').trim_end();
         let Some((id, label, rest)) = name(body) else {
             return self.error(line.range, "expected a package name");
@@ -745,6 +790,30 @@ mod tests {
 
     fn cells(rows: &[Row]) -> Vec<&str> {
         rows.iter().map(|r| r.cells[0].as_str()).collect()
+    }
+
+    #[test]
+    fn too_deep_package_is_skipped_to_its_closer() {
+        let n = MAX_DEPTH + 3;
+        let deep = crate::lines::too_deep("packages", MAX_DEPTH);
+        for open in ["package p{} {", "namespace n{} {", "together {"] {
+            let mut body = String::new();
+            for i in 0..n {
+                body.push_str(&open.replace("{}", &i.to_string()));
+                body.push('\n');
+            }
+            // Class bodies and notes inside do not end the skipped block early.
+            body.push_str("class Hidden {\n}\nclass Q { x\n}\nnote left of Q\n}\nend note\n");
+            body.push_str(&"}\n".repeat(n));
+            body.push_str("class After");
+            let (g, d) = lower_src(&body);
+            assert_eq!(d, std::slice::from_ref(&deep), "{open}");
+            assert!(g.node("After").is_some(), "{open}");
+            assert!(g.node("Hidden").is_none(), "{open}");
+            if open != "together {" {
+                assert_eq!(g.subgraphs.len(), MAX_DEPTH, "{open}");
+            }
+        }
     }
 
     #[test]

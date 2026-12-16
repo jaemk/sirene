@@ -14,7 +14,8 @@ Server --> User : token
 A `.puml`, `.plantuml`, `.pu`, or `.iuml` file, a `plantuml` or `puml` block in Markdown, and any
 source given with `--lang plantuml` is PlantUML; so is stdin or another file with an `@start`
 line (text before it is ignored). Directories are scanned for those extensions. Inside
-`@startuml`, the kind is picked from the statements, as PlantUML does. In the editor the drawing
+`@startuml`, the kind is picked from the statements, as PlantUML does; a keyword written as a
+message's sender (`File -> Server`, `Node -> B`) is a participant name. In the editor the drawing
 side of a use case, component, or deployment diagram takes adding, renaming, connecting, and
 deleting elements and links; other PlantUML kinds are read-only there. Only the first `@start`
 ... `@end` block in a file is drawn.
@@ -159,8 +160,9 @@ These are evaluated before the diagram is read: `!define NAME value`, `!define N
 `%string`, `%intval`, `%not`, `%true`, `%false`, `%newline`, `%variable_exists`, and
 `%function_exists`. Expressions have integers, strings, `+ - * /`, comparisons, `&&`, `||`, and
 `!`. Another `%name(...)` is an error in an expression and a warning in text, where it is kept
-as written. Lines in a `/' ... '/` comment are not evaluated. An `!if` with no `!endif` is an
-error.
+as written. A `%name(...)` call in text is evaluated whether or not the document has other
+preprocessor lines. Lines in a `/' ... '/` comment are not evaluated. An `!if` with no `!endif`
+is an error.
 
 `@startdef ID` ... `@enddef` blocks of the same file are included with `!includedef ID` or
 `!include !ID`. A file of only `@startdef` blocks draws nothing.
@@ -168,9 +170,10 @@ error.
 A problem on an expanded line is reported at the directive or call that produced it. Calls,
 defines, includes, and `!while` loops nest at most 64 deep, expressions at most 64 deep,
 `!while` runs at most 10,000 iterations in total, functions are called and defines expanded at
-most 100,000 times each, the expanded text is at most 16 MiB, and variables hold at most 64 MiB
-of text; past a limit expansion stops with an error. A document with preprocessor lines is drawn
-but not edited in the drawing.
+most 100,000 times each, the expanded text is at most 16 MiB, variables hold at most 64 MiB of
+text, and `+`, comparisons, and builtins copy or compare at most 256 MiB of text in total; past a
+limit expansion stops with an error. A document with preprocessor lines, or with a `%name(...)`
+call that changes its text or is reported, is drawn but not edited in the drawing.
 
 ## Appearance
 
@@ -189,8 +192,9 @@ element. A color is a name, `#RRGGBB`, or a gradient (its first color); an eleme
 `#color` wins. An element's `BorderThickness` (`LineThickness` in `<style>`, 0 to 32) and
 `LineStyle` (`dashed`, `dotted`, `solid`, or `dash-gap` such as `8-3`) set its border width and
 dashes, and its `RoundCorner` (0 to 32) sets the corner radius of rectangles, except in
-sequence diagrams. Every other setting is a warning naming it, and so are
-`!theme` and `<style>` selectors other than element names.
+sequence diagrams. In use case diagrams `skinparam actorStyle awesome` or `hollow` sets the actor
+shape. Every other setting is a warning naming it (`linetype` included: edges keep sirene's
+routing), and so are `!theme` and `<style>` selectors other than element names.
 
 ## Errors
 
@@ -199,7 +203,9 @@ Syntax a kind does not read is an error on its line; a construct that is read bu
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
 errors, since sirene reads no other files, and so are the `%` builtins that read the environment
 (`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, `!pragma`, ...) are warnings and
-skipped. A second `@start` block in a file is a warning. A `#color` before a sequence frame or
+skipped. A second `@start` block in a file is a warning. Blocks (packages, containers, `if`,
+`while`, partitions, Salt grids, ...) nest at most 64 deep: a deeper block is left out through its
+closer, with one error, and the rest is drawn. A `#color` before a sequence frame or
 `else` label (`alt#Gold text`) is a warning and left out of the label. In sequence diagrams
 `autoactivate on` activates the target of each message until `autoactivate off`.
 

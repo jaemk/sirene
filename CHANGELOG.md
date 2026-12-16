@@ -22,6 +22,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML object fields containing `(` are kept; `extends`/`implements` with generic arguments make one parent.
 - PlantUML gantt dates must be full dates; timing dates past the month's end are errors.
 - Editing PlantUML use case, component, and deployment diagrams quotes ids containing `-`, labels `-up->` links, and keeps actor styles.
+- A PlantUML sequence participant named like a keyword (`File`, `Node`, `State`) no longer turns the diagram into another kind.
+- PlantUML `%builtin(...)` calls in text are evaluated without other preprocessor lines; repeated string appends and timing `has` lists no longer grow quadratically.
+- PlantUML timing `analog ... between LOW and HIGH as ID` reads the id.
+- PlantUML blocks past 64 deep report one error and skip to their closer; Salt keeps drawing the rest.
+- `skinparam linetype` is a warning instead of silently ignored.
 - The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
 - Gantt `excludes` dates and week `tickInterval` no longer make large charts slow.
 - A composite state declared twice keeps its regions inside it; a use case relationship to an edge id is a warning instead of a failed drawing; a namespace and a class with one id both stay in place.

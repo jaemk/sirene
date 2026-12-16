@@ -3,8 +3,10 @@
 //! is the expanded text plus a map from it back to the source, so a diagnostic on an expanded line
 //! is reported where the user wrote the directive or call that produced it (PPRE-2).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use rowan::{TextRange, TextSize};
 
@@ -27,6 +29,9 @@ const MAX_OUTPUT: usize = 16 << 20;
 /// How much text variables, arguments, and partial results hold at once (PPRE-3).
 const MAX_HELD: usize = 64 << 20;
 const HELD_LIMIT: &str = "the preprocessor holds more than 64 MiB of text";
+/// How much text `+`, comparisons, and builtins copy or read in total (PPRE-3).
+const MAX_WORK: usize = 256 << 20;
+const WORK_LIMIT: &str = "the preprocessor copies or compares more than 256 MiB of text";
 
 /// Builtins that read the environment or the clock, which sirene does not evaluate.
 const ENVIRONMENT: [&str; 7] = [
@@ -120,14 +125,30 @@ impl Expansion {
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
     Int(i64),
-    Str(String),
+    /// Shared, so reading a variable or passing an argument does not copy the text.
+    Str(Rc<String>),
 }
 
 impl Value {
-    fn text(&self) -> String {
+    fn str(s: impl Into<String>) -> Value {
+        Value::Str(Rc::new(s.into()))
+    }
+
+    fn empty() -> Value {
+        Value::str(String::new())
+    }
+
+    fn text(&self) -> Cow<'_, str> {
+        match self {
+            Value::Int(n) => Cow::Owned(n.to_string()),
+            Value::Str(s) => Cow::Borrowed(s.as_str()),
+        }
+    }
+
+    fn into_text(self) -> String {
         match self {
             Value::Int(n) => n.to_string(),
-            Value::Str(s) => s.clone(),
+            Value::Str(s) => Rc::unwrap_or_clone(s),
         }
     }
 
@@ -141,7 +162,9 @@ impl Value {
     fn truthy(&self) -> bool {
         match self {
             Value::Int(n) => *n != 0,
-            Value::Str(s) => !(s.is_empty() || s == "0" || s.eq_ignore_ascii_case("false")),
+            Value::Str(s) => {
+                !(s.is_empty() || s.as_str() == "0" || s.eq_ignore_ascii_case("false"))
+            }
         }
     }
 
@@ -208,13 +231,14 @@ struct Branch {
     at: Range<usize>,
 }
 
-/// Expands the preprocessor lines of `src`; `None` when it has none.
+/// Expands the preprocessor lines of `src`; `None` when it has none, or when its only `%name(...)`
+/// calls in text leave every line as written with nothing to report.
 pub(crate) fn expand(src: &str) -> Option<Expansion> {
     let lines = split(src);
-    if !lines
+    let directives = lines
         .iter()
-        .any(|l| !l.comment && starts_preprocessing(l.text.trim()))
-    {
+        .any(|l| !l.comment && starts_preprocessing(l.text.trim()));
+    if !directives && !lines.iter().any(|l| !l.comment && builtin_call(&l.text)) {
         return None;
     }
     let mut pre = Pre {
@@ -234,6 +258,7 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
         held: 0,
         quiet: 0,
         nest: 0,
+        work: 0,
         stopped: false,
         unclosed_if: false,
     };
@@ -241,6 +266,9 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
     let only_definitions = had_blocks && main.iter().all(|l| l.text.trim().is_empty());
     pre.exec(&main, None);
     pre.close_after_stop(&main);
+    if !directives && pre.diagnostics.is_empty() && pre.segments.iter().all(|s| s.verbatim) {
+        return None;
+    }
     Some(Expansion {
         text: pre.out,
         diagnostics: pre.diagnostics,
@@ -254,6 +282,15 @@ fn starts_preprocessing(t: &str) -> bool {
     t.starts_with('!')
         || (t.starts_with('$') && assignment(t).is_some())
         || definition_id(t).is_some()
+}
+
+/// Whether a line holds a `%name(` builtin call, which text expansion evaluates.
+fn builtin_call(line: &str) -> bool {
+    line.match_indices('%').any(|(i, _)| {
+        let rest = &line[i + 1..];
+        let n = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
+        n > 0 && rest[n..].starts_with('(')
+    })
 }
 
 fn split(src: &str) -> Vec<Line> {
@@ -461,6 +498,8 @@ struct Pre<'a> {
     quiet: usize,
     /// How deep expressions are (MAX_NEST).
     nest: usize,
+    /// The bytes of text copied or compared so far (MAX_WORK).
+    work: usize,
     stopped: bool,
     /// The document ended inside an `!if`.
     unclosed_if: bool,
@@ -530,6 +569,15 @@ impl Pre<'_> {
 
     fn release(&mut self, n: usize) {
         self.held = self.held.saturating_sub(n);
+    }
+
+    /// Counts `n` more bytes copied or compared; an error past MAX_WORK.
+    fn work(&mut self, n: usize) -> Result<(), Failure> {
+        self.work = self.work.saturating_add(n);
+        if self.work > MAX_WORK {
+            return Err(Failure::Limit(WORK_LIMIT.into()));
+        }
+        Ok(())
     }
 
     /// Enters an expression level; an error past MAX_NEST.
@@ -983,11 +1031,15 @@ impl Pre<'_> {
             return;
         }
         let v = if value.starts_with(['{', '[']) {
-            Value::Str(value.to_owned())
+            Value::str(value)
         } else {
-            match self.eval(value, at) {
+            let v = match self.grow(name, value, global, at) {
+                Some(v) => v,
+                None => self.eval(value, at),
+            };
+            match v {
                 Ok(v) => v,
-                Err(Failure::Soft(_)) => Value::Str(value.to_owned()),
+                Err(Failure::Soft(_)) => Value::str(value),
                 Err(Failure::Hard(m)) => {
                     self.error(at, m);
                     return;
@@ -1001,6 +1053,81 @@ impl Pre<'_> {
         if !self.set_var(name, v, global) {
             self.limit(at, HELD_LIMIT);
         }
+    }
+
+    /// `$name + a + b` assigned to the text variable `$name`: appends to its text in place, so a
+    /// line that grows a variable copies what it adds, not what the variable holds. `None` when
+    /// `value` is not of that form, for `eval`.
+    fn grow(&mut self, name: &str, value: &str, global: bool, at: &Range<usize>) -> Option<Eval> {
+        let rest = value.strip_prefix(name)?;
+        if !rest.trim_start().starts_with('+') {
+            return None;
+        }
+        let left = self.var(name)?;
+        let Value::Str(old) = &left else {
+            return None;
+        };
+        let old = Rc::clone(old);
+        if let Err(e) = self.enter() {
+            return Some(Err(e));
+        }
+        let mut p = name.len();
+        let mut rights = Vec::new();
+        let mut held = 0;
+        let mut v = loop {
+            let before = p;
+            match operator(value, &mut p, 0) {
+                Some(("+", prec)) => match self.binary(value, &mut p, at, prec + 1) {
+                    Ok(r) => {
+                        if !self.charge(r.size()) {
+                            break Err(Failure::Limit(HELD_LIMIT.into()));
+                        }
+                        held += r.size();
+                        rights.push(r);
+                    }
+                    Err(e) => break Err(e),
+                },
+                _ => {
+                    p = before;
+                    break Ok(left);
+                }
+            }
+        };
+        skip(value, &mut p);
+        if v.is_ok() && p == value.len() {
+            // The variable lets go of its text, so the append below does not copy it. Every
+            // failure from here on is a limit, which stops the expansion.
+            let scope = if global {
+                self.scopes.first_mut()
+            } else {
+                self.scopes.last_mut()
+            };
+            if let Some(scope) = scope
+                && scope
+                    .get(name)
+                    .is_some_and(|s| matches!(s, Value::Str(s) if Rc::ptr_eq(s, &old)))
+                && let Some(taken) = scope.remove(name)
+            {
+                self.release(taken.size());
+            }
+        }
+        drop(old);
+        for r in rights {
+            v = v.and_then(|l| {
+                self.work(cost("+", &l, &r))?;
+                apply("+", l, r)
+            });
+        }
+        self.release(held);
+        let v = v.and_then(|l| self.climb(value, &mut p, at, 0, l));
+        self.nest -= 1;
+        Some(v.and_then(|v| {
+            skip(value, &mut p);
+            if p < value.len() {
+                return Err(Failure::Soft(format!("unexpected `{}`", &value[p..])));
+            }
+            Ok(v)
+        }))
     }
 
     /// `!define NAME value`, `!define NAME(a, b) body`, and the `!definelong` form with a body.
@@ -1077,16 +1204,16 @@ impl Pre<'_> {
     /// Runs the function or procedure `name` on `args`; a function's value.
     fn call(&mut self, name: &str, args: Vec<Value>, at: &Range<usize>) -> Value {
         let Some(f) = self.functions.get(name).cloned() else {
-            return Value::Str(String::new());
+            return Value::empty();
         };
         if self.depth >= MAX_DEPTH {
             self.limit(at, "calls nest more than 64 deep");
-            return Value::Str(String::new());
+            return Value::empty();
         }
         self.calls += 1;
         if self.calls > MAX_CALLS {
             self.limit(at, "functions are called more than 100,000 times");
-            return Value::Str(String::new());
+            return Value::empty();
         }
         let mut scope = HashMap::new();
         let mut held = 0;
@@ -1094,12 +1221,12 @@ impl Pre<'_> {
             let v = match (args.get(i), default) {
                 (Some(v), _) => v.clone(),
                 (None, Some(d)) => self.arg(d, at),
-                (None, None) => Value::Str(String::new()),
+                (None, None) => Value::empty(),
             };
             if !self.charge(v.size()) {
                 self.release(held);
                 self.limit(at, HELD_LIMIT);
-                return Value::Str(String::new());
+                return Value::empty();
             }
             held += v.size();
             if let Some(old) = scope.insert(param.clone(), v) {
@@ -1123,7 +1250,7 @@ impl Pre<'_> {
         self.depth -= 1;
         match flow {
             Flow::Return(v) => v,
-            Flow::Next => Value::Str(String::new()),
+            Flow::Next => Value::empty(),
         }
     }
 
@@ -1144,14 +1271,14 @@ impl Pre<'_> {
     fn value(&mut self, text: &str, at: &Range<usize>) -> Value {
         match self.eval(text, at) {
             Ok(v) => v,
-            Err(Failure::Soft(_)) => Value::Str(text.to_owned()),
+            Err(Failure::Soft(_)) => Value::str(text),
             Err(Failure::Hard(m)) => {
                 self.error(at, m);
-                Value::Str(String::new())
+                Value::empty()
             }
             Err(Failure::Limit(m)) => {
                 self.limit(at, &m);
-                Value::Str(String::new())
+                Value::empty()
             }
         }
     }
@@ -1159,7 +1286,7 @@ impl Pre<'_> {
     /// A call argument: an expression, or its text when it is not one.
     fn arg(&mut self, text: &str, at: &Range<usize>) -> Value {
         if text.is_empty() {
-            return Value::Str(String::new());
+            return Value::empty();
         }
         self.value(text, at)
     }
@@ -1268,9 +1395,9 @@ impl Pre<'_> {
                 return Some((String::new(), end));
             };
             self.release(held);
-            return Some((self.call(name, values, at).text(), end));
+            return Some((self.call(name, values, at).into_text(), end));
         }
-        self.var(name).map(|v| (v.text(), after))
+        self.var(name).map(|v| (v.into_text(), after))
     }
 
     fn expand_builtin(
@@ -1302,10 +1429,15 @@ impl Pre<'_> {
             return None;
         }
         let (values, held) = self.values(&args, at)?;
+        if self.work(held).is_err() {
+            self.release(held);
+            self.limit(at, WORK_LIMIT);
+            return Some((String::new(), end));
+        }
         let v = self.builtin(word, &values);
         self.release(held);
         match v {
-            Ok(Some(v)) => Some((v.text(), end)),
+            Ok(Some(v)) => Some((v.into_text(), end)),
             Ok(None) => None,
             Err(m) => {
                 self.error(at, m);
@@ -1332,22 +1464,22 @@ impl Pre<'_> {
         Ok(Some(match word {
             "true" => Value::Int(1),
             "false" => Value::Int(0),
-            "newline" => Value::Str("\n".into()),
+            "newline" => Value::str("\n"),
             "strlen" => {
                 need(1)?;
                 Value::Int(i64::try_from(text(0).chars().count()).unwrap_or(i64::MAX))
             }
             "upper" => {
                 need(1)?;
-                Value::Str(text(0).to_uppercase())
+                Value::str(text(0).to_uppercase())
             }
             "lower" => {
                 need(1)?;
-                Value::Str(text(0).to_lowercase())
+                Value::str(text(0).to_lowercase())
             }
             "string" => {
                 need(1)?;
-                Value::Str(text(0))
+                Value::str(text(0))
             }
             "intval" => {
                 need(1)?;
@@ -1362,21 +1494,21 @@ impl Pre<'_> {
                 let start = usize::try_from(number(1)?).unwrap_or(0);
                 let whole = text(0);
                 let chars = whole.chars().skip(start);
-                Value::Str(if args.len() > 2 {
+                Value::str(if args.len() > 2 {
                     chars
                         .take(usize::try_from(number(2)?).unwrap_or(0))
-                        .collect()
+                        .collect::<String>()
                 } else {
                     chars.collect()
                 })
             }
             "variable_exists" => {
                 need(1)?;
-                Value::flag(self.var(&text(0)).is_some())
+                Value::flag(self.var(text(0).as_ref()).is_some())
             }
             "function_exists" => {
                 need(1)?;
-                Value::flag(self.functions.contains_key(&text(0)))
+                Value::flag(self.functions.contains_key(text(0).as_ref()))
             }
             _ => return Ok(None),
         }))
@@ -1402,7 +1534,13 @@ impl Pre<'_> {
 
     /// Binary operators of precedence `min` and above, left to right (precedence climbing).
     fn binary(&mut self, s: &str, p: &mut usize, at: &Range<usize>, min: u8) -> Eval {
-        let mut left = self.unary(s, p, at)?;
+        let left = self.unary(s, p, at)?;
+        self.climb(s, p, at, min, left)
+    }
+
+    /// The operators of precedence `min` and above after `left`.
+    fn climb(&mut self, s: &str, p: &mut usize, at: &Range<usize>, min: u8, left: Value) -> Eval {
+        let mut left = left;
         while let Some((op, prec)) = operator(s, p, min) {
             let n = left.size();
             if !self.charge(n) {
@@ -1410,7 +1548,9 @@ impl Pre<'_> {
             }
             let right = self.binary(s, p, at, prec + 1);
             self.release(n);
-            left = apply(op, left, right?)?;
+            let right = right?;
+            self.work(cost(op, &left, &right))?;
+            left = apply(op, left, right)?;
         }
         Ok(left)
     }
@@ -1462,6 +1602,10 @@ impl Pre<'_> {
             let (values, held) = self
                 .values(&args, at)
                 .ok_or_else(|| Failure::Limit(HELD_LIMIT.into()))?;
+            if let Err(e) = self.work(held) {
+                self.release(held);
+                return Err(e);
+            }
             let v = self.builtin(word, &values);
             self.release(held);
             return match v {
@@ -1542,11 +1686,26 @@ fn apply(op: &str, left: Value, right: Value) -> Eval {
         "+" => match (left, right) {
             (Value::Int(a), Value::Int(b)) => Value::Int(a.checked_add(b).ok_or_else(overflow)?),
             (left, right) => {
-                let (a, b) = (left.text(), right.text());
-                if a.len() + b.len() > MAX_OUTPUT {
+                let b = right.text();
+                let mut a = match left {
+                    Value::Str(a) => a,
+                    Value::Int(n) => Rc::new(n.to_string()),
+                };
+                let len = a.len().saturating_add(b.len());
+                if len > MAX_OUTPUT {
                     return Err(Failure::Limit("the text is over 16 MiB".into()));
                 }
-                Value::Str(a + &b)
+                // Text no one else holds grows in place.
+                match Rc::get_mut(&mut a) {
+                    Some(text) => text.push_str(&b),
+                    None => {
+                        let mut text = String::with_capacity(len);
+                        text.push_str(&a);
+                        text.push_str(&b);
+                        a = Rc::new(text);
+                    }
+                }
+                Value::Str(a)
             }
         },
         "-" => Value::Int(
@@ -1567,6 +1726,16 @@ fn apply(op: &str, left: Value, right: Value) -> Eval {
             Value::Int(a.checked_div(b).ok_or_else(overflow)?)
         }
     })
+}
+
+/// The bytes `left op right` copies or reads (MAX_WORK): none for numbers, what is appended when
+/// `+` grows text no one else holds, else both texts.
+fn cost(op: &str, left: &Value, right: &Value) -> usize {
+    match (left, right) {
+        (Value::Int(_), Value::Int(_)) => 0,
+        (Value::Str(a), _) if op == "+" && Rc::strong_count(a) == 1 => right.size(),
+        _ => left.size().saturating_add(right.size()),
+    }
 }
 
 /// Unary `!v` when `not`, else `-v`.
@@ -1597,7 +1766,7 @@ fn atom(s: &str, p: &mut usize) -> Result<Atom, Failure> {
             return Err(Failure::Soft("unclosed string".into()));
         };
         *p += n + 2;
-        return Ok(Atom::Value(Value::Str(body[..n].to_owned())));
+        return Ok(Atom::Value(Value::str(&body[..n])));
     }
     if c.is_ascii_digit() {
         let n = rest
@@ -2106,6 +2275,68 @@ mod tests {
             ["`%date` reads the environment and is not supported"]
         );
         assert_eq!(errors("!$v = %chr($nope)\n"), ["`%chr` is not supported"]);
+    }
+
+    #[test]
+    fn builtins_in_text_run_without_directives() {
+        assert_eq!(
+            lines("A -> B : %upper(\"abc\") %strlen(\"abc\")\n"),
+            ["A -> B : ABC 3"]
+        );
+        assert_eq!(
+            errors("A -> B : %foo(1)\n"),
+            ["`%foo` is not supported and is kept as written"]
+        );
+        assert_eq!(
+            errors("A -> B : %getenv(\"HOME\")\n"),
+            ["`%getenv` reads the environment and is not supported"]
+        );
+        // Text that only looks like a call, or a call in a comment, leaves nothing to expand.
+        assert!(expand("A -> B : 50%(x) % upper(1) %strlen(x\n").is_none());
+        assert!(expand("/' %upper(\"a\") '/\nA -> B\n").is_none());
+    }
+
+    #[test]
+    fn appends_and_reads_do_not_copy_the_variable() {
+        // A 1 KiB value, then 16,000 appends of it: 16 MB in all.
+        let mut src = String::from("!$k = \"x\"\n");
+        src.push_str(&"!$k = $k + $k\n".repeat(10));
+        src.push_str("!$s = \"\"\n");
+        src.push_str(&"!$s = $s + $k\n".repeat(16_000));
+        // An 8 MiB value, then 20,000 lines that read it.
+        src.push_str("!$b = \"x\"\n");
+        src.push_str(&"!$b = $b + $b\n".repeat(23));
+        src.push_str(&"!$t = $b\n".repeat(20_000));
+        src.push_str("A -> B : %strlen($s) %strlen($t)\n");
+        let start = std::time::Instant::now();
+        let e = expand(&src).unwrap();
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        assert!(e.diagnostics.is_empty(), "{:?}", e.diagnostics);
+        assert_eq!(e.text, "A -> B : 16384000 8388608\n");
+        // Appends keep the order and the other operands' values.
+        let src = "!$s = \"a\"\n!$s = $s + \"b\" + 1 + $s\n!$s = $s + 2 == \"ab1a2\"\n$s\n";
+        assert_eq!(lines(src), ["1"]);
+        let src = "!$s = \"a\"\n!$s = $s + $nope\n$s\n";
+        assert_eq!(lines(src), ["a"]);
+        assert_eq!(errors(src), ["`$nope` is not defined"]);
+        // A local of the same name gets the global's text plus the operand.
+        let src = "!$s = \"a\"\n!function $f()\n!$s = $s + \"b\"\n!return $s\n!endfunction\n\
+                   $f() $s\n";
+        assert_eq!(lines(src), ["ab a"]);
+    }
+
+    #[test]
+    fn copied_text_is_bounded() {
+        // An 8 MiB value copied into a new one per line passes 256 MiB on about the 30th line.
+        let mut src = String::from("!$b = \"x\"\n");
+        src.push_str(&"!$b = $b + $b\n".repeat(23));
+        src.push_str(&"!$t = $b + \"x\"\n".repeat(1_000));
+        assert_eq!(errors(&src), [WORK_LIMIT]);
+        // Comparisons read both texts.
+        let mut src = String::from("!$b = \"x\"\n");
+        src.push_str(&"!$b = $b + $b\n".repeat(23));
+        src.push_str("!$i = 0\n!while $b == $b\n!$i = $i + 1\n!endwhile\n");
+        assert_eq!(errors(&src), [WORK_LIMIT]);
     }
 
     #[test]

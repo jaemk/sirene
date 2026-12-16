@@ -55,7 +55,8 @@ what is read and how it differs from Mermaid.
 
 [PlantUML](plantuml.md) (`@startuml` and the other `@start` kinds): sequence, activity, class,
 object, state, use case, component, deployment, timing, network, mindmap, WBS, gantt, JSON,
-YAML, EBNF, regular expression, Chen ER, chronology, and file tree diagrams.
+YAML, DOT, EBNF, regular expression, Chen ER, chronology, file tree, Salt wireframe, ditaa,
+Creole, board, and wire diagrams, and LaTeX and AsciiMath formulas.
 
 [Graphviz DOT](dot.md) (`digraph` and `graph`): records, HTML table labels, clusters, and ports.
 
