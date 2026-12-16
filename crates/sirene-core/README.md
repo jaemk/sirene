@@ -71,9 +71,8 @@ Features:
 
 The documented API is the crate root and the `ascii`, `diagnostic`, `diagram`, `error`,
 `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules. Modules
-hidden from these docs (each diagram type's parser and model, layout, math typesetting), and
-`ascii`'s per-diagram renderers and `scene`'s per-diagram painters, are shared with sirene's
-editor and tests and are not covered by semver. `Kind`, `Lang`, `Diagram`,
+hidden from these docs (each diagram type's parser and model, layout, math typesetting) are
+shared with sirene's editor and tests and are not covered by semver. `Kind`, `Lang`, `Diagram`,
 `Severity`, and `highlight::Class` are `#[non_exhaustive]`, so new diagram types and variants
 are not breaking changes.
 
