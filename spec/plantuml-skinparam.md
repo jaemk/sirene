@@ -1,8 +1,8 @@
 # PlantUML Skinparam
 
 Mapping of PlantUML `skinparam`, `<style>` blocks, and `!theme` to sirene's themes and element
-styles (PUML-4), in `sirene_core::plantuml`. Reference: <https://plantuml.com/skinparam>. Today
-each is a warning and is skipped, except `actorStyle` in use case diagrams.
+styles (PUML-4), in `sirene_core::plantuml`. Reference: <https://plantuml.com/skinparam>. PSKIN-1
+lists the settings that are read; any other is a warning and is skipped.
 
 ## PSKIN-1 Scope
 
@@ -18,10 +18,12 @@ theme's node colors; the global settings are theme variables (`background`, `nod
 `solid` none, or `dash-gap` separated by `-`, `;`, `,` or a space) become the `stroke-width` and
 `stroke-dasharray` styles, in the same kinds as the colors and not in sequence diagrams. An
 element's `RoundCorner` (0 to 32) becomes a `border-radius` style, the corner radius in pixels
-of a node drawn as a rectangle (square when 0, at most half its shorter side). Not
-read, and a warning naming the setting: `FontName`, `shadowing`, `monochrome`,
-the same two settings with no element or in a sequence diagram, and any element a kind does not
-draw. Class diagrams style each node by its declaration keyword
+of a node drawn as a rectangle (square when 0, at most half its shorter side). `actorStyle`
+(`awesome`, `hollow`, `default`, `stickman`) is read in use case diagrams (PDSC-2); another
+value there is a warning. Not read, and a warning naming the setting: `FontName`, `shadowing`,
+`monochrome`, `linetype` (edges keep their routing), `actorStyle` outside use case diagrams,
+`BorderThickness`, `LineStyle`, and `RoundCorner` with no element or in a sequence diagram, and
+any element a kind does not draw. Class diagrams style each node by its declaration keyword
 (`class`, `interface`, `enum`, ...) and containers as `package`; state diagrams style `state`
 nodes and activity diagrams `activity` nodes, not start, end, choice, or fork shapes. Settings
 inside a closed block are text: a note (`note`, `hnote`, or `rnote`, after `/` or `floating`,

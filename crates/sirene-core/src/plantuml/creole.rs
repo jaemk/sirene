@@ -92,10 +92,11 @@ pub(crate) fn latex_tags(line: &str) -> Vec<Range<usize>> {
 /// `,` written in a formula is not a statement's.
 pub(crate) fn find_outside(s: &str, pat: &str) -> Option<usize> {
     let tags = latex_tags(s);
+    let mut tag = 0;
     let mut from = 0;
-    while let Some(i) = s[from..].find(pat) {
+    while let Some(i) = s.get(from..)?.find(pat) {
         let at = from + i;
-        match tags.iter().find(|r| r.contains(&at)) {
+        match formula_at(&tags, &mut tag, at) {
             Some(r) => from = r.end,
             None => return Some(at),
         }
@@ -103,17 +104,29 @@ pub(crate) fn find_outside(s: &str, pat: &str) -> Option<usize> {
     None
 }
 
-/// `s` split at each `sep` outside a formula.
-pub(crate) fn split_outside(s: &str, sep: char) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = s;
-    let mut buf = [0; 4];
-    let sep = sep.encode_utf8(&mut buf);
-    while let Some(i) = find_outside(rest, sep) {
-        out.push(&rest[..i]);
-        rest = &rest[i + sep.len()..];
+/// The formula of `tags` (in order) that holds offset `at`. `next` is the first formula that may
+/// still hold it; offsets only move forward, so a walk over a line reads each formula once.
+fn formula_at(tags: &[Range<usize>], next: &mut usize, at: usize) -> Option<Range<usize>> {
+    while tags.get(*next).is_some_and(|r| r.end <= at) {
+        *next += 1;
     }
-    out.push(rest);
+    tags.get(*next).filter(|r| r.contains(&at)).cloned()
+}
+
+/// `s` split at each `sep` outside a formula, in time linear in `s`.
+pub(crate) fn split_outside(s: &str, sep: char) -> Vec<&str> {
+    let tags = latex_tags(s);
+    let mut tag = 0;
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in s.match_indices(sep) {
+        if formula_at(&tags, &mut tag, i).is_some() {
+            continue;
+        }
+        out.push(&s[start..i]);
+        start = i + sep.len_utf8();
+    }
+    out.push(&s[start..]);
     out
 }
 
@@ -690,6 +703,24 @@ mod tests {
             ["a", " <math>f(x,y)</math>", " b"]
         );
         assert_eq!(split_outside("", ','), [""]);
+        assert_eq!(
+            split_outside("<latex>a,b</latex>,<math>,</math>,,<math>c,", ','),
+            ["<latex>a,b</latex>", "<math>,</math>", "", "<math>c", ""]
+        );
+        // A formula's body runs to the first closing tag.
+        assert_eq!(
+            split_outside("<math>x, y <math>a,b</math>,c", ','),
+            ["<math>x, y <math>a,b</math>", "c"]
+        );
+        // One pass over a long line.
+        let long = vec!["a"; 200_000].join(",");
+        let start = std::time::Instant::now();
+        assert_eq!(split_outside(&long, ',').len(), 200_000);
+        assert_eq!(
+            find_outside(&long.replace(',', "<math>,</math>"), ","),
+            None
+        );
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         // A caption's `:` is outside the formula.
         let (head, caption) = super::super::lines::caption("x : <latex>a: b</latex>");
         assert_eq!(

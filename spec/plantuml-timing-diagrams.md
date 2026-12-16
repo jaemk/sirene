@@ -9,7 +9,8 @@ in `crates/sirene-core/src/plantuml/timing.rs`, and the fixtures `timing.puml` a
 
 `robust`, `concise`, `rectangle`, `binary`, `clock`, and `analog` declare a signal:
 `robust "Label" as ID`. A clock takes `with period N`, and optionally `pulse N` and `offset N`;
-an analog signal takes `between LOW and HIGH`. `compact` before a declaration, `mode compact`,
+an analog signal takes `between LOW and HIGH`. `as ID` may also follow these clauses, as in
+`analog "VCC" between -4.5 and 6.5 as VCC`. `compact` before a declaration, `mode compact`,
 and stereotypes are accepted and not drawn. `ID has a, b, c` and `ID has "Label" as name`
 declare states in order and their labels.
 

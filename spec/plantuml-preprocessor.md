@@ -14,7 +14,8 @@ Evaluated: `!define NAME value` and `!define NAME(args) body`, `!definelong` ...
 `!include` forms that read a file, the network, or a standard library (`<C4/C4_Container>`),
 `!import`, `!exec`, and `%getenv`, `%load_json`, `%date`, `%now`, and the other builtins that
 read the environment or the clock. Another `%name(...)` is an error in an expression, and in
-text a warning, kept as written. An `!if` with no `!endif` is an error at the `!if`
+text a warning, kept as written. A `%name(...)` call in text is evaluated and reported whether
+or not the document has a directive line. An `!if` with no `!endif` is an error at the `!if`
 ("unclosed `!if`: expected `!endif`"). Lines in a `/' ... '/` comment are not evaluated. An
 `!includedef ID` and `!include !ID` of a `@startdef ... @enddef` block in the same file is
 evaluated. A `@startdef` document draws nothing and has no diagnostics of its own.
@@ -45,9 +46,13 @@ at the line or call that crossed it and keeps what it had expanded. The limits a
   value ("the text is over 16 MiB").
 - Variables, call arguments, and partial results hold at most 64 MiB of text at once ("the
   preprocessor holds more than 64 MiB of text").
+- `+` on text, comparisons of text, and builtins copy or read at most 256 MiB of text in total
+  ("the preprocessor copies or compares more than 256 MiB of text").
 
-A line of unclosed `name(` calls, and `!if`s nested to any depth, are read in linear time. The
-fuzz targets cover the preprocessor (LANGS-11).
+A line of unclosed `name(` calls, and `!if`s nested to any depth, are read in linear time.
+Reading a variable or passing it to a call does not copy its text, and `$s = $s + ...` appends
+to `$s` in place, so N appends cost the text they add. The fuzz targets cover the preprocessor
+(LANGS-11).
 
 ## PPRE-4 Open questions
 
@@ -56,3 +61,5 @@ fuzz targets cover the preprocessor (LANGS-11).
 - Resolved: `Parse::syntax` is the source's own tree. A document with directives also keeps the
   tree of its expanded text, which lowering reads, and a source map from expanded ranges to
   source ranges for diagnostics and node mentions. Drawing edits are refused on such a document.
+  A document whose only preprocessor use is `%name(...)` calls in text that leave every line as
+  written, with nothing to report (an unclosed `%f(`), has no expansion and stays editable.
