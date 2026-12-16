@@ -234,8 +234,9 @@ struct Lowerer {
     namespaces: Vec<Subgraph>,
     /// The index in `namespaces` of each namespace id.
     namespace_index: HashMap<String, usize>,
-    /// The namespace each class was last placed in by `join`.
-    home: HashMap<String, usize>,
+    /// The namespace each class was last placed in by `join`, and its index in that
+    /// namespace's members; `finish` drops the stale entries.
+    home: HashMap<String, (usize, usize)>,
     /// The index in `chart.classes` of each `classDef` name.
     class_index: HashMap<String, usize>,
     /// `:::`, `cssClass`, and `style`, applied once every class exists.
@@ -278,10 +279,11 @@ impl Lowerer {
     /// Moves class `id` into namespace `n`, out of any other: a `class` declaration in a
     /// namespace places it there, wherever the class was first mentioned.
     fn join(&mut self, id: &str, n: usize) {
-        if let Some(old) = self.home.insert(id.to_owned(), n) {
-            self.namespaces[old].members.retain(|m| m != id);
-        }
-        self.namespaces[n].members.push(id.to_owned());
+        let Some(s) = self.namespaces.get_mut(n) else {
+            return;
+        };
+        self.home.insert(id.to_owned(), (n, s.members.len()));
+        s.members.push(id.to_owned());
     }
 
     /// The class a `CLASS_REF` names, with its generics and `:::` class.
@@ -640,6 +642,15 @@ impl Lowerer {
                 node.sections = vec![class.attributes, class.methods];
             }
         }
+        // A class stays only where `join` last placed it.
+        for (k, s) in self.namespaces.iter_mut().enumerate() {
+            let mut i = 0;
+            s.members.retain(|m| {
+                let keep = m.starts_with(NAMESPACE_MEMBER) || self.home.get(m) == Some(&(k, i));
+                i += 1;
+                keep
+            });
+        }
         // Namespace ids and class ids are apart: a namespace whose id is also a class's takes
         // one no class can have, and the namespaces holding it name it so.
         let ids: Vec<String> = self
@@ -742,5 +753,50 @@ mod tests {
             ("P".to_owned(), vec!["Q".to_owned(), "D".to_owned()])
         );
         assert_eq!(members(&c, "Q"), ("Q".to_owned(), vec!["C".to_owned()]));
+    }
+
+    #[test]
+    fn a_class_declared_again_moves_to_its_last_namespace() {
+        let c = crate::class::parse(
+            "classDiagram\n  namespace A {\n    class X\n    class Y\n  }\n  namespace B {\n    \
+             class X\n  }\n  namespace A {\n    class Y\n    class Z\n  }\n",
+        )
+        .lower()
+        .flowchart;
+        let members: Vec<(&str, Vec<&str>)> = c
+            .subgraphs
+            .iter()
+            .map(|s| {
+                (
+                    s.id.as_str(),
+                    s.members.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(members, [("A", vec!["Y", "Z"]), ("B", vec!["X"])]);
+    }
+
+    #[test]
+    fn namespaces_declared_again_lower_quickly() {
+        // 16000 classes declared in `A`, again in `A`, then in `B`: over 10 s when each
+        // declaration scanned the old namespace's members.
+        let block = |name: &str| {
+            let mut s = format!("  namespace {name} {{\n");
+            for i in 0..16_000 {
+                s.push_str(&format!("    class C{i}\n"));
+            }
+            s.push_str("  }\n");
+            s
+        };
+        let src = format!("classDiagram\n{}{}{}", block("A"), block("A"), block("B"));
+        let started = std::time::Instant::now();
+        let c = crate::class::parse(&src).lower().flowchart;
+        let elapsed = started.elapsed();
+        assert_eq!(c.subgraphs[0].members.len(), 0);
+        assert_eq!(c.subgraphs[1].members.len(), 16_000);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "lowering took {elapsed:?}"
+        );
     }
 }

@@ -143,6 +143,22 @@ impl Canvas {
         }
     }
 
+    /// Adds `bits` to the cells `lo..=hi` of row `at`, or of column `at` when `column`.
+    pub fn add_span(&mut self, column: bool, at: i32, lo: i32, hi: i32, bits: u8, line: Line) {
+        let (along, across) = if column {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        };
+        if at < 0 || at >= across {
+            return;
+        }
+        for i in lo.max(0)..=hi.min(along - 1) {
+            let (x, y) = if column { (at, i) } else { (i, at) };
+            self.add(x, y, bits, line);
+        }
+    }
+
     /// A horizontal line from `x0` to `x1` inclusive.
     pub fn hline(&mut self, x0: i32, x1: i32, y: i32, line: Line) {
         if y < 0 || y >= self.height {
@@ -168,19 +184,14 @@ impl Canvas {
     /// Empties the cells from `(x0, y0)` to `(x1, y1)` inclusive, so what is drawn there next
     /// covers what was under it.
     pub fn clear(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        // Marks go cell by cell, so a clear costs the cells cleared, not the marks drawn.
         for y in y0.max(0)..=y1.min(self.height - 1) {
             for x in x0.max(0)..=x1.min(self.width - 1) {
                 if let Some(c) = self.cell(x, y) {
                     *c = Cell::default();
                 }
+                self.unmark(x, y);
             }
-        }
-        if !self.marks.is_empty() {
-            let w = self.width.max(1) as usize;
-            let (xs, ys) = (i64::from(x0)..=i64::from(x1), i64::from(y0)..=i64::from(y1));
-            self.marks.retain(|&i, _| {
-                !(xs.contains(&((i % w) as i64)) && ys.contains(&((i / w) as i64)))
-            });
         }
     }
 
@@ -533,6 +544,25 @@ mod tests {
         let mut c = Canvas::new(1, 1);
         c.text(0, 0, &format!("a{}", "\u{301}".repeat(100)));
         assert_eq!(c.render(Charset::Ascii).chars().count(), 2 + MAX_MARKS);
+    }
+
+    /// A clear costs the cells it covers, not every mark on the canvas: many marks with a
+    /// clear after each, as sequence notes draw, take near-linear time.
+    #[test]
+    fn clears_among_many_marks_are_linear() {
+        const N: i32 = 60_000;
+        let mut c = Canvas::new(N, 2);
+        let started = std::time::Instant::now();
+        for x in 0..N {
+            c.text(x, 0, "e\u{301}");
+            c.clear(x, 1, x, 1);
+        }
+        // Clearing a marked cell still drops its mark.
+        c.clear(0, 0, 1, 0);
+        assert!(started.elapsed().as_secs() < 5);
+        let out = c.render(Charset::Ascii);
+        assert!(out.starts_with("  e\u{301}e\u{301}"));
+        assert_eq!(out.matches('\u{301}').count(), N as usize - 2);
     }
 
     /// Control characters take one column, shown as `CONTROL` (ASCIIR-2).

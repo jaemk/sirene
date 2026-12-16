@@ -35,6 +35,7 @@ error and the point is skipped; one outside 0 to 1 is a warning and is clamped. 
 a bad value, a style without `:`, and a class with no `classDef` are warnings and ignored.
 Class styles are validated once at their definition; later valid definitions override the same
 properties. Radius and stroke width must be between 0 and 10,000 pixels inclusive.
+`x-axis LOW -->` with no high label appends ` ⟶` to the low label, as Mermaid does.
 `Axis::placed` puts each label at the middle of its half, or a low label alone at the middle of
 the axis. Tests: `points`, `styles`, `errors`.
 
@@ -53,7 +54,7 @@ is owned by the diagram. Tests: `drawing`.
 
 A box split in four by lines, each quadrant at least 20 columns and 5 rows, its label centered on
 the top row (the middle row when there are no points). The x-axis labels go under the box and
-the y-axis labels left of it. Each point is `●` (`*` in ASCII) at its coordinates, with its name
+the y-axis labels left of it; a low label's ` ⟶` is `->` in ASCII. Each point is `●` (`*` in ASCII) at its coordinates, with its name
 beside it on the right, else the left, where it stays inside one quadrant, off the middle line,
 and a column clear of other text and points. A point whose name does not fit shows a key instead
 (`1` to `9`, then `a` to `z`, then `#`), and the keys and names are listed under the box. The

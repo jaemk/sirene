@@ -81,7 +81,19 @@ pub struct Block {
     pub padding: f32,
 }
 
+/// The largest `padding` drawn; lowering warns past it.
+pub(crate) const MAX_PADDING: f32 = 10_000.0;
+
 impl Block {
+    /// `padding` as drawn: within `0..=MAX_PADDING`, and 8 when it is not a number.
+    pub(crate) fn drawn_padding(&self) -> f32 {
+        if self.padding.is_nan() {
+            8.0
+        } else {
+            self.padding.clamp(0.0, MAX_PADDING)
+        }
+    }
+
     /// The group drawn for `chart.subgraphs[i]`. Lowering keeps group `i + 1` for it, so this
     /// takes constant time; a model built otherwise is searched.
     pub fn group_of(&self, subgraph: usize) -> Option<usize> {
@@ -172,5 +184,33 @@ mod tests {
         assert_eq!(b.group_of(0), Some(2));
         assert_eq!(b.group_of(1), Some(1));
         assert_eq!(b.group_of(2), None);
+    }
+
+    /// A padding past `MAX_PADDING` is a warning and the default is kept; a model built with
+    /// one is drawn with it clamped.
+    #[test]
+    fn padding_is_bounded() {
+        let src =
+            |p: &str| format!("---\nconfig:\n  block:\n    padding: {p}\n---\nblock-beta\na b\n");
+        let (b, d) = parse(&src("1e30")).lower();
+        assert_eq!(b.padding, 8.0);
+        assert!(
+            d.iter().any(|d| d.message.contains("padding: 1e30")),
+            "{d:?}"
+        );
+        let (b, d) = parse(&src("10000")).lower();
+        assert_eq!((b.padding, d.len()), (10_000.0, 0), "{d:?}");
+        for (p, drawn) in [
+            (1e30, MAX_PADDING),
+            (-5.0, 0.0),
+            (f32::NAN, 8.0),
+            (3.0, 3.0),
+        ] {
+            let b = Block {
+                padding: p,
+                ..Block::default()
+            };
+            assert_eq!(b.drawn_padding(), drawn);
+        }
     }
 }

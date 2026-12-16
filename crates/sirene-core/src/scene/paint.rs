@@ -92,9 +92,13 @@ fn push_span(line: &mut Vec<Span>, text: &str, like: &Span) {
         Some(s) if !s.math && s.bold == like.bold && s.italic == like.italic => {
             s.text.push_str(text);
         }
+        // The style alone: cloning `like` would copy its text, the whole line when wrapping.
         _ => line.push(Span {
             text: text.to_owned(),
-            ..like.clone()
+            bold: like.bold,
+            italic: like.italic,
+            math: like.math,
+            raw: like.raw,
         }),
     }
 }
@@ -263,38 +267,57 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         )
     }
 
-    /// The label's lines are centered in the node, or in the title area of a compartment
-    /// node; each section's rows follow its padding.
     fn row(&self, node: &Node, row: usize) -> Option<i32> {
+        self.row_middles(node).get(row).copied()
+    }
+
+    fn rows(&self, node: &Node) -> Option<Vec<i32>> {
+        Some(self.row_middles(node))
+    }
+}
+
+impl<M: TextMetrics> Px<'_, M> {
+    /// The middle of each line of a node, as [`Measure::row`] numbers them. The label's lines
+    /// are centered in the node, or in the title area of a compartment node; each section's
+    /// rows follow its padding.
+    fn row_middles(&self, node: &Node) -> Vec<i32> {
         let lh = self.theme.line_height;
         let title = if node.untitled() {
             0
         } else {
             node.label.spans().len()
         };
-        if row < title {
+        let mut out = Vec::new();
+        if title > 0 {
             let height = if node.sections.is_empty() {
                 (self.node(node).h - 1) as f32
             } else {
                 Compartments::title(node, self.theme, &self.formulas)
             };
-            if node.sections.is_empty() {
-                let lines = node.label.runs();
-                if lines.iter().any(|l| l.iter().any(|s| s.math)) {
-                    // Lines with formulas are taller: the row's middle is its line box's.
-                    let heights: Vec<f32> = lines.iter().map(|l| self.line_height(l)).collect();
-                    let above: f32 = heights.iter().take(row).sum();
-                    let mid = height / 2.0 - heights.iter().sum::<f32>() / 2.0
-                        + above
-                        + heights.get(row).copied().unwrap_or(lh) / 2.0;
-                    return Some(mid.round() as i32);
+            let lines = if node.sections.is_empty() {
+                node.label.runs()
+            } else {
+                Vec::new()
+            };
+            if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+                // Lines with formulas are taller: the row's middle is its line box's.
+                let heights: Vec<f32> = lines.iter().map(|l| self.line_height(l)).collect();
+                let all = heights.iter().sum::<f32>();
+                let mut above = 0.0;
+                for row in 0..title {
+                    let h = heights.get(row).copied().unwrap_or(lh);
+                    let mid = height / 2.0 - all / 2.0 + above + h / 2.0;
+                    out.push(mid.round() as i32);
+                    above += heights.get(row).copied().unwrap_or(0.0);
+                }
+            } else {
+                for row in 0..title {
+                    let mid = height / 2.0 + (row as f32 - (title as f32 - 1.0) / 2.0) * lh;
+                    out.push(mid.round() as i32);
                 }
             }
-            let mid = height / 2.0 + (row as f32 - (title as f32 - 1.0) / 2.0) * lh;
-            return Some(mid.round() as i32);
         }
         let mut y = Compartments::title(node, self.theme, &self.formulas);
-        let mut k = row - title;
         let delim = node.label.delim;
         if node
             .sections
@@ -304,24 +327,27 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         {
             // Rows with formulas are taller: the row's middle is its box's.
             let c = Compartments::of(node, self.metrics, self.theme, &self.formulas);
-            for (section, heights) in node.sections.iter().zip(&c.rows) {
-                if let Some(&h) = heights.get(k) {
-                    let above = total_height(&heights[..k], lh);
-                    return Some((y + SECTION_PAD + above + h / 2.0).round() as i32);
+            // One height per row of each section.
+            for heights in &c.rows {
+                // `total_height` of the rows above, kept as a running sum.
+                let (mut sum, mut plain) = (0.0, true);
+                for (k, &h) in heights.iter().enumerate() {
+                    let above = if plain { k as f32 * lh } else { sum };
+                    out.push((y + SECTION_PAD + above + h / 2.0).round() as i32);
+                    sum += h;
+                    plain &= h == lh;
                 }
-                k -= section.len();
                 y += total_height(heights, lh) + 2.0 * SECTION_PAD;
             }
-            return None;
+            return out;
         }
         for section in &node.sections {
-            if k < section.len() {
-                return Some((y + SECTION_PAD + k as f32 * lh + lh / 2.0).round() as i32);
+            for k in 0..section.len() {
+                out.push((y + SECTION_PAD + k as f32 * lh + lh / 2.0).round() as i32);
             }
-            k -= section.len();
             y += section.len() as f32 * lh + 2.0 * SECTION_PAD;
         }
-        None
+        out
     }
 }
 
@@ -1664,4 +1690,61 @@ pub(super) fn rounded_polyline(points: &[Pt], radius: f32) -> Vec<Segment> {
     }
     out.push(Segment::Line(points[n - 1]));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    #[test]
+    fn long_labels_wrap_quickly() {
+        let theme = Theme::default();
+        let px = Px::new(&Approx, &theme);
+        let words: Vec<String> = (0..100_000).map(|i| format!("word{i}")).collect();
+        let start = std::time::Instant::now();
+        let lines = px.wrap(&[vec![Span::plain(words.join(" "))]], WRAP);
+        assert!(lines.len() > 1_000, "{}", lines.len());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    /// Every row of a table, plain or with a formula, has a middle, top to bottom, and `row`
+    /// agrees with `rows`.
+    #[test]
+    fn row_middles_cover_every_row() {
+        let theme = Theme::default();
+        let px = Px::new(&Approx, &theme);
+        for src in [
+            "@startjson\n{\"a\": 1, \"b\": \"x\", \"c\": {\"d\": 1}}\n@endjson\n",
+            "@startjson\n{\"a\": 1, \"b\": \"<latex>\\\\frac{x}{y}</latex>\", \"c\": 2}\n@endjson\n",
+            "classDiagram\n  class A[\"two\\nlines\"] {\n    +x\n    +y()\n  }\n",
+        ] {
+            let lowered = crate::diagram::lower(src);
+            let crate::diagram::Diagram::Graph(chart) = &lowered.diagram else {
+                panic!("not a graph: {src}");
+            };
+            let node = chart
+                .nodes
+                .iter()
+                .find(|n| !n.sections.is_empty())
+                .expect("a table");
+            let all = px.rows(node).expect("rows");
+            let title = if node.untitled() {
+                0
+            } else {
+                node.label.spans().len()
+            };
+            let rows: usize = node.sections.iter().map(Vec::len).sum();
+            assert_eq!(all.len(), title + rows, "{src}");
+            assert!(all.windows(2).all(|w| w[0] < w[1]), "{all:?} {src}");
+            for (k, &mid) in all.iter().enumerate() {
+                assert_eq!(px.row(node, k), Some(mid));
+            }
+            assert_eq!(px.row(node, all.len()), None);
+        }
+    }
 }

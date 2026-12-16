@@ -80,7 +80,10 @@ the drawing.
 `scene::svg::write` writes a scene as a standalone SVG document with a background rect, one
 `path` per path element, and one `text` per text element (anchored at its center). Numbers have
 at most two decimals; translucent colors use `fill-opacity`/`stroke-opacity`; bold and italic
-runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped.
+runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped. The root has
+`xml:space="preserve"`, so text keeps the runs of spaces it was measured with. A path with a clip
+rectangle refers to a `clipPath` whose id starts with `sirene-` and a hash of the document's
+elements, so SVGs inlined in one HTML page do not share ids unless they draw the same.
 
 ## DISPLA-10 Hit testing
 

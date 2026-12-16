@@ -362,6 +362,24 @@ impl Parse {
                         }
                     }
                     sets.sort();
+                    // As for a union: each set named must be declared before, else the text
+                    // has no region to go in.
+                    let mut unknown: Vec<String> = sets
+                        .iter()
+                        .filter(|s| !known.contains(s))
+                        .map(|s| format!("`{s}`"))
+                        .collect();
+                    if !unknown.is_empty() {
+                        unknown.dedup();
+                        diagnostics.push(Diagnostic::new(
+                            node.text_range(),
+                            format!(
+                                "unknown set {}: declare it with `set` first",
+                                unknown.join(", ")
+                            ),
+                        ));
+                        continue;
+                    }
                     chart.texts.push(TextNode {
                         sets,
                         id,
@@ -463,6 +481,23 @@ mod tests {
         );
         assert_eq!(venn.subsets.len(), 3);
         assert_eq!(venn.regions().len(), 3);
+    }
+
+    /// A `text` naming a set not declared before it is an error and left out, as a union is.
+    #[test]
+    fn text_naming_an_unknown_set_is_an_error() {
+        let src = "venn-beta\nset A\ntext Q q1[\"orphan\"]\ntext B,A,B q2\nset B\ntext A,B q3\n";
+        let (venn, d) = parse(src).lower();
+        let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "unknown set `Q`: declare it with `set` first",
+                "unknown set `B`: declare it with `set` first",
+            ]
+        );
+        let ids: Vec<&str> = venn.texts.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["q3"]);
     }
 
     #[test]

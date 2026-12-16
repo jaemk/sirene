@@ -8,6 +8,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Layout assigns edge tracks in near-linear time: dense graphs (every node of one rank to every node of the next), stars, and nwdiag networks no longer take minutes.
+- SVG clip path ids are unique per drawing, so two inlined drawings with formulas no longer clip each other; SVG and PNG text keeps runs of spaces.
+- JSON and YAML tables with many nested values, long wrapped labels, text sequence notes with combining marks, repeated notes on one side of a node, and many overlapping text edges no longer grow quadratically.
+- Block diagrams bound `padding` and report a drawing too large to draw instead of overflowing; architecture edges and `in` find services and groups declared further down, and edge labels get room between boxes.
+- Mermaid class namespaces, use case boundaries, journey actors, and xychart series lower in linear time.
+- A sequence frame holds a participant created inside it; quadrant axis arrows are ASCII under `--charset ascii`; treemap text leaves out empty sections; venn `text` naming an undeclared set is an error.
 - Nested `\pmb`, many dashed table rules, and AsciiMath `text(...)` retries are bounded by the formula's work limits instead of running for minutes or exhausting memory; an unclosed `\verb` no longer makes lexing quadratic.
 - A `.tex` file that starts with a byte order mark reads its `$$...$$` wrapper.
 - Text in scripts the math fonts lack (Cyrillic, CJK, and others) gets a warning naming the characters instead of drawing nothing silently.

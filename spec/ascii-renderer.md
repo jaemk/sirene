@@ -34,9 +34,11 @@ A control character in a label (C0, DEL, or C1, other than the line breaks betwe
 written as a space and takes one column, in every diagram type, so the text never holds a
 terminal escape sequence. In drawings laid out on a grid, a combining mark is written after the
 character before it and takes no column; other zero-width characters (joiners, direction marks,
-variation selectors) are dropped. Tests: `control_characters_never_reach_the_output`,
-`sanitize_keeps_line_breaks_and_marks`, and `combining_marks_are_kept_in_labels` in
-`ascii/tests.rs`; `combining_marks_go_with_their_character` in `ascii/canvas.rs`.
+variation selectors) are dropped. Clearing cells (under a sequence note or header) drops their
+marks cell by cell, so it costs the cells cleared, not the marks drawn (LANGS-8). Tests:
+`control_characters_never_reach_the_output`, `sanitize_keeps_line_breaks_and_marks`, and
+`combining_marks_are_kept_in_labels` in `ascii/tests.rs`; `combining_marks_go_with_their_character`
+and `clears_among_many_marks_are_linear` in `ascii/canvas.rs`.
 
 ## ASCIIR-3 Nodes
 
@@ -65,7 +67,15 @@ Edges are drawn along their routes. Normal strokes use light lines, thick stroke
 (`=` in ASCII), and dotted strokes dashed lines (`.` and `:` in ASCII); invisible edges and their
 labels are not drawn. Arrowheads sit in the cell before the border: `▼▲►◄` (`v^><`) for points,
 `x` for crosses, `o` for circles. Lines that meet merge into junction characters, and an edge
-without an arrowhead at a node joins that node's border.
+without an arrowhead at a node joins that node's border. Edge lines are gathered as straight
+spans and merged before drawing, so edges over the same cells cost those cells once and the
+time grows with the canvas, not with the sum of the edges' lengths (LANGS-8). Tests:
+`overlapping_edges_draw_in_linear_time`, `spans_match_cells`, and `spans_draw_as_cells` in
+`ascii/mod.rs`.
+
+A note's dotted connector runs from its node, or from the note before it on the same side, to
+the note, so it never crosses another note's box. Tests: `notes_on_one_side_chain_their_connectors`
+in `ascii/mod.rs`.
 
 ## ASCIIR-5 Edge labels
 

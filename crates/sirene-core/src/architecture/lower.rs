@@ -19,6 +19,9 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Architecture, Vec<Diagnostic>) {
             l.arch.chart.title = text::frontmatter_title(tok.text());
         }
     }
+    // As Mermaid's `populateDb`: groups first, then services and junctions, then edges and
+    // `align`, so those may name what is declared below them. A group's parent is still
+    // looked up in order.
     for stmt in root.children() {
         match stmt.kind() {
             TITLE_STMT => {
@@ -32,13 +35,28 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Architecture, Vec<Diagnostic>) {
             ACC_DESCR_STMT => {
                 l.arch.chart.acc_descr = token(&stmt, ACC_TEXT).map(|t| t.text().trim().to_owned());
             }
-            ENTITY => l.declaration(&stmt),
+            ENTITY if is_group(&stmt) => l.declaration(&stmt),
+            _ => {}
+        }
+    }
+    for stmt in root.children() {
+        if stmt.kind() == ENTITY && !is_group(&stmt) {
+            l.declaration(&stmt);
+        }
+    }
+    for stmt in root.children() {
+        match stmt.kind() {
             RELATION_STMT => l.edge(&stmt),
             SETTING_STMT => l.align(&stmt),
             _ => {}
         }
     }
     (l.arch, l.diagnostics)
+}
+
+/// Whether a declaration is a `group`.
+fn is_group(stmt: &SyntaxNode) -> bool {
+    token(stmt, REQ_KW).is_some_and(|kw| kw.text() == "group")
 }
 
 #[derive(Default)]
@@ -101,6 +119,7 @@ impl Lowerer {
             ));
             return;
         }
+        // Every group is read before any service, so only a group's parent must be above it.
         let parent = parent_tok.and_then(|p| match self.groups.get(p.text()) {
             Some(&g) => Some(g),
             None => {
@@ -310,5 +329,42 @@ impl Lowerer {
             return;
         }
         self.arch.aligns.push(Align { row, nodes });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diagnostic::Severity;
+
+    /// Services, junctions, and edges may name what is declared below them; a group's parent
+    /// must be above it, as in Mermaid.
+    #[test]
+    fn later_declarations_are_found() {
+        let src = "architecture-beta\n\
+                   service x(server)[X] in later\n\
+                   y:R -- L:x{group}\n\
+                   align row y j\n\
+                   group inner in outer\n\
+                   group later(cloud)[Later]\n\
+                   group outer\n\
+                   service y(disk)[Y]\n\
+                   junction j in later\n";
+        let (a, d) = super::super::parse(src).lower();
+        let errors: Vec<&str> = d
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            errors,
+            ["no group `outer` declared above; drawing `inner` outside any group"]
+        );
+        let later = a.chart.subgraphs.iter().position(|s| s.id == "later");
+        assert_eq!(a.node_parent, [later, None, later]);
+        assert_eq!(
+            (a.chart.edges[0].from.as_str(), a.chart.edges[0].to.as_str()),
+            ("y", "later")
+        );
+        assert_eq!(a.aligns.len(), 1);
     }
 }

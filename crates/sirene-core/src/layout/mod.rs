@@ -51,14 +51,14 @@ impl Rect {
         Self { x, y, w, h }
     }
 
-    /// The last column.
+    /// The last column, saturating at the ends of `i32`.
     pub fn right(&self) -> i32 {
-        self.x + self.w - 1
+        last(self.x, self.w)
     }
 
-    /// The last row.
+    /// The last row, saturating at the ends of `i32`.
     pub fn bottom(&self) -> i32 {
-        self.y + self.h - 1
+        last(self.y, self.h)
     }
 
     pub fn contains(&self, p: Point) -> bool {
@@ -74,6 +74,12 @@ impl Rect {
     fn translate(self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
     }
+}
+
+/// `start + len - 1`, in i64 so a box drawn from sizes past `i32` does not overflow.
+fn last(start: i32, len: i32) -> i32 {
+    let end = i64::from(start) + i64::from(len) - 1;
+    end.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// An edge endpoint or layout item: a node or a cluster, by index.

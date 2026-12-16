@@ -353,11 +353,12 @@ impl Lowerer {
                     let message = format!("`{id}` is already in system boundary `{old}`");
                     self.warning(e.name.range, message);
                 }
-                _ => {
+                Some(_) => {}
+                // The boundary's subgraph exists before its elements, so an element joins it
+                // once, the first time it is placed.
+                None => {
                     el.parent = Some(p.to_owned());
-                    if let Some(&s) = self.subgraph_index.get(p)
-                        && !self.chart.subgraphs[s].members.contains(&id)
-                    {
+                    if let Some(&s) = self.subgraph_index.get(p) {
                         self.chart.subgraphs[s].members.push(id.clone());
                     }
                 }
@@ -1010,5 +1011,28 @@ mod tests {
         assert_eq!(chart.edges.len(), 1);
         assert_eq!(chart.edges[0].id.as_deref(), Some("e1"));
         assert!(chart.validate_edge_endpoints().is_ok());
+    }
+
+    #[test]
+    fn a_large_boundary_lowers_quickly() {
+        // 32000 elements in one boundary, each declared twice: over 10 s when each one
+        // scanned the boundary's members.
+        let mut src = String::from("usecase-beta\nsystemBoundary S\n");
+        for _ in 0..2 {
+            for i in 0..32_000 {
+                src.push_str(&format!("  u{i}(\"u {i}\")\n"));
+            }
+        }
+        src.push_str("end\n");
+        let started = std::time::Instant::now();
+        let lowered = crate::usecase::parse(&src).lower();
+        let elapsed = started.elapsed();
+        let members = &lowered.flowchart.subgraphs[0].members;
+        assert_eq!(members.len(), 32_000);
+        assert_eq!(members[31_999], "u31999");
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "lowering took {elapsed:?}"
+        );
     }
 }

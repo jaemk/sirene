@@ -43,7 +43,8 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
             .filter(|&h| h > 0)
             .map_or(0.0, |h| f64::from(h - 1))
     };
-    let pad = f64::from(b.padding);
+    let padding = b.drawn_padding();
+    let pad = f64::from(padding);
     let placed = layout::layout(
         b,
         &Sizes {
@@ -53,22 +54,25 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
             pad_y: pad,
         },
     );
+    if placed.too_large() {
+        return Err(crate::Error::new(format!(
+            "a block diagram {:.0}x{:.0} px is too large to draw (at most {} px a side)",
+            placed.width,
+            placed.height,
+            layout::MAX_SIZE
+        )));
+    }
 
-    let rect = |r: layout::Rect| Rect {
-        x: r.x.round() as i32,
-        y: r.y.round() as i32,
-        w: r.w.round() as i32 + 1,
-        h: r.h.round() as i32 + 1,
-    };
+    let cells = |r: layout::Rect| rect(r.x, r.y, r.w, r.h);
     let nodes: Vec<Rect> = placed
         .nodes
         .iter()
-        .map(|r| r.map(rect).unwrap_or_default())
+        .map(|r| r.map(cells).unwrap_or_default())
         .collect();
     let clusters: Vec<Rect> = (0..chart.subgraphs.len())
         .map(|s| {
             b.group_of(s)
-                .map_or_else(Rect::default, |g| rect(placed.groups[g]))
+                .map_or_else(Rect::default, |g| cells(placed.groups[g]))
         })
         .collect();
     let titles = (0..chart.subgraphs.len())
@@ -79,46 +83,37 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
                 let r = clusters[s];
                 Rect {
                     x: r.x,
-                    y: r.y + (b.padding / 2.0).round() as i32,
+                    y: r.y.saturating_add((padding / 2.0).round() as i32),
                     w: r.w,
-                    h: h.round() as i32 + 1,
+                    h: (h.round() as i32).saturating_add(1),
                 }
             })
         })
         .collect();
     let rects = ids(chart, &nodes, &clusters);
-    let center = |id: &str| -> Option<Point> {
-        let r = *rects.get(id)?;
-        Some(Point::new(r.x + (r.w - 1) / 2, r.y + (r.h - 1) / 2))
-    };
+    let middle = |id: &str| rects.get(id).map(|&r| center(r));
     let edges = chart
         .edges
         .iter()
         .map(|e| {
-            let (a, z) = (center(&e.from)?, center(&e.to)?);
+            let (a, z) = (middle(&e.from)?, middle(&e.to)?);
             if a == z {
                 return None;
             }
-            let label = e.label.as_ref().and_then(|l| px.edge_label(l)).map(|s| {
-                let mid = Point::new((a.x + z.x) / 2, (a.y + z.y) / 2);
-                Rect {
-                    x: mid.x - s.w / 2,
-                    y: mid.y - s.h / 2,
-                    w: s.w,
-                    h: s.h,
-                }
-            });
+            let label = e
+                .label
+                .as_ref()
+                .and_then(|l| px.edge_label(l))
+                .map(|s| label_at(a, z, s));
             Some(Route {
                 points: vec![a, z],
                 label,
             })
         })
         .collect();
+    let size = rect(0.0, 0.0, placed.width, placed.height);
     let layout = Layout {
-        size: Size::new(
-            placed.width.round() as i32 + 1,
-            placed.height.round() as i32 + 1,
-        ),
+        size: Size::new(size.w, size.h),
         nodes,
         clusters,
         titles,
@@ -179,6 +174,42 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
         scene.elements = out;
     }
     Ok(scene)
+}
+
+/// The cells of a box laid out in f64 pixels, one more each way to take in the far edge. Sizes
+/// past `i32` saturate rather than wrap.
+pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    // `as` saturates and maps NaN to 0.
+    Rect {
+        x: x.round() as i32,
+        y: y.round() as i32,
+        w: (w.round() as i32).saturating_add(1),
+        h: (h.round() as i32).saturating_add(1),
+    }
+}
+
+/// The middle cell of `r`.
+pub(super) fn center(r: Rect) -> Point {
+    let half = |a: i32, n: i32| {
+        // In i64, so a saturated box cannot overflow.
+        let c = (i64::from(a) + (i64::from(n) - 1) / 2).clamp(i32::MIN.into(), i32::MAX.into());
+        c as i32
+    };
+    Point::new(half(r.x, r.w), half(r.y, r.h))
+}
+
+/// A label `s` centered between `a` and `z`.
+pub(super) fn label_at(a: Point, z: Point, s: Size) -> Rect {
+    let mid = |a: i32, z: i32, n: i32| {
+        let c = (i64::from(a) + i64::from(z)) / 2 - i64::from(n) / 2;
+        c.clamp(i32::MIN.into(), i32::MAX.into()) as i32
+    };
+    Rect {
+        x: mid(a.x, z.x, s.w),
+        y: mid(a.y, z.y, s.h),
+        w: s.w,
+        h: s.h,
+    }
 }
 
 /// Each node's rectangle by id, then each subgraph's under an id no node has.
@@ -277,6 +308,58 @@ fn horizontal(b: BoxF, left: bool, right: bool) -> Vec<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagram::{self, Diagram};
+    use crate::scene::Approx;
+
+    fn model(src: &str) -> Block {
+        let Diagram::Block(b) = diagram::lower(src).diagram else {
+            panic!("not a block diagram")
+        };
+        b
+    }
+
+    /// A model built with a huge padding draws with it clamped, and a padding of 1e30 in the
+    /// source is warned about and not used.
+    #[test]
+    fn huge_padding_does_not_overflow() {
+        let mut b = model("block-beta\nblock:g[\"G\"]\na b\nend\na --> b\n");
+        for p in [1e30, f32::MAX, f32::INFINITY, f32::NAN, -1e30] {
+            b.padding = p;
+            let scene = block(&b, &Approx, &Theme::LIGHT).unwrap();
+            assert!(
+                scene.width.is_finite() && scene.width < 1e6,
+                "{p}: {}",
+                scene.width
+            );
+        }
+        let src = "---\nconfig:\n  block:\n    padding: 1e30\n---\nblock-beta\na b\na --> b\n";
+        assert!(block(&model(src), &Approx, &Theme::LIGHT).is_ok());
+    }
+
+    /// Nested groups with 40 blocks beside each are wider than `i32`: an error, not a panic.
+    #[test]
+    fn too_wide_a_nesting_is_an_error() {
+        let mut src = String::from("block-beta\n");
+        for g in 0..6 {
+            src.push_str(&format!("block:g{g}\n"));
+            for k in 0..40 {
+                src.push_str(&format!("c{g}_{k} "));
+            }
+            src.push('\n');
+        }
+        src.push_str(&"end\n".repeat(6));
+        let e = block(&model(&src), &Approx, &Theme::LIGHT).unwrap_err();
+        assert!(e.to_string().contains("too large"), "{e}");
+    }
+
+    #[test]
+    fn rects_saturate() {
+        let r = rect(1e20, -1e20, 1e20, f64::NAN);
+        assert_eq!((r.x, r.y, r.w, r.h), (i32::MAX, i32::MIN, i32::MAX, 1));
+        assert_eq!(center(r), Point::new(i32::MAX, i32::MIN));
+        let l = label_at(Point::new(i32::MAX, i32::MIN), center(r), Size::new(10, 4));
+        assert_eq!((l.x, l.y), (i32::MAX - 5, i32::MIN));
+    }
 
     #[test]
     fn arrows_point_where_asked() {

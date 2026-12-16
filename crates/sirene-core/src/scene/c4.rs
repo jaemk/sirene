@@ -13,7 +13,7 @@ use super::{
 use crate::c4::layout::{self, Sizes};
 use crate::c4::{Base, Body, C4};
 use crate::flowchart::{Label, Measure, Shape, Style};
-use crate::layout::{Layout, Point, Rect, Route, Size};
+use crate::layout::{Layout, Rect, Route, Size};
 
 /// An element's width, as in Mermaid.
 const WIDTH: f32 = 216.0;
@@ -224,19 +224,11 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
         },
     );
 
-    let rect = |r: layout::Rect| Rect {
-        x: r.x.round() as i32,
-        y: r.y.round() as i32,
-        w: r.w.round() as i32 + 1,
-        h: r.h.round() as i32 + 1,
-    };
-    let nodes: Vec<Rect> = placed.nodes.iter().map(|&r| rect(r)).collect();
-    let clusters: Vec<Rect> = placed.boundaries.iter().map(|&r| rect(r)).collect();
+    let cells = |r: layout::Rect| super::block::rect(r.x, r.y, r.w, r.h);
+    let nodes: Vec<Rect> = placed.nodes.iter().map(|&r| cells(r)).collect();
+    let clusters: Vec<Rect> = placed.boundaries.iter().map(|&r| cells(r)).collect();
     let rects = super::block::ids(&c.chart, &nodes, &clusters);
-    let center = |id: &str| -> Option<Point> {
-        let r = *rects.get(id)?;
-        Some(Point::new(r.x + (r.w - 1) / 2, r.y + (r.h - 1) / 2))
-    };
+    let center = |id: &str| rects.get(id).map(|&r| super::block::center(r));
     let edges = chart
         .edges
         .iter()
@@ -245,26 +237,20 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
             if a == z {
                 return None;
             }
-            let label = e.label.as_ref().and_then(|l| px.edge_label(l)).map(|s| {
-                let mid = Point::new((a.x + z.x) / 2, (a.y + z.y) / 2);
-                Rect {
-                    x: mid.x - s.w / 2,
-                    y: mid.y - s.h / 2,
-                    w: s.w,
-                    h: s.h,
-                }
-            });
+            let label = e
+                .label
+                .as_ref()
+                .and_then(|l| px.edge_label(l))
+                .map(|s| super::block::label_at(a, z, s));
             Some(Route {
                 points: vec![a, z],
                 label,
             })
         })
         .collect();
+    let size = super::block::rect(0.0, 0.0, placed.width, placed.height);
     let layout = Layout {
-        size: Size::new(
-            placed.width.round() as i32 + 1,
-            placed.height.round() as i32 + 1,
-        ),
+        size: Size::new(size.w, size.h),
         nodes,
         clusters,
         titles: vec![None; c.chart.subgraphs.len()],

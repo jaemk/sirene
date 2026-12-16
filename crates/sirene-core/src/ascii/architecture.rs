@@ -61,11 +61,20 @@ pub fn render(a: &Architecture, options: &Options) -> String {
         let s = cells.subgraph_title(&chart.subgraphs[g]);
         (f64::from(s.w + 2), 0.0)
     };
+    // A label in a gap keeps a cell of line and the arrowhead clear on each side.
+    let label = |e: usize| {
+        chart.edges[e]
+            .label
+            .as_ref()
+            .and_then(|l| cells.edge_label(l))
+            .map_or((0.0, 0.0), |s| (f64::from(s.w + 4), f64::from(s.h + 2)))
+    };
     let placed = layout::layout(
         a,
         &Sizes {
             node: &node,
             title: &title,
+            label: &label,
             gap_x: 6.0,
             gap_y: 3.0,
             pad: 2.0,
@@ -101,15 +110,23 @@ pub fn render(a: &Architecture, options: &Options) -> String {
                 // Centers of odd-sized boxes fall on half cells; take the middle cell.
                 .map(|&(x, y)| Point::new(x.floor() as i32, y.floor() as i32))
                 .collect();
-            // A box's right and bottom sides are its last column and row.
-            let pull = |p: &mut Point, side: Side| match side {
-                Side::Right => p.x -= 1,
-                Side::Bottom => p.y -= 1,
-                _ => {}
+            // An end is on the side of its box as drawn, which is rounded from the layout where
+            // the points are floored: a box's right and bottom sides are its last column and row.
+            let end = |p: Point, n: usize, side: Side, group: bool| {
+                let r = a.node_parent[n]
+                    .filter(|_| group)
+                    .and_then(|g| clusters.get(g).copied())
+                    .unwrap_or(nodes[n]);
+                match side {
+                    Side::Left => Point::new(r.x, p.y),
+                    Side::Right => Point::new(r.right(), p.y),
+                    Side::Top => Point::new(p.x, r.y),
+                    Side::Bottom => Point::new(p.x, r.bottom()),
+                }
             };
             let n = pts.len();
-            pull(&mut pts[0], port.from_side);
-            pull(&mut pts[n - 1], port.to_side);
+            pts[0] = end(pts[0], port.from, port.from_side, port.from_group);
+            pts[n - 1] = end(pts[n - 1], port.to, port.to_side, port.to_group);
             // Keep the runs next to the ends straight.
             if n > 2 {
                 if port.from_side.is_x() {
@@ -167,6 +184,20 @@ mod tests {
         assert_eq!(
             out,
             "┌────────────┐      ┌───┐\n│ A (server) ├─────►│ B │\n└────────────┘      └───┘\n"
+        );
+    }
+
+    /// A label between two boxes widens the gap, so the boxes and the arrowheads stay whole.
+    #[test]
+    fn labels_fit_between_boxes() {
+        let out = ascii("architecture-beta\nservice a[A]\nservice b[B]\na:R <-[uses data]-> L:b\n");
+        let row = out.lines().nth(1).unwrap_or_default();
+        assert_eq!(row, "│ A │◄─uses data─►│ B │", "{out}");
+        let out = ascii("architecture-beta\nservice a[A]\nservice b[B]\na:B -[uses data]-> T:b\n");
+        assert!(out.contains("uses data") && out.contains('▼'), "{out}");
+        assert!(
+            out.contains("└─┬─┘\n      │\n  uses data\n      ▼\n    ┌───┐"),
+            "{out}"
         );
     }
 }

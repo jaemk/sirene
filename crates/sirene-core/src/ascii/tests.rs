@@ -504,6 +504,34 @@ fn combining_marks_are_kept_in_labels() {
     assert_eq!(stripped, bare);
 }
 
+/// `rows` gives every line's middle at once, as `row` gives them one by one: titled and
+/// untitled tables, several sections, and rows holding formulas.
+#[test]
+fn rows_match_row_one_by_one() {
+    let sources = [
+        "@startjson\n{\"a\": 1, \"b\": [2, 3], \"c\": {\"d\": true}}\n@endjson\n",
+        "@startyaml\nk:\n  - a\n  - b: 0\nm: n\n@endyaml\n",
+        "classDiagram\n  class A {\n    +int x\n    +f() int\n  }\n  class B\n  A --> B\n",
+        "classDiagram\n  class A {\n    +$$x^2$$ y\n    +z\n    +g() $$\\frac{a}{b}$$\n  }\n",
+    ];
+    for src in sources {
+        let lowered = crate::diagram::lower(src);
+        let chart = lowered.diagram.graph().expect("a graph model");
+        assert!(chart.nodes.iter().any(|n| !n.sections.is_empty()), "{src}");
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let cells = Rows::new(charset);
+            let measure = CellsIn(&cells);
+            for node in &chart.nodes {
+                let all = measure.rows(node).expect("rows");
+                let one: Vec<i32> = (0..all.len() + 2)
+                    .map_while(|k| measure.row(node, k))
+                    .collect();
+                assert_eq!(all, one, "{src} {}", node.id);
+            }
+        }
+    }
+}
+
 /// The default options draw printable ASCII, as `sirene ascii` does; `UNICODE` draws box-drawing
 /// characters, as `sirene text` does.
 #[test]

@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "---\ntitle: Trivia\nconfig:\n  theme: forest\n---\n%%{init: {\"flowchart\": {\"curve\": \"linear\"}} }%%\n%% a comment before the header\nflowchart LR\n    %% an indented comment\n    A --> B;B --> C;\n\n    %%{ multi\n      line directive }%%\n    C --> D\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="311" height="100" viewBox="0 0 311 100" font-family="trebuchet ms, verdana, arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="311" height="100" viewBox="0 0 311 100" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="155.5" y="26" font-size="16.8" text-anchor="middle" dominant-baseline="central" fill="#333333">Trivia</text>
 <path d="M98 66 L89 70.5 L89 61.5 Z" fill="#333333"/>

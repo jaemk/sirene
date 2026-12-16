@@ -61,15 +61,14 @@ pub struct XyChart {
 impl XyChart {
     /// The number of positions along the x-axis.
     pub fn positions(&self) -> usize {
-        let longest = self
-            .series
-            .iter()
-            .map(|s| s.values.len())
-            .max()
-            .unwrap_or(0);
         match &self.x_axis {
             XAxis::Categories(c) if !c.is_empty() => c.len(),
-            _ => longest,
+            _ => self
+                .series
+                .iter()
+                .map(|s| s.values.len())
+                .max()
+                .unwrap_or(0),
         }
     }
 
