@@ -196,17 +196,37 @@ pub fn set_relationship_label(src: &str, edge: usize, label: &str) -> Option<Tex
             text,
         },
         None => {
-            let end = usize::from(stmt.text_range().end());
-            let end = src[..end].trim_end().len();
             let colon = crate::edits::token(&stmt, COLON).is_some();
             let text = if colon {
                 format!(" {text}")
             } else {
                 format!(" : {text}")
             };
-            TextEdit {
-                range: end..end,
-                text,
+            // After the last entity or `:`. A trailing `%%` comment would read as part of the
+            // label, so it moves to its own line after the statement.
+            let tokens: Vec<SyntaxToken> = stmt
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .collect();
+            let last = tokens.iter().rfind(|t| !t.kind().is_trivia())?;
+            let end = usize::from(last.text_range().end());
+            let comment = tokens
+                .iter()
+                .find(|t| t.kind() == COMMENT && usize::from(t.text_range().start()) >= end);
+            match comment {
+                Some(c) => TextEdit {
+                    range: end..usize::from(c.text_range().end()),
+                    text: format!(
+                        "{text}{}{}{}",
+                        crate::edits::newline(src),
+                        crate::edits::indent(src, end),
+                        c.text()
+                    ),
+                },
+                None => TextEdit {
+                    range: end..end,
+                    text,
+                },
             }
         }
     };
@@ -382,6 +402,15 @@ mod tests {
             "erDiagram\n    A ||--o{ B : \"has\"\n"
         );
         assert!(set_relationship_label(SRC, 9, "x").is_none());
+    }
+
+    #[test]
+    fn labels_a_relationship_ahead_of_a_comment() {
+        let src = "erDiagram\n    A ||--o{ B %% x\n";
+        let out = apply(src, set_relationship_label(src, 0, "has"));
+        // A comment after the label would be part of it: it moves to its own line.
+        assert_eq!(out, "erDiagram\n    A ||--o{ B : \"has\"\n    %% x\n");
+        assert_eq!(chart(&out).edges[0].label.as_ref().unwrap().text, "has");
     }
 
     #[test]

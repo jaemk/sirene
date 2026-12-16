@@ -137,51 +137,38 @@ impl Gantt {
         Some((start, if end > start { end } else { start + time::DAY }))
     }
 
-    /// Whether `t`'s day is excluded (Mermaid's `isInvalidDate`, MGANTT-3).
+    /// Whether `t`'s day is excluded (Mermaid's `isInvalidDate`, MGANTT-3). Reads `excludes`
+    /// and `includes` each call; to check many days, use [`Gantt::exclusions`] once.
     pub fn is_excluded(&self, t: Time) -> bool {
-        let n = t.div_euclid(time::DAY);
-        if self.open_days.contains(&n) {
-            return false;
+        self.exclusions().contains(t)
+    }
+
+    /// `excludes` and `includes` read once, so that each day checked costs no more than a
+    /// few lookups.
+    pub(crate) fn exclusions(&self) -> Exclusions<'_> {
+        let mut weekdays = 0u8;
+        for e in &self.excludes {
+            if e == "weekends" {
+                // ISO weekdays (Monday 1 to Sunday 7) to weekdays from Sunday 0.
+                for iso in [self.weekend, self.weekend + 1] {
+                    weekdays |= 1 << iso.rem_euclid(7);
+                }
+            } else if let Some(d) = time::weekday_of(e) {
+                weekdays |= 1 << d;
+            }
         }
-        if self.closed_days.contains(&n) {
-            return true;
-        }
-        if self.excludes.is_empty() {
-            return false;
-        }
-        // Only lists naming dates need the day written out.
-        let dated = !self.includes.is_empty()
-            || self
-                .excludes
-                .iter()
-                .any(|e| e != "weekends" && time::weekday_of(e).is_none());
-        // A date is matched as written in `dateFormat` and as `YYYY-MM-DD`, so a list of days
-        // works when the format also holds a time.
-        let (written, iso_date) = if dated {
-            (
-                time::format_dayjs(t, &self.date_format).to_lowercase(),
-                time::format_dayjs(t, "YYYY-MM-DD"),
-            )
+        // Without `excludes`, `includes` lifts nothing.
+        let includes: &[String] = if self.excludes.is_empty() {
+            &[]
         } else {
-            (String::new(), String::new())
+            &self.includes
         };
-        let listed =
-            |list: &[String]| dated && (list.contains(&written) || list.contains(&iso_date));
-        if listed(&self.includes) {
-            return false;
+        Exclusions {
+            gantt: self,
+            weekdays,
+            excluded: ListedDays::new(&self.excludes, &self.date_format, self.now),
+            included: ListedDays::new(includes, &self.date_format, self.now),
         }
-        // ISO weekday: Monday 1 to Sunday 7.
-        let iso = match time::weekday(t) {
-            0 => 7,
-            n => n,
-        };
-        if self.excludes.iter().any(|e| e == "weekends")
-            && (iso == self.weekend || iso == self.weekend + 1)
-        {
-            return true;
-        }
-        let day = time::weekday_name(time::weekday(t));
-        self.excludes.iter().any(|e| e.eq_ignore_ascii_case(day)) || listed(&self.excludes)
     }
 
     /// The axis ticks (MGANTT-4).
@@ -210,13 +197,14 @@ impl Gantt {
         if self.excludes.is_empty() && self.closed_days.is_empty() {
             return Vec::new();
         }
+        let exclusions = self.exclusions();
         let mut out = Vec::new();
         let mut d = start;
         for _ in 0..MAX_EXCLUDED_SCAN {
             if d > end {
                 break;
             }
-            if self.is_excluded(d) {
+            if exclusions.contains(d) {
                 out.push(d);
             }
             let Some(next) = d.checked_add(time::DAY) else {
@@ -254,6 +242,73 @@ impl Gantt {
             }
         }
         out
+    }
+}
+
+/// A chart's `excludes` and `includes`, read for checking days (MGANTT-3).
+#[derive(Debug, Clone)]
+pub(crate) struct Exclusions<'a> {
+    gantt: &'a Gantt,
+    /// Weekdays excluded by name or by `weekends`, bit 0 for Sunday.
+    weekdays: u8,
+    excluded: ListedDays,
+    included: ListedDays,
+}
+
+impl Exclusions<'_> {
+    /// Whether `t`'s day is excluded (Mermaid's `isInvalidDate`, MGANTT-3).
+    pub(crate) fn contains(&self, t: Time) -> bool {
+        let g = self.gantt;
+        let n = t.div_euclid(time::DAY);
+        if g.open_days.contains(&n) {
+            return false;
+        }
+        if g.closed_days.contains(&n) {
+            return true;
+        }
+        if g.excludes.is_empty() || self.included.contains(t, n, &g.date_format) {
+            return false;
+        }
+        self.weekdays & (1 << time::weekday(t)) != 0 || self.excluded.contains(t, n, &g.date_format)
+    }
+}
+
+/// The dates of an `excludes` or `includes` list. A date is matched as written in `dateFormat`
+/// and as `YYYY-MM-DD`, so a list of days works when the format also holds a time.
+#[derive(Debug, Clone, Default)]
+struct ListedDays {
+    /// The days written as `YYYY-MM-DD`, as day numbers.
+    iso: HashSet<i64>,
+    /// The entries that read in `dateFormat`, and their days.
+    written: HashSet<String>,
+    written_days: HashSet<i64>,
+}
+
+impl ListedDays {
+    fn new(list: &[String], date_format: &str, now: Time) -> Self {
+        let mut out = ListedDays::default();
+        for e in list {
+            if e == "weekends" || time::weekday_of(e).is_some() {
+                continue;
+            }
+            if let Some(t) = time::parse_dayjs(e, "YYYY-MM-DD", now) {
+                out.iso.insert(t.div_euclid(time::DAY));
+            }
+            if let Some(t) = time::parse_dayjs_any_case(e, date_format, now) {
+                out.written_days.insert(t.div_euclid(time::DAY));
+                out.written.insert(e.clone());
+            }
+        }
+        out
+    }
+
+    /// Whether `t`, on day `n`, is listed. Writes `t` out only on a day an entry names.
+    fn contains(&self, t: Time, n: i64, date_format: &str) -> bool {
+        self.iso.contains(&n)
+            || (self.written_days.contains(&n)
+                && self
+                    .written
+                    .contains(&time::format_dayjs(t, date_format).to_lowercase()))
     }
 }
 
@@ -381,6 +436,50 @@ mod tests {
         g.excludes = vec!["saturday".to_owned()];
         g.includes = vec!["1970-01-03".to_owned()];
         assert!(!g.is_excluded(2 * time::DAY));
+    }
+
+    #[test]
+    fn listed_days_in_any_case_and_at_their_time() {
+        // Day 2 is 1970-01-03; entries are lowercase, month names are not.
+        let mut g = chart(14, &["03 jan 1970"]);
+        g.date_format = "DD MMM YYYY".to_owned();
+        assert!(g.is_excluded(2 * time::DAY));
+        assert!(!g.is_excluded(time::DAY));
+        // An entry with a time matches that time of its day, as written in `dateFormat`.
+        let mut g = chart(14, &["1970-01-03 10:00"]);
+        g.date_format = "YYYY-MM-DD HH:mm".to_owned();
+        assert!(g.is_excluded(2 * time::DAY + 10 * time::HOUR));
+        assert!(!g.is_excluded(2 * time::DAY));
+        // `weekends` from Friday.
+        let mut g = chart(14, &["weekends"]);
+        g.weekend = 5;
+        let off: Vec<bool> = (0..7).map(|d| g.is_excluded(d * time::DAY)).collect();
+        // Thursday 1970-01-01 to Wednesday.
+        assert_eq!(off, [false, true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_long_excludes_list_lowers_quickly() {
+        // 1000 dates, none in a task of a million days: once over 100 s in a debug build.
+        let first = time::parse_iso("1990-01-01").unwrap_or_default();
+        let dates: Vec<String> = (0..1000)
+            .map(|i| time::format_dayjs(first + i * 3 * time::DAY, "YYYY-MM-DD"))
+            .collect();
+        let src = format!(
+            "gantt\n  dateFormat YYYY-MM-DD\n  excludes {}\n  section A\n  Long : a1, 2000-01-01, 1000000d\n",
+            dates.join(" ")
+        );
+        let started = std::time::Instant::now();
+        let (g, diagnostics) = parse(&src).lower_at(0);
+        let elapsed = started.elapsed();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(g.excludes.len(), 1000);
+        let task = &g.sections[0].tasks[0];
+        assert_eq!(task.end - task.start, 1_000_000 * time::DAY);
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "took {elapsed:?}"
+        );
     }
 
     #[test]

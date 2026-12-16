@@ -55,7 +55,8 @@ other key are warnings. Tests: `metadata`, `edge_ids`, `errors`.
 Edges run from source to target. Each dash past two in `-->`, `<--`, and `--` (the right
 operator in a labelled form) adds one to the edge's minimum length. `include` and `extend` join
 two use cases, a generalization two actors or two use cases, and a JSON table takes only `-->`,
-`<--`, and `--`; otherwise a warning. `:::` on an undeclared endpoint is a warning. Tests:
+`<--`, and `--`; otherwise a warning. A relationship to an edge id is a warning and is not
+drawn. `:::` on an undeclared endpoint is a warning. Tests:
 `relationships`, `errors`.
 
 ## MUSE-5 Notes and JSON tables

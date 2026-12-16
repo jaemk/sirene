@@ -200,8 +200,16 @@ fn table_row(line: &str) -> Option<Vec<Vec<Run>>> {
         });
         from = next;
     };
+    // The formulas are in order and apart: one index walks them beside the bars (LANGS-8).
+    let mut next = 0;
     for (i, c) in inner.char_indices() {
-        if c == '|' && !formulas.iter().any(|f| f.contains(&i)) {
+        if c != '|' {
+            continue;
+        }
+        while formulas.get(next).is_some_and(|f| f.end <= i) {
+            next += 1;
+        }
+        if !formulas.get(next).is_some_and(|f| f.contains(&i)) {
             cut(i, i + 1);
         }
     }
@@ -445,5 +453,28 @@ mod tests {
         // The bars of the formula are not cell breaks.
         assert!(l[1].cells[1][0].span.text.contains("|x|"));
         assert!(l[0].runs.is_empty());
+    }
+
+    #[test]
+    fn bars_between_and_inside_several_formulas() {
+        let row = table_row("|<math>|a|</math>| b |<latex>|c|</latex>|d|").unwrap_or_default();
+        let texts: Vec<String> = row
+            .iter()
+            .map(|c| c.iter().map(|r| r.span.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts.len(), 4);
+        assert!(texts[0].contains("|a|") && texts[2].contains("|c|"));
+        assert_eq!((texts[1].as_str(), texts[3].as_str()), ("b", "d"));
+    }
+
+    #[test]
+    fn many_bars_before_many_formulas_are_linear() {
+        // Each bar was checked against every formula (LANGS-8).
+        let mut line = "|x".repeat(20_000);
+        line.push('|');
+        line.push_str(&"<math>x</math>".repeat(20_000));
+        let start = std::time::Instant::now();
+        assert_eq!(table_row(&line).map(|r| r.len()), Some(20_001));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }

@@ -26,11 +26,14 @@ parser's unit tests.
 
 `venn::parse(src).lower()` gives a `venn::Venn`: the title (the `title` statement over
 frontmatter), the subsets with sorted set names, sizes, and labels, the text nodes, and the
-styles. A size defaults to 10 divided by the square of the number of sets. A union needs two or
-more sets, at most 8, each declared by an earlier `set`; otherwise it is an error and left out.
-A size over 1e100 is an error, and the default size is used. A diagram has at most 64 sets; a
-`set` naming another one is an error and left out. Tests: `model`, `unknown_sets`,
-`sets_are_bounded`.
+styles. A size defaults to 10 divided by the square of the number of sets. A set or union given
+again (the same sorted sets) is one subset, in its first place, with the last size and the last
+label given. A union needs two or more sets, at most 8, each declared by an earlier `set` and
+named once; otherwise it is an error and left out. A size over 1e100 is an error, and the
+default size is used. A diagram has at most 64 sets and 128 unions; a new `set` or `union` past
+those is an error and left out (LANGS-8). Tests: `model`, `unknown_sets`,
+`sets_are_bounded`, `unions_are_bounded`, `repeats_merge`,
+`a_union_naming_a_set_twice_is_an_error`.
 
 ## MVENN-3 Layout
 

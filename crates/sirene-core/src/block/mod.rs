@@ -82,8 +82,17 @@ pub struct Block {
 }
 
 impl Block {
-    /// The group drawn for `chart.subgraphs[i]`.
+    /// The group drawn for `chart.subgraphs[i]`. Lowering keeps group `i + 1` for it, so this
+    /// takes constant time; a model built otherwise is searched.
     pub fn group_of(&self, subgraph: usize) -> Option<usize> {
+        let g = subgraph.checked_add(1)?;
+        if self
+            .groups
+            .get(g)
+            .is_some_and(|x| x.subgraph == Some(subgraph))
+        {
+            return Some(g);
+        }
         self.groups
             .iter()
             .position(|g| g.subgraph == Some(subgraph))
@@ -127,4 +136,41 @@ impl Parse {
 pub fn parse(src: &str) -> Parse {
     let (green, diagnostics) = parser::parse(src);
     Parse { green, diagnostics }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lowering keeps groups in step with subgraphs, so finding each group is constant time;
+    /// the scene asks for every group, which was quadratic in sibling groups.
+    #[test]
+    fn group_of_is_constant_time_for_lowered_groups() {
+        let n = 20_000;
+        let src = format!("block-beta\n{}", "block\nend\n".repeat(n));
+        let (b, _) = parse(&src).lower();
+        assert_eq!(b.chart.subgraphs.len(), n);
+        let start = std::time::Instant::now();
+        for s in 0..n {
+            assert_eq!(b.group_of(s), Some(s + 1));
+        }
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(b.group_of(n), None);
+        assert_eq!(b.group_of(usize::MAX), None);
+    }
+
+    #[test]
+    fn group_of_searches_a_model_built_otherwise() {
+        let group = |s| Group {
+            subgraph: Some(s),
+            ..Group::default()
+        };
+        let b = Block {
+            groups: vec![Group::default(), group(1), group(0)],
+            ..Block::default()
+        };
+        assert_eq!(b.group_of(0), Some(2));
+        assert_eq!(b.group_of(1), Some(1));
+        assert_eq!(b.group_of(2), None);
+    }
 }

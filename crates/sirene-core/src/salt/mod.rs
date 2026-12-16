@@ -332,14 +332,15 @@ impl Parser<'_> {
                 let grid = self.grid(depth + 1);
                 self.skip_spaces();
                 if !matches!(self.peek(), None | Some(b'|' | b'\n' | b'}')) {
-                    let range = self.rest_of_line();
-                    self.d.push(Diagnostic::warning(
-                        range,
-                        "text after a nested grid is ignored",
-                    ));
+                    let start = self.at;
                     while !matches!(self.peek(), None | Some(b'|' | b'\n' | b'}')) {
                         self.at += 1;
                     }
+                    let end = self.text[start..self.at].trim_end().len() + start;
+                    self.d.push(Diagnostic::warning(
+                        self.range(start, end),
+                        "text after a nested grid is ignored",
+                    ));
                 }
                 Widget::Grid(grid)
             } else {
@@ -553,5 +554,24 @@ mod tests {
         let deep = "{".repeat(200);
         let (_, d) = parse(&deep);
         assert!(d.iter().any(|d| d.message.contains("nest more than")));
+    }
+
+    #[test]
+    fn text_after_a_nested_grid_covers_only_that_cell() {
+        let (w, d) = parse("{\n{a} x |{b} yy | c\n}");
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(
+            d.iter()
+                .all(|d| d.message == "text after a nested grid is ignored")
+        );
+        assert_eq!(d[0].range, TextRange::new(6.into(), 7.into()));
+        assert_eq!(d[1].range, TextRange::new(13.into(), 15.into()));
+        assert_eq!(w.root.rows[0].len(), 3);
+        // Many on one line stay linear.
+        let src = format!("{{\n{}\n}}", "{a} x|".repeat(50_000));
+        let started = std::time::Instant::now();
+        let (_, d) = parse(&src);
+        assert_eq!(d.len(), 50_000);
+        assert!(started.elapsed().as_secs() < 5);
     }
 }

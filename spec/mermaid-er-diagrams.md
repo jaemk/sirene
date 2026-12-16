@@ -12,7 +12,8 @@ corpus under `crates/sirene-core/tests/fixtures/er/` (LANGS-6).
   `--` is identifying, `..`, `.-`, and `-.` non-identifying. The word forms are accepted too:
   `zero or one`, `one or zero`, `zero or more`, `zero or many`, `one or more`, `one or many`,
   `only one`, `many(0)`, `many(1)`, `many`, `one`, `0+`, `1+`, `1`, joined by `to` (identifying)
-  or `optionally to` (non-identifying). The label after `:` may be quoted.
+  or `optionally to` (non-identifying), the words separated by any whitespace, tabs
+  included. The label after `:` may be quoted.
 - Entities: `A`, `"Quoted name"`, an alias `A[Alias]` or `A["Alias"]`, and attribute blocks
   `A { string name PK, FK "comment" }`, one attribute per line: type, name, keys (`PK`, `FK`,
   `UK`, comma separated), and an optional quoted comment. `~T~` in a type is `<T>`.

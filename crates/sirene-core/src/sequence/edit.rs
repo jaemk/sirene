@@ -170,15 +170,35 @@ pub fn set_participant_label(src: &str, id: &str, label: &str) -> Option<TextEdi
         },
         None if text.is_empty() || text == id => return None,
         None => {
-            let end = usize::from(decl.text_range().end());
-            let end = doc.src[..end].trim_end().len();
-            TextEdit {
-                range: end..end,
-                text: format!(" as {text}"),
-            }
+            let alias = format!(" as {text}");
+            after_statement(doc.src, decl, &alias, doc.newline)?
         }
     };
     (edit.apply(src) != src).then_some(edit)
+}
+
+/// Adds `text` to the end of `stmt`, after its last token. A trailing `%%` comment would read
+/// as part of an alias, so it moves to its own line after the statement.
+fn after_statement(src: &str, stmt: &SyntaxNode, text: &str, newline: &str) -> Option<TextEdit> {
+    let tokens: Vec<SyntaxToken> = stmt
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .collect();
+    let last = tokens.iter().rfind(|t| !t.kind().is_trivia())?;
+    let end = usize::from(last.text_range().end());
+    let comment = tokens
+        .iter()
+        .find(|t| t.kind() == COMMENT && usize::from(t.text_range().start()) >= end);
+    Some(match comment {
+        Some(c) => TextEdit {
+            range: end..usize::from(c.text_range().end()),
+            text: format!("{text}{newline}{}{}", indent(src, end), c.text()),
+        },
+        None => TextEdit {
+            range: end..end,
+            text: text.to_owned(),
+        },
+    })
 }
 
 /// Sets the text of message `n`. `None` when there is no such message or nothing changes.
@@ -422,6 +442,22 @@ mod tests {
         assert_eq!(set_participant_label(SRC, "B", "B"), None);
         assert_eq!(set_participant_label(SRC, "Z", "Zed"), None);
         assert_eq!(set_participant_label(SRC, "A", "Alice"), None);
+    }
+
+    #[test]
+    fn labels_a_participant_ahead_of_a_comment() {
+        let src =
+            "sequenceDiagram\n    participant A@{ \"type\": \"database\" } %% db\n    A->>A: hi\n";
+        let out = apply(src, set_participant_label(src, "A", "Ann"));
+        // A comment after the alias would be part of it: it moves to its own line.
+        assert!(
+            out.contains("participant A@{ \"type\": \"database\" } as Ann\n    %% db\n    A->>A"),
+            "{out}"
+        );
+        assert_eq!(seq(&out).participants[0].label, ["Ann"]);
+        let plain = "sequenceDiagram\n    participant A\n    A->>A: hi\n";
+        let out = apply(plain, set_participant_label(plain, "A", "Ann"));
+        assert!(out.contains("    participant A as Ann\n    A->>A"), "{out}");
     }
 
     #[test]

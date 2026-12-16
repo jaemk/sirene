@@ -6,7 +6,7 @@ use rowan::TextRange;
 
 use super::parser::text_of;
 use super::time::{self, Interval, Time};
-use super::{Gantt, Section, Tags, Task, TodayMarker};
+use super::{Exclusions, Gantt, Section, Tags, Task, TodayMarker};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::text;
 use crate::syntax::SyntaxKind::*;
@@ -396,6 +396,7 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
     }
     let mut ready: VecDeque<usize> = (0..raws.len()).filter(|&i| waiting[i] == 0).collect();
     let mut endless = false;
+    let exclusions = g.exclusions();
     // The days `excludes` may still be applied to, over every task.
     let mut days_left = MAX_CHART_DAYS;
     while let Some(i) = ready.pop_front() {
@@ -461,7 +462,7 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
             let moved = if manual || g.excludes.is_empty() || endless {
                 None
             } else {
-                match skip_excluded(g, start, end, &mut days_left) {
+                match skip_excluded(g, &exclusions, start, end, &mut days_left) {
                     Ok(moved) => Some(moved),
                     Err(TooLong) => {
                         diagnostics.push(Diagnostic::warning(
@@ -534,6 +535,7 @@ use Unmoved::*;
 /// walked are taken from `days_left`.
 fn skip_excluded(
     g: &Gantt,
+    exclusions: &Exclusions,
     start: Time,
     mut end: Time,
     days_left: &mut i64,
@@ -550,7 +552,7 @@ fn skip_excluded(
         if !excluded {
             drawn = end;
         }
-        excluded = g.is_excluded(day);
+        excluded = exclusions.contains(day);
         if excluded {
             end += time::DAY;
             run += 1;

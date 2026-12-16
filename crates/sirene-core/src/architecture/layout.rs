@@ -238,13 +238,21 @@ impl<'a> Ctx<'a> {
             }
             p
         };
+        // While placing, cells are only taken, so a walk from a cell resumes where the last
+        // one from it stopped: many neighbors pushed aside from one cell walk once in all.
+        let mut resume: HashMap<(Step, Step), Step> = HashMap::new();
+        let mut place = |taken: &HashMap<(i32, i32), Cell>, p: (i32, i32), d: (i32, i32)| {
+            let q = free(taken, resume.get(&(p, d)).copied().unwrap_or(p), d);
+            resume.insert((p, d), q);
+            q
+        };
         // The column right of every one taken so far.
         let mut col = 0;
         for &start in &cells {
             if at.contains_key(&start) {
                 continue;
             }
-            let p = free(&taken, (col, 0), (1, 0));
+            let p = place(&taken, (col, 0), (1, 0));
             at.insert(start, p);
             taken.insert(p, start);
             col = col.max(p.0 + 1);
@@ -260,7 +268,7 @@ impl<'a> Ctx<'a> {
                     let want = (here.0 + d.0, here.1 + d.1);
                     let p = if taken.contains_key(&want) {
                         let aside = (d.1.abs(), d.0.abs());
-                        free(&taken, (want.0 + aside.0, want.1 + aside.1), aside)
+                        place(&taken, (want.0 + aside.0, want.1 + aside.1), aside)
                     } else {
                         want
                     };
@@ -404,12 +412,99 @@ pub fn layout(arch: &Architecture, s: &Sizes) -> Placed {
         edges: Vec::new(),
     };
     assign(&root, (0.0, 0.0), &done, &mut placed);
+    let boxes = Boxes::new(&placed.nodes);
     placed.edges = arch
         .ports
         .iter()
-        .map(|p| route(arch, s, &placed, p))
+        .map(|p| route(arch, s, &placed, &boxes, p))
         .collect();
     placed
+}
+
+/// Boxes by the slabs of one axis they cross: between two box edges, or on one. Boxes that
+/// cross one slab overlap on that axis, so they do not overlap on the other, and a line through
+/// the slab meets them in order.
+struct Slabs {
+    /// Every box edge on this axis, sorted, once each.
+    cuts: Vec<f64>,
+    /// Slab `2j` is before cut `j`, slab `2j + 1` on it. Each holds the boxes that cross it, by
+    /// start and end on the other axis, sorted by start, with the furthest end so far.
+    slabs: Vec<Vec<(f64, f64, f64, usize)>>,
+}
+
+impl Slabs {
+    fn new(spans: impl Iterator<Item = (f64, f64, f64, f64)> + Clone) -> Slabs {
+        let mut cuts: Vec<f64> = spans.clone().flat_map(|(lo, hi, _, _)| [lo, hi]).collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        let mut slabs = vec![Vec::new(); 2 * cuts.len() + 1];
+        let cut = |x: f64| cuts.partition_point(|&c| c < x);
+        for (i, (lo, hi, start, end)) in spans.enumerate() {
+            // From the slab after `lo` to the one before `hi`.
+            for slab in slabs.iter_mut().take(2 * cut(hi) + 1).skip(2 * cut(lo) + 2) {
+                slab.push((start, end, 0.0, i));
+            }
+        }
+        for slab in &mut slabs {
+            slab.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut reach = f64::NEG_INFINITY;
+            for e in slab.iter_mut() {
+                reach = reach.max(e.1);
+                e.2 = reach;
+            }
+        }
+        Slabs { cuts, slabs }
+    }
+
+    /// Whether a line at `x` on this axis, from `y0` to `y1` on the other, runs through the
+    /// inside of a box that `skip` does not name.
+    fn hits(&self, x: f64, y0: f64, y1: f64, skip: impl Fn(usize) -> bool) -> bool {
+        let j = self.cuts.partition_point(|&c| c < x);
+        let on = self.cuts.get(j) == Some(&x);
+        let Some(slab) = self.slabs.get(2 * j + usize::from(on)) else {
+            return false;
+        };
+        let end = slab.partition_point(|e| e.0 < y1);
+        slab[..end]
+            .iter()
+            .rev()
+            .take_while(|e| e.2 > y0)
+            .any(|e| e.1 > y0 && !skip(e.3))
+    }
+}
+
+/// Node boxes, indexed for asking which an edge segment runs through.
+struct Boxes<'a> {
+    nodes: &'a [Rect],
+    /// For vertical segments, by x; for horizontal ones, by y.
+    by_x: Slabs,
+    by_y: Slabs,
+}
+
+impl<'a> Boxes<'a> {
+    fn new(nodes: &'a [Rect]) -> Boxes<'a> {
+        Boxes {
+            nodes,
+            by_x: Slabs::new(nodes.iter().map(|r| (r.x, r.right(), r.y, r.bottom()))),
+            by_y: Slabs::new(nodes.iter().map(|r| (r.y, r.bottom(), r.x, r.right()))),
+        }
+    }
+
+    /// Whether the segment from `u` to `v` runs through a node `skip` does not name.
+    fn blocked(&self, u: Xy, v: Xy, skip: impl Fn(usize) -> bool) -> bool {
+        let (x0, x1) = (u.0.min(v.0), u.0.max(v.0));
+        let (y0, y1) = (u.1.min(v.1), u.1.max(v.1));
+        if x0 == x1 {
+            self.by_x.hits(x0, y0, y1, skip)
+        } else if y0 == y1 {
+            self.by_y.hits(y0, x0, x1, skip)
+        } else {
+            self.nodes
+                .iter()
+                .enumerate()
+                .any(|(i, r)| !skip(i) && x0 < r.right() && x1 > r.x && y0 < r.bottom() && y1 > r.y)
+        }
+    }
 }
 
 /// An edge's path: out of one side, with one or two turns, into the other.
@@ -417,6 +512,7 @@ fn route(
     arch: &Architecture,
     s: &Sizes,
     placed: &Placed,
+    boxes: &Boxes,
     p: &super::Port,
 ) -> (Vec<(f64, f64)>, (f64, f64)) {
     let end = |n: usize, side: Side, group: bool| -> (f64, f64) {
@@ -444,13 +540,7 @@ fn route(
     let a = end(p.from, p.from_side, p.from_group);
     let b = end(p.to, p.to_side, p.to_group);
     // Whether the segment from `u` to `v` (one axis) runs through a node other than the ends.
-    let blocked = |u: (f64, f64), v: (f64, f64)| {
-        let (x0, x1) = (u.0.min(v.0), u.0.max(v.0));
-        let (y0, y1) = (u.1.min(v.1), u.1.max(v.1));
-        placed.nodes.iter().enumerate().any(|(i, r)| {
-            i != p.from && i != p.to && x0 < r.right() && x1 > r.x && y0 < r.bottom() && y1 > r.y
-        })
-    };
+    let blocked = |u: (f64, f64), v: (f64, f64)| boxes.blocked(u, v, |i| i == p.from || i == p.to);
     // The middle turn, or one in the gap beside either end when the middle one runs through a
     // node.
     let turn = |mid: f64, near_a: f64, near_b: f64, path: &dyn Fn(f64) -> Vec<(f64, f64)>| {
@@ -571,6 +661,65 @@ mod tests {
         // The edge ends at the group's side, level with `b`.
         let path = &p.edges[1].0;
         assert_eq!(path.last().unwrap().0, g.right());
+    }
+
+    /// The slab index answers as checking every box does.
+    #[test]
+    fn indexed_boxes_match_a_scan() {
+        let mut seed = 3u64;
+        let mut rand = |m: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % m) as f64
+        };
+        for _ in 0..50 {
+            // A grid of boxes with shared edges, some of them empty.
+            let nodes: Vec<Rect> = (0..30)
+                .map(|_| Rect {
+                    x: 4.0 * rand(6),
+                    y: 4.0 * rand(6),
+                    w: 2.0 * rand(4),
+                    h: 2.0 * rand(4),
+                })
+                .collect();
+            let boxes = Boxes::new(&nodes);
+            for _ in 0..200 {
+                let u = (rand(26), rand(26));
+                let v = if rand(2) == 0.0 {
+                    (u.0, rand(26))
+                } else {
+                    (rand(26), u.1)
+                };
+                let skip = |i: usize| i == 3;
+                let (x0, x1) = (u.0.min(v.0), u.0.max(v.0));
+                let (y0, y1) = (u.1.min(v.1), u.1.max(v.1));
+                let scan = nodes.iter().enumerate().any(|(i, r)| {
+                    !skip(i) && x0 < r.right() && x1 > r.x && y0 < r.bottom() && y1 > r.y
+                });
+                assert_eq!(boxes.blocked(u, v, skip), scan, "{u:?} {v:?} {nodes:?}");
+            }
+        }
+    }
+
+    /// Many neighbors on one side of a hub: each is pushed below the last without walking past
+    /// all of them, and each edge is checked against the boxes near it only.
+    #[test]
+    fn a_crowded_hub_lays_out_quickly() {
+        let n = 8000;
+        let mut src = String::from("architecture-beta\nservice hub\n");
+        for i in 0..n {
+            src.push_str(&format!("service s{i}\n"));
+        }
+        for i in 0..n {
+            src.push_str(&format!("hub:R -- L:s{i}\n"));
+        }
+        let start = std::time::Instant::now();
+        let (_, p) = placed(&src);
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        // One column right of the hub, one row each.
+        for i in 1..=n {
+            assert_eq!(p.nodes[i].x, 14.0);
+            assert_eq!(p.nodes[i].y, 14.0 * (i - 1) as f64);
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ editor a block diagram is read-only on the drawing side.
 | `a:2` | a block 2 columns wide |
 | `space`, `space:2` | an empty column, or 2 |
 | `a<["Label"]>(right)` | a block arrow pointing `right`, `left`, `up`, `down`, `x` (both across), or `y` (both up and down); several directions are allowed |
-| `block:id["Title"]` ... `end`, `block` ... `end` | a group of blocks with its own columns |
+| `block:id["Title"]` ... `end`, `block` ... `end` | a group of blocks with its own columns; groups nest up to 8 deep |
 | `a --> b`, `a -- "text" --- b`, `==>`, `-.->` | an edge, drawn straight from block to block |
 | `classDef`, `class`, `style` | styles, on blocks and groups |
 | frontmatter `title` | the title above |
@@ -34,7 +34,8 @@ decode entities in both forms, `&nbsp;` and `#nbsp;`.
 
 ## Errors
 
-An unclosed `block`, an `end` with nothing to close, `columns` without a number, a block arrow
+An unclosed `block`, an `end` with nothing to close, a group nested more than 8 deep (left out
+up to its `end`), `columns` without a number, a block arrow
 without directions or with an unknown one, an unclosed shape or quote, and an edge without a
 block after it are errors. `columns 0` and a width of 0 are errors and drawn as 1. A block wider
 than its group's columns and a `class` or `style` for an unknown id are warnings.

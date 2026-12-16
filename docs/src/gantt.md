@@ -14,7 +14,8 @@ gantt
         another task    :24d
 ```
 
-In the editor a gantt chart is read-only on the drawing side.
+In the editor the drawing side takes adding, renaming, and deleting tasks. A new task is
+`NAME : 1d`, after the task before it.
 
 ## Tasks
 

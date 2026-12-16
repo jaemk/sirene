@@ -16,6 +16,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Mirrored glyphs stay inside their node's box.
 - The install script uses the glibc build only when a release lists no musl build; a failed download is now an error instead of a switch to the glibc build. Ctrl-C now removes its temporary files under `dash`.
 - The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
+- Gantt `excludes` dates and week `tickInterval` no longer make large charts slow.
+- A composite state declared twice keeps its regions inside it; a use case relationship to an edge id is a warning instead of a failed drawing; a namespace and a class with one id both stay in place.
+- ER `1<TAB>to<TAB>1` is a solid line; label edits on a statement with a trailing `%%` comment set the label and move the comment to its own line.
+- Ditaa text placement, salt text after a nested grid, sankey hub nodes, architecture layout, and block group lookup no longer grow quadratically.
+- Kanban and mindmap `@{ ... }` metadata reads `}` inside quotes; gitGraph auto ids never repeat a written id.
+- Venn diagrams cap unions at 128 and refuse a union that repeats a set.
+- One-line flowchart `@{ ... }` metadata reads an apostrophe inside a plain value as text.
+- Editing a flowchart edge's arrowheads or label no longer glues the stroke onto a following `o` or `x` id; metadata edits keep a multi-line `@{ }` body one entry per line.
+- Frontmatter YAML `# comments` are ignored.
+- Markdown formula scanning and PlantUML legend tables with formulas no longer grow quadratically; fences in list items accept tab-indented lines.
+- The docs pages for diagram kinds with drawing edits list those edits instead of calling the drawing side read-only.
 - `bin/check-versions.sh` requires every published crate to carry the root version.
 - The browser loader no longer fails when choosing a font grows the module's memory.
 - The docs build checks mdBook's archive against a pinned SHA-256.

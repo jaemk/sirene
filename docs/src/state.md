@@ -10,8 +10,9 @@ stateDiagram-v2
   Moving --> [*]
 ```
 
-In the editor a state diagram is read-only on the drawing side: select, zoom, export, and copy
-work, and the source pane edits as usual. Drawing edits say why they are off.
+In the editor the drawing side takes adding, renaming, connecting, and deleting states and
+transitions, and dragging a state into a composite state. Other drawing edits say why they are
+off.
 
 ## What is read
 

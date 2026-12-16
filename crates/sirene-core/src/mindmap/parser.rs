@@ -6,7 +6,7 @@ use std::ops::{Deref, DerefMut};
 use rowan::GreenNode;
 
 use crate::diagnostic::Diagnostic;
-use crate::lines::{Base, Next};
+use crate::lines::{Base, MetaClose, Next};
 use crate::syntax::SyntaxKind::*;
 
 pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
@@ -16,7 +16,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
 /// Parses a document of indented nodes under one of `headers`, the first named in the error
 /// for a missing one. Kanban boards share this grammar (MKAN-1).
 pub(crate) fn parse_with(src: &str, headers: &[&str]) -> (GreenNode, Vec<Diagnostic>) {
-    let mut p = Parser(Base::new(src), Next::default(), Next::default());
+    let mut p = Parser(Base::new(src), Next::default(), MetaClose::default());
     p.start(ROOT);
     p.header(headers, headers[0], word_len);
     Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
@@ -38,8 +38,9 @@ pub(crate) const SHAPES: [(&str, &str); 6] = [
     ("[", "]"),
 ];
 
-/// The base parser, and the next `` `" `` and `}` for strings and metadata that may span lines.
-struct Parser<'a>(Base<'a>, Next, Next);
+/// The base parser, the next `` `" `` for strings that may span lines, and the `}` closing
+/// metadata, which skips braces in quoted values.
+struct Parser<'a>(Base<'a>, Next, MetaClose);
 
 impl<'a> Deref for Parser<'a> {
     type Target = Base<'a>;
@@ -133,7 +134,7 @@ impl Parser<'_> {
         self.token(META_OPEN, 2);
         let pos = self.pos;
         let src = self.0.src;
-        let closed = match self.2.find(src, pos, "}").map(|at| at - pos) {
+        let closed = match self.2.find(src, pos).map(|at| at - pos) {
             Some(i) => {
                 self.token(META_BODY, i);
                 self.token(META_CLOSE, 1);
@@ -277,6 +278,23 @@ mod tests {
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(t.matches("METADATA@").count(), 2);
         assert!(t.contains("\"mail@x.com\""));
+    }
+
+    #[test]
+    fn metadata_skips_braces_in_quoted_values() {
+        let (t, d) = tree("mindmap\n  a[Write]@{ label: \"Fix {x} parser\", ticket: 1 }\n  b\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert!(
+            t.contains("META_BODY@20..56") && t.contains("META_CLOSE@56..57"),
+            "{t}"
+        );
+        // Kanban shares the grammar (MKAN-1).
+        let src = "kanban\n  todo[Todo]\n    a[Write]@{ label: \"Fix {x} parser\", ticket: 1 }\n";
+        let (board, d) = crate::kanban::parse(src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let card = &board.columns[0].cards[0];
+        assert_eq!(card.label.text, "Fix {x} parser");
+        assert_eq!(card.ticket.as_deref(), Some("1"));
     }
 
     #[test]

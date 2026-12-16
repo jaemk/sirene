@@ -13,7 +13,8 @@ corpus under `crates/sirene-core/tests/fixtures/state/` (LANGS-6).
 - `[*]`: the start state as a transition's source, the end state as its target, one of each per
   composite state (and per region).
 - Composite states: `state Name { ... }` and `state "Title" as Name { ... }`, nested; `--` inside
-  one separates concurrent regions.
+  one separates concurrent regions. A composite state declared again is a warning and adds to it,
+  its Nth region to the first block's Nth.
 - Pseudo-states: `state f <<fork>>`, `<<join>>`, `<<choice>>`.
 - Notes: `note left of S : text`, `note right of S` ... `end note`.
 - `direction TB|BT|LR|RL` at the top or in a composite state.

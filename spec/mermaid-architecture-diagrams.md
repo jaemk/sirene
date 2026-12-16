@@ -37,8 +37,11 @@ outside a group, or on both ends in one group, is a warning and the edge ends at
 
 `architecture::layout` places each group, and the diagram, as a grid: an edge `a:R -- L:b` puts
 `b` one column right of `a`, `T`/`B` one row up or down, and an across side with an up-or-down
-side one diagonal step; items are placed in breadth-first order and a taken cell pushes onward; a
-group takes one cell of its parent's grid; `align` moves its members into one row or column.
+side one diagonal step; items are placed in breadth-first order, and a taken cell pushes the
+neighbor aside (down for an across step, right for an up-or-down step, down and right for a
+diagonal one) to the next free cell, so
+its edge does not run through the item in the way; a group takes one cell of its parent's grid;
+`align` moves its members into one row or column.
 Each column and row is as large as its largest item, items are centered, and the boxes of a row
 share a middle line with labels below. Edges go straight or with one or two right-angle turns
 from side to side; a `{group}` end is on the group's side, level with the node, and an edge

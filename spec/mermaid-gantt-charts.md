@@ -61,9 +61,10 @@ A task that waits for one that cannot be dated is not drawn, and tasks that wait
 other are an error each. Dating visits each task once, whatever the order of the source. Tests:
 `endless_excludes`, `waits`.
 
-`excludes` holds `weekends`, weekday names, and dates in `dateFormat`, separated by commas or
-spaces, matched in any case; `includes` holds dates that are never excluded. Repeated `excludes`
-or `includes` lines add to one list. `weekend` sets which
+`excludes` holds `weekends`, weekday names, and dates in `dateFormat` or as `YYYY-MM-DD`,
+separated by commas or spaces, matched in any case; `includes` holds dates that are never
+excluded. Repeated `excludes` or `includes` lines add to one list. The lists are read once per
+chart, so checking a day costs the same whatever their length. `weekend` sets which
 two days are the weekend (`saturday`: Saturday and Sunday, the default; `friday`: Friday and
 Saturday). Errors, each skipping the task or setting: an unknown `after` or `until` id, a task
 with no START and no task before it, an id used twice, an END that is neither a date, a duration,
@@ -77,7 +78,8 @@ follow d3's choice for about ten: 1, 5, 15, 30 seconds; 1, 5, 15, 30 minutes; 1,
 1, 2 days; 1 week; 1, 3 months; and whole years, picking the interval nearest the span divided by
 ten. `tickInterval` (`1day`, `2week`, `1month`, and the `millisecond`, `second`, `minute`, `hour`
 units) sets it; one that would give 10,000 ticks or more is ignored, as in Mermaid. Ticks fall on whole units: days at midnight, weeks on `weekday` (default
-`sunday`), months on the 1st, an every-N interval where the unit's number divides by N. Each tick
+`sunday`), months on the 1st, an every-N interval where the unit's number divides by N (for
+weeks, the count of weeks since 1970, stepping N weeks at a time). Each tick
 is labeled with `axisFormat`. The today marker is the current date in UTC, `today` in the model.
 Tests: `ticks`.
 

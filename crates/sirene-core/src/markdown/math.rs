@@ -231,17 +231,18 @@ fn scan(para: &[Line], out: &mut Vec<Part>) {
         text.push_str(l.text);
     }
     let b = text.as_bytes();
+    let ticks = Ticks::new(b);
     let mut p = 0;
     // The byte before which no inline formula opens: a scan for a closer ended there.
     let mut dead = 0;
     while p < b.len() {
         match b[p] {
             b'\\' => p += if escapes(b, p) { 2 } else { 1 },
-            b'`' => p = skip_code(b, p),
+            b'`' => p = ticks.skip_code(b, p),
             b'$' => {
                 let n = run(b, p, b'$');
                 if n == 2
-                    && let Some(q) = display_close(b, p + 2)
+                    && let Some(q) = display_close(b, &ticks, p + 2)
                     && !text[p + 2..q].trim().is_empty()
                 {
                     emit(
@@ -255,7 +256,7 @@ fn scan(para: &[Line], out: &mut Vec<Part>) {
                     );
                     p = q + 2;
                 } else if n == 1 && p >= dead {
-                    match inline_close(&text, p) {
+                    match inline_close(&text, &ticks, p) {
                         Ok(q) => {
                             emit(
                                 MathKind::Inline,
@@ -289,38 +290,49 @@ fn escapes(b: &[u8], at: usize) -> bool {
     b.get(at + 1).is_some_and(u8::is_ascii_punctuation)
 }
 
-/// Where the backticks at `at` leave off: after the code span they open, or after the run when no
-/// run of the same length closes it.
-fn skip_code(b: &[u8], at: usize) -> usize {
-    let n = run(b, at, b'`');
-    code_span_end(b, at + n, n).unwrap_or(at + n)
-}
+/// The backtick runs of a paragraph: the starts of its whole runs, by length, in order. A code
+/// span's closer is found in it by a binary search, not a scan to the paragraph's end (LANGS-8).
+struct Ticks(std::collections::HashMap<usize, Vec<usize>>);
 
-/// Where a code span opened by a run of `n` backticks ends, searching from `from`: just after
-/// the next run of exactly `n`.
-fn code_span_end(b: &[u8], from: usize, n: usize) -> Option<usize> {
-    let mut q = from;
-    while q < b.len() {
-        if b[q] == b'`' {
+impl Ticks {
+    fn new(b: &[u8]) -> Ticks {
+        let mut runs: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+        let mut q = 0;
+        while q < b.len() {
             let m = run(b, q, b'`');
-            if m == n {
-                return Some(q + m);
+            if m > 0 {
+                runs.entry(m).or_default().push(q);
+                q += m;
+            } else {
+                q += 1;
             }
-            q += m;
-        } else {
-            q += 1;
         }
+        Ticks(runs)
     }
-    None
+
+    /// Where the backticks at `at` leave off: after the code span they open, or after the run
+    /// when no run of the same length closes it.
+    fn skip_code(&self, b: &[u8], at: usize) -> usize {
+        let n = run(b, at, b'`');
+        self.code_span_end(at + n, n).unwrap_or(at + n)
+    }
+
+    /// Where a code span opened by a run of `n` backticks ends, searching from `from` (just after
+    /// a whole run): just after the next run of exactly `n`.
+    fn code_span_end(&self, from: usize, n: usize) -> Option<usize> {
+        let starts = self.0.get(&n)?;
+        let k = starts.partition_point(|s| *s < from);
+        starts.get(k).map(|s| s + n)
+    }
 }
 
 /// The start of the `$$` that closes a display formula whose body starts at `from`.
-fn display_close(b: &[u8], from: usize) -> Option<usize> {
+fn display_close(b: &[u8], ticks: &Ticks, from: usize) -> Option<usize> {
     let mut q = from;
     while q < b.len() {
         match b[q] {
             b'\\' => q += if escapes(b, q) { 2 } else { 1 },
-            b'`' => q = skip_code(b, q),
+            b'`' => q = ticks.skip_code(b, q),
             b'$' if b.get(q + 1) == Some(&b'$') => return Some(q),
             _ => q += 1,
         }
@@ -334,7 +346,7 @@ fn display_close(b: &[u8], from: usize) -> Option<usize> {
 ///
 /// An error is `None` when `open` cannot open a formula, and otherwise the byte the search ended at
 /// (the end of the line) without finding a closer.
-fn inline_close(text: &str, open: usize) -> Result<usize, Option<usize>> {
+fn inline_close(text: &str, ticks: &Ticks, open: usize) -> Result<usize, Option<usize>> {
     let b = text.as_bytes();
     if text[open + 1..]
         .chars()
@@ -347,7 +359,7 @@ fn inline_close(text: &str, open: usize) -> Result<usize, Option<usize>> {
     while q < b.len() {
         match b[q] {
             b'\\' => q += if escapes(b, q) { 2 } else { 1 },
-            b'`' => q = skip_code(b, q),
+            b'`' => q = ticks.skip_code(b, q),
             b'\n' => return Err(Some(q)),
             b'$' => {
                 let before = text[..q]
@@ -402,4 +414,44 @@ fn emit(
         strips,
         indent: 0,
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sources(src: &str) -> Vec<String> {
+        parts(src)
+            .into_iter()
+            .filter_map(|p| match p {
+                Part::Math(m) => Some(m.source),
+                Part::Diagram(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn code_spans_close_on_the_next_run_of_their_length() {
+        let ticks = Ticks::new(b"a `` b ``` c `` d");
+        assert_eq!(ticks.code_span_end(4, 2), Some(15));
+        assert_eq!(ticks.code_span_end(15, 2), None);
+        assert_eq!(ticks.code_span_end(0, 1), None);
+        // A `$` in a code span is not a formula; an unclosed run is text.
+        assert_eq!(sources("`` $a$ `` and ``` $b$"), ["b"]);
+        assert_eq!(sources("\\``$a$` $c$"), ["c"]);
+    }
+
+    #[test]
+    fn unmatched_backtick_runs_are_linear() {
+        // Runs of distinct lengths never close each other (LANGS-8): one paragraph of 1..1200.
+        let mut src = String::new();
+        for n in 1..1200 {
+            src.push_str(&"`".repeat(n));
+            src.push(' ');
+        }
+        src.push_str("$x$\n");
+        let start = std::time::Instant::now();
+        assert_eq!(sources(&src), ["x"]);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
 }

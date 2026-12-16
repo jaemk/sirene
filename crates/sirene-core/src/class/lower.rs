@@ -511,7 +511,9 @@ impl Lowerer {
                     region: false,
                 });
                 if let Some(p) = parent {
-                    self.namespaces[p].members.push(id);
+                    self.namespaces[p]
+                        .members
+                        .push(format!("{NAMESPACE_MEMBER}{id}"));
                 }
                 self.namespaces.len() - 1
             }
@@ -638,10 +640,40 @@ impl Lowerer {
                 node.sections = vec![class.attributes, class.methods];
             }
         }
+        // Namespace ids and class ids are apart: a namespace whose id is also a class's takes
+        // one no class can have, and the namespaces holding it name it so.
+        let ids: Vec<String> = self
+            .namespaces
+            .iter()
+            .map(|s| {
+                if self.node_index.contains_key(&s.id) {
+                    format!("{NAMESPACE_MEMBER}{}", s.id)
+                } else {
+                    s.id.clone()
+                }
+            })
+            .collect();
+        for s in &mut self.namespaces {
+            for m in &mut s.members {
+                let id = m
+                    .strip_prefix(NAMESPACE_MEMBER)
+                    .and_then(|n| self.namespace_index.get(n))
+                    .and_then(|&k| ids.get(k));
+                if let Some(id) = id {
+                    *m = id.clone();
+                }
+            }
+        }
+        for (s, id) in self.namespaces.iter_mut().zip(ids) {
+            s.id = id;
+        }
         self.chart.subgraphs = self.namespaces;
         (self.chart, self.diagnostics)
     }
 }
+
+/// Marks a namespace in another's members until `finish`; `:` never appears in a class name.
+const NAMESPACE_MEMBER: &str = "namespace:";
 
 #[cfg(test)]
 mod tests {
@@ -681,5 +713,34 @@ mod tests {
         assert_eq!(m("é"), (false, "é".into(), false, false));
         assert_eq!(m("run()é"), (true, "run() : é".into(), false, false));
         assert_eq!(m("  "), (false, String::new(), false, false));
+    }
+
+    #[test]
+    fn namespace_and_class_with_one_id() {
+        let chart = |src: &str| crate::class::parse(src).lower().flowchart;
+        let members = |c: &Flowchart, title: &str| -> (String, Vec<String>) {
+            let s = c.subgraphs.iter().find(|s| s.title.text == title);
+            s.map(|s| (s.id.clone(), s.members.clone()))
+                .unwrap_or_default()
+        };
+        let c = chart("classDiagram\n  namespace A {\n    class A\n  }\n");
+        assert_eq!(
+            members(&c, "A"),
+            ("namespace:A".to_owned(), vec!["A".to_owned()])
+        );
+        let c = chart(
+            "classDiagram\n  namespace A {\n    class B\n  }\n  namespace B {\n    class A\n  }\n",
+        );
+        assert_eq!(members(&c, "A").1, ["B"]);
+        assert_eq!(members(&c, "B").1, ["A"]);
+        // Without a clash, namespaces keep their ids, nested ones too.
+        let c = chart(
+            "classDiagram\n  namespace P {\n    namespace Q {\n      class C\n    }\n    class D\n  }\n",
+        );
+        assert_eq!(
+            members(&c, "P"),
+            ("P".to_owned(), vec!["Q".to_owned(), "D".to_owned()])
+        );
+        assert_eq!(members(&c, "Q"), ("Q".to_owned(), vec!["C".to_owned()]));
     }
 }

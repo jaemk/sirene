@@ -24,14 +24,16 @@ at its content column, and a fence in it may be indented up to three spaces past
 on the item's own line or a later one; a non-blank line indented less than the column ends the
 item. A block inside one ends when its container does: a line with fewer blockquote markers, or
 a non-blank line indented less than the item's column, ends it unclosed, and that line is read
-again. Lazy continuation lines are not followed.
+again. Lazy continuation lines are not followed. A code or closing line's indentation is counted
+in columns, a tab reaching the next multiple of four, as CommonMark counts it.
 
 Each block has its code, with the blockquote markers and the opening fence's indentation (up to
-that many spaces) taken off each line, the line of its first code line, the opening line's
-markers (`Block::quote`), that indentation and the columns taken off each line (fewer for a
-line indented less), the offset just after its closing fence's line (or where it ended), and
+that many columns of spaces and tabs; a tab that only partly fits stays in the code) taken off
+each line, the line of its first code line, the opening line's markers (`Block::quote`), that
+indentation and the characters taken off each line (fewer for a line indented less), the offset
+just after its closing fence's line (or where it ended), and
 whether it was closed. `Block::position` maps a line and column in the code back to the
-Markdown file, adding that line's own columns.
+Markdown file, adding that line's own characters; a line before the first is read as the first.
 
 ## MARKDO-2 Other diagram types
 

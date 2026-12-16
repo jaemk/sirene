@@ -78,7 +78,8 @@ fn marker(symbol: &str) -> Arrow {
 
 /// The two ends and line of a relationship token, symbols or words (MER-1).
 pub(crate) fn relationship(rel: &str) -> (Arrow, Stroke, Arrow) {
-    if rel.len() == 6 && rel.is_ascii() && !rel.contains(' ') {
+    // `1\tto\t1` is six ASCII bytes too: the symbol form has no whitespace.
+    if rel.len() == 6 && rel.is_ascii() && !rel.contains(char::is_whitespace) {
         let stroke = if &rel[2..4] == "--" {
             Stroke::Normal
         } else {
@@ -382,6 +383,13 @@ mod tests {
             relationship("1\toptionally to\tmany(1)"),
             (One, Stroke::Dotted, OneMany)
         );
+    }
+
+    #[test]
+    fn six_byte_word_relationship_with_tabs() {
+        use Arrow::*;
+        assert_eq!(relationship("1\tto\t1"), (One, Stroke::Normal, One));
+        assert_eq!(relationship("1 to 1"), (One, Stroke::Normal, One));
     }
 
     #[test]

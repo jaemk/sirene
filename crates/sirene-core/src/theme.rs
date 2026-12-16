@@ -694,7 +694,7 @@ fn frontmatter(src: &str, mut at: usize, out: &mut ThemeConfig) {
         }
         let ind = indent(text);
         if ind == 0 {
-            in_config = text.trim_end() == "config:";
+            in_config = strip_yaml_comment(text).trim_end() == "config:";
             config_child = None;
             in_vars = false;
             vars_child = None;
@@ -712,6 +712,7 @@ fn frontmatter(src: &str, mut at: usize, out: &mut ThemeConfig) {
             continue;
         };
         let value_start = start + ind + key.len() + 1;
+        let value = strip_yaml_comment(value);
         let key = unquote(key);
         if ind != config_child {
             if in_vars
@@ -766,6 +767,52 @@ fn directive(token: &SyntaxToken, out: &mut ThemeConfig) {
     }
 }
 
+/// A YAML value without the comment after it: from a `#` that follows whitespace (or starts
+/// the value), outside a quoted scalar. A quote opens a scalar only at the value's start, as
+/// js-yaml reads it.
+pub(crate) fn strip_yaml_comment(value: &str) -> &str {
+    let lead = value.len() - value.trim_start().len();
+    let rest = &value[lead..];
+    // The bytes of a quoted scalar at the start, closing quote included.
+    let quoted = match rest.as_bytes().first() {
+        Some(b'"') => {
+            let mut escaped = false;
+            rest.char_indices()
+                .skip(1)
+                .find(|&(_, c)| {
+                    let close = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    close
+                })
+                .map_or(0, |(i, _)| i + 1)
+        }
+        // `''` is a quote inside the scalar: the pair is skipped.
+        Some(b'\'') => {
+            let b = rest.as_bytes();
+            let mut i = 1;
+            loop {
+                match b.get(i) {
+                    Some(b'\'') if b.get(i + 1) == Some(&b'\'') => i += 2,
+                    Some(b'\'') => break i + 1,
+                    Some(_) => i += 1,
+                    None => break 0,
+                }
+            }
+        }
+        _ => 0,
+    };
+    let from = lead + quoted;
+    let b = value.as_bytes();
+    let hash = value[from..].char_indices().find(|&(i, c)| {
+        let at = from + i;
+        c == '#' && (at == 0 || b.get(at - 1).is_some_and(|p| p.is_ascii_whitespace()))
+    });
+    match hash {
+        Some((i, _)) => &value[..from + i],
+        None => value,
+    }
+}
+
 fn unquote(s: &str) -> String {
     let s = s.trim();
     for q in ['"', '\''] {
@@ -815,6 +862,37 @@ mod tests {
                 ("lineColor".into(), "#00ff00".into())
             ]
         );
+    }
+
+    #[test]
+    fn frontmatter_comments_are_not_values() {
+        let src = "---\nconfig: # c\n  theme: forest # greens\n  themeVariables: # v\n    \
+                   primaryColor: \"#ff0000\" # red\n    lineColor: '#0f0' # green\n    \
+                   fontSize: 16px#x\n---\nflowchart\nA\n";
+        let c = ThemeConfig::read(src);
+        let (name, range) = c.name.clone().unwrap_or_default();
+        assert_eq!(name, "forest");
+        assert_eq!(&src[range], "forest");
+        assert_eq!(
+            c.variables,
+            [
+                ("primaryColor".into(), "#ff0000".into()),
+                ("lineColor".into(), "#0f0".into()),
+                ("fontSize".into(), "16px#x".into())
+            ]
+        );
+        for (value, want) in [
+            (" a # b", " a "),
+            (" \"a # b\" # c", " \"a # b\" "),
+            (" \"a\\\" # b\" # c", " \"a\\\" # b\" "),
+            (" 'it''s # x' # c", " 'it''s # x' "),
+            (" Bob's # c", " Bob's "),
+            (" #c", " "),
+            ("# c", ""),
+            (" 'open # c", " 'open "),
+        ] {
+            assert_eq!(strip_yaml_comment(value), want, "{value}");
+        }
     }
 
     #[test]

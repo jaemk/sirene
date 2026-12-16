@@ -23,7 +23,8 @@ pub struct Block {
     /// The fence's indentation after `quote`, including any list item's content column: the
     /// most taken off each code line after its blockquote markers.
     pub indent: usize,
-    /// The columns taken off each code line, in order: its blockquote markers and `indent`, or
+    /// The characters taken off each code line, in order: its blockquote markers and `indent`
+    /// columns of spaces and tabs (a tab that only partly fits in them stays in the code), or
     /// less for a line indented less than the fence.
     pub strips: Vec<usize>,
     /// The byte offset just after the closing fence's line (where the block's container ends,
@@ -48,8 +49,12 @@ impl Block {
 
     /// Where a position in [`Block::code`] (line and column from 1) is in the Markdown.
     pub fn position(&self, line: usize, col: usize) -> (usize, usize) {
-        let strip = self.strips.get(line - 1).copied().unwrap_or(self.indent);
-        (self.line + line - 1, col + strip)
+        let strip = self
+            .strips
+            .get(line.saturating_sub(1))
+            .copied()
+            .unwrap_or(self.indent);
+        (self.line + line.saturating_sub(1), col + strip)
     }
 
     /// `src`, the Markdown this block was found in, with the block's code replaced by `code`:
@@ -182,6 +187,39 @@ fn lines(src: &str) -> Vec<(usize, &str)> {
 /// The number of spaces `s` starts with.
 fn spaces(s: &str) -> usize {
     s.len() - s.trim_start_matches(' ').len()
+}
+
+/// The width in columns of the spaces and tabs `s` starts with, where `s` starts at column
+/// `start` (from 0) and tabs stop every 4 columns, as CommonMark reads them.
+fn lead_cols(s: &str, start: usize) -> usize {
+    let mut col = start;
+    for c in s.chars() {
+        match c {
+            ' ' => col += 1,
+            '\t' => col += 4 - col % 4,
+            _ => break,
+        }
+    }
+    col - start
+}
+
+/// The bytes of the spaces and tabs `s` starts with (at column `start`) that fit in its first
+/// `cols` columns. A tab that only partly fits is kept, so the rest is still `s`'s text.
+fn strip_cols(s: &str, start: usize, cols: usize) -> usize {
+    let (mut col, mut at) = (start, 0);
+    for c in s.chars() {
+        let next = match c {
+            ' ' => col + 1,
+            '\t' => col + 4 - col % 4,
+            _ => break,
+        };
+        if next - start > cols {
+            break;
+        }
+        col = next;
+        at += 1;
+    }
+    at
 }
 
 /// The blockquote markers (up to 3 spaces, `>`, and an optional space) at the start of `line`,
@@ -327,16 +365,18 @@ fn fenced(src: &str) -> Vec<Fenced> {
             let (line_at, line) = lines[j];
             let (n, qlen) = quotes(line, q);
             let rest = &line[qlen..];
-            let lead = spaces(rest);
+            // Indentation in columns: a tab reaches the next multiple of 4 (CommonMark).
+            let lead = lead_cols(rest, qlen);
             if n < q || (lead < base && !rest.trim().is_empty()) {
                 stop = j;
                 break;
             }
-            if lead >= base && closes(&rest[base..], c, len) {
-                close = Some(line_at + qlen + lead);
+            let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            if lead >= base && lead - base <= 3 && closes(&rest[ws..], c, len) {
+                close = Some(line_at + qlen + ws);
                 break;
             }
-            let strip = lead.min(indent);
+            let strip = strip_cols(rest, qlen, indent);
             code.push_str(&rest[strip..]);
             code.push('\n');
             strips.push(qlen + strip);
@@ -669,6 +709,33 @@ mod tests {
             "- ```mermaid\n  graph TD\n  ```\n\n```dot\ndigraph {}\n```\n"
         );
         assert_eq!(mermaid_blocks(&out).len(), 2);
+    }
+
+    #[test]
+    fn tab_indented_lines_in_list_items() {
+        // A tab reaches column 4, past the item's content column 2: the lines stay in the block.
+        let src = "- ```mermaid\n\tflowchart LR\n\ta --> b\n  ```\nafter\n";
+        let block = &mermaid_blocks(src)[0];
+        assert!(block.closed);
+        // The tab only partly fits in the 2 columns taken off, so it stays in the code.
+        assert_eq!(block.code, "\tflowchart LR\n\ta --> b\n");
+        assert_eq!(block.strips, [0, 0]);
+        assert_eq!(block.position(1, 2), (2, 2));
+        // A tab that fits is taken off whole; a closing fence after a tab closes the block.
+        let src = "1.  ```mermaid\n\tpie\n\t```\nafter\n";
+        let block = &mermaid_blocks(src)[0];
+        assert_eq!(block.code, "pie\n");
+        assert_eq!(block.strips, [1]);
+        assert!(block.closed);
+        assert_eq!(&src[block.end..], "after\n");
+        assert_eq!((lead_cols(" \tx", 0), lead_cols("\tx", 2)), (4, 2));
+        assert_eq!((strip_cols(" \tx", 0, 2), strip_cols(" \tx", 0, 4)), (1, 2));
+    }
+
+    #[test]
+    fn position_of_line_zero() {
+        let block = &mermaid_blocks("```mermaid\npie\n```\n")[0];
+        assert_eq!(block.position(0, 1), (2, 1));
     }
 
     #[test]

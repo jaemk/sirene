@@ -28,7 +28,8 @@ In the editor an XY chart is read-only on the drawing side.
 | `line [540 "PaLM", 65]` | a label beside a point |
 | `accTitle`, `accDescr` | kept in the model |
 
-A title or name with spaces needs quotes. Without an `x-axis`, positions are numbered from 1.
+An unquoted title or name keeps its spaces (`bar Units sold [1, 2]`) and stops at `[`, a quote,
+`#`, `;`, or a range. Without an `x-axis`, positions are numbered from 1.
 Series take colors in order and later ones draw over earlier ones, as in Mermaid.
 
 In text, each x position is a row, with a bar per bar series and a marker per line series,
