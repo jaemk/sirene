@@ -13,9 +13,10 @@
 #      skipped as already published and the dependent then requires a version
 #      that does not exist.
 #
-# Checks every dependency between publishable workspace members: the requirement
-# must be exactly `^VERSION` of that member, and a stable crate must not depend
-# on a pre-release one.
+# Checks that every publishable member carries the root version, and every
+# dependency between publishable workspace members: the requirement must be
+# exactly `^VERSION` of that member, and a stable crate must not depend on a
+# pre-release one.
 #
 # Reads `cargo metadata` from the current directory. A metadata JSON file may be
 # passed as $1 instead, which is how the tests drive the failure cases.
@@ -51,6 +52,19 @@ edges=$(jq -r '
 ' <<<"$metadata")
 
 status=0
+
+# Every publishable member ships with the root version; one left behind would be
+# skipped as already published while the rest move on.
+stale=$(jq -r --arg v "$root_version" '
+    .packages[] | select(.publish != [] and .version != $v) | "\(.name) \(.version)"
+' <<<"$metadata")
+while read -r name version; do
+    [ -z "$name" ] && continue
+    echo "Version mismatch: $name is $version, but $ROOT_CRATE is $root_version." >&2
+    echo "  Every publishable crate carries the root version." >&2
+    status=1
+done <<<"$stale"
+
 while read -r name version dep req dep_version; do
     [ -z "$name" ] && continue
     # `version = "0.1.0"` reaches metadata as the requirement "^0.1.0".

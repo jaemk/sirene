@@ -48,7 +48,9 @@
       new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
       x.set_page(options.page || 0);
       var family = new TextEncoder().encode(options.font || "");
-      new Uint8Array(x.memory.buffer, x.font(family.length), family.length).set(family);
+      // `font` may grow memory, detaching an earlier `memory.buffer`: call it first.
+      var fp = x.font(family.length);
+      new Uint8Array(x.memory.buffer, fp, family.length).set(family);
       x.set_font_size(options.fontSize || 0);
       status = x.render(format, lang, theme);
       pages = x.page_count();

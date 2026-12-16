@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The install script uses the glibc build only when a release lists no musl build; a failed download is now an error instead of a switch to the glibc build. Ctrl-C now removes its temporary files under `dash`.
+- The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
+- `bin/check-versions.sh` requires every published crate to carry the root version.
+- The browser loader no longer fails when choosing a font grows the module's memory.
+- The docs build checks mdBook's archive against a pinned SHA-256.
+
 ## [0.10.1] - 2026-12-15
 
 ### Added

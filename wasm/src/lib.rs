@@ -1,3 +1,14 @@
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
 //! `sirene-core` for JavaScript on `wasm32-unknown-unknown` (WORKSP-11). The docs site draws
 //! diagrams in the browser with it, through `docs/assets/sirene-wasm.js`, and CI renders every
 //! file in `examples/` with it under Node (`scripts/wasm-test.mjs`).

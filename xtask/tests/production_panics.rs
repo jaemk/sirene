@@ -96,6 +96,7 @@ fn production_sources_do_not_panic_explicitly() {
         "crates/sirene-core",
         "crates/sirene-gui",
         "crates/sirene",
+        "wasm",
         "xtask",
     ] {
         sources(&root.join(member).join("src"), &mut paths);
@@ -153,6 +154,7 @@ fn cfg_test_dirs_are_test_only() {
         "crates/sirene-core",
         "crates/sirene-gui",
         "crates/sirene",
+        "wasm",
         "xtask",
     ] {
         check(&root.join(member).join("src"), &mut found);

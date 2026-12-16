@@ -569,6 +569,24 @@ jobs:
         with:
           name: app
           path: dist
+      # @jaemk/sirene, through npm trusted publishing: the package's trusted
+      # publisher names this workflow file and the `release` environment, and
+      # npm exchanges the job's OIDC token for the upload (with provenance), so
+      # no npm token exists. Trusted publishing needs npm 11.5.1 or later.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: install npm 11.16.0
+        run: npm install -g npm@11.16.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm
+          path: npm-dist
+      - name: publish to npm
+        run: bash bin/npm-publish.sh "$VERSION" "npm-dist/jaemk-sirene-${VERSION}.tgz"
+      # Last: once main is on the next `-dev` version, a dispatched retry of
+      # the release finds nothing to release, so every publish comes first.
       - name: commit the formula, the cask, and the next dev version
         # Pushes straight to main with the job's default GITHUB_TOKEN. If branch
         # protection is ever enabled on main (required reviews, required status
@@ -603,19 +621,3 @@ jobs:
             git commit -m "$message"
             git push origin main
           fi
-      # @jaemk/sirene, through npm trusted publishing: the package's trusted
-      # publisher names this workflow file and the `release` environment, and
-      # npm exchanges the job's OIDC token for the upload (with provenance), so
-      # no npm token exists. Trusted publishing needs npm 11.5.1 or later.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-      - name: install npm 11.16.0
-        run: npm install -g npm@11.16.0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: npm
-          path: npm-dist
-      - name: publish to npm
-        run: bash bin/npm-publish.sh "$VERSION" "npm-dist/jaemk-sirene-${VERSION}.tgz"
