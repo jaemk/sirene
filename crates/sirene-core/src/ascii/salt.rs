@@ -122,7 +122,9 @@ fn grid(g: &Grid, marks: &Marks, cut: &mut bool) -> Block {
         for (c, w) in row.iter().enumerate() {
             let mut b = widget(w, marks, cut);
             if r == 0 && g.kind == GridKind::Tabs {
-                b = Block::line(format!("/ {} \\", b.lines[0]));
+                // A nested grid with no rows and no border has no lines.
+                let first = b.lines.first().map_or("", String::as_str);
+                b = Block::line(format!("/ {first} \\"));
             }
             if !matches!(w, Widget::Rule(_)) {
                 widths[c] = widths[c].max(b.w);
@@ -355,6 +357,13 @@ mod tests {
         // Without separators, a short row is not padded across the wide one.
         let out = draw("{\n a\n b | c | d\n}\n", Charset::Ascii);
         assert_eq!(out, "a\nb  c  d\n");
+    }
+
+    #[test]
+    fn a_tab_holding_an_empty_grid_does_not_panic() {
+        let out = draw("{/ {\n} | Two\n body\n}\n", Charset::Ascii);
+        assert!(out.contains("/ Two \\"), "{out}");
+        assert!(out.contains("body"), "{out}");
     }
 
     #[test]

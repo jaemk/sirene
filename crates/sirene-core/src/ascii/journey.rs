@@ -1,6 +1,6 @@
 //! User journeys as text (MJOUR-4): each section's tasks with a score bar and their actors.
 
-use super::{Charset, Options, width};
+use super::{Charset, Options, padding, width};
 use crate::journey::{Journey, MAX_SCORE};
 
 /// A five-step bar for `score`, rounded to the nearest step.
@@ -38,7 +38,7 @@ pub fn render(journey: &Journey, options: &Options) -> String {
             rows.push(n.clone());
         }
         for t in &s.tasks {
-            let pad = " ".repeat((name_w - width(&t.name)) as usize);
+            let pad = padding(width(&t.name), name_w);
             rows.push(format!(
                 "{indent}{}{pad}  {} {:<score_w$}  {}",
                 t.name,
@@ -80,5 +80,19 @@ mod tests {
         assert_eq!(bar(5.0, Charset::Unicode), "●●●●●");
         assert_eq!(bar(2.5, Charset::Ascii), "***..");
         assert_eq!(bar(1.0, Charset::Ascii), "*....");
+    }
+
+    /// One long task name does not pad every other row to its width.
+    #[test]
+    fn padding_is_bounded() {
+        let mut src = format!("journey\n  section S\n    {}: 5: Me\n", "x".repeat(10_000));
+        for i in 0..100 {
+            src.push_str(&format!("    t{i}: 3: Me\n"));
+        }
+        let (journey, d) = crate::journey::parse(&src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let out = render(&journey, &Options::ASCII);
+        assert!(out.len() < 10_000 + 101 * 400, "{}", out.len());
+        assert!(out.lines().any(|l| l.starts_with("  t0 ")), "{out}");
     }
 }

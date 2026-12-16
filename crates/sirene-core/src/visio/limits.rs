@@ -27,6 +27,15 @@ pub(crate) const MAX_XML_NODES: u32 = 1_000_000;
 /// XML elements nest at most this deep.
 pub(crate) const MAX_XML_DEPTH: usize = 256;
 
+/// An XML element has at most this many attributes, namespace declarations included.
+pub(crate) const MAX_XML_ATTRIBUTES: usize = 256;
+
+/// An XML element that declares a namespace has at most this many namespace prefixes in scope.
+pub(crate) const MAX_XML_NAMESPACES: usize = 64;
+
+/// The namespaces in scope at every element that declares one, summed over an XML part.
+pub(crate) const MAX_XML_NAMESPACE_BINDINGS: usize = 1_000_000;
+
 /// A document has at most this many pages.
 pub(crate) const MAX_PAGES: usize = 256;
 
@@ -40,8 +49,17 @@ pub(crate) const MAX_SHAPES: usize = 50_000;
 /// for each shape that inherits them.
 pub(crate) const MAX_PAGE_ROWS: usize = 1_000_000;
 
+/// A page draws at most this many geometry points: one per row, one per `POLYLINE` point, and
+/// each sampled spline or NURBS point `max(1, (degree + 1)^2 / 16)` times, inherited geometry
+/// counted once for each shape that inherits it.
+pub(crate) const MAX_PAGE_POINTS: usize = 2_000_000;
+
+/// A page merges at most this many section rows and cells (geometry, and character and paragraph
+/// sections for text), inherited ones counted once for each shape that inherits them.
+pub(crate) const MAX_PAGE_CELLS: usize = 4_000_000;
+
 /// A page lays out at most this many bytes of text over all its shapes, inherited text counted
-/// once for each shape that inherits it.
+/// once for each shape that inherits it, and each `cp`, `pp`, or `tp` marker as one byte.
 pub(crate) const MAX_PAGE_TEXT: usize = 4 * 1024 * 1024;
 
 /// Groups nest at most this deep.
@@ -59,7 +77,8 @@ pub(crate) const MAX_TEXT: usize = 64 * 1024;
 /// A page is at most this many inches on a side (a drawing of 100 inches is 9,600 px).
 pub(crate) const MAX_PAGE_INCHES: f64 = 200.0;
 
-/// A cell value of a transform is at most this many inches (or radians) in magnitude.
+/// A cell value of a transform, a geometry row, or a text block (and a master's size scale) is
+/// at most this many inches (or radians) in magnitude.
 pub(crate) const MAX_COORD: f64 = 1e6;
 
 /// Points read from one `POLYLINE` or `NURBS` formula.

@@ -42,9 +42,14 @@ The `.vsd` and `.vdx` formats are not read.
 
 A package is refused, with one error, when it is corrupt, encrypted, zip64, or larger than the
 limits: 64 MiB archive, 4096 entries, 32 MiB per part, 128 MiB in all, 200 to 1 compression, 256
-pages, 4096 masters, 50,000 shapes per page, 1,000,000 geometry rows and 4 MiB of text per page.
-Past the per-page budgets the remaining shapes are left out, with a warning. A DOCTYPE in any
-part is an error.
+pages, 4096 masters, 50,000 shapes per page, 4096 geometry rows per shape. An XML part is refused
+past 16 MiB, 1,000,000 nodes, elements nested 256 deep, 256 attributes on an element, or 64
+namespace prefixes in scope. A page draws at most 1,000,000 geometry rows, 2,000,000 geometry
+points (spline and NURBS samples included), 4,000,000 merged section rows and cells, and 4 MiB of
+text, a master's counted again for each instance; past these budgets the remaining shapes are
+left out, with a warning. A geometry or text block value over 1e6 inches skips that row or text,
+with a warning. A DOCTYPE in any part is an error. See `spec/visio.md` (VISIO-13) for every
+limit.
 
 sirene's output is not compared with Visio's for every drawing: see `spec/visio.md` (VISIO-16)
 for what is verified.

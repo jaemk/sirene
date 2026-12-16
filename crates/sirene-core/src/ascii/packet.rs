@@ -4,7 +4,7 @@
 use unicode_width::UnicodeWidthChar;
 
 use super::canvas::{Canvas, Line};
-use super::{Options, width};
+use super::{Options, cell_width, width};
 use crate::packet::{Block, Packet};
 
 /// `s` in lines at most `max` wide: broken at spaces, and a longer word broken anywhere.
@@ -26,7 +26,7 @@ fn wrap(s: &str, max: i32) -> Vec<String> {
             line_width = 0;
         }
         for ch in word.chars() {
-            let char_width = ch.width().unwrap_or(0) as i32;
+            let char_width = cell_width(ch);
             if !line.is_empty() && line_width + char_width > max {
                 out.push(std::mem::take(&mut line));
                 line_width = 0;

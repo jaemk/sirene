@@ -104,6 +104,11 @@ pub struct ClusterSpec {
 /// The longest `EdgeSpec::min_len` the layout reads.
 pub const MAX_MIN_LEN: u32 = 100;
 
+/// The most ranks that edges may pass through, summed over every edge and every container
+/// (LAYOUT-5): each takes an element, and a few long edges between many ranks would otherwise
+/// take time and memory in their product. Past it, layout fails.
+const MAX_DUMMIES: usize = 500_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdgeSpec {
     pub from: Item,
@@ -334,6 +339,8 @@ struct Placed {
     lane_titles: Vec<(usize, Rect)>,
     /// Canonical cross offset of each border crossing from the block's anchor.
     ports: HashMap<(usize, Side), i32>,
+    /// Edge dummies and labels placed between the ends of route pieces (see `MAX_DUMMIES`).
+    dummies: usize,
 }
 
 struct Builder<'a> {
@@ -350,8 +357,18 @@ struct Builder<'a> {
     flat: Vec<bool>,
     /// Lane clusters in input order.
     lanes: Vec<usize>,
+    /// The position in `lanes` of each cluster that is a lane.
+    lane_of: Vec<Option<usize>>,
     /// The position in `lanes` of each diagram-scope item that is in a lane.
     item_lane: HashMap<Item, usize>,
+    /// For each edge, whether it joins two nodes of one group (LAYOUT-6); empty without groups.
+    heavy: Vec<bool>,
+    /// For each node, the `ordering` of its edges (LAYOUT-5); empty without orderings.
+    edge_order: Vec<Option<EdgeOrder>>,
+    /// Notes per scope, in input order (filled by `structure`).
+    scope_notes: Vec<Vec<usize>>,
+    /// Clusters that a routed edge ends at (filled by `structure`).
+    edge_end: Vec<bool>,
 }
 
 impl<'a> Builder<'a> {
@@ -383,8 +400,12 @@ impl<'a> Builder<'a> {
         let lanes: Vec<usize> = (0..nc)
             .filter(|&c| graph.clusters[c].lane && cluster_parent[c].is_none())
             .collect();
+        let mut lane_of = vec![None; nc];
+        for (i, &c) in lanes.iter().enumerate() {
+            lane_of[c] = Some(i);
+        }
         let mut item_lane = HashMap::new();
-        let lane_index = |p: Option<usize>| p.and_then(|p| lanes.iter().position(|&l| l == p));
+        let lane_index = |p: Option<usize>| p.and_then(|p| lane_of.get(p).copied().flatten());
         for (n, parent) in node_parent.iter_mut().enumerate() {
             if let Some(i) = lane_index(*parent) {
                 item_lane.insert(Item::Node(n), i);
@@ -395,6 +416,15 @@ impl<'a> Builder<'a> {
             if let Some(i) = lane_index(*parent) {
                 item_lane.insert(Item::Cluster(c), i);
                 *parent = None;
+            }
+        }
+        let mut edge_order = Vec::new();
+        if !graph.ordering.is_empty() {
+            edge_order = vec![None; graph.nodes.len()];
+            for &(n, o) in &graph.ordering {
+                if let Some(slot) = edge_order.get_mut(n) {
+                    *slot = Some(o);
+                }
             }
         }
         Builder {
@@ -408,12 +438,17 @@ impl<'a> Builder<'a> {
             reversed: vec![false; graph.edges.len()],
             flat: vec![false; graph.edges.len()],
             lanes,
+            lane_of,
             item_lane,
+            heavy: grouped_edges(graph),
+            edge_order,
+            scope_notes: vec![Vec::new(); nc + 1],
+            edge_end: vec![false; nc],
         }
     }
 
     fn is_lane(&self, item: Item) -> bool {
-        matches!(item, Item::Cluster(c) if self.lanes.contains(&c))
+        matches!(item, Item::Cluster(c) if self.lane_of.get(c).is_some_and(Option::is_some))
     }
 
     fn parent(&self, item: Item) -> Option<usize> {
@@ -441,13 +476,15 @@ impl<'a> Builder<'a> {
         self.add_proxies();
         let order = self.bottom_up();
         let mut placed: Vec<Option<Placed>> = (0..self.scopes.len()).map(|_| None).collect();
+        let mut budget = MAX_DUMMIES;
         for &s in &order {
             // A lane is placed with the diagram.
             let p = if s > 0 && self.is_lane(Item::Cluster(s - 1)) {
                 Placed::default()
             } else {
-                self.place(s, &placed)?
+                Placer::new(&self, s, &placed, budget).run()?
             };
+            budget = budget.saturating_sub(p.dummies);
             placed[s] = Some(p);
         }
         let placed = placed
@@ -498,6 +535,13 @@ impl<'a> Builder<'a> {
                     for c in a[common..].iter().chain(&b[common..]).copied() {
                         crossed[c] = true;
                     }
+                    for end in [spec.from, spec.to] {
+                        if let Item::Cluster(c) = end
+                            && let Some(slot) = self.edge_end.get_mut(c)
+                        {
+                            *slot = true;
+                        }
+                    }
                     Class::Normal {
                         from_chain: a[common..].to_vec(),
                         to_chain: b[common..].to_vec(),
@@ -505,6 +549,16 @@ impl<'a> Builder<'a> {
                 }
             };
             self.classes.push(class);
+        }
+        for (k, note) in self.graph.notes.iter().enumerate() {
+            let known = match note.target {
+                Item::Node(i) => i < self.graph.nodes.len(),
+                Item::Cluster(c) => c < self.graph.clusters.len(),
+            };
+            if known {
+                let s = self.parent(note.target).map_or(0, |c| c + 1);
+                self.scope_notes[s].push(k);
+            }
         }
         // Parents before children.
         let mut clusters: Vec<usize> = (0..self.graph.clusters.len()).collect();
@@ -530,9 +584,34 @@ impl<'a> Builder<'a> {
         first
     }
 
+    /// Each group's nodes per scope they are directly in, in group order: for scope `s`, the
+    /// groups with a node there, as `(group, nodes)`.
+    fn groups_by_scope<'g>(
+        &self,
+        groups: impl Iterator<Item = &'g [usize]>,
+    ) -> Vec<Vec<(usize, Vec<usize>)>> {
+        let mut out: Vec<Vec<(usize, Vec<usize>)>> = vec![Vec::new(); self.scopes.len()];
+        for (g, group) in groups.enumerate() {
+            for &n in group {
+                let Some(parent) = self.node_parent.get(n) else {
+                    continue;
+                };
+                let list = &mut out[parent.map_or(0, |c| c + 1)];
+                match list.last_mut() {
+                    Some((last, nodes)) if *last == g => nodes.push(n),
+                    _ => list.push((g, vec![n])),
+                }
+            }
+        }
+        out
+    }
+
     fn rank_scopes(&mut self) {
-        let nodes = self.graph.nodes.len();
         let first = self.first_nodes();
+        let mut same_by_scope =
+            self.groups_by_scope(self.graph.same_rank.iter().map(Vec::as_slice));
+        let mut ends_by_scope =
+            self.groups_by_scope(self.graph.end_ranks.iter().map(|(_, g)| g.as_slice()));
         for s in 0..self.scopes.len() {
             let scope = &self.scopes[s];
             let index: HashMap<Item, usize> = scope
@@ -551,20 +630,21 @@ impl<'a> Builder<'a> {
                     len: 2 * self.graph.edges[e].min_len.min(MAX_MIN_LEN) as i32,
                 })
                 .collect();
-            // Each group's nodes directly in this scope.
-            let local = |group: &[usize]| -> Vec<usize> {
+            // Each group's nodes directly in this scope; groups without one are left out, which
+            // ranks the same.
+            let local = |group: Vec<usize>| -> Vec<usize> {
                 group
-                    .iter()
-                    .filter(|&&n| n < nodes)
-                    .filter_map(|&n| index.get(&Item::Node(n)).copied())
+                    .into_iter()
+                    .filter_map(|n| index.get(&Item::Node(n)).copied())
                     .collect()
             };
-            let same: Vec<Vec<usize>> = self.graph.same_rank.iter().map(|g| local(g)).collect();
-            let ends: Vec<(RankEnd, Vec<usize>)> = self
-                .graph
-                .end_ranks
-                .iter()
-                .map(|(end, g)| (*end, local(g)))
+            let same: Vec<Vec<usize>> = std::mem::take(&mut same_by_scope[s])
+                .into_iter()
+                .map(|(_, g)| local(g))
+                .collect();
+            let ends: Vec<(RankEnd, Vec<usize>)> = std::mem::take(&mut ends_by_scope[s])
+                .into_iter()
+                .filter_map(|(g, nodes)| Some((self.graph.end_ranks.get(g)?.0, local(nodes))))
                 .collect();
             // Cycles are searched from the items in source order: a cluster comes where its
             // first node does.
@@ -644,10 +724,6 @@ impl<'a> Builder<'a> {
         let mut order: Vec<usize> = clusters.into_iter().map(|c| c + 1).collect();
         order.push(0);
         order
-    }
-
-    fn place(&self, s: usize, placed: &[Option<Placed>]) -> crate::Result<Placed> {
-        Placer::new(self, s, placed).run()
     }
 
     /// Translates every scope into diagram coordinates and joins route pieces.
@@ -744,6 +820,41 @@ fn clear_of_title(off: i32, width: i32, title: Rect) -> i32 {
         .map_or(off, |c| c - width / 2)
 }
 
+/// Offset from the anchor of port `k` of `n` spread across a side `width` wide, inset from the
+/// corners by up to `inset`. The product is taken in i64: a side holds tens of thousands of
+/// ports when the node grows to fit them.
+fn spread(inset: i32, width: i32, k: i32, n: i32) -> i32 {
+    let inset = inset.min((width - n).max(0) / 2);
+    let usable = i64::from(width - 2 * inset);
+    let at = ((2 * i64::from(k) + 1) * usable) / (2 * i64::from(n.max(1)));
+    // Within `usable`, so it fits.
+    inset + i32::try_from(at).unwrap_or(i32::MAX) - width / 2
+}
+
+/// For each edge, whether it joins two nodes of one group (LAYOUT-6); empty without groups.
+fn grouped_edges(graph: &Graph) -> Vec<bool> {
+    if graph.groups.is_empty() {
+        return Vec::new();
+    }
+    let mut group = vec![None; graph.nodes.len()];
+    for (g, nodes) in graph.groups.iter().enumerate() {
+        for &n in nodes {
+            if let Some(slot) = group.get_mut(n) {
+                *slot = Some(g);
+            }
+        }
+    }
+    let of = |n: usize| group.get(n).copied().flatten();
+    graph
+        .edges
+        .iter()
+        .map(|e| match (e.from, e.to) {
+            (Item::Node(a), Item::Node(b)) => a != b && of(a).is_some() && of(a) == of(b),
+            _ => false,
+        })
+        .collect()
+}
+
 /// Drops repeated points and the middle of straight runs. A run that turns back, as a flat
 /// edge's does at a narrow label, keeps its turn.
 fn simplify(points: Vec<Point>) -> Vec<Point> {
@@ -836,10 +947,13 @@ struct Placer<'a, 'b> {
     /// Proxy of each proxy element.
     proxy_of: HashMap<usize, Proxy>,
     layers: Vec<Vec<usize>>,
+    /// Dummies this scope may still place (see `MAX_DUMMIES`), and those it placed.
+    budget: usize,
+    dummies: usize,
 }
 
 impl<'a, 'b> Placer<'a, 'b> {
-    fn new(b: &'b Builder<'a>, s: usize, placed: &'b [Option<Placed>]) -> Self {
+    fn new(b: &'b Builder<'a>, s: usize, placed: &'b [Option<Placed>], budget: usize) -> Self {
         let dir = b.directions[s];
         let sp = if horizontal(dir) {
             b.config.horizontal
@@ -859,7 +973,20 @@ impl<'a, 'b> Placer<'a, 'b> {
             label_edge: HashMap::new(),
             proxy_of: HashMap::new(),
             layers: Vec::new(),
+            budget,
+            dummies: 0,
         }
+    }
+
+    /// Counts `n` more dummies against the budget, before they are made.
+    fn reserve(&mut self, n: usize) -> crate::Result<()> {
+        self.dummies = self.dummies.saturating_add(n);
+        if self.dummies > self.budget {
+            return Err(crate::Error::new(format!(
+                "edges pass through more than {MAX_DUMMIES} ranks in total; too large to lay out"
+            )));
+        }
+        Ok(())
     }
 
     fn is_cluster(&self) -> bool {
@@ -965,6 +1092,7 @@ impl<'a, 'b> Placer<'a, 'b> {
             let (eu, ev) = (self.item_elem[&u], self.item_elem[&v]);
             let (lu, lv) = (self.elems[eu].layer, self.elems[ev].layer);
             let mid = lu + (lv - lu) / 2;
+            self.reserve(lv.saturating_sub(lu + 1))?;
             let mut elems = vec![eu];
             for layer in lu + 1..lv {
                 let el = match self.label_size(e).filter(|_| layer == mid) {
@@ -999,6 +1127,7 @@ impl<'a, 'b> Placer<'a, 'b> {
             } else {
                 (ei, li + 1..last, proxy)
             };
+            self.reserve(range.len())?;
             let mut elems = vec![first];
             for layer in range {
                 elems.push(self.elem(Kind::Dummy, layer, Size::new(1, 0)));
@@ -1020,7 +1149,7 @@ impl<'a, 'b> Placer<'a, 'b> {
             el.extra = el.extra.max(self.sp.loop_size + room);
             el.loop_main = el.loop_main.max(label.h);
         }
-        for note in self.notes() {
+        for (_, note) in self.notes() {
             let size = swap_if(self.dir, note.size);
             let gap = self.sp.loop_size;
             let Some(&el) = self.item_elem.get(&note.target) else {
@@ -1098,25 +1227,65 @@ impl<'a, 'b> Placer<'a, 'b> {
         let mut x = vec![0; self.elems.len()];
         let mut bands = Vec::new();
         let mut at = 0;
-        for k in 0..=self.b.lanes.len() {
-            let layers: Vec<Vec<usize>> = self
-                .layers
-                .iter()
-                .map(|l| l.iter().copied().filter(|&e| keys[e] == k).collect())
-                .collect();
-            let members: Vec<usize> = layers.iter().flatten().copied().collect();
-            if k == self.b.lanes.len() && members.is_empty() {
+        let lanes = self.b.lanes.len() + 1;
+        // Each lane's elements, layers, and links, by index into its elements. A run of layers
+        // without its elements becomes one empty layer: positioning skips empty layers, and no
+        // link crosses one, so it places the lane as it would with all the layers.
+        let mut members: Vec<Vec<usize>> = vec![Vec::new(); lanes];
+        let mut layers: Vec<Vec<Vec<usize>>> = vec![Vec::new(); lanes];
+        let mut last_layer: Vec<Option<usize>> = vec![None; lanes];
+        let mut local = vec![0; self.elems.len()];
+        for (l, layer) in self.layers.iter().enumerate() {
+            for &e in layer {
+                let k = keys[e];
+                if last_layer[k] != Some(l) {
+                    let skipped = last_layer[k].map_or(l > 0, |p| p + 1 < l);
+                    if skipped {
+                        layers[k].push(Vec::new());
+                    }
+                    layers[k].push(Vec::new());
+                    last_layer[k] = Some(l);
+                }
+                local[e] = members[k].len();
+                members[k].push(e);
+                if let Some(current) = layers[k].last_mut() {
+                    current.push(local[e]);
+                }
+            }
+        }
+        for (k, last) in last_layer.iter().enumerate() {
+            if last.is_some_and(|p| p + 1 < self.layers.len()) {
+                layers[k].push(Vec::new());
+            }
+        }
+        let mut inside: Vec<Vec<Link>> = vec![Vec::new(); lanes];
+        for l in links {
+            let k = keys[l.upper];
+            if keys[l.lower] == k {
+                inside[k].push(Link {
+                    upper: local[l.upper],
+                    lower: local[l.lower],
+                    ..*l
+                });
+            }
+        }
+        for k in 0..lanes {
+            let members = &members[k];
+            if k + 1 == lanes && members.is_empty() {
                 break;
             }
-            let inside: Vec<Link> = links
-                .iter()
-                .filter(|l| keys[l.upper] == k && keys[l.lower] == k)
-                .copied()
-                .collect();
-            let px =
-                position::position(&layers, spans, &inside, self.sp.node_gap, self.sp.edge_gap);
-            let lo = members.iter().map(|&e| px[e] - spans[e].left).min();
-            let hi = members.iter().map(|&e| px[e] + spans[e].right).max();
+            let lane_spans: Vec<Span> = members.iter().map(|&e| spans[e]).collect();
+            let px = position::position(
+                &layers[k],
+                &lane_spans,
+                &inside[k],
+                self.sp.node_gap,
+                self.sp.edge_gap,
+            );
+            let lo = (0..members.len()).map(|i| px[i] - lane_spans[i].left).min();
+            let hi = (0..members.len())
+                .map(|i| px[i] + lane_spans[i].right)
+                .max();
             let (lo, content) = match (lo, hi) {
                 (Some(lo), Some(hi)) => (lo, hi - lo + 1),
                 _ => (0, 0),
@@ -1130,8 +1299,8 @@ impl<'a, 'b> Placer<'a, 'b> {
             }
             let room = width - 2 * pad - title_room;
             let shift = at + pad + title_room + (room - content) / 2 - lo;
-            for &e in &members {
-                x[e] = px[e] + shift;
+            for (&e, p) in members.iter().zip(px) {
+                x[e] = p + shift;
             }
             bands.push((at, width));
             at += width - 1;
@@ -1149,44 +1318,13 @@ impl<'a, 'b> Placer<'a, 'b> {
             .collect()
     }
 
-    /// For each edge, whether it joins two nodes of one group (LAYOUT-6).
-    fn grouped_edges(&self) -> Vec<bool> {
-        let graph = &self.b.graph;
-        if graph.groups.is_empty() {
-            return Vec::new();
-        }
-        let mut group = vec![None; graph.nodes.len()];
-        for (g, nodes) in graph.groups.iter().enumerate() {
-            for &n in nodes {
-                if let Some(slot) = group.get_mut(n) {
-                    *slot = Some(g);
-                }
-            }
-        }
-        graph
-            .edges
-            .iter()
-            .map(|e| match (e.from, e.to) {
-                (Item::Node(a), Item::Node(b)) => {
-                    a != b && group[a].is_some() && group[a] == group[b]
-                }
-                _ => false,
-            })
-            .collect()
-    }
-
     /// For each node with an `ordering`, the elements next to it on its edges of that direction,
     /// in edge input order (LAYOUT-5).
     fn ordered(&self, segments: &[(usize, usize, usize)]) -> Vec<Vec<usize>> {
         let graph = &self.b.graph;
-        if graph.ordering.is_empty() {
+        let order = &self.b.edge_order;
+        if order.is_empty() {
             return Vec::new();
-        }
-        let mut order = vec![None; graph.nodes.len()];
-        for &(n, o) in &graph.ordering {
-            if let Some(slot) = order.get_mut(n) {
-                *slot = Some(o);
-            }
         }
         let mut groups: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         for &(u, v, c) in segments {
@@ -1443,9 +1581,7 @@ impl<'a, 'b> Placer<'a, 'b> {
 
     /// Offset from the anchor of port `k` of `n` spread across a side `width` wide.
     fn spread(&self, width: i32, k: i32, n: i32) -> i32 {
-        let inset = self.sp.port_inset.min((width - n).max(0) / 2);
-        let usable = width - 2 * inset;
-        inset + ((2 * k + 1) * usable) / (2 * n) - width / 2
+        spread(self.sp.port_inset, width, k, n)
     }
 
     fn run(mut self) -> crate::Result<Placed> {
@@ -1498,7 +1634,7 @@ impl<'a, 'b> Placer<'a, 'b> {
                 }
             })
             .collect();
-        let heavy = self.grouped_edges();
+        let heavy = &self.b.heavy;
         let links: Vec<Link> = segments
             .iter()
             .zip(&offsets)
@@ -1711,6 +1847,7 @@ impl<'a, 'b> Placer<'a, 'b> {
 
         let mut placed = Placed {
             size: swap_if(self.dir, Size::new(width, height)),
+            dummies: self.dummies,
             ..Placed::default()
         };
         let real = |p: Point| to_real(self.dir, height, p);
@@ -1819,7 +1956,7 @@ impl<'a, 'b> Placer<'a, 'b> {
 
         // Notes, outward from their node in input order, centered on its layer.
         let mut reach: HashMap<(usize, bool), i32> = HashMap::new();
-        for (k, note) in self.b.graph.notes.iter().enumerate() {
+        for (k, note) in self.notes() {
             let Some(&el) = self.item_elem.get(&note.target) else {
                 continue;
             };
@@ -1858,36 +1995,22 @@ impl<'a, 'b> Placer<'a, 'b> {
         let parent = self.b.cluster_parent[c].map_or(0, |p| p + 1);
         horizontal(self.dir)
             && !horizontal(self.b.directions[parent])
-            && self
-                .b
-                .graph
-                .edges
-                .iter()
-                .zip(&self.b.classes)
-                .any(|(e, class)| {
-                    matches!(class, Class::Normal { .. })
-                        && (e.from == Item::Cluster(c) || e.to == Item::Cluster(c))
-                })
+            && self.b.edge_end.get(c).copied().unwrap_or(false)
     }
 
     fn cluster_spec(&self) -> Option<&'a ClusterSpec> {
         self.s.checked_sub(1).map(|c| &self.b.graph.clusters[c])
     }
 
-    /// Notes on nodes and clusters of this scope.
-    fn notes(&self) -> Vec<NoteSpec> {
+    /// Notes on nodes and clusters of this scope, with their index, in input order.
+    fn notes(&self) -> Vec<(usize, &'a NoteSpec)> {
+        let notes: &'a [NoteSpec] = &self.b.graph.notes;
         self.b
-            .graph
-            .notes
-            .iter()
-            .filter(|n| {
-                let known = match n.target {
-                    Item::Node(i) => i < self.b.graph.nodes.len(),
-                    Item::Cluster(c) => c < self.b.graph.clusters.len(),
-                };
-                known && self.b.parent(n.target).map_or(0, |c| c + 1) == self.s
-            })
-            .cloned()
+            .scope_notes
+            .get(self.s)
+            .into_iter()
+            .flatten()
+            .filter_map(|&k| Some((k, notes.get(k)?)))
             .collect()
     }
 }

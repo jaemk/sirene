@@ -17,8 +17,9 @@ the scene on that side, with 4px around a label.
 ## DISPLA-2 Primitives
 
 An element is a path or one line of text. A path is a list of segments (move, line, elliptical
-arc with SVG flag semantics, cubic Bezier, close) with an optional fill and an optional stroke
-(width, color, optional dash and gap). Text is one run on a line, centered on a point both ways,
+arc with SVG flag semantics, cubic Bezier, close) with an optional fill, an optional stroke
+(width, color, optional dash and gap), and an optional clip rectangle that moves with the path
+when the scene grows. Text is one run on a line, centered on a point both ways,
 with a size, color, and style (bold, italic). A label line with markdown emphasis is several runs
 laid out left to right and centered together. Labels wider than 200px wrap at spaces (a longer
 word keeps its own line); a diamond or triangle whose one-line label is wider than 120px wraps
@@ -84,10 +85,12 @@ runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped.
 ## DISPLA-10 Hit testing
 
 `Scene::hit(point, slop)` returns the owner of the topmost element drawn at a point: a filled path
-that contains it (even-odd), or a stroked path within `slop` plus half the stroke width. Text and
-the diagram's own elements (its title) are never hit, so a label hits the shape or label
-background under it. `Scene::bounds(owner)` is the bounding box of an owner's paths. Tests: unit
-tests in `crates/sirene-core/src/scene/hit.rs`.
+that contains it (even-odd), or a stroked path within `slop` plus half the stroke width. A path
+with neither fill nor stroke (the box behind a brace) is a hit area and counts as filled. A path
+with a clip rectangle is hit only inside it. Text and the diagram's own elements (its title) are
+never hit, so a label hits the shape or label background under it. `Scene::bounds(owner)` is the
+bounding box of an owner's paths, each cut to its clip rectangle. Tests: unit tests in
+`crates/sirene-core/src/scene/hit.rs`.
 
 ## DISPLA-11 PNG
 

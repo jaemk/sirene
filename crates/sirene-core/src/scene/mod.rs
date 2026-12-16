@@ -215,6 +215,37 @@ pub enum Primitive {
     },
 }
 
+impl Primitive {
+    /// Moves the primitive by `d`, with the rectangle it is clipped to.
+    pub(crate) fn translate(&mut self, d: Pt) {
+        let shift = |p: &mut Pt| {
+            p.x += d.x;
+            p.y += d.y;
+        };
+        match self {
+            Primitive::Path { segments, clip, .. } => {
+                for s in segments {
+                    match s {
+                        Segment::Move(p) | Segment::Line(p) => shift(p),
+                        Segment::Arc { to, .. } => shift(to),
+                        Segment::Cubic { c1, c2, to } => {
+                            shift(c1);
+                            shift(c2);
+                            shift(to);
+                        }
+                        Segment::Close => {}
+                    }
+                }
+                if let Some(Rect { x, y, .. }) = clip {
+                    *x += d.x;
+                    *y += d.y;
+                }
+            }
+            Primitive::Text { center, .. } => shift(center),
+        }
+    }
+}
+
 /// Font weight and slant of a text run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TextStyle {

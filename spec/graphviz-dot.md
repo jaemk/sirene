@@ -54,6 +54,11 @@ overflows the stack. An unclosed block is one error, however many blocks are ope
   own above or below every other node; all the subgraphs of one value share that rank, and an
   edge into a `min` or `source` node, or out of a `max` or `sink` node, runs up. Another value
   is a warning. `rank` on the root graph is a warning.
+- A named subgraph written again (`subgraph s { ... }` twice) is one subgraph: an edge to it joins
+  the nodes of all its bodies so far, and its `rank` covers them. An enclosing subgraph counts
+  only the nodes written in its own body and the nodes its edges join, not those of another body
+  of a subgraph it reopens. Tests: `reopened_named_subgraph_is_not_copied_per_body` and
+  `named_subgraph_rank_and_operands_keep_earlier_bodies` in `dot/lower.rs`.
 - An edge with `constraint=false` does not rank its ends; it runs up or along a rank when the
   other edges put its ends that way. `minlen=0` lets an edge's ends share a rank.
 
@@ -137,7 +142,7 @@ way (`Lang::of_path`, `Lang::of_info`, `diagram::lower_as`). Tests: `forced_lang
 `diagram.rs` and in `crates/sirene/tests/cli.rs`, and `refusals.rs` in `sirene-gui`. Drawing
 edits are adding, renaming, connecting, and deleting nodes and edges (WYSIWY-29).
 
-## DOT-6 Edge expansion limits
+## DOT-6 Expansion limits
 
 A graph keeps at most 100,000 pending edges and at most 64 MiB of copied edge attribute, port,
 and endpoint ID data and expanded edge labels, including attribute and port element overhead.
@@ -145,3 +150,13 @@ The limits apply before strict graphs merge duplicate edges. An edge product kee
 that fits in source order; once a limit is exceeded, later edges are left out and a warning
 reports each limiting budget once. Operands and later statements are still read, so their nodes
 remain available.
+
+Node, cluster, and graph labels have their own 64 MiB budget, charged before a label is built
+with an upper bound of its size once `\N` and `\G` are put in (an HTML label at its source
+length; a record's fields and a table's cells as parts of the label). The graph's label is
+charged first, then nodes in order, then clusters; once one does not fit, it and every later
+label are drawn empty and one warning is reported. `node`, `edge`, and graph attribute defaults
+keep one shared value per attribute that is drawn, so a default copied to many nodes, edges, or
+clusters is not copied in full. Tests: `expanded_node_labels_are_budgeted_before_allocation`,
+`inherited_cluster_labels_are_budgeted`, `label_bound_covers_expansion`, and
+`scope_defaults_are_shared_and_replaced` in `dot/lower.rs`, and `dot_limits.rs`.

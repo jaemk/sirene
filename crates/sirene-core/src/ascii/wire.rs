@@ -1,8 +1,6 @@
 //! Wire diagrams as text (PWIRE-2): the pixel layout on a grid of 8 by 16 pixel cells.
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-use super::Options;
+use super::{Options, cell_width, width};
 use crate::wire::Wire;
 
 const CELL_W: f32 = 8.0;
@@ -17,20 +15,28 @@ struct Grid {
 
 impl Grid {
     fn put(&mut self, x: f32, y: f32, c: char) {
+        // Clip what falls left of or above the grid (and NaN) instead of saturating to 0.
+        if !(x >= 0.0 && y >= 0.0) {
+            return;
+        }
         let (col, row) = ((x / CELL_W) as usize, (y / CELL_H) as usize);
         let Some(r) = self.rows.get_mut(row) else {
             return;
         };
-        if col >= r.len() {
+        let Some(&old) = r.get(col) else {
             return;
-        }
+        };
         // Writing over half of a wide character leaves a space in its other half.
-        if r[col] == TAIL {
-            r[col - 1] = ' ';
-        } else if r.get(col + 1) == Some(&TAIL) {
-            r[col + 1] = ' ';
+        if old == TAIL {
+            if let Some(head) = col.checked_sub(1).and_then(|p| r.get_mut(p)) {
+                *head = ' ';
+            }
+        } else if let Some(next) = r.get_mut(col + 1).filter(|n| **n == TAIL) {
+            *next = ' ';
         }
-        r[col] = c;
+        if let Some(cell) = r.get_mut(col) {
+            *cell = c;
+        }
     }
 
     /// Writes `text` from `(x, y)`; a wide character takes two cells, and one that would reach
@@ -38,7 +44,7 @@ impl Grid {
     fn text(&mut self, x: f32, y: f32, text: &str, limit: Option<f32>) {
         let mut at = x;
         for c in text.chars() {
-            let w = c.width().unwrap_or(0);
+            let w = cell_width(c);
             if w == 0 {
                 continue;
             }
@@ -47,7 +53,9 @@ impl Grid {
             }
             self.put(at, y, c);
             if w == 2 {
-                self.put(at + CELL_W, y, TAIL);
+                // A wide character whose head is clipped leaves a space, not a lone tail.
+                let tail = if at < 0.0 { ' ' } else { TAIL };
+                self.put(at + CELL_W, y, tail);
             }
             at += w as f32 * CELL_W;
         }
@@ -75,7 +83,7 @@ pub fn render(wire: &Wire, _options: &Options) -> String {
         let width = t
             .text
             .split('\n')
-            .map(UnicodeWidthStr::width)
+            .map(|l| width(l).max(0))
             .max()
             .unwrap_or(0);
         right = right.max(t.x + width as f32 * CELL_W);
@@ -201,6 +209,26 @@ mod tests {
         let text = render(&wire, &Options::ASCII);
         assert!(text.contains("|A     |"), "{text}");
         assert!(text.contains("|----->|"), "{text}");
+    }
+
+    #[test]
+    fn text_at_a_negative_x_is_clipped() {
+        use crate::wire::WireText;
+        let at = |x: f32| Wire {
+            texts: vec![WireText {
+                x,
+                y: 0.0,
+                text: "日本語ab".into(),
+            }],
+            width: 64.0,
+            height: 16.0,
+            ..Wire::default()
+        };
+        // Only what reaches column 0 is drawn; a wide character cut in half leaves a space.
+        assert_eq!(render(&at(-48.0), &Options::ASCII), "ab\n");
+        assert_eq!(render(&at(-40.0), &Options::ASCII), " ab\n");
+        assert_eq!(render(&at(-8.0), &Options::ASCII), " 本語ab\n");
+        assert_eq!(render(&at(f32::NAN), &Options::ASCII), "\n");
     }
 
     #[test]

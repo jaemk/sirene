@@ -21,50 +21,132 @@ fn rect(b: BoxF) -> Vec<Segment> {
     shapes::polygon(&[(b.x, b.y), (r, b.y), (r, bottom), (b.x, bottom)])
 }
 
-/// Wrap at spaces first, then split words that are still too wide. Measuring each character
-/// separately avoids repeatedly measuring growing prefixes of a long word.
+/// `label` wrapped to `max` by [`wrap_words`].
 fn label_lines(px: &Px<'_, impl TextMetrics>, label: &str, max: f32) -> Vec<Vec<Span>> {
-    let lines = px.wrap(&Label::plain(label).spans(), max);
-    let mut result = Vec::new();
-    let push = |result: &mut Vec<Vec<Span>>, part: String| {
-        // Shaping can make a run wider than the sum of individual glyphs. In that case
-        // use one glyph per line: each was measured when sizing the cells. Each chunk is
-        // measured only once, even for very long words.
-        if px
-            .metrics
-            .styled_width(&part, px.theme.font_size, TextStyle::default())
-            > max
-        {
-            result.extend(part.chars().map(|ch| vec![Span::plain(ch.to_string())]));
-        } else {
-            result.push(vec![Span::plain(part)]);
-        }
-    };
-    for line in lines {
+    wrap_words(px, &Label::plain(label).spans(), max)
+}
+
+/// `lines` broken at spaces to fit `max` as [`Px::wrap`] breaks them, then each word still
+/// wider than `max` broken between characters. A formula is never broken. Each character is
+/// measured once, so a long word costs linear time. Shared by the kinds that draw text in
+/// fixed-width boxes.
+pub(super) fn wrap_words<M: TextMetrics>(
+    px: &Px<'_, M>,
+    lines: &[Vec<Span>],
+    max: f32,
+) -> Vec<Vec<Span>> {
+    let mut out = Vec::new();
+    for line in px.wrap(lines, max) {
         if px.text_size(std::slice::from_ref(&line)).0 <= max {
-            result.push(line);
+            out.push(line);
             continue;
         }
-        let mut part = String::new();
-        let mut width = 0.0;
-        for ch in line.iter().flat_map(|span| span.text.chars()) {
-            let mut buffer = [0; 4];
-            let s = ch.encode_utf8(&mut buffer);
-            let advance = px
-                .metrics
-                .styled_width(s, px.theme.font_size, TextStyle::default());
-            if !part.is_empty() && width + advance > max {
-                push(&mut result, std::mem::take(&mut part));
-                width = 0.0;
+        let size = px.theme.font_size;
+        let mut cur: Vec<Span> = Vec::new();
+        let mut cur_w = 0.0;
+        for span in &line {
+            if span.math {
+                let w = px.text_size(&[vec![span.clone()]]).0;
+                if !cur.is_empty() && cur_w + w > max {
+                    push_part(px, std::mem::take(&mut cur), max, &mut out);
+                    cur_w = 0.0;
+                }
+                cur.push(span.clone());
+                cur_w += w;
+                continue;
             }
-            part.push(ch);
-            width += advance;
+            let style = TextStyle {
+                bold: span.bold,
+                italic: span.italic,
+            };
+            for ch in span.text.chars() {
+                let advance = px
+                    .metrics
+                    .styled_width(ch.encode_utf8(&mut [0; 4]), size, style);
+                if !cur.is_empty() && cur_w + advance > max {
+                    push_part(px, std::mem::take(&mut cur), max, &mut out);
+                    cur_w = 0.0;
+                }
+                match cur.last_mut() {
+                    Some(last)
+                        if !last.math && (last.bold, last.italic) == (span.bold, span.italic) =>
+                    {
+                        last.text.push(ch);
+                    }
+                    _ => cur.push(char_span(span, ch)),
+                }
+                cur_w += advance;
+            }
         }
-        if !part.is_empty() {
-            push(&mut result, part);
+        if !cur.is_empty() {
+            push_part(px, cur, max, &mut out);
         }
     }
-    result
+    out
+}
+
+/// A span of `ch` styled as `like`.
+fn char_span(like: &Span, ch: char) -> Span {
+    Span {
+        text: ch.to_string(),
+        bold: like.bold,
+        italic: like.italic,
+        math: false,
+        raw: like.raw,
+    }
+}
+
+/// Pushes the line `part`. Shaping can make a run wider than the sum of its glyphs: then each
+/// character and formula of `part` takes a line of its own.
+fn push_part<M: TextMetrics>(px: &Px<'_, M>, part: Vec<Span>, max: f32, out: &mut Vec<Vec<Span>>) {
+    if px.text_size(std::slice::from_ref(&part)).0 <= max {
+        out.push(part);
+        return;
+    }
+    for span in part {
+        if span.math {
+            out.push(vec![span]);
+        } else {
+            out.extend(span.text.chars().map(|ch| vec![char_span(&span, ch)]));
+        }
+    }
+}
+
+/// `line` broken between characters into pieces no wider than `max` at `size` in `style`; a
+/// line that fits is kept whole. The plain-text form of [`wrap_words`]' word breaking.
+pub(super) fn break_text(
+    metrics: &impl TextMetrics,
+    line: &str,
+    size: f32,
+    style: TextStyle,
+    max: f32,
+) -> Vec<String> {
+    if metrics.styled_width(line, size, style) <= max {
+        return vec![line.to_owned()];
+    }
+    let mut out = Vec::new();
+    let push = |out: &mut Vec<String>, part: String| {
+        if part.chars().nth(1).is_some() && metrics.styled_width(&part, size, style) > max {
+            out.extend(part.chars().map(String::from));
+        } else {
+            out.push(part);
+        }
+    };
+    let mut part = String::new();
+    let mut width = 0.0;
+    for ch in line.chars() {
+        let advance = metrics.styled_width(ch.encode_utf8(&mut [0; 4]), size, style);
+        if !part.is_empty() && width + advance > max {
+            push(&mut out, std::mem::take(&mut part));
+            width = 0.0;
+        }
+        part.push(ch);
+        width += advance;
+    }
+    if !part.is_empty() {
+        push(&mut out, part);
+    }
+    out
 }
 
 /// Draws `packet` (MPKT-3).

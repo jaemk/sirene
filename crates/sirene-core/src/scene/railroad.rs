@@ -378,22 +378,19 @@ pub fn railroad(chart: &Railroad, metrics: &impl TextMetrics, theme: &Theme) -> 
         } else {
             format!("{} =", rule.name)
         };
-        let name_w = if label.is_empty() {
-            PADDING
-        } else {
-            metrics.width(&label, FONT) + 20.0
+        // The name is drawn bold, so it is measured bold.
+        let bold = TextStyle {
+            bold: true,
+            italic: false,
         };
+        let w = metrics.styled_width(&label, FONT, bold);
+        let name_w = if label.is_empty() { PADDING } else { w + 20.0 };
         let def_x = name_w + 20.0;
         let dim = d.measure(&rule.definition);
         let baseline = y + dim.up.max(20.0);
         let def_y = baseline - dim.up;
         d.draw(&rule.definition, def_x, def_y);
         // Mermaid sets the name on the line as a text baseline.
-        let bold = TextStyle {
-            bold: true,
-            italic: false,
-        };
-        let w = metrics.styled_width(&label, FONT, bold);
         if !label.is_empty() {
             names.push(el(Primitive::Text {
                 text: label,
@@ -531,6 +528,51 @@ mod tests {
             ]
         );
         assert!(texts(&s).iter().any(|(t, _)| t == "? c ?"));
+    }
+
+    #[test]
+    fn bold_rule_name_ends_before_the_start_marker() {
+        struct Bold;
+        impl TextMetrics for Bold {
+            fn width(&self, text: &str, size: f32) -> f32 {
+                text.chars().count() as f32 * size * 0.5
+            }
+            fn styled_width(&self, text: &str, size: f32, style: TextStyle) -> f32 {
+                self.width(text, size) * if style.bold { 1.5 } else { 1.0 }
+            }
+        }
+        let name = "a".repeat(72);
+        let (chart, _) =
+            crate::railroad::parse(&format!("railroad-ebnf-beta\n{name} = \"x\" ;\n")).lower();
+        let s = railroad(&chart, &Bold, &Theme::LIGHT);
+        let label = format!("{name} =");
+        let center = (s.elements.iter())
+            .find_map(|e| match &e.primitive {
+                Primitive::Text { text, center, .. } if *text == label => Some(*center),
+                _ => None,
+            })
+            .unwrap();
+        let right = center.x
+            + Bold.styled_width(
+                &label,
+                FONT,
+                TextStyle {
+                    bold: true,
+                    italic: false,
+                },
+            ) / 2.0;
+        let leftmost = (s.elements.iter())
+            .filter_map(|e| match &e.primitive {
+                Primitive::Path { segments, .. } => Some(
+                    shapes::flatten(segments)
+                        .iter()
+                        .map(|p| p.x)
+                        .fold(f32::MAX, f32::min),
+                ),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(right < leftmost, "{right} {leftmost}");
     }
 
     #[test]

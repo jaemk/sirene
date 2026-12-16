@@ -11,6 +11,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The install script uses the glibc build only when a release lists no musl build; a failed download is now an error instead of a switch to the glibc build. Ctrl-C now removes its temporary files under `dash`.
 - The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
 - `bin/check-versions.sh` requires every published crate to carry the root version.
+- Collapsed subgraphs with long titles draw one dashed rule; formulas keep their clip when the scene grows; selection bounds and hit tests respect clips and brace bodies.
+- PlantUML wire diagrams grow to hold spots and link labels.
+- Text no longer overflows c4, journey, kanban, and event model boxes; railroad rule names, treeview highlights, radar rings with no axes, and out-of-range stroke widths draw correctly.
+- git cherry-picks, pie slices, and wardley pipeline links are drawn in linear time.
+- Text output replaces terminal control characters in labels, keeps combining marks, bounds row padding, and no longer panics on an empty salt tab or wire text left of the page; gantt text uses Unicode under `--charset unicode-math`.
+- Layout bounds the total rank span of long edges with an error, and no longer overflows with tens of thousands of ports or slows down with many clusters or lanes.
+- DOT named subgraphs repeated many times and large node defaults or `\N` labels no longer grow memory quadratically; expanded labels share a byte budget with a warning.
+- Visio packages are checked for XML depth before parsing, budget NURBS points and master text sections, look up master shapes by id, skip out-of-range geometry and text cells with a warning, and count only geometry rows against the per-shape row limit.
 - The browser loader no longer fails when choosing a font grows the module's memory.
 - The docs build checks mdBook's archive against a pinned SHA-256.
 

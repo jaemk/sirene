@@ -1,8 +1,10 @@
 //! A character grid where line segments merge into junctions (ASCIIR-4).
 
+use std::collections::HashMap;
+
 use unicode_width::UnicodeWidthChar;
 
-use super::Charset;
+use super::{CONTROL, Charset, cell_width};
 
 pub(super) const UP: u8 = 1;
 pub(super) const DOWN: u8 = 2;
@@ -54,6 +56,30 @@ pub(super) struct Canvas {
     glyphs: Vec<Glyph>,
     /// The size asked for, when it was more than `MAX_CELLS` and the canvas is cut off.
     cut: Option<(i32, i32)>,
+    /// Combining marks drawn after the character of a cell, by cell index.
+    marks: HashMap<usize, String>,
+}
+
+/// The most combining marks kept on one character.
+const MAX_MARKS: usize = 16;
+
+/// Whether `c` is a combining mark, written over the character before it. Other zero-width
+/// characters (joiners, direction marks, variation selectors, tags) are dropped.
+fn combines(c: char) -> bool {
+    !c.is_control()
+        && c.width() == Some(0)
+        && !matches!(
+            c,
+            '\u{AD}'
+                | '\u{61C}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
 }
 
 impl Canvas {
@@ -71,6 +97,7 @@ impl Canvas {
             cells: vec![Cell::default(); columns * rows],
             glyphs: Vec::new(),
             cut: (columns < w || rows < h).then_some((width, height)),
+            marks: HashMap::new(),
         }
     }
 
@@ -84,11 +111,25 @@ impl Canvas {
         self.height
     }
 
-    fn cell(&mut self, x: i32, y: i32) -> Option<&mut Cell> {
+    fn index(&self, x: i32, y: i32) -> Option<usize> {
         if x < 0 || y < 0 || x >= self.width || y >= self.height {
             return None;
         }
-        self.cells.get_mut((y * self.width + x) as usize)
+        Some((y * self.width + x) as usize)
+    }
+
+    fn cell(&mut self, x: i32, y: i32) -> Option<&mut Cell> {
+        let i = self.index(x, y)?;
+        self.cells.get_mut(i)
+    }
+
+    /// Drops the combining marks on a cell whose character is replaced.
+    fn unmark(&mut self, x: i32, y: i32) {
+        if !self.marks.is_empty()
+            && let Some(i) = self.index(x, y)
+        {
+            self.marks.remove(&i);
+        }
     }
 
     /// Adds line directions to a cell. Lines of different styles meeting make a light junction.
@@ -104,6 +145,9 @@ impl Canvas {
 
     /// A horizontal line from `x0` to `x1` inclusive.
     pub fn hline(&mut self, x0: i32, x1: i32, y: i32, line: Line) {
+        if y < 0 || y >= self.height {
+            return;
+        }
         for x in x0.max(0)..=x1.min(self.width - 1) {
             let bits = if x > x0 { LEFT } else { 0 } | if x < x1 { RIGHT } else { 0 };
             self.add(x, y, bits, line);
@@ -112,6 +156,9 @@ impl Canvas {
 
     /// A vertical line from `y0` to `y1` inclusive.
     pub fn vline(&mut self, x: i32, y0: i32, y1: i32, line: Line) {
+        if x < 0 || x >= self.width {
+            return;
+        }
         for y in y0.max(0)..=y1.min(self.height - 1) {
             let bits = if y > y0 { UP } else { 0 } | if y < y1 { DOWN } else { 0 };
             self.add(x, y, bits, line);
@@ -127,6 +174,13 @@ impl Canvas {
                     *c = Cell::default();
                 }
             }
+        }
+        if !self.marks.is_empty() {
+            let w = self.width.max(1) as usize;
+            let (xs, ys) = (i64::from(x0)..=i64::from(x1), i64::from(y0)..=i64::from(y1));
+            self.marks.retain(|&i, _| {
+                !(xs.contains(&((i % w) as i64)) && ys.contains(&((i / w) as i64)))
+            });
         }
     }
 
@@ -160,19 +214,35 @@ impl Canvas {
         (i + 1) as u16
     }
 
-    /// Writes text from `(x, y)`; wide characters take two cells and zero-width ones are
-    /// dropped. A wide character that does not fit whole is left out. Returns the next column.
+    /// Writes text from `(x, y)`; wide characters take two cells, combining marks go with the
+    /// character before them, and other zero-width characters are dropped. A control character
+    /// is written as [`CONTROL`]. A wide character that does not fit whole is left out. Returns
+    /// the next column.
     pub fn text(&mut self, mut x: i32, y: i32, s: &str) -> i32 {
+        // The cell of the character just written, which takes the marks after it.
+        let mut base = None;
         for ch in s.chars() {
-            let w = ch.width().unwrap_or(0) as i32;
+            let w = cell_width(ch);
             if w == 0 {
+                if let Some(i) = base
+                    && combines(ch)
+                {
+                    let marks = self.marks.entry(i).or_default();
+                    if marks.chars().count() < MAX_MARKS {
+                        marks.push(ch);
+                    }
+                }
                 continue;
             }
+            let ch = if ch.is_control() { CONTROL } else { ch };
+            base = None;
             let fits = x >= 0 && x.saturating_add(w) <= self.width;
             if fits {
                 for k in 0..w {
                     self.release(x + k, y);
+                    self.unmark(x + k, y);
                 }
+                base = self.index(x, y);
                 if let Some(c) = self.cell(x, y) {
                     c.text = Some(ch);
                     c.tail = false;
@@ -198,6 +268,7 @@ impl Canvas {
         let (tail, head) = (c.tail, c.text.is_some_and(|t| t.width() == Some(2)));
         if tail && let Some(h) = self.cell(x - 1, y) {
             h.text = Some(' ');
+            self.unmark(x - 1, y);
         }
         if head && let Some(t) = self.cell(x + 1, y) {
             t.tail = false;
@@ -208,13 +279,20 @@ impl Canvas {
     pub fn render(&self, charset: Charset) -> String {
         let mut out = String::new();
         let mut line = String::new();
-        for row in self.cells.chunks(self.width.max(1) as usize) {
+        let w = self.width.max(1) as usize;
+        for (r, row) in self.cells.chunks(w).enumerate() {
             line.clear();
-            for c in row {
+            for (k, c) in row.iter().enumerate() {
                 if c.tail {
                     continue;
                 }
                 line.push(char_of(c, &self.glyphs, charset));
+                if c.text.is_some()
+                    && !self.marks.is_empty()
+                    && let Some(m) = self.marks.get(&(r * w + k))
+                {
+                    line.push_str(m);
+                }
             }
             out.push_str(line.trim_end());
             out.push('\n');
@@ -399,6 +477,8 @@ mod tests {
         c.arrow(3, 0, glyph('►', '>'));
         assert_eq!(c.render(Charset::Ascii), "--->\n");
         assert_eq!(c.text(0, 0, "a\u{301}b"), 2);
+        assert_eq!(c.render(Charset::Unicode), "a\u{301}b─►\n");
+        assert_eq!(c.text(0, 0, "a"), 1);
         assert_eq!(c.render(Charset::Unicode), "ab─►\n");
         assert_eq!(c.text(1, 0, "日"), 3);
         assert_eq!(c.render(Charset::Unicode), "a日►\n");
@@ -423,6 +503,55 @@ mod tests {
         assert_eq!(c.render(Charset::Unicode), " x 月\n");
         c.text(2, 0, "y");
         assert_eq!(c.render(Charset::Unicode), " xy月\n");
+    }
+
+    /// Combining marks stay on their character without taking a column (ASCIIR-2).
+    #[test]
+    fn combining_marks_go_with_their_character() {
+        let mut c = Canvas::new(8, 2);
+        // नमस्ते: the virama and vowel sign stay on their consonants.
+        let s = "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}";
+        assert_eq!(c.text(0, 0, s), 4);
+        assert_eq!(c.text(4, 0, "Cafe\u{301}"), 8);
+        assert_eq!(c.render(Charset::Ascii), format!("{s}Cafe\u{301}\n\n"));
+        // A mark with no character before it, and joiners and direction marks, are dropped.
+        assert_eq!(c.text(0, 1, "\u{301}x\u{200d}y\u{202e}z"), 3);
+        assert!(c.render(Charset::Ascii).ends_with("\nxyz\n"));
+        // Writing over a character, or clearing it, drops its marks.
+        c.text(7, 0, "e");
+        c.clear(0, 0, 0, 0);
+        assert_eq!(
+            c.render(Charset::Ascii),
+            " \u{92e}\u{938}\u{94d}\u{924}\u{947}Cafe\nxyz\n"
+        );
+        // A wide character split by a write loses the marks on its head.
+        let mut c = Canvas::new(3, 1);
+        c.text(0, 0, "日\u{301}");
+        c.text(1, 0, "x");
+        assert_eq!(c.render(Charset::Unicode), " x\n");
+        // Marks on one character are capped.
+        let mut c = Canvas::new(1, 1);
+        c.text(0, 0, &format!("a{}", "\u{301}".repeat(100)));
+        assert_eq!(c.render(Charset::Ascii).chars().count(), 2 + MAX_MARKS);
+    }
+
+    /// Control characters take one column, shown as `CONTROL` (ASCIIR-2).
+    #[test]
+    fn control_characters_show_as_one_column() {
+        let mut c = Canvas::new(6, 1);
+        assert_eq!(c.text(0, 0, "a\tb\u{1b}["), 5);
+        assert_eq!(c.render(Charset::Ascii), "a b [\n");
+    }
+
+    /// Lines on a row or column outside the canvas do no work there.
+    #[test]
+    fn lines_off_the_canvas_are_skipped() {
+        let mut c = Canvas::new(3, 3);
+        c.hline(0, i32::MAX - 1, -1, Line::Light);
+        c.hline(0, i32::MAX - 1, 3, Line::Light);
+        c.vline(-1, 0, i32::MAX - 1, Line::Light);
+        c.vline(3, 0, i32::MAX - 1, Line::Light);
+        assert_eq!(c.render(Charset::Ascii), "\n\n\n");
     }
 
     #[test]

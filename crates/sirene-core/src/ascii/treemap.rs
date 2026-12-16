@@ -2,12 +2,8 @@
 //! its value and a bar for its share of the whole.
 
 use super::sankey::bar;
-use super::{Charset, Options, width};
+use super::{Charset, Options, padding, width};
 use crate::treemap::Treemap;
-
-// Limit padding on each line so a single long label cannot multiply the output size by the
-// number of items. Labels and values themselves are always preserved in full.
-const MAX_ALIGNMENT_PADDING: i32 = 256;
 
 /// One outline line: the guides and name, and the item's value.
 struct Line {
@@ -93,8 +89,8 @@ pub fn render(treemap: &Treemap, options: &Options) -> String {
         let share = if total > 0.0 { v / total } else { 0.0 };
         let row = format!(
             "{name}{}  {}{value}  {}",
-            " ".repeat((name_w - width(name)).clamp(0, MAX_ALIGNMENT_PADDING) as usize),
-            " ".repeat((value_w - width(value)).clamp(0, MAX_ALIGNMENT_PADDING) as usize),
+            padding(width(name), name_w),
+            padding(width(value), value_w),
             bar(share, options.charset)
         );
         rows.push(row.trim_end().to_owned());

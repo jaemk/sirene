@@ -2,10 +2,9 @@
 //! by a key listed below where a name does not fit.
 
 use super::canvas::{Canvas, Line, glyph};
-use super::{Options, width};
+use super::{Options, cell_width, width};
 use crate::quadrant::QuadrantChart;
 use std::collections::BTreeMap;
-use unicode_width::UnicodeWidthChar;
 
 /// Least columns inside each quadrant.
 const MIN_W: i32 = 20;
@@ -47,7 +46,7 @@ fn wrapped_axis(out: &mut String, label: &str, columns: i32) {
     let mut line = String::new();
     let mut used = 0;
     for ch in label.chars() {
-        let w = UnicodeWidthChar::width(ch).unwrap_or(0) as i32;
+        let w = cell_width(ch);
         if used + w > columns && !line.is_empty() {
             out.push_str(&line);
             out.push('\n');

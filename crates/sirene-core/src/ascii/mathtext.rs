@@ -9,9 +9,6 @@ use std::collections::HashMap;
 #[cfg(feature = "math")]
 use std::rc::Rc;
 
-#[cfg(feature = "math")]
-use unicode_width::UnicodeWidthChar;
-
 use super::Charset;
 #[cfg(feature = "math")]
 use crate::flowchart::Span;
@@ -294,9 +291,7 @@ fn line_rows_base(cache: &Rows, line: &[Span]) -> (Vec<String>, usize) {
 
 #[cfg(feature = "math")]
 fn width(s: &str) -> i32 {
-    s.chars()
-        .map(|c| UnicodeWidthChar::width(c).unwrap_or(0) as i32)
-        .sum()
+    super::width(s)
 }
 
 #[cfg(all(test, feature = "math"))]

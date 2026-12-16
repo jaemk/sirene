@@ -66,7 +66,10 @@ the side it leaves or enters by. Tests: `flat_edges` and `rank.rs` in `src/layou
 
 ## LAYOUT-5 Order
 
-Long edges get a dummy per intermediate rank. Items in each rank are ordered by barycenter
+Long edges get a dummy per intermediate rank. The dummies of all edges, in every container, number
+at most 500,000 (an edge label counts as one); past that, layout fails with an error rather than
+spend time and memory on the product of long edges and their spans (LANGS-8). Test:
+`dummy_budget` in `src/layout`. Items in each rank are ordered by barycenter
 sweeps, keeping the order with the fewest crossings, counted in O(E log V) per gap. A node with
 an `ordering` keeps the first elements of its edges leaving downward (`Out`), or the last of
 its edges entering from above (`In`), in edge input order along their rank; edges whose ends

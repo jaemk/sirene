@@ -365,3 +365,152 @@ fn empty_graph() {
     let l = layout(&Graph::default(), &CONFIG).unwrap();
     assert_eq!(l, Layout::default());
 }
+
+/// Ports stay on their side however many share it: the spread product does not overflow i32
+/// past 32768 ports.
+#[test]
+fn spread_fits_many_ports() {
+    for n in [1, 2, 7, 40_000, 1_000_000] {
+        let width = n + 2;
+        for k in [0, n / 2, n - 1] {
+            let off = spread(1, width, k, n);
+            let cell = width / 2 + off;
+            assert!((1..width - 1).contains(&cell), "{n} {k}: {cell} of {width}");
+        }
+    }
+    // Ports in order, one per cell.
+    let cells: Vec<i32> = (0..5).map(|k| spread(1, 7, k, 5)).collect();
+    assert_eq!(cells, [-2, -1, 0, 1, 2]);
+}
+
+/// LAYOUT-5: edges passing through more than `MAX_DUMMIES` ranks in total fail with an error
+/// rather than taking time and memory in their product.
+#[test]
+fn dummy_budget() {
+    // Each edge from 0 to 1 passes 2 * MAX_MIN_LEN - 1 ranks.
+    let per_edge = 2 * MAX_MIN_LEN as usize - 1;
+    let g = |edges: usize| Graph {
+        nodes: vec![node(5, 3), node(5, 3)],
+        edges: vec![
+            EdgeSpec {
+                min_len: MAX_MIN_LEN,
+                ..edge(0, 1)
+            };
+            edges
+        ],
+        ..Graph::default()
+    };
+    let over = MAX_DUMMIES / per_edge + 1;
+    let err = layout(&g(over), &CONFIG).unwrap_err();
+    assert!(err.to_string().contains("ranks in total"), "{err}");
+    let l = layout(&g(3), &CONFIG).unwrap();
+    assert!(l.edges.iter().all(Option::is_some));
+    assert!(
+        l.nodes[1].y - l.nodes[0].y > per_edge as i32,
+        "{:?}",
+        l.nodes
+    );
+}
+
+/// LAYOUT-4: a group's nodes in different containers form a group per container, and a group
+/// with no node in a container leaves it alone.
+#[test]
+fn groups_per_container() {
+    // Cluster 0 holds 0 -> 1, cluster 1 holds 2 -> 3, and 4 -> 5 are outside.
+    let g = Graph {
+        nodes: vec![
+            member(0),
+            member(0),
+            member(1),
+            member(1),
+            node(5, 3),
+            node(5, 3),
+        ],
+        clusters: vec![cluster(None, None), cluster(None, None)],
+        edges: vec![edge(0, 1), edge(2, 3), edge(4, 5)],
+        same_rank: vec![vec![5], vec![1, 0, 3], vec![]],
+        end_ranks: vec![(RankEnd::Sink, vec![2]), (RankEnd::Max, vec![])],
+        ..Graph::default()
+    };
+    let l = layout(&g, &CONFIG).unwrap();
+    let n = &l.nodes;
+    // 0 and 1 share a rank in cluster 0.
+    assert_eq!(n[0].y, n[1].y, "{n:?}");
+    // 2 is a sink in cluster 1, so 2 -> 3 runs up.
+    assert!(n[3].y < n[2].y, "{n:?}");
+    // Outside, the singleton group changes nothing.
+    assert!(n[4].y < n[5].y, "{n:?}");
+}
+
+/// Ranking, notes, and edges to titled clusters cost time per container's own groups, notes,
+/// and edges, not all of them once per container.
+#[test]
+fn many_clusters() {
+    let n = 3000;
+    let mut c = cluster(None, Some(Direction::LeftRight));
+    c.title = Size::new(3, 1);
+    let g = Graph {
+        nodes: (0..n).map(member).chain([node(5, 3)]).collect(),
+        clusters: vec![c; n],
+        edges: (0..n)
+            .map(|i| EdgeSpec {
+                to: Item::Cluster(i),
+                ..edge(n, 0)
+            })
+            .collect(),
+        notes: (0..n)
+            .map(|i| NoteSpec {
+                target: Item::Node(i),
+                size: Size::new(4, 1),
+                after: i % 2 == 0,
+            })
+            .collect(),
+        same_rank: vec![(0..n).collect()],
+        ..Graph::default()
+    };
+    let l = layout(&g, &CONFIG).unwrap();
+    let inside = |a: Rect, b: Rect| {
+        a.x > b.x && a.right() < b.right() && a.y > b.y && a.bottom() < b.bottom()
+    };
+    let apart = |a: Rect, b: Rect| {
+        a.right() < b.x || b.right() < a.x || a.bottom() < b.y || b.bottom() < a.y
+    };
+    for i in 0..n {
+        let (node, note, cluster) = (l.nodes[i], l.notes[i], l.clusters[i]);
+        // Each note is placed beside its node, inside the node's cluster.
+        assert!(apart(note, node), "{i}: {note:?} {node:?}");
+        assert!(inside(note, cluster), "{i}: {note:?} {cluster:?}");
+        // The edge to the cluster clears its title.
+        let title = l.titles[i].unwrap();
+        let end = *l.edges[i].as_ref().unwrap().points.last().unwrap();
+        assert!(!title.contains(end), "{i}");
+    }
+}
+
+/// LAYOUT-12: each lane is positioned from its own elements, so many empty lanes beside a long
+/// chain cost time in the elements, not lanes times ranks.
+#[test]
+fn many_lanes() {
+    let lanes = 2000;
+    let chain = 2000;
+    let mut lane = cluster(None, None);
+    lane.lane = true;
+    let g = Graph {
+        nodes: (0..chain).map(|_| member(lanes - 1)).collect(),
+        clusters: vec![lane; lanes],
+        edges: (1..chain).map(|i| edge(i - 1, i)).collect(),
+        ..Graph::default()
+    };
+    let l = layout(&g, &CONFIG).unwrap();
+    let last = l.clusters[lanes - 1];
+    for (i, r) in l.nodes.iter().enumerate() {
+        assert!(
+            last.x < r.x && r.right() < last.right(),
+            "{i}: {r:?} {last:?}"
+        );
+        assert_eq!(r.x, l.nodes[0].x, "{i}");
+    }
+    for k in 1..lanes {
+        assert_eq!(l.clusters[k].x, l.clusters[k - 1].right(), "{k}");
+    }
+}

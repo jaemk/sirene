@@ -495,9 +495,14 @@ impl Diagram {
         })
     }
 
-    /// The drawing as text (ASCIIR-1).
+    /// The drawing as text (ASCIIR-1), with control characters from labels replaced
+    /// (ASCIIR-2).
     pub fn ascii(&self, options: &Options) -> crate::Result<String> {
         let _phase = crate::profile::Phase::start("ascii");
+        self.ascii_unsanitized(options).map(ascii::sanitize)
+    }
+
+    fn ascii_unsanitized(&self, options: &Options) -> crate::Result<String> {
         Ok(match self {
             Diagram::Graph(f) => return ascii::render(f, options),
             Diagram::Sequence(s) => ascii::sequence(s, options),
