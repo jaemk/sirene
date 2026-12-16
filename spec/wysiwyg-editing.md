@@ -344,12 +344,17 @@ has the id `CONTAINER:[*]start` or `CONTAINER:[*]end`, with an empty container a
 
 - Double-click or Rename edits a state's label (the quoted label of `state "..." as ID`, or the
   text of its first description, with later descriptions removed; or a new `ID : TEXT` at the
-  end; a label equal to the id, or empty, drops them) or a transition's label. `#` and `"` are
-  written as entity codes, and line breaks as `<br>`. Start and end states have no label.
+  end, or `state ID : TEXT` for an id that is a statement keyword such as `note`; a label equal
+  to the id, or empty, drops them) or a transition's label. `#`, `"`, `&`, `<`, and the `\` of
+  `\n` are written as entity codes, and line breaks as `<br>`, so the label reads back as typed.
+  A label added after a transition goes before a trailing `%%` comment, which moves to its own
+  line. Start and end states have no label.
 - Dragging from a state to another adds a transition `FROM --> TO` at the end, selected with its
   label open; one at a composite's start or end state goes inside the composite. A transition
   into a start state, out of an end state, between different composites' start and end states,
-  or at a concurrent region's start or end is refused. Dragging to empty space adds a state too.
+  at a concurrent region's start or end, or out of a state whose id is a statement keyword
+  (`direction`, `classDef`, `class`, `style`, `accTitle`, `accDescr`, `click`, `note`, `state`)
+  is refused. Dragging to empty space adds a state too.
   Add Node, or a double-click on empty space, adds a state `S1`, `S2`, ... labeled `New state`,
   with a transition to it from the one selected state.
 - Dragging a state to empty space in another composite state moves it in: the one-line
@@ -376,10 +381,13 @@ an id starting `note:`.
 - Double-click or Rename edits a class's label (the `["..."]` of its first declaration, with
   later ones removed; a bare declaration gains `class`, and a class with none gets a new
   `class ID["..."]` at the end; a label equal to the id, or empty, drops them), a lone note's
-  text, or a relation's label. The field leaves out the class's annotation. `#` and `"` are
-  written as entity codes, and line breaks as `<br>`.
+  text, or a relation's label. The field leaves out the class's annotation. `#`, `"`, `&`, and
+  `<` (and in a note the `\` of `\n`) are written as entity codes, and line breaks as `<br>`, so
+  the label reads back as typed. A label added after a relation goes before a trailing `%%`
+  comment, which moves to its own line.
 - Dragging from a class to another adds an association `FROM --> TO` at the end, selected with
-  its label open; one at a note is refused. An id that is not plain is written in backticks.
+  its label open; one at a note is refused. An id that is not plain, or that is a statement
+  keyword (`note`, `class`, `namespace`, `style`, ...), is written in backticks.
   Dragging to empty space adds a class too. Add Node, or a double-click on empty space, adds a
   class `C1`, `C2`, ... labeled `New class`, with a relation to it from the one selected class.
 - The right-click menu on relations holds Kind (Association, Inheritance, Composition,
@@ -397,7 +405,7 @@ an id starting `note:`.
   their ids are dropped from `style` and `cssClass` lists).
 - Each is one undoable drawing change (WYSIWY-13). The flowchart-only edits stay refused, with
   the reason `class diagrams take only adding, renaming, connecting, and deleting classes and
-  relations, and setting relation kinds`. The right-click menu holds Add Class, Rename, Kind (on
+  relations, setting relation kinds, and adding and removing members`. The right-click menu holds Add Class, Rename, Kind (on
   relations), Add Attribute, Add Method, and Remove Member (on one class), Delete, Select All,
   and Fit Window.
 
@@ -413,11 +421,13 @@ without quotes.
 - Double-click or Rename edits an entity's alias (every `[...]` it has is set to `["..."]`, or
   its first mention gains one; a label equal to the name, or empty, drops them) or a
   relationship's label, written quoted. An alias is shown as written, so it goes on one line
-  with `"` as `'`; a relationship label writes `#` and `"` as entity codes.
+  with `"` as `'`; a relationship label writes `#`, `"`, `&`, and `<` as entity codes, so it
+  reads back as typed.
 - Dragging from an entity to another adds `FROM ||--o{ TO : ""` at the end, selected with its
-  label open. A name that is not plain is quoted. Dragging to empty space adds an entity too.
-  Add Node, or a double-click on empty space, adds an entity `E1`, `E2`, ... with the alias
-  `New entity`, with a relationship to it from the one selected entity.
+  label open. A name that is not plain, or that is a statement keyword (`direction`,
+  `classDef`, `class`, `style`, `accTitle`, `accDescr`), is quoted. Dragging to empty space
+  adds an entity too. Add Node, or a double-click on empty space, adds an entity `E1`, `E2`,
+  ... with the alias `New entity`, with a relationship to it from the one selected entity.
 - The right-click menu on relationships holds Start and End (Exactly One, Zero or One, One or
   More, Zero or More) and Identifying (a solid line; unchecked, a dotted one). Each rewrites the
   relationship as symbols, so `one to many` becomes `||--o{`.

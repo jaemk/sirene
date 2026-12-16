@@ -25,17 +25,32 @@ impl Doc {
     fn new(src: &str) -> Doc {
         let parse = super::parse(src);
         let mut groups: Vec<Group> = Vec::new();
+        // Whether the last period is in the current section: `: EVENT` lines join it only then,
+        // as lowering reads them.
+        let mut open = false;
         for stmt in parse.syntax().children() {
             match stmt.kind() {
-                PERIOD_STMT => groups.push(Group {
-                    events: events(&stmt),
-                    statements: vec![stmt],
-                }),
+                PERIOD_STMT => {
+                    open = true;
+                    groups.push(Group {
+                        events: events(&stmt),
+                        statements: vec![stmt],
+                    });
+                }
                 EVENTS_STMT => {
-                    if let Some(g) = groups.last_mut() {
+                    if open && let Some(g) = groups.last_mut() {
                         g.events.extend(events(&stmt));
                         g.statements.push(stmt);
                     }
+                }
+                // A section without a name is an error and starts none.
+                SECTION_STMT
+                    if (stmt.children_with_tokens())
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == TEXT)
+                        .is_some_and(|t| !t.text().trim().is_empty()) =>
+                {
+                    open = false;
                 }
                 _ => {}
             }
@@ -372,5 +387,25 @@ mod tests {
         assert_eq!(out, "timeline\n    2004 : Facebook\n");
         let out = delete(src, &[0], &[1]).unwrap().apply(src);
         assert_eq!(out, "timeline\n");
+    }
+
+    #[test]
+    fn skips_events_a_section_leaves_without_a_period() {
+        // `: B` follows a section, not a period: lowering drops it, so it is not event 1.
+        let src = "timeline\n    2002 : A\n    section S\n         : B\n    2004 : C\n";
+        assert_eq!(&src[event_range(src, 1).unwrap()], "C");
+        let out = delete(src, &[], &[1]).unwrap().apply(src);
+        assert!(out.ends_with("         : B\n    2004\n"), "{out}");
+        let out = set_event_text(src, 1, "D").unwrap().apply(src);
+        assert!(out.ends_with("    2004 : D\n"), "{out}");
+        let (n, e) = add_event(src, 0, "E").unwrap();
+        assert_eq!(n, 1);
+        assert!(e.apply(src).contains("    2002 : A : E\n"));
+        // The period before the section keeps only its own events.
+        let out = delete(src, &[0], &[]).unwrap().apply(src);
+        assert!(
+            out.starts_with("timeline\n    section S\n         : B\n"),
+            "{out}"
+        );
     }
 }

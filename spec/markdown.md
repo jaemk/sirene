@@ -78,7 +78,11 @@ to an equation (LEMB-3):
 
 Formulas are read in paragraphs at the top level, in blockquotes, and in list items, found as
 MARKDO-1 finds fences. Not read: any other fenced block (a diagram fence too), an indented code
-block, and a code span (a code span in the body does not close the formula). A backslash escapes
+block, an HTML block, and a code span (a code span in the body does not close the formula). HTML
+blocks are CommonMark's: a comment `<!-- ... -->`, `<script>`, `<pre>`, `<style>`, or
+`<textarea>`, `<?...?>`, `<!X...>`, and `<![CDATA[...]]>` run to the line that holds their end;
+a line opening with a block tag (`<div>`, `<details>`, `</p>`, ...) or holding only a complete tag
+runs to a blank line. Inline HTML within a paragraph line is text. A backslash escapes
 the ASCII punctuation after it, so `\$` is not a delimiter. `Lang::of_info("latex")` stays
 `None`, so `mermaid_blocks` never returns these fences.
 

@@ -11,7 +11,11 @@ and `diagram_themes` in `crates/sirene/tests/cli.rs`.
 precedence over the frontmatter, and a later directive over an earlier one. In the frontmatter, a
 `#` after whitespace and outside a quoted value starts a YAML comment (`theme: forest # greens` is
 `forest`); the same holds for the `title:` and diagram `config:` sections other diagrams read.
-Directive bodies are
+The `config:` value and its `themeVariables` value may also be YAML flow mappings
+(`config: {theme: dark, themeVariables: {primaryColor: '#ff0000'}}`), over one or more lines,
+read as directive bodies are. A flow mapping that does not close or read, or a `config:` or
+`themeVariables:` value that is not a mapping, produces a warning on the value, and its settings
+are ignored. Directive bodies are
 JSON or a lenient form with single quotes and bare words. Quote values that contain spaces.
 Quoted keys and values use JSON escapes. Single-quoted strings also accept an escaped apostrophe.
 A bad escape makes the directive unreadable. Diagnostic spans refer to the original source.

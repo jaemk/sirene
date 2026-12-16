@@ -6,7 +6,9 @@
 
 use super::lower::relationship;
 use super::parser::id_len;
-use crate::edits::{append, combine, fresh_id, label_source, normalize, span, statement_span};
+use crate::edits::{
+    append, combine, fresh_id, insert_at_end, normalize, quoted, span, statement_span,
+};
 use crate::flowchart::edit::TextEdit;
 use crate::flowchart::{Arrow, Flowchart, Stroke, text};
 use crate::syntax::SyntaxKind::*;
@@ -88,9 +90,19 @@ fn refs(stmt: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
     stmt.children().filter(|n| n.kind() == ENTITY_REF)
 }
 
-/// Entity `id` as source: quoted unless it is a plain name.
+/// The words that start a statement other than an entity or relationship.
+const KEYWORDS: &[&str] = &[
+    "direction",
+    "classDef",
+    "class",
+    "style",
+    "accTitle",
+    "accDescr",
+];
+
+/// Entity `id` as source: quoted unless it is a plain name and no statement keyword.
 fn source_id(id: &str) -> String {
-    if !id.is_empty() && id_len(id) == id.len() {
+    if !id.is_empty() && id_len(id) == id.len() && !KEYWORDS.contains(&id) {
         id.to_owned()
     } else {
         format!("\"{}\"", id.replace('"', "'"))
@@ -189,7 +201,7 @@ pub fn set_entity_label(src: &str, id: &str, label: &str) -> Option<TextEdit> {
 pub fn set_relationship_label(src: &str, edge: usize, label: &str) -> Option<TextEdit> {
     let doc = Doc::new(src);
     let stmt = doc.relationship(edge)?;
-    let text = format!("\"{}\"", label_source(label).replace('"', "#quot;"));
+    let text = quoted(label);
     let edit = match crate::edits::token(&stmt, TEXT) {
         Some(t) => TextEdit {
             range: span(t.text_range()),
@@ -202,32 +214,8 @@ pub fn set_relationship_label(src: &str, edge: usize, label: &str) -> Option<Tex
             } else {
                 format!(" : {text}")
             };
-            // After the last entity or `:`. A trailing `%%` comment would read as part of the
-            // label, so it moves to its own line after the statement.
-            let tokens: Vec<SyntaxToken> = stmt
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .collect();
-            let last = tokens.iter().rfind(|t| !t.kind().is_trivia())?;
-            let end = usize::from(last.text_range().end());
-            let comment = tokens
-                .iter()
-                .find(|t| t.kind() == COMMENT && usize::from(t.text_range().start()) >= end);
-            match comment {
-                Some(c) => TextEdit {
-                    range: end..usize::from(c.text_range().end()),
-                    text: format!(
-                        "{text}{}{}{}",
-                        crate::edits::newline(src),
-                        crate::edits::indent(src, end),
-                        c.text()
-                    ),
-                },
-                None => TextEdit {
-                    range: end..end,
-                    text,
-                },
-            }
+            // After the last entity or `:`.
+            insert_at_end(src, &stmt, &text)?
         }
     };
     (edit.apply(src) != src).then_some(edit)
@@ -402,6 +390,33 @@ mod tests {
             "erDiagram\n    A ||--o{ B : \"has\"\n"
         );
         assert!(set_relationship_label(SRC, 9, "x").is_none());
+    }
+
+    #[test]
+    fn relationship_labels_read_back() {
+        for label in crate::edits::HOSTILE_LABELS {
+            let out = apply(SRC, set_relationship_label(SRC, 0, label));
+            let c = chart(&out);
+            assert_eq!(
+                c.edges[0].label.as_ref().map(|l| l.text.as_str()),
+                Some(*label),
+                "{out}"
+            );
+            assert!(!c.edges[0].label.as_ref().unwrap().markdown, "{out}");
+        }
+    }
+
+    #[test]
+    fn keyword_entities_are_quoted() {
+        let src = "erDiagram\n    \"style\"\n    B\n";
+        let out = apply(src, add_relationship(src, "style", "B"));
+        assert!(out.ends_with("    \"style\" ||--o{ B : \"\"\n"), "{out}");
+        let lowered = super::super::parse(&out).lower();
+        assert!(lowered.diagnostics.is_empty(), "{out}");
+        assert_eq!(lowered.flowchart.edges[0].from, "style");
+        for kw in KEYWORDS {
+            assert_eq!(source_id(kw), format!("\"{kw}\""));
+        }
     }
 
     #[test]
