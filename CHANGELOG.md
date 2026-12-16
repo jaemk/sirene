@@ -15,6 +15,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `\cr` and `\def` at the start of a table body now apply inside the table; `mspace(1em)` is 18mu.
 - Mirrored glyphs stay inside their node's box.
 - The install script uses the glibc build only when a release lists no musl build; a failed download is now an error instead of a switch to the glibc build. Ctrl-C now removes its temporary files under `dash`.
+- The PlantUML preprocessor bounds nested expressions (no stack overflow), define and `!includedef` chains, unclosed calls, nested `!if`, and the memory held by variables.
+- PlantUML directives inside `/' ... '/` comments are ignored; one-line `!function $f($a) !return ...` works; an unclosed `!if` and an unknown `%builtin(...)` in text are reported.
+- Creole tags before non-ASCII text are recognized.
+- PlantUML JSON, YAML, and regex bodies lower in linear time.
+- PlantUML object fields containing `(` are kept; `extends`/`implements` with generic arguments make one parent.
+- PlantUML gantt dates must be full dates; timing dates past the month's end are errors.
+- Editing PlantUML use case, component, and deployment diagrams quotes ids containing `-`, labels `-up->` links, and keeps actor styles.
 - The release workflow publishes to npm before it moves `main` to the next `-dev` version, so a failed npm publish can be retried.
 - Gantt `excludes` dates and week `tickInterval` no longer make large charts slow.
 - A composite state declared twice keeps its regions inside it; a use case relationship to an edge id is a warning instead of a failed drawing; a namespace and a class with one id both stay in place.

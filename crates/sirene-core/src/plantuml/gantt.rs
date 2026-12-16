@@ -111,7 +111,12 @@ fn clauses(s: &str) -> Vec<&str> {
 fn date(s: &str) -> Option<(Time, &str)> {
     let s = s.trim_start();
     let end = s.find(char::is_whitespace).unwrap_or(s.len());
-    let t = time::parse_iso(&s[..end].replace('/', "-"))?;
+    let iso = s[..end].replace('/', "-");
+    // A whole day: no year-only or year-month form, and no time.
+    if iso.split('-').count() != 3 || !iso.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        return None;
+    }
+    let t = time::parse_iso(&iso)?;
     Some((t, s[end..].trim_start()))
 }
 
@@ -944,6 +949,26 @@ mod tests {
             })
         );
         assert_eq!(when("soon"), None);
+    }
+
+    #[test]
+    fn a_date_is_a_whole_day() {
+        for s in [
+            "2026",
+            "2026-03",
+            "2026/03",
+            "2026-03-01T12:00",
+            "2026-03-01Z",
+            "2026-02-30",
+        ] {
+            assert_eq!(when(s), None, "{s}");
+        }
+        let (_, d) = lower_src(
+            "Project starts 2026\n[A] starts 2026-03 and lasts 1 day\n\
+             [B] starts 2026-03-01T12:00 and lasts 1 day",
+        );
+        assert_eq!(d.len(), 3, "{d:?}");
+        assert_eq!(d[0], "expected a date such as `2026-01-05`");
     }
 
     #[test]

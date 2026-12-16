@@ -226,21 +226,60 @@ fn claimable(raw: Raw, line: &Line, block: bool, src: &str) -> bool {
 pub(crate) fn claim(root: &SyntaxNode, raw: Raw) -> HashSet<TextSize> {
     let src = root.text().to_string();
     let mut claimed = HashSet::new();
-    let mut cursor = Cursor::new(super::lines::read(root));
-    while let Some(line) = cursor.next() {
-        let from = cursor.position();
-        let mut probe = cursor.clone();
-        let mut unclosed = Vec::new();
-        let Some(item) = statement(&line, &mut probe, &mut unclosed) else {
+    let lines = super::lines::read(root);
+    // The index of each closer line, per slot with a block, so a block is found without
+    // copying the lines after it (linear time).
+    let closer_at = |slot: Slot| -> Vec<usize> {
+        let Some(closers) = closers(slot) else {
+            return Vec::new();
+        };
+        let squeezed = lines.iter().map(Line::squeezed);
+        squeezed
+            .enumerate()
+            .filter(|(_, s)| closers.contains(&s.as_str()))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let ends = [
+        (Slot::Header, closer_at(Slot::Header)),
+        (Slot::Footer, closer_at(Slot::Footer)),
+        (Slot::Legend, closer_at(Slot::Legend)),
+    ];
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        i += 1;
+        // A first read with no lines after it tells a block (which reads one line) from a
+        // one-line statement (which reads none).
+        let mut empty = Cursor::new(Vec::new());
+        let Some(item) = statement(line, &mut empty, &mut Vec::new()) else {
             continue;
         };
-        let block = probe.position() != from;
-        if !unclosed.is_empty() || !claimable(raw, &line, block, &src) {
+        let block = empty.position() != 0;
+        if !claimable(raw, line, block, &src) {
             continue;
         }
+        let item = if block {
+            // The block runs to the first closer of its kind after it; with none it is left to
+            // the body's reader.
+            let after = ends
+                .iter()
+                .find(|(s, _)| *s == item.slot)
+                .and_then(|(_, at)| at.get(at.partition_point(|&j| j < i)).copied());
+            let Some(end) = after else { continue };
+            let Some(body) = lines.get(i..=end) else {
+                continue;
+            };
+            let mut cursor = Cursor::new(body.to_vec());
+            let Some(item) = statement(line, &mut cursor, &mut Vec::new()) else {
+                continue;
+            };
+            claimed.extend(cursor.ranges_since(0).iter().map(|r| r.start()));
+            i = end + 1;
+            item
+        } else {
+            item
+        };
         claimed.insert(line.range.start());
-        claimed.extend(probe.ranges_since(from).iter().map(|r| r.start()));
-        cursor = probe;
         record(item);
     }
     claimed
@@ -439,6 +478,49 @@ mod tests {
     fn a_backslash_n_breaks_a_line_outside_a_formula() {
         let (h, ..) = read("header a\\nb <latex>x \\neq y</latex>", &[]);
         assert_eq!(texts(&h.unwrap()), ["a", "b <latex>x \\neq y</latex>"]);
+    }
+
+    #[test]
+    fn claim_is_linear_in_the_body() {
+        let mut src = String::from("@startregex\nheader\nh\nend header\n");
+        for i in 0..20000 {
+            src.push_str(&format!("{i}\n"));
+            if i % 1000 == 0 {
+                src.push_str("legend\n");
+            }
+        }
+        src.push_str("footer\nf\nendfooter\n@endregex\n");
+        let root = super::super::parse(&src).syntax();
+        for raw in [Raw::Regex, Raw::Json] {
+            reset();
+            let start = std::time::Instant::now();
+            let claimed = claim(&root, raw);
+            assert!(
+                start.elapsed().as_secs() < 5,
+                "{raw:?}: {:?}",
+                start.elapsed()
+            );
+            let items = take();
+            let slots: Vec<Slot> = items.iter().map(|i| i.slot).collect();
+            // The `legend` lines have no closer and are left to the body.
+            assert_eq!(slots, [Slot::Header, Slot::Footer], "{raw:?}");
+            assert_eq!(texts(&items[0]), ["h"]);
+            assert_eq!(texts(&items[1]), ["f"]);
+            assert_eq!(claimed.len(), 6, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn a_block_claims_up_to_its_first_closer() {
+        let src =
+            "@startjson\nheader x\nlegend\na\nend legend\n[1]\nlegend\nb\nendlegend\n@endjson\n";
+        let root = super::super::parse(src).syntax();
+        reset();
+        let claimed = claim(&root, Raw::Json);
+        let items = take();
+        let lines: Vec<Vec<&str>> = items.iter().map(texts).collect();
+        assert_eq!(lines, [vec!["x"], vec!["a"], vec!["b"]]);
+        assert_eq!(claimed.len(), 7);
     }
 
     #[test]

@@ -14,8 +14,10 @@ Server --> User : token
 A `.puml`, `.plantuml`, `.pu`, or `.iuml` file, a `plantuml` or `puml` block in Markdown, and any
 source given with `--lang plantuml` is PlantUML; so is stdin or another file with an `@start`
 line (text before it is ignored). Directories are scanned for those extensions. Inside
-`@startuml`, the kind is picked from the statements, as PlantUML does. In the editor a PlantUML
-diagram is read-only on the drawing side. Only the first `@start` ... `@end` block in a file is drawn.
+`@startuml`, the kind is picked from the statements, as PlantUML does. In the editor the drawing
+side of a use case, component, or deployment diagram takes adding, renaming, connecting, and
+deleting elements and links; other PlantUML kinds are read-only there. Only the first `@start`
+... `@end` block in a file is drawn.
 
 ## Kinds
 
@@ -152,18 +154,23 @@ edge-end labels, and titles are not read. It needs the `math` feature. `@startla
 These are evaluated before the diagram is read: `!define NAME value`, `!define NAME(a, b) body`,
 `!definelong` ... `!enddefinelong`, `!undef`, `$variable = value` (also `!$variable = value`,
 `?=`, and `!global`), `!if`, `!ifdef`, `!ifndef`, `!elseif`, `!else`, `!endif`, `!while` ...
-`!endwhile`, `!function` and `!procedure` with `!return`, and the builtins `%strlen`, `%substr`,
-`%upper`, `%lower`, `%string`, `%intval`, `%not`, `%true`, `%false`, `%newline`,
-`%variable_exists`, and `%function_exists`. Expressions have integers, strings, `+ - * /`,
-comparisons, `&&`, `||`, and `!`.
+`!endwhile`, `!function` and `!procedure` with `!return` (also the one-line
+`!function $f($a) !return $a + 1`), and the builtins `%strlen`, `%substr`, `%upper`, `%lower`,
+`%string`, `%intval`, `%not`, `%true`, `%false`, `%newline`, `%variable_exists`, and
+`%function_exists`. Expressions have integers, strings, `+ - * /`, comparisons, `&&`, `||`, and
+`!`. Another `%name(...)` is an error in an expression and a warning in text, where it is kept
+as written. Lines in a `/' ... '/` comment are not evaluated. An `!if` with no `!endif` is an
+error.
 
 `@startdef ID` ... `@enddef` blocks of the same file are included with `!includedef ID` or
 `!include !ID`. A file of only `@startdef` blocks draws nothing.
 
-A problem on an expanded line is reported at the directive or call that produced it. Calls nest
-at most 64 deep, `!while` runs at most 10,000 iterations in total, and the expanded text is at
-most 16 MiB; past a limit expansion stops with an error. A document with preprocessor lines is
-drawn but not edited in the drawing.
+A problem on an expanded line is reported at the directive or call that produced it. Calls,
+defines, includes, and `!while` loops nest at most 64 deep, expressions at most 64 deep,
+`!while` runs at most 10,000 iterations in total, functions are called and defines expanded at
+most 100,000 times each, the expanded text is at most 16 MiB, and variables hold at most 64 MiB
+of text; past a limit expansion stops with an error. A document with preprocessor lines is drawn
+but not edited in the drawing.
 
 ## Appearance
 

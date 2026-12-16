@@ -218,10 +218,12 @@ impl State {
 
     /// The marker `rest` starts with, its length and what it changes.
     fn marker(&self, rest: &str, before: Option<char>, bold_all: bool) -> Option<(usize, Change)> {
-        let lower = rest
-            .get(..rest.len().min(8))
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+        // The longest tag is 8 bytes; cut at a char boundary so text after it may be any script.
+        let mut n = rest.len().min(8);
+        while !rest.is_char_boundary(n) {
+            n -= 1;
+        }
+        let lower = rest.get(..n).unwrap_or_default().to_ascii_lowercase();
         let tag = |t: &str| lower.starts_with(t).then_some(t.len());
         if rest.starts_with("**") {
             return Some((2, Change::Bold(!self.bold)));
@@ -658,6 +660,22 @@ mod tests {
         assert_eq!(r[0].size, Some(MAX_SIZE));
         let many = "<size:".repeat(50_000);
         assert_eq!(text(&many), many);
+    }
+
+    #[test]
+    fn tags_before_non_ascii_text_are_read() {
+        let text = |line: &str| -> String {
+            styled(line, false)
+                .iter()
+                .map(|r| r.span.text.as_str())
+                .collect()
+        };
+        // Byte 8 of the rest falls inside a multi-byte character after each tag.
+        let r = styled("<b>日本語</b> and <i>ok</i>", false);
+        assert_eq!(text("<b>日本語</b> and <i>ok</i>"), "日本語 and ok");
+        assert!(r[0].span.bold && r[0].span.text == "日本語");
+        assert_eq!(text("<u>é😀x</u>"), "é😀x");
+        assert_eq!(text("x</b>é😀"), "xé😀");
     }
 
     #[test]

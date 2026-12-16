@@ -29,7 +29,8 @@ the end of `A`. `-- Name --` starts a section.
 
 ## PGANTT-3 Placing
 
-`WHEN` is a date (`2026-01-05` or `2026/01/05`, with an optional `at`, `on`, or `the`),
+`WHEN` is a date (`2026-01-05` or `2026/01/05`, with an optional `at`, `on`, or `the`; a
+year alone, a year and month, or a time of day is a bad date),
 `D+N` (days after the project's start), `[X]'s start` or `[X]'s end`, or
 `N days after|before [X]'s end|start`. An `ends` date is the task's last day. A task with a
 start and a duration ends that many open days later, a task with an end and a duration starts

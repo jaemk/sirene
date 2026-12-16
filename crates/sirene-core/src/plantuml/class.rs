@@ -157,6 +157,25 @@ fn member(raw: &str) -> (bool, Row) {
     )
 }
 
+/// The names of an `extends` or `implements` list: split on the commas outside `<...>`.
+fn parents(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
 /// A compartment separator (`--`, `..`, `==`, `__`), with its title if it has one.
 fn separator(t: &str) -> Option<Option<String>> {
     let c = t.chars().next()?;
@@ -440,7 +459,7 @@ impl Lower {
                 let dotted = keyword(rest, "implements").is_some();
                 let end = r.find('{').unwrap_or(r.len());
                 let end = r[..end].find(" implements").unwrap_or(end);
-                for parent in r[..end].split(',') {
+                for parent in parents(&r[..end]) {
                     let parent = parent.trim();
                     if parent.is_empty() {
                         continue;
@@ -563,7 +582,7 @@ impl Lower {
             if let Some(last) = sections.last_mut() {
                 last.push(row);
             }
-        } else if method {
+        } else if method && !class.fields_only {
             class.methods.push(row);
         } else {
             class.fields.push(row);
@@ -941,6 +960,43 @@ mod tests {
             edges,
             [("Shape", "A", Stroke::Normal), ("I", "A", Stroke::Dotted)]
         );
+    }
+
+    #[test]
+    fn generic_parents_are_one_class() {
+        let (g, d) = lower_src(
+            "class Cache extends HashMap<String, Integer> implements Map<K, V>, Serializable",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let edges: Vec<_> = g
+            .edges
+            .iter()
+            .map(|e| (e.from.as_str(), e.to.as_str()))
+            .collect();
+        assert_eq!(
+            edges,
+            [
+                ("HashMap", "Cache"),
+                ("Map", "Cache"),
+                ("Serializable", "Cache")
+            ]
+        );
+        assert_eq!(g.nodes.len(), 4);
+    }
+
+    #[test]
+    fn object_rows_with_parentheses_are_fields() {
+        let (g, d) = lower_src(
+            "object user { name = \"Dummy\"; born = Date(2000) }\nobject o {\n  call()\n}",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let user = g.node("user").unwrap();
+        assert_eq!(user.sections.len(), 1);
+        assert_eq!(
+            cells(&user.sections[0]),
+            ["name = \"Dummy\"", "born = Date(2000)"]
+        );
+        assert_eq!(cells(&g.node("o").unwrap().sections[0]), ["call()"]);
     }
 
     #[test]

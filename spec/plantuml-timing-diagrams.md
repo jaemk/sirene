@@ -19,7 +19,7 @@ declare states in order and their labels.
 replaces an earlier one), and `:name`, `:name+5`, and `:name-5` refer to it; the offset follows
 the last `+` or `-`, so a name may hold `-`. Moments and numbers are within 1e15. `@clk*2` is two periods of the clock `clk`. Dates
 (`@2019/07/02`) and times of day (`@1:15:00`) are moments in seconds, labeled on the axis as
-written. `@ID` starts lines of `TIME is VALUE` for that signal, up to the next `@` line.
+written; a day past its month's end (`@2019/02/30`) is not a moment. `@ID` starts lines of `TIME is VALUE` for that signal, up to the next `@` line.
 
 ## PTIM-3 Changes
 

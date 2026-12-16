@@ -59,7 +59,7 @@ fn clock_time(s: &str) -> Option<f64> {
         let p: Vec<&str> = s.split('/').collect();
         let [y, m, d] = p[..] else { return None };
         let (y, m, d) = (int(y)?, int(m)?, int(d)?);
-        if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        if !(1..=12).contains(&m) || !(1..=crate::gantt::time::days_in_month(y, m)).contains(&d) {
             return None;
         }
         return Some(days(y, m, d) as f64 * 86_400.0);
@@ -735,6 +735,18 @@ mod tests {
         assert_eq!(clock_time("1:75"), None);
         assert_eq!(clock_time("2019/13/01"), None);
         assert_eq!(clock_time("100"), None);
+    }
+
+    #[test]
+    fn a_date_past_the_months_end_is_not_a_moment() {
+        assert_eq!(clock_time("2019/02/30"), None);
+        assert_eq!(clock_time("2019/02/29"), None);
+        assert_eq!(clock_time("2019/04/31"), None);
+        assert!(clock_time("2020/02/29").is_some());
+        assert!(clock_time("2019/03/31").is_some());
+        let (_, d) =
+            lower_src("robust \"Web\" as WB\n@2019/02/30\nWB is Idle\n@2019/03/02\nWB is Busy");
+        assert!(!d.is_empty(), "{d:?}");
     }
 
     fn lower_src(body: &str) -> (Timing, Vec<String>) {
