@@ -2,6 +2,7 @@
 //! title.
 
 use super::Theme;
+use super::packet::wrap_words;
 use super::paint::{Painter, Px};
 use super::shapes::{self, BoxF};
 use super::{Color, Element, Owner, Primitive, Pt, Scene, Stroke, TextMetrics, TextStyle};
@@ -74,7 +75,35 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
     let (fs, lh) = (theme.font_size, theme.line_height);
     let small = fs - 2.0;
     let small_lh = lh - 4.0;
-    let text_w = COL_W - 2.0 * COL_PAD - 2.0 * CARD_PAD;
+    let math = |t: &str| {
+        formula::has(t, Delim::Dollar).then(|| {
+            let runs = formula::runs(t, Delim::Dollar);
+            let w = px.text_size(std::slice::from_ref(&runs)).0;
+            (runs, w)
+        })
+    };
+    // A formula ticket or assignee is not cut: columns widen to hold the widest meta line with
+    // a formula, where text beside a formula gets up to half the usual width.
+    let half_text = (COL_W - 2.0 * COL_PAD - 2.0 * CARD_PAD - 8.0) / 2.0;
+    let need = (board.columns.iter())
+        .flat_map(|c| &c.cards)
+        .map(|card| {
+            let w = |m: &Option<String>| {
+                m.as_deref().map(|t| match math(t) {
+                    Some((_, w)) => (true, w),
+                    None => (false, metrics.width(t, small).min(half_text)),
+                })
+            };
+            match (w(&card.ticket), w(&card.assigned)) {
+                (Some((tm, tw)), Some((am, aw))) if tm || am => tw + 8.0 + aw,
+                (Some((true, w)), None) | (None, Some((true, w))) => w,
+                _ => 0.0,
+            }
+        })
+        .fold(0.0f32, f32::max);
+    let col_w = COL_W.max(need + 2.0 * COL_PAD + 2.0 * CARD_PAD);
+    let text_w = col_w - 2.0 * COL_PAD - 2.0 * CARD_PAD;
+    let dots = metrics.width("...", small);
     let title = board
         .title
         .as_deref()
@@ -93,7 +122,7 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
                 .into_iter()
                 .map(|l| l.into_iter().map(|s| Span { bold: !s.math, ..s }).collect())
                 .collect();
-            px.wrap(&bold, COL_W - 2.0 * COL_PAD)
+            wrap_words(&px, &bold, col_w - 2.0 * COL_PAD)
         })
         .collect();
     let header_h = headers.iter().map(|l| px.text_size(l).1).fold(lh, f32::max) + 2.0 * COL_PAD;
@@ -104,29 +133,33 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
             c.cards
                 .iter()
                 .map(|card| {
-                    let lines = px.wrap(&card.label.runs(), text_w);
+                    let lines = wrap_words(&px, &card.label.runs(), text_w);
                     let meta = card.ticket.is_some() || card.assigned.is_some();
-                    // The ticket takes up to half the width when there is an assignee, which
-                    // takes the rest after a gap.
-                    let half = if card.assigned.is_some() {
-                        (text_w - 8.0) / 2.0
-                    } else {
-                        text_w
+                    let (ticket_m, assigned_m) = (
+                        card.ticket.as_deref().and_then(math),
+                        card.assigned.as_deref().and_then(math),
+                    );
+                    // A text ticket takes up to half the width when there is a text assignee,
+                    // and leaves room for a formula one; the assignee takes the rest after a
+                    // gap. Text with no room for `...` is left out.
+                    let half = match (&card.assigned, &assigned_m) {
+                        (_, Some((_, w))) => text_w - 8.0 - w,
+                        (Some(_), None) => (text_w - 8.0) / 2.0,
+                        (None, _) => text_w,
                     };
                     let one = |m: &Meta| match m {
                         Meta::Text(t) => metrics.width(t, small),
                         Meta::Math(l) => px.text_size(std::slice::from_ref(l)).0,
                     };
-                    let meta_of = |t: &str, max: f32| {
-                        if formula::has(t, Delim::Dollar) {
-                            Meta::Math(formula::runs(t, Delim::Dollar))
-                        } else {
-                            Meta::Text(fit(metrics, t, small, max))
-                        }
+                    let meta_of = |t: &str, m: Option<(Vec<Span>, f32)>, max: f32| match m {
+                        Some((runs, _)) => Some(Meta::Math(runs)),
+                        None => (max >= dots || metrics.width(t, small) <= max)
+                            .then(|| Meta::Text(fit(metrics, t, small, max))),
                     };
-                    let ticket = card.ticket.as_deref().map(|t| meta_of(t, half));
+                    let ticket = (card.ticket.as_deref()).and_then(|t| meta_of(t, ticket_m, half));
                     let used = ticket.as_ref().map_or(0.0, |m| one(m) + 8.0);
-                    let assigned = card.assigned.as_deref().map(|a| meta_of(a, text_w - used));
+                    let assigned = (card.assigned.as_deref())
+                        .and_then(|a| meta_of(a, assigned_m, text_w - used));
                     // A formula makes its line taller than the small type's.
                     let meta_h = [&ticket, &assigned]
                         .into_iter()
@@ -157,7 +190,7 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
         .fold(0.0f32, f32::max);
     let col_h = header_h + body_h + COL_PAD;
     let n = board.columns.len() as f32;
-    let content_w = (n * COL_W + (n - 1.0).max(0.0) * COL_GAP).max(0.0);
+    let content_w = (n * col_w + (n - 1.0).max(0.0) * COL_GAP).max(0.0);
     let width = (content_w + 2.0 * MARGIN)
         .max(title.map_or(0.0, |t| metrics.width(t, title_size)) + 2.0 * MARGIN);
     let left = (width - content_w) / 2.0;
@@ -201,11 +234,11 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
     for (i, (lines, column)) in headers.iter().zip(&cards).enumerate() {
         let owner = Owner::Node(n);
         n += 1;
-        let x = left + i as f32 * (COL_W + COL_GAP);
+        let x = left + i as f32 * (col_w + COL_GAP);
         let col = BoxF {
             x,
             y: top,
-            w: COL_W,
+            w: col_w,
             h: col_h,
         };
         p.path(
@@ -217,7 +250,7 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
         p.lines(
             owner,
             lines,
-            Pt::new(x + COL_W / 2.0, top + header_h / 2.0),
+            Pt::new(x + col_w / 2.0, top + header_h / 2.0),
             theme.text,
         );
         let mut y = top + header_h;
@@ -227,7 +260,7 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
             let b = BoxF {
                 x: x + COL_PAD,
                 y,
-                w: COL_W - 2.0 * COL_PAD,
+                w: col_w - 2.0 * COL_PAD,
                 h: c.h,
             };
             p.path(
@@ -292,5 +325,69 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
         height,
         background: theme.background,
         elements: p.elements,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    fn draw(src: &str) -> Scene {
+        let (board, d) = crate::kanban::parse(src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        kanban(&board, &Approx, &Theme::LIGHT)
+    }
+
+    /// The texts owned by `owner`, with their left and right edges.
+    fn texts(s: &Scene, owner: Owner) -> Vec<(String, f32, f32)> {
+        (s.elements.iter())
+            .filter(|e| e.owner == owner)
+            .filter_map(|e| match &e.primitive {
+                Primitive::Text {
+                    text,
+                    center,
+                    size,
+                    style,
+                    ..
+                } => {
+                    let w = Approx.styled_width(text, *size, *style);
+                    Some((text.clone(), center.x - w / 2.0, center.x + w / 2.0))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn long_words_stay_inside_the_card() {
+        let word = "Supercalifragilisticexpialidocious_card_identifier_name";
+        let s = draw(&format!("kanban\n  todo[{word}_header]\n    a[{word}]\n"));
+        for owner in [Owner::Node(0), Owner::Node(1)] {
+            let t = texts(&s, owner);
+            assert!(t.len() > 1, "{t:?}");
+            for (text, left, right) in t {
+                assert!(left >= MARGIN + COL_PAD, "{text}");
+                assert!(right <= MARGIN + COL_W - COL_PAD, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn formula_ticket_widens_the_column_beside_its_assignee() {
+        let ticket = "$$x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7 + x_8 + x_9 + y_1 + y_2 + y_3$$";
+        let s = draw(&format!(
+            "kanban\n  todo[Todo]\n    a[Card]@{{ ticket: '{ticket}', assigned: 'sam' }}\n"
+        ));
+        let px = Px::new(&Approx, &Theme::LIGHT);
+        let runs = formula::runs(ticket, Delim::Dollar);
+        let w = px.text_size(&[runs]).0;
+        assert!(w > COL_W, "{w}");
+        let inset = MARGIN + COL_PAD + CARD_PAD;
+        let t = texts(&s, Owner::Node(1));
+        let (_, left, right) = t.iter().find(|(text, ..)| text == "sam").unwrap();
+        assert!(*left >= inset + w + 8.0 - 0.01, "{left} {w}");
+        assert!(*right <= s.width - inset + 0.01, "{right} {}", s.width);
+        assert!(t.iter().all(|(text, ..)| text != "..."), "{t:?}");
     }
 }

@@ -48,13 +48,51 @@ pub(super) struct Geom {
     pub subs: Vec<Sub>,
 }
 
+/// A cell's number, when it is finite and at most `MAX_COORD` in magnitude.
 fn val(cells: &super::model::Cells, name: &str) -> Option<f64> {
     let v: f64 = cells.get(name)?.v.trim().parse().ok()?;
-    v.is_finite().then_some(v)
+    (v.is_finite() && v.abs() <= limits::MAX_COORD).then_some(v)
 }
 
+/// Whether a cell holds a number that is not finite or is over `MAX_COORD` in magnitude.
+fn out_of_range(cells: &super::model::Cells, name: &str) -> bool {
+    cells
+        .get(name)
+        .and_then(|c| c.v.trim().parse::<f64>().ok())
+        .is_some_and(|v| !v.is_finite() || v.abs() > limits::MAX_COORD)
+}
+
+/// The row cells that hold numbers.
+const NUMBER_CELLS: [&str; 6] = ["X", "Y", "A", "B", "C", "D"];
+
+const OUT_OF_RANGE: &str =
+    "a geometry row has a value that is not finite or is over 1e6 in magnitude; skipped";
+
 fn flag(section: &Section, name: &str) -> bool {
-    val(&section.cells, name).is_some_and(|v| v != 0.0)
+    section
+        .cells
+        .get(name)
+        .and_then(|c| c.v.trim().parse::<f64>().ok())
+        .is_some_and(|v| v.is_finite() && v != 0.0)
+}
+
+/// The highest B-spline degree drawn.
+const MAX_DEGREE: usize = 25;
+
+/// The points `bspline` emits for `n` control points of `degree` (one more than its samples).
+fn sample_count(n: usize, degree: usize) -> usize {
+    if n < 2 {
+        return n;
+    }
+    let degree = degree.clamp(1, (n - 1).min(MAX_DEGREE));
+    (16 * (n - degree)).clamp(8, limits::MAX_FORMULA_POINTS) + 1
+}
+
+/// What sampling `n` control points of `degree` costs against the page's point budget: each
+/// point, times `(degree + 1)^2 / 16` (at least 1) for the work of evaluating it.
+fn curve_cost(n: usize, degree: usize) -> usize {
+    let d = degree.clamp(1, MAX_DEGREE) + 1;
+    sample_count(n, degree).saturating_mul((d * d / 16).max(1))
 }
 
 fn near(a: P, b: P) -> bool {
@@ -62,7 +100,7 @@ fn near(a: P, b: P) -> bool {
 }
 
 /// Numbers in the arguments of a formula like `POLYLINE(0, 0, 1, 2)`, or `None` when an argument
-/// is not a plain number (formulas are never evaluated).
+/// is not a plain number of at most `MAX_COORD` in magnitude (formulas are never evaluated).
 fn formula_args(text: &str) -> Option<Vec<f64>> {
     let open = text.find('(')?;
     let close = text.rfind(')')?;
@@ -73,7 +111,7 @@ fn formula_args(text: &str) -> Option<Vec<f64>> {
             return None;
         }
         let v: f64 = arg.trim().parse().ok()?;
-        if !v.is_finite() {
+        if !v.is_finite() || v.abs() > limits::MAX_COORD {
             return None;
         }
         out.push(v);
@@ -166,7 +204,7 @@ fn bspline(points: &[P], weights: &[f64], degree: usize) -> Vec<P> {
     if n < 2 {
         return points.to_vec();
     }
-    let degree = degree.clamp(1, n - 1);
+    let degree = degree.clamp(1, (n - 1).min(MAX_DEGREE));
     let m = n + degree + 1;
     let mut knots = vec![0.0; m];
     let inner = n - degree;
@@ -179,26 +217,26 @@ fn bspline(points: &[P], weights: &[f64], degree: usize) -> Vec<P> {
             (i - degree) as f64 / inner as f64
         };
     }
-    let samples = (16 * inner).clamp(8, limits::MAX_FORMULA_POINTS);
+    let samples = sample_count(n, degree).saturating_sub(1);
     let knot = |i: usize| knots.get(i).copied().unwrap_or(1.0);
     let mut out = Vec::with_capacity(samples + 1);
+    let mut d: Vec<(f64, f64, f64)> = Vec::with_capacity(degree + 1);
+    // The span k with knots[k] <= u < knots[k + 1] (the last span at u = 1); u only grows, so k
+    // only moves forward.
+    let mut k = degree;
     for s in 0..=samples {
         let u = s as f64 / samples as f64;
-        // The span k with knots[k] <= u < knots[k + 1]; the last span at u = 1.
-        let k = (degree..n)
-            .rev()
-            .find(|&k| knot(k) <= u)
-            .unwrap_or(degree)
-            .min(n - 1);
+        while k + 1 < n && knot(k + 1) <= u {
+            k += 1;
+        }
         // De Boor's algorithm on homogeneous coordinates (x w, y w, w).
-        let mut d: Vec<(f64, f64, f64)> = (0..=degree)
-            .map(|j| {
-                let idx = k + j - degree;
-                let p = points.get(idx).copied().unwrap_or_default();
-                let w = weights.get(idx).copied().unwrap_or(1.0);
-                (p.0 * w, p.1 * w, w)
-            })
-            .collect();
+        d.clear();
+        d.extend((0..=degree).map(|j| {
+            let idx = k + j - degree;
+            let p = points.get(idx).copied().unwrap_or_default();
+            let w = weights.get(idx).copied().unwrap_or(1.0);
+            (p.0 * w, p.1 * w, w)
+        }));
         for r in 1..=degree {
             for j in (r..=degree).rev() {
                 let i = j + k - degree;
@@ -237,8 +275,25 @@ fn bspline(points: &[P], weights: &[f64], degree: usize) -> Vec<P> {
 }
 
 /// Builds the paths of one `Geometry` section of a shape `w` by `h` inches. `warn` is told of
-/// anything skipped.
-pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str)) -> Geom {
+/// anything skipped. Each row, polyline point, and sampled spline or NURBS point (at
+/// [`curve_cost`]) is taken from `budget`; `None`, with `budget` left at 0, when it runs out.
+pub(super) fn build(
+    section: &Section,
+    w: f64,
+    h: f64,
+    budget: &mut usize,
+    warn: &mut dyn FnMut(&str),
+) -> Option<Geom> {
+    let mut spend = |n: usize| match budget.checked_sub(n) {
+        Some(left) => {
+            *budget = left;
+            Some(())
+        }
+        None => {
+            *budget = 0;
+            None
+        }
+    };
     let mut geom = Geom {
         no_fill: flag(section, "NoFill"),
         no_line: flag(section, "NoLine"),
@@ -259,6 +314,11 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
     let mut i = 0;
     while let Some(row) = rows.get(i).copied() {
         i += 1;
+        spend(1)?;
+        if NUMBER_CELLS.iter().any(|n| out_of_range(&row.cells, n)) {
+            warn(OUT_OF_RANGE);
+            continue;
+        }
         let x = val(&row.cells, "X");
         let y = val(&row.cells, "Y");
         let a = val(&row.cells, "A");
@@ -339,6 +399,7 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
                 let args = formula(row, "A").and_then(formula_args);
                 match args {
                     Some(args) if args.len() >= 2 => {
+                        spend(args.len() / 2)?;
                         let (xt, yt) = (
                             args.first().copied().unwrap_or(1.0),
                             args.get(1).copied().unwrap_or(1.0),
@@ -350,7 +411,9 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
                             sub.ops.push(Op::Line((px, py)));
                         }
                     }
-                    _ => warn("a PolylineTo formula is not plain numbers; its points are skipped"),
+                    _ => warn(
+                        "a PolylineTo formula is not plain numbers of at most 1e6; its points are skipped",
+                    ),
                 }
                 sub.ops.push(Op::Line((x, y)));
                 cur = Some((x, y));
@@ -359,14 +422,20 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
                 let (Some(x), Some(y), Some(from)) = (x, y, cur) else {
                     continue;
                 };
-                let degree = d.map_or(3, |d| d.clamp(1.0, 25.0) as usize);
+                let degree = d.map_or(3, |d| d.clamp(1.0, MAX_DEGREE as f64) as usize);
                 let mut points = vec![from, (x, y)];
                 while let Some(next) = rows.get(i).filter(|r| r.t == "SplineKnot") {
                     i += 1;
-                    if let (Some(kx), Some(ky)) = (val(&next.cells, "X"), val(&next.cells, "Y")) {
+                    spend(1)?;
+                    if NUMBER_CELLS.iter().any(|n| out_of_range(&next.cells, n)) {
+                        warn(OUT_OF_RANGE);
+                    } else if let (Some(kx), Some(ky)) =
+                        (val(&next.cells, "X"), val(&next.cells, "Y"))
+                    {
                         points.push((kx, ky));
                     }
                 }
+                spend(curve_cost(points.len(), degree))?;
                 let sampled = bspline(&points, &[], degree);
                 sub.ops.extend(sampled.iter().skip(1).map(|p| Op::Line(*p)));
                 cur = points.last().copied();
@@ -378,12 +447,16 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
                 };
                 let args = formula(row, "E").and_then(formula_args);
                 let Some(args) = args.filter(|a| a.len() >= 6) else {
-                    warn("a NURBSTo formula is not plain numbers; drawn as a line");
+                    warn("a NURBSTo formula is not plain numbers of at most 1e6; drawn as a line");
                     sub.ops.push(Op::Line((x, y)));
                     cur = Some((x, y));
                     continue;
                 };
-                let degree = args.get(1).copied().unwrap_or(3.0).clamp(1.0, 25.0) as usize;
+                let degree = args
+                    .get(1)
+                    .copied()
+                    .unwrap_or(3.0)
+                    .clamp(1.0, MAX_DEGREE as f64) as usize;
                 let (xt, yt) = (
                     args.get(2).copied().unwrap_or(1.0),
                     args.get(3).copied().unwrap_or(1.0),
@@ -399,6 +472,7 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
                 }
                 points.push((x, y));
                 weights.push(b.unwrap_or(1.0));
+                spend(curve_cost(points.len(), degree))?;
                 let sampled = bspline(&points, &weights, degree);
                 sub.ops.extend(sampled.iter().skip(1).map(|p| Op::Line(*p)));
                 cur = Some((x, y));
@@ -453,13 +527,19 @@ pub(super) fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str
         }
     }
     finish(&mut sub, &mut geom);
-    geom
+    Some(geom)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::visio::model::{Cell, Cells};
+
+    /// `super::build` with no point budget.
+    fn build(section: &Section, w: f64, h: f64, warn: &mut dyn FnMut(&str)) -> Geom {
+        let mut budget = usize::MAX;
+        super::build(section, w, h, &mut budget, warn).unwrap()
+    }
 
     fn row(t: &str, cells: &[(&str, f64)]) -> Row {
         let cells: Cells = cells
@@ -816,5 +896,152 @@ mod tests {
         assert_eq!(formula_args("POLYLINE(0, Width)"), None);
         assert_eq!(formula_args("no parens"), None);
         assert_eq!(formula_args("F(NaN)"), None);
+        assert_eq!(formula_args("F(1, 2e6)"), None);
+    }
+
+    fn nurbs_row(quads: usize) -> Row {
+        let mut r = row("NURBSTo", &[("X", 2.0), ("Y", 0.0)]);
+        let quads = vec!["1,0,0,1"; quads].join(",");
+        r.cells.insert(
+            "E".into(),
+            Cell {
+                v: String::new(),
+                f: Some(format!("NURBS(1,3,1,1,{quads})")),
+            },
+        );
+        r
+    }
+
+    #[test]
+    fn sampled_points_spend_the_budget() {
+        // 258 control points of degree 3 (the reviewer's row): 16 samples per span.
+        let s = section(vec![
+            row("MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+            nurbs_row(256),
+        ]);
+        let cost = curve_cost(258, 3);
+        assert_eq!(cost, 16 * 255 + 1);
+        let mut budget = cost + 2;
+        let g = super::build(&s, 1.0, 1.0, &mut budget, &mut |_| {}).unwrap();
+        assert_eq!(budget, 0);
+        assert_eq!(g.subs[0].ops.len(), 16 * 255 + 1);
+        // One point short: no geometry, and the budget is spent.
+        let mut budget = cost + 1;
+        assert!(super::build(&s, 1.0, 1.0, &mut budget, &mut |_| {}).is_none());
+        assert_eq!(budget, 0);
+        // A higher degree costs more per point.
+        assert_eq!(curve_cost(258, 7), sample_count(258, 7) * 4);
+        // A polyline's points count too.
+        let mut r = row("PolylineTo", &[("X", 3.0), ("Y", 0.0)]);
+        r.cells.insert(
+            "A".into(),
+            Cell {
+                v: String::new(),
+                f: Some("POLYLINE(1, 1, 1, 1, 2, 0)".into()),
+            },
+        );
+        let s = section(vec![row("MoveTo", &[("X", 0.0), ("Y", 0.0)]), r]);
+        // Two rows and three points (the type pair is charged as one, standing for `(X, Y)`).
+        let mut budget = 5;
+        assert!(super::build(&s, 1.0, 1.0, &mut budget, &mut |_| {}).is_some());
+        assert_eq!(budget, 0);
+        let mut budget = 4;
+        assert!(super::build(&s, 1.0, 1.0, &mut budget, &mut |_| {}).is_none());
+    }
+
+    /// The sampling before the span search moved forward instead of searching each sample.
+    fn bspline_by_search(points: &[P], weights: &[f64], degree: usize) -> Vec<P> {
+        let n = points.len();
+        let degree = degree.clamp(1, n - 1);
+        let inner = n - degree;
+        let knots: Vec<f64> = (0..n + degree + 1)
+            .map(|i| {
+                if i <= degree {
+                    0.0
+                } else if i >= n {
+                    1.0
+                } else {
+                    (i - degree) as f64 / inner as f64
+                }
+            })
+            .collect();
+        let samples = (16 * inner).clamp(8, limits::MAX_FORMULA_POINTS);
+        let mut out = Vec::new();
+        for s in 0..=samples {
+            let u = s as f64 / samples as f64;
+            let k = (degree..n).rev().find(|&k| knots[k] <= u).unwrap();
+            let mut d: Vec<(f64, f64, f64)> = (0..=degree)
+                .map(|j| {
+                    let idx = k + j - degree;
+                    let w = weights.get(idx).copied().unwrap_or(1.0);
+                    (points[idx].0 * w, points[idx].1 * w, w)
+                })
+                .collect();
+            for r in 1..=degree {
+                for j in (r..=degree).rev() {
+                    let i = j + k - degree;
+                    let span = knots.get(i + degree + 1 - r).copied().unwrap_or(1.0) - knots[i];
+                    let alpha = if span.abs() > 1e-12 {
+                        (u - knots[i]) / span
+                    } else {
+                        0.0
+                    };
+                    let (a, b) = (d[j - 1], d[j]);
+                    d[j] = (
+                        (1.0 - alpha) * a.0 + alpha * b.0,
+                        (1.0 - alpha) * a.1 + alpha * b.1,
+                        (1.0 - alpha) * a.2 + alpha * b.2,
+                    );
+                }
+            }
+            let (x, y, w) = d[degree];
+            out.push((x / w, y / w));
+        }
+        out[0] = points[0];
+        *out.last_mut().unwrap() = points[n - 1];
+        out
+    }
+
+    #[test]
+    fn spans_move_forward_as_the_search_did() {
+        for (n, degree) in [(2, 3), (4, 3), (9, 2), (40, 5), (300, 3)] {
+            let points: Vec<P> = (0..n).map(|i| (i as f64, ((i * 7) % 5) as f64)).collect();
+            let weights: Vec<f64> = (0..n).map(|i| 1.0 + (i % 3) as f64 / 2.0).collect();
+            assert_eq!(
+                bspline(&points, &weights, degree),
+                bspline_by_search(&points, &weights, degree),
+                "{n} points of degree {degree}"
+            );
+        }
+    }
+
+    #[test]
+    fn values_over_the_coordinate_limit_skip_the_row() {
+        let mut warned = Vec::new();
+        let g = build(
+            &section(vec![
+                row("MoveTo", &[("X", 0.0), ("Y", 0.0)]),
+                row("LineTo", &[("X", 1e300), ("Y", 1.0)]),
+                row("LineTo", &[("X", 1.0), ("Y", 2e6)]),
+                row("LineTo", &[("X", 1.0), ("Y", 1.0)]),
+            ]),
+            1.0,
+            1.0,
+            &mut |m| warned.push(m.to_owned()),
+        );
+        assert_eq!(g.subs[0].ops, [Op::Move((0.0, 0.0)), Op::Line((1.0, 1.0))]);
+        assert_eq!(warned, [OUT_OF_RANGE, OUT_OF_RANGE]);
+        // A NURBS formula with a huge point draws as a line, with a warning.
+        let mut r = nurbs_row(1);
+        r.cells.get_mut("E").unwrap().f = Some("NURBS(1,3,1,1,1e300,0,0,1)".into());
+        let mut warned = Vec::new();
+        let g = build(
+            &section(vec![row("MoveTo", &[("X", 0.0), ("Y", 0.0)]), r]),
+            1.0,
+            1.0,
+            &mut |m| warned.push(m.to_owned()),
+        );
+        assert_eq!(g.subs[0].ops[1], Op::Line((2.0, 0.0)));
+        assert_eq!(warned.len(), 1);
     }
 }

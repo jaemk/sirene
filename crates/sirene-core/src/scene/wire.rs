@@ -53,12 +53,25 @@ fn bus(len: f32, arrows: (bool, bool)) -> Vec<(f32, f32)> {
     p
 }
 
+/// The box around everything drawn, from the origin.
+struct Extent {
+    lo: Pt,
+    hi: Pt,
+}
+
+impl Extent {
+    fn add(&mut self, x: f32, y: f32) {
+        self.lo = Pt::new(self.lo.x.min(x), self.lo.y.min(y));
+        self.hi = Pt::new(self.hi.x.max(x), self.hi.y.max(y));
+    }
+}
+
 fn link(
     l: &WireLink,
     metrics: &impl TextMetrics,
     theme: &Theme,
     out: &mut Vec<Element>,
-    extent: &mut (f32, f32),
+    extent: &mut Extent,
 ) {
     let color = l.color.map_or(theme.edge, rgb);
     let len = (l.end - if l.vertical { l.y } else { l.x }).max(0.0);
@@ -71,7 +84,7 @@ fn link(
         }
     };
     let (ex, ey) = at(len, 0.0);
-    *extent = (extent.0.max(ex + 10.0), extent.1.max(ey + 10.0));
+    extent.add(ex + 10.0, ey + 10.0);
     if l.bus {
         // PlantUML draws the band from the start to 10 px across it, not centered on it.
         let points: Vec<_> = bus(len, l.arrows)
@@ -134,6 +147,8 @@ fn link(
             };
             (x + w / 2.0, if l.bus { l.y + BAND / 2.0 } else { l.y })
         };
+        extent.add(cx - w / 2.0, cy - TEXT_SIZE / 2.0);
+        extent.add(cx + w / 2.0, cy + TEXT_SIZE / 2.0);
         out.push(el(Primitive::Path {
             clip: None,
             segments: shapes::polygon(&[
@@ -158,9 +173,13 @@ fn link(
 /// Draws `wire` (PWIRE-2).
 pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
     let mut out = Vec::new();
-    let mut extent = (wire.width, wire.height);
+    let mut extent = Extent {
+        lo: Pt::default(),
+        hi: Pt::new(wire.width, wire.height),
+    };
     for b in &wire.boxes {
-        extent = (extent.0.max(b.x + b.w), extent.1.max(b.y + b.h));
+        extent.add(b.x, b.y);
+        extent.add(b.x + b.w, b.y + b.h);
         out.push(el(Primitive::Path {
             clip: None,
             segments: shapes::polygon(&[
@@ -189,6 +208,8 @@ pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         link(l, metrics, theme, &mut out, &mut extent);
     }
     for s in &wire.spots {
+        extent.add(s.x - 2.5, s.y - 2.5);
+        extent.add(s.x + 2.5, s.y + 2.5);
         out.push(el(Primitive::Path {
             clip: None,
             segments: shapes::ellipse(Pt::new(s.x, s.y), 2.5, 2.5),
@@ -199,10 +220,8 @@ pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
     for t in &wire.texts {
         for (i, line) in t.text.split('\n').enumerate() {
             let w = metrics.width(line, TEXT_SIZE);
-            extent = (
-                extent.0.max(t.x + w),
-                extent.1.max(t.y + 12.0 * (i + 1) as f32),
-            );
+            extent.add(t.x, t.y);
+            extent.add(t.x + w, t.y + 12.0 * (i + 1) as f32);
             out.push(el(Primitive::Text {
                 text: line.to_string(),
                 center: Pt::new(t.x + w / 2.0, t.y + 12.0 * i as f32 + TEXT_SIZE / 2.0 + 1.0),
@@ -212,9 +231,17 @@ pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
             }));
         }
     }
+    // A label wider than a backward or centered link starts left of the origin: move
+    // everything right (or down) by the overhang.
+    let shift = Pt::new((-extent.lo.x).max(0.0), (-extent.lo.y).max(0.0));
+    if shift != Pt::default() {
+        for e in &mut out {
+            e.primitive.translate(shift);
+        }
+    }
     Scene {
-        width: extent.0 + MARGIN,
-        height: extent.1 + MARGIN,
+        width: extent.hi.x + shift.x + MARGIN,
+        height: extent.hi.y + shift.y + MARGIN,
         background: theme.background,
         elements: out,
     }
@@ -254,5 +281,63 @@ mod tests {
         assert!(scene.width >= 210.0 && scene.height >= 130.0);
         // Box and name, line and head, label background and text.
         assert_eq!(scene.elements.len(), 2 + 2 + 2);
+    }
+
+    /// Every path point and text center of `scene` lies inside it.
+    fn inside(scene: &Scene) {
+        for e in &scene.elements {
+            let pts = match &e.primitive {
+                Primitive::Path { segments, .. } => shapes::flatten(segments),
+                Primitive::Text { center, .. } => vec![*center],
+            };
+            for p in pts {
+                assert!(
+                    (0.0..=scene.width).contains(&p.x) && (0.0..=scene.height).contains(&p.y),
+                    "{p:?} outside {}x{}",
+                    scene.width,
+                    scene.height
+                );
+            }
+        }
+    }
+
+    /// The scene grows for spots and for a down link's label beside it (PWIRE-2).
+    #[test]
+    fn spots_and_labels_grow_the_scene() {
+        let lowered = crate::diagram::lower(
+            "@startwire\n* A [20x20]\n* B [20x20]\nA -- B : a long label beside a down link\nspot A(900, 700)\n@endwire\n",
+        );
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let crate::diagram::Diagram::Wire(w) = &lowered.diagram else {
+            panic!("expected a wire diagram");
+        };
+        let scene = wire(w, &Approx, &Theme::LIGHT);
+        assert!(scene.width >= 912.5 && scene.height >= 722.5, "{scene:?}");
+        inside(&scene);
+    }
+
+    /// A backward label wider than its link moves the scene right instead of starting left of
+    /// it (PWIRE-2).
+    #[test]
+    fn wide_backward_labels_shift_the_scene() {
+        let w = Wire {
+            links: vec![WireLink {
+                vertical: false,
+                bus: false,
+                arrows: (true, false),
+                x: 30.0,
+                y: 25.0,
+                end: 50.0,
+                color: None,
+                label: "a long label on a short backward link".into(),
+            }],
+            width: 60.0,
+            height: 60.0,
+            ..Wire::default()
+        };
+        let scene = wire(&w, &Approx, &Theme::LIGHT);
+        inside(&scene);
+        let label = Approx.width("a long label on a short backward link", TEXT_SIZE);
+        assert!(scene.width >= label, "{scene:?}");
     }
 }

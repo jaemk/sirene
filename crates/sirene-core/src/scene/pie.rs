@@ -78,13 +78,9 @@ pub fn pie(pie: &Pie, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         .filter(|t| !t.is_empty());
     let title_h = if title.is_some() { lh + 16.0 } else { 0.0 };
     let top = MARGIN + title_h;
-    let ordered = pie.ordered();
-    let owners: Vec<Owner> = (ordered.iter())
-        .map(|s| {
-            let i = pie.slices.iter().position(|x| std::ptr::eq(x, *s));
-            i.map_or(Owner::Diagram, Owner::Node)
-        })
-        .collect();
+    let order = pie.order();
+    let ordered: Vec<_> = order.iter().map(|&i| &pie.slices[i]).collect();
+    let owners: Vec<Owner> = order.into_iter().map(Owner::Node).collect();
     let total = pie.total();
     let legend: Vec<String> = ordered
         .iter()
@@ -190,5 +186,52 @@ pub fn pie(pie: &Pie, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         height: top + body_h + MARGIN,
         background: theme.background,
         elements,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pie::Slice;
+    use crate::scene::Approx;
+
+    #[test]
+    fn owners_are_source_indices_and_linear() {
+        let small = Pie {
+            slices: vec![
+                Slice {
+                    label: "a".into(),
+                    value: 1.0,
+                },
+                Slice {
+                    label: "b".into(),
+                    value: 3.0,
+                },
+            ],
+            ..Default::default()
+        };
+        let scene = pie(&small, &Approx, &Theme::LIGHT);
+        let owner = |label: &str| {
+            scene.elements.iter().find_map(|e| match &e.primitive {
+                Primitive::Text { text, .. } if text == label => Some(e.owner),
+                _ => None,
+            })
+        };
+        assert_eq!(owner("a"), Some(Owner::Node(0)));
+        assert_eq!(owner("b"), Some(Owner::Node(1)));
+
+        let many = Pie {
+            slices: (0..100_000)
+                .map(|i| Slice {
+                    label: format!("s{i}"),
+                    value: 1.0,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let scene = pie(&many, &Approx, &Theme::LIGHT);
+        assert!(started.elapsed().as_secs() < 10);
+        assert!(scene.elements.len() > 100_000);
     }
 }

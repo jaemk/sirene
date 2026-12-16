@@ -179,6 +179,8 @@ fn parse_cells(n: Node) -> Cells {
     children(n, "Cell").filter_map(parse_cell).collect()
 }
 
+/// One section; `rows_left` counts down the shape's geometry rows (other sections' rows are not
+/// geometry and are not counted).
 fn parse_section(n: Node, rows_left: &mut usize) -> Result<Section> {
     let mut section = Section {
         n: n.attribute("N").unwrap_or_default().to_owned(),
@@ -186,13 +188,16 @@ fn parse_section(n: Node, rows_left: &mut usize) -> Result<Section> {
         cells: parse_cells(n),
         rows: Vec::new(),
     };
+    let geometry = section.n == "Geometry";
     for row in children(n, "Row") {
-        *rows_left = rows_left.checked_sub(1).ok_or_else(|| {
-            Error::new(format!(
-                "a shape has more than {} geometry rows",
-                limits::MAX_ROWS
-            ))
-        })?;
+        if geometry {
+            *rows_left = rows_left.checked_sub(1).ok_or_else(|| {
+                Error::new(format!(
+                    "a shape has more than {} geometry rows",
+                    limits::MAX_ROWS
+                ))
+            })?;
+        }
         section.rows.push(Row {
             t: row.attribute("T").unwrap_or_default().to_owned(),
             n: row.attribute("N").unwrap_or_default().to_owned(),
@@ -450,6 +455,27 @@ mod tests {
         let doc = roxmltree::Document::parse(&xml).unwrap();
         let e = parse_contents(doc.root_element(), "p").unwrap_err();
         assert!(e.report().contains("nest deeper"), "{}", e.report());
+    }
+
+    #[test]
+    fn only_geometry_rows_count_toward_the_row_limit() {
+        let rows = |section: &str, n: usize| {
+            let rows: String = (0..n)
+                .map(|i| format!(r#"<Row N="p{i}" IX="{i}"><Cell N="Value" V="{i}"/></Row>"#))
+                .collect();
+            format!(r#"<Section N="{section}">{rows}</Section>"#)
+        };
+        let page = |body: String| {
+            format!(r#"<PageContents><Shapes><Shape ID="1">{body}</Shape></Shapes></PageContents>"#)
+        };
+        let props = page(rows("Property", limits::MAX_ROWS + 4) + &rows("User", limits::MAX_ROWS));
+        let doc = roxmltree::Document::parse(&props).unwrap();
+        let shapes = parse_contents(doc.root_element(), "p").unwrap();
+        assert_eq!(shapes[0].sections[0].rows.len(), limits::MAX_ROWS + 4);
+        let geometry = page(rows("Geometry", limits::MAX_ROWS + 1));
+        let doc = roxmltree::Document::parse(&geometry).unwrap();
+        let e = parse_contents(doc.root_element(), "p").unwrap_err();
+        assert!(e.report().contains("geometry rows"), "{}", e.report());
     }
 
     #[test]

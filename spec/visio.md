@@ -109,7 +109,7 @@ A child of a group is in the group's frame (origin at the group's bottom left co
 its pin), so a child's full transform is its own followed by its parent's, up to the page. A
 missing `Width`, `Height`, `PinX`, `PinY`, `Angle` is 0; a missing `LocPinX` or `LocPinY` is half
 of `Width` or `Height`. A cell value that is not a finite number is read as missing; a transform value above 1e6 in
-magnitude makes the shape skipped.
+magnitude makes the shape skipped (geometry and text block cells have the same bound; VISIO-13).
 
 ## VISIO-6 Inheritance
 
@@ -158,12 +158,14 @@ chord direction, unverified). An elliptical arc is solved from its endpoints and
 point (the circle through the three points in the space where the ellipse is a circle) and
 emitted as up to four cubic Beziers, so a transform applies to its control points. `Ellipse` is
 four cubic arcs. Splines and NURBS are clamped uniform B-splines over their control points (the
-knot values in the cells are not used; NURBS weights are), sampled at 16 points per span and
-emitted as line segments (approximate).
+knot values in the cells are not used; NURBS weights are), of degree 1 to 25, sampled at 16
+points per span (8 to 4096 per row) and emitted as line segments (approximate). Sampled points
+count toward the page's geometry point budget (VISIO-13).
 
 The three formulas read as data, not evaluated: `POLYLINE(xType, yType, x1, y1, ...)`,
 `NURBS(lastKnot, degree, xType, yType, x1, y1, knot1, weight1, ...)`, and the spline rows' own
-cells. Only numeric literals are read; one with a reference or function skips the row's
+cells. Only numeric literals of at most 1e6 in magnitude are read; one with a reference, a
+function, or a larger number skips the row's
 extra points and draws a line to `(X, Y)`, with one warning. `xType` and `yType` 0 mean
 relative to `Width` and `Height`, 1 absolute (unverified).
 
@@ -289,17 +291,41 @@ empty drawing. Limits (`visio/limits.rs`, LANGS-8):
 | All parts read, uncompressed | 128 MiB |
 | Compression ratio of an entry | 200 to 1 (above 1 KiB uncompressed) |
 | XML part size | 16 MiB; nodes 1,000,000; element depth 256 |
+| XML attributes per element, namespace declarations included | 256 |
+| XML namespace prefixes in scope at an element that declares one | 64 |
+| XML namespace bindings per part: the prefixes in scope at each element that declares one, summed | 1,000,000 |
 | Pages | 256 |
 | Masters | 4096 |
 | Shapes per page or master part | 50,000 |
 | Group nesting | 64 |
-| Geometry rows per shape | 4096 |
+| Geometry rows per shape (`Geometry` sections only) | 4096 |
 | Master and style inheritance depth | 16 |
 | Text length per shape | 64 KiB |
 | Geometry rows per page, inherited rows counted per inheriting shape | 1,000,000 |
-| Text per page, inherited text counted per inheriting shape | 4 MiB |
+| Geometry points per page: one per row, one per `POLYLINE` point, and each sampled spline or NURBS point `max(1, (degree + 1)^2 / 16)` times; inherited geometry counted per inheriting shape | 2,000,000 |
+| Section rows and cells merged per page (`Geometry`, and `Character` and `Paragraph` for text), inherited ones counted per inheriting shape | 4,000,000 |
+| Text per page, inherited text counted per inheriting shape, a `cp`, `pp`, or `tp` marker as one byte | 4 MiB |
+| A geometry row's or text block's cell value, and a master instance's size over the master's | 1e6 in magnitude |
 
-Past a per-page budget the remaining shapes' geometry or text is not drawn, with one warning. An
+The XML limits are checked by a byte scan before the part is parsed (`roxmltree` resolves
+namespaces and checks duplicate attributes in superlinear time), so a part past them fails
+fast. The scan skips comments, CDATA, processing instructions, and quoted attribute values, and
+counts element depth as the parsed tree does; markup it cannot follow is left for the parser to
+report. Their errors, after the part name: `elements nest deeper than 256`, `an element has
+more than 256 attributes`, `an element has more than 64 namespaces in scope`, `the elements that
+declare namespaces have more than 1000000 in scope in all`.
+
+Past a per-page budget the remaining shapes' geometry or text is not drawn, with one warning
+(`the page has more than 2000000 geometry points; the shapes after them are not drawn`, `the
+page merges more than 4000000 section cells; the shapes after them are not drawn`). A geometry
+row with a value that is not finite or is over 1e6 in magnitude is skipped (`a geometry row has
+a value that is not finite or is over 1e6 in magnitude; skipped`), and so is a `POLYLINE` or
+`NURBS` formula's point list holding one (VISIO-7's warning); a text block cell (`TxtPinX`,
+`TxtPinY`, `TxtLocPinX`, `TxtLocPinY`, `TxtWidth`, `TxtHeight`, the four margins) past it skips
+the shape's text (`its text block is not a usable number`); a master instance whose size over
+the master's is past it skips its inherited geometry (`its size over its master's is not a
+usable number`); a path with a point that does not fit the scene's numbers is skipped. Paragraph
+cells past it are read as missing. An
 entry with a compression method other than stored or deflate fails only when it is read, so an
 unused part of that kind does not refuse the package. A master whose part cannot be read is a
 warning, and its instances draw what they have of their own.

@@ -1,6 +1,8 @@
 //! Lowers a DOT syntax tree to the graph model (DOT-2, DOT-3).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use rowan::TextRange;
 
@@ -43,10 +45,11 @@ pub(crate) fn lower(root: &SyntaxNode) -> Output {
 }
 
 /// An attribute value: the text of a quoted string, name, or numeral, or of an HTML string
-/// without its outer `<` and `>`.
+/// without its outer `<` and `>`. The text is shared: defaults are copied to every node, edge,
+/// and cluster they apply to (DOT-6).
 #[derive(Debug, Clone)]
 struct Value {
-    text: String,
+    text: Rc<str>,
     html: bool,
 }
 
@@ -63,7 +66,29 @@ fn get<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a Attr> {
 }
 
 fn get_text<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
-    get(attrs, key).map(|a| a.value.text.as_str())
+    get(attrs, key).map(|a| &*a.value.text)
+}
+
+/// Whether a `target` reads attribute `key`: a scope passes on only these as defaults. A
+/// cluster also reads `penwidth`.
+fn is_read(target: Target, key: &str) -> bool {
+    match target {
+        Target::Graph => GRAPH_ATTRS.contains(&key) || key == "penwidth",
+        Target::Node => NODE_ATTRS.contains(&key),
+        Target::Edge => EDGE_ATTRS.contains(&key),
+    }
+}
+
+/// Sets a default in a scope's list: a later value replaces an earlier one and attributes
+/// nothing reads are dropped, so a list holds a few shared values however often it is set.
+fn set_default(list: &mut Vec<Attr>, attr: Attr, target: Target) {
+    if !is_read(target, &attr.key) {
+        return;
+    }
+    match list.iter_mut().find(|a| a.key == attr.key) {
+        Some(slot) => *slot = attr,
+        None => list.push(attr),
+    }
 }
 
 /// What a statement's attributes apply to, for knowing which are drawn.
@@ -248,6 +273,51 @@ impl EdgeLabelExpansion {
     }
 }
 
+/// The graph's, nodes', and clusters' labels once their names are put in, together.
+const MAX_LABEL_BYTES: usize = 64 * 1024 * 1024;
+
+/// An upper bound on a node, cluster, or graph label's size once `\N` is put in as a name of
+/// `node` bytes and `\G` as one of `graph` bytes. Other escapes and entities do not lengthen
+/// it, and an HTML label's text is no longer than its source.
+fn label_bound(v: &Value, graph: usize, node: usize) -> usize {
+    let len = v.text.len();
+    if v.html {
+        return len;
+    }
+    let (mut n, mut g) = (0usize, 0usize);
+    for pair in v.text.as_bytes().windows(2) {
+        match pair {
+            [b'\\', b'N'] => n += 1,
+            [b'\\', b'G'] => g += 1,
+            _ => {}
+        }
+    }
+    len.saturating_add(n.saturating_mul(node))
+        .saturating_add(g.saturating_mul(graph))
+}
+
+/// The nodes a named subgraph has over all its bodies, in order.
+#[derive(Default)]
+struct Members {
+    order: Vec<usize>,
+    set: HashSet<usize>,
+}
+
+/// The nodes of a `rank` group: listed, or the first `len` of a named subgraph's, so a
+/// subgraph reopened many times holds one group.
+enum RankNodes {
+    Nodes(Vec<usize>),
+    Named(String, usize),
+}
+
+/// An edge operand: the nodes written in it, and the named subgraph whose nodes it stands for.
+struct Operand {
+    nodes: Vec<usize>,
+    named: Option<String>,
+    port: Option<Port>,
+    range: TextRange,
+}
+
 /// The count that fits, and whether each budget independently limits this product.
 fn edge_allowance(pairs: usize, used: usize, bytes: usize, cost: usize) -> (usize, bool, bool) {
     let available_edges = MAX_EDGES.saturating_sub(used);
@@ -281,10 +351,15 @@ struct Lowerer {
     clusters: Vec<Cluster>,
     cluster_index: HashMap<String, usize>,
     /// The nodes of each named subgraph over all its bodies.
-    subgraph_nodes: HashMap<String, Vec<usize>>,
+    subgraph_nodes: HashMap<String, Members>,
     /// Nodes of each subgraph with a `rank`, its end (none for `same`), and the range of its
     /// `rank`.
-    rank_groups: Vec<(Option<RankEnd>, Vec<usize>, TextRange)>,
+    rank_groups: Vec<(Option<RankEnd>, RankNodes, TextRange)>,
+    /// The group in `rank_groups` of each named subgraph and rank end.
+    named_ranks: HashMap<(String, Option<RankEnd>), usize>,
+    /// Bytes of expanded labels so far, against `MAX_LABEL_BYTES`.
+    label_bytes: usize,
+    label_limit_reached: bool,
     /// The root graph's `compound`, which lets `lhead` and `ltail` end edges at clusters.
     compound: bool,
     /// Whether `rankdir` is LR or RL, where record ports are drawn.
@@ -371,10 +446,18 @@ fn unquote(s: &str) -> String {
 
 /// The text of a `DOT_ID`: a name, numeral, or the unquoted string.
 pub(crate) fn id_text(id: &SyntaxNode) -> String {
-    value(id).text
+    text_and_html(id).0
 }
 
 fn value(id: &SyntaxNode) -> Value {
+    let (text, html) = text_and_html(id);
+    Value {
+        text: text.into(),
+        html,
+    }
+}
+
+fn text_and_html(id: &SyntaxNode) -> (String, bool) {
     let mut text = String::new();
     let mut html = false;
     for t in tokens(id) {
@@ -395,7 +478,7 @@ fn value(id: &SyntaxNode) -> Value {
             _ => {}
         }
     }
-    Value { text, html }
+    (text, html)
 }
 
 /// A label's escapes: `\n`, `\l`, and `\r` break lines, `\N` is the node's name, `\G` the
@@ -843,6 +926,9 @@ impl Lowerer {
     /// Queues the formulas of a label's `lines`, written in the attribute at `at`, to be checked
     /// when the graph is lowered. An attribute is queued once.
     fn queue_formulas<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>, at: TextRange) {
+        if self.checked.contains(&at) {
+            return;
+        }
         let lines: Vec<String> = lines
             .into_iter()
             .flat_map(|t| t.split('\n'))
@@ -880,7 +966,7 @@ impl Lowerer {
             }
         }
         if let Some(id) = ids(g).next() {
-            self.name = value(&id).text;
+            self.name = id_text(&id);
         }
         let mut scope = Scope {
             drawn: true,
@@ -900,7 +986,7 @@ impl Lowerer {
                     continue;
                 };
                 let attr = Attr {
-                    key: value(&k).text,
+                    key: id_text(&k),
                     value: value(&v),
                     range: a.text_range(),
                 };
@@ -950,7 +1036,7 @@ impl Lowerer {
                     let mut it = ids(&stmt);
                     if let (Some(k), Some(v)) = (it.next(), it.next()) {
                         let attr = Attr {
-                            key: value(&k).text,
+                            key: id_text(&k),
                             value: value(&v),
                             range: stmt.text_range(),
                         };
@@ -959,12 +1045,14 @@ impl Lowerer {
                 }
                 DOT_ATTR_STMT => match keyword(&stmt).as_deref() {
                     Some("node") => {
-                        let attrs = self.attr_lists(&stmt, Target::Node);
-                        scope.node.extend(attrs);
+                        for attr in self.attr_lists(&stmt, Target::Node) {
+                            set_default(&mut scope.node, attr, Target::Node);
+                        }
                     }
                     Some("edge") => {
-                        let attrs = self.attr_lists(&stmt, Target::Edge);
-                        scope.edge.extend(attrs);
+                        for attr in self.attr_lists(&stmt, Target::Edge) {
+                            set_default(&mut scope.edge, attr, Target::Edge);
+                        }
                     }
                     _ => {
                         for attr in self.attr_lists_unchecked(&stmt) {
@@ -983,7 +1071,7 @@ impl Lowerer {
                     mentioned.push(i);
                 }
                 DOT_EDGE_STMT => mentioned.extend(self.edge_stmt(&stmt, scope)),
-                SUBGRAPH => mentioned.extend(self.subgraph(&stmt, scope)),
+                SUBGRAPH => mentioned.extend(self.subgraph(&stmt, scope).0),
                 _ => {}
             }
         }
@@ -998,7 +1086,7 @@ impl Lowerer {
                 let mut it = ids(&a);
                 let (k, v) = (it.next()?, it.next()?);
                 Some(Attr {
-                    key: value(&k).text,
+                    key: id_text(&k),
                     value: value(&v),
                     range: a.text_range(),
                 })
@@ -1022,7 +1110,7 @@ impl Lowerer {
             return;
         }
         self.check(&attr, Target::Graph);
-        scope.graph.push(attr.clone());
+        set_default(&mut scope.graph, attr.clone(), Target::Graph);
         if !scope.drawn {
             return;
         }
@@ -1039,12 +1127,12 @@ impl Lowerer {
         let Some(id) = it.next() else {
             return (self.node("", n.text_range(), scope), None);
         };
-        let parts: Vec<String> = it.map(|p| value(&p).text).collect();
+        let parts: Vec<String> = it.map(|p| id_text(&p)).collect();
         let port = (!parts.is_empty()).then(|| Port {
             parts,
             range: n.text_range(),
         });
-        let name = value(&id).text;
+        let name = id_text(&id);
         (self.node(&name, id.text_range(), scope), port)
     }
 
@@ -1130,38 +1218,89 @@ impl Lowerer {
     }
 
     /// `a -> b -> {c d} [attrs]`: an edge from every node of each operand to every node of
-    /// the next. Returns the nodes mentioned.
+    /// the next. Returns the nodes mentioned: those written in it, and every node of an
+    /// operand an edge is made from or to (a named subgraph's from its other bodies too).
     fn edge_stmt(&mut self, stmt: &SyntaxNode, scope: &mut Scope) -> Vec<usize> {
-        let mut operands: Vec<(Vec<usize>, Option<Port>, TextRange)> = Vec::new();
+        let mut operands: Vec<Operand> = Vec::new();
         for n in stmt.children() {
-            match n.kind() {
+            let range = n.text_range();
+            let (nodes, named, port) = match n.kind() {
                 NODE => {
                     let (i, port) = self.node_ref(&n, scope);
-                    operands.push((vec![i], port, n.text_range()));
+                    (vec![i], None, port)
                 }
                 SUBGRAPH => {
-                    let nodes = self.subgraph(&n, scope);
-                    operands.push((nodes, None, n.text_range()));
+                    let (nodes, named) = self.subgraph(&n, scope);
+                    (nodes, named, None)
                 }
                 // A subgraph nested too deep to read: no nodes, and no edge across it.
-                ERROR => operands.push((Vec::new(), None, n.text_range())),
-                _ => {}
-            }
+                ERROR => (Vec::new(), None, None),
+                _ => continue,
+            };
+            operands.push(Operand {
+                nodes,
+                named,
+                port,
+                range,
+            });
         }
         let own_attrs = self.attr_lists(stmt, Target::Edge);
-        if self.edge_limit_reached {
-            return operands.into_iter().flat_map(|(n, _, _)| n).collect();
+        // Each operand's nodes over all its bodies, read only for a product that makes edges,
+        // so reopening a large subgraph is not a copy of it.
+        let mut full: Vec<Option<Vec<usize>>> = vec![None; operands.len()];
+        if !self.edge_limit_reached {
+            self.edge_products(&operands, &mut full, scope, own_attrs);
         }
+        operands
+            .into_iter()
+            .zip(full)
+            .flat_map(|(op, full)| full.unwrap_or(op.nodes))
+            .collect()
+    }
+
+    /// The nodes an operand stands for: a named subgraph's over all its bodies.
+    fn operand_nodes<'a>(&'a self, op: &'a Operand) -> &'a [usize] {
+        op.named
+            .as_ref()
+            .and_then(|name| self.subgraph_nodes.get(name))
+            .map_or(&op.nodes, |m| &m.order)
+    }
+
+    /// The pending edges of an edge statement's `operands`, filling in `full` for each
+    /// operand of a product that is not empty.
+    fn edge_products(
+        &mut self,
+        operands: &[Operand],
+        full: &mut [Option<Vec<usize>>],
+        scope: &Scope,
+        own_attrs: Vec<Attr>,
+    ) {
         let mut attrs = scope.edge.clone();
         let own = attrs.len();
         attrs.extend(own_attrs);
         let label_expansion = EdgeLabelExpansion::new(&attrs);
-        for pair in operands.windows(2) {
-            let ((from, tail, a), (to, head, b)) = (&pair[0], &pair[1]);
-            let range = a.cover(*b);
+        for (k, pair) in operands.windows(2).enumerate() {
+            let [a, b] = pair else {
+                continue;
+            };
             if self.edge_limit_reached {
+                break;
+            }
+            if self.operand_nodes(a).is_empty() || self.operand_nodes(b).is_empty() {
                 continue;
             }
+            for (j, op) in [(k, a), (k + 1, b)] {
+                if let Some(slot) = full.get_mut(j)
+                    && slot.is_none()
+                {
+                    *slot = Some(self.operand_nodes(op).to_vec());
+                }
+            }
+            let (Some(Some(from)), Some(Some(to))) = (full.get(k), full.get(k + 1)) else {
+                continue;
+            };
+            let (tail, head) = (&a.port, &b.port);
+            let range = a.range.cover(b.range);
             let base_cost = edge_copy_bytes(&attrs, [tail, head]);
             for &f in from {
                 for &t in to {
@@ -1205,13 +1344,13 @@ impl Lowerer {
                 }
             }
         }
-        operands.into_iter().flat_map(|(n, _, _)| n).collect()
     }
 
     /// A subgraph: a cluster when its name starts with `cluster`; its defaults are scoped to
-    /// it. Returns the nodes mentioned in it.
-    fn subgraph(&mut self, sub: &SyntaxNode, parent: &Scope) -> Vec<usize> {
-        let name = ids(sub).next().map(|id| value(&id).text);
+    /// it. Returns the nodes mentioned in this body, and the subgraph's name, under which
+    /// [`Self::operand_nodes`] finds the nodes of all its bodies.
+    fn subgraph(&mut self, sub: &SyntaxNode, parent: &Scope) -> (Vec<usize>, Option<String>) {
+        let name = ids(sub).next().map(|id| id_text(&id));
         let key = name.clone();
         let cluster = name.as_ref().is_some_and(|n| {
             n.get(..7)
@@ -1245,26 +1384,32 @@ impl Lowerer {
             };
             scope.cluster = Some(c);
         }
-        let mut nodes = self.stmts(sub, &mut scope);
+        let nodes = self.stmts(sub, &mut scope);
         // A named subgraph keeps the nodes of every body it has had.
-        if let Some(key) = key {
-            let known = self.subgraph_nodes.entry(key).or_default();
+        let mut known_len = 0;
+        if let Some(key) = &key {
+            let known = self.subgraph_nodes.entry(key.clone()).or_default();
             for &n in &nodes {
-                if !known.contains(&n) {
-                    known.push(n);
+                if known.set.insert(n) {
+                    known.order.push(n);
                 }
             }
-            nodes = known.clone();
+            known_len = known.order.len();
         }
         if let Some(rank) = scope.rank.take() {
-            self.rank(&rank, &nodes);
+            let group = match &key {
+                Some(key) => RankNodes::Named(key.clone(), known_len),
+                None => RankNodes::Nodes(nodes.clone()),
+            };
+            self.rank(&rank, group);
         }
-        nodes
+        (nodes, key)
     }
 
     /// A subgraph's `rank`: `same` puts its nodes in one rank, and `min`, `max`, `source`, and
-    /// `sink` in the first or last (DOT-2).
-    fn rank(&mut self, attr: &Attr, nodes: &[usize]) {
+    /// `sink` in the first or last (DOT-2). A named subgraph has one group per end, of its
+    /// nodes so far.
+    fn rank(&mut self, attr: &Attr, nodes: RankNodes) {
         let value = attr.value.text.trim().to_ascii_lowercase();
         let end = match value.as_str() {
             "same" => None,
@@ -1281,12 +1426,38 @@ impl Lowerer {
                 return;
             }
         };
-        let mut group = nodes.to_vec();
+        if let RankNodes::Named(key, _) = &nodes {
+            match self.named_ranks.entry((key.clone(), end)) {
+                // A later body's group holds the earlier one's nodes.
+                Entry::Occupied(at) => {
+                    if let Some(group) = self.rank_groups.get_mut(*at.get()) {
+                        *group = (end, nodes, attr.range);
+                    }
+                    return;
+                }
+                Entry::Vacant(at) => {
+                    at.insert(self.rank_groups.len());
+                }
+            }
+        }
+        self.rank_groups.push((end, nodes, attr.range));
+    }
+
+    /// A rank group's nodes, sorted and without repeats; `None` when there are too few to
+    /// rank.
+    fn rank_group(&self, end: Option<RankEnd>, nodes: RankNodes) -> Option<Vec<usize>> {
+        let mut group = match nodes {
+            RankNodes::Nodes(nodes) => nodes,
+            RankNodes::Named(key, len) => self
+                .subgraph_nodes
+                .get(&key)
+                .and_then(|m| m.order.get(..len))
+                .unwrap_or_default()
+                .to_vec(),
+        };
         group.sort_unstable();
         group.dedup();
-        if group.len() > 1 || end.is_some() && !group.is_empty() {
-            self.rank_groups.push((end, group, attr.range));
-        }
+        (group.len() > 1 || end.is_some() && !group.is_empty()).then_some(group)
     }
 
     fn finish(mut self) -> Output {
@@ -1310,7 +1481,7 @@ impl Lowerer {
         }
         self.horizontal = matches!(chart.direction, Direction::LeftRight | Direction::RightLeft);
         if let Some(a) = get(&root, "label") {
-            let title = self.label_text(&a.value.clone(), &graph, "");
+            let title = self.budgeted_label(&a.value, &graph, "", a.range);
             self.queue_formulas([title.as_str()], a.range);
             chart.title = Some(title).filter(|t| !t.trim().is_empty());
         }
@@ -1366,9 +1537,12 @@ impl Lowerer {
             let sub = self.lower_cluster(c, members);
             chart.subgraphs.push(sub);
         }
-        for (end, group, range) in std::mem::take(&mut self.rank_groups) {
+        for (end, nodes, range) in std::mem::take(&mut self.rank_groups) {
+            let Some(group) = self.rank_group(end, nodes) else {
+                continue;
+            };
             // Only the nodes in one cluster share a rank, as in Graphviz.
-            let cluster = self.node_cluster[group[0]];
+            let cluster = group.first().and_then(|&i| self.node_cluster[i]);
             if group.iter().any(|&i| self.node_cluster[i] != cluster) {
                 let value = match end {
                     None => "same",
@@ -1439,9 +1613,9 @@ impl Lowerer {
         out
     }
 
-    fn label_text(&mut self, v: &Value, graph: &str, node: &str) -> String {
-        if v.html {
-            return html_text(&v.text);
+    fn label_text(&self, text: &str, html: bool, graph: &str, node: &str) -> String {
+        if html {
+            return html_text(text);
         }
         let names = Names {
             graph,
@@ -1450,7 +1624,38 @@ impl Lowerer {
             head: "",
             directed: self.directed,
         };
-        escape(&v.text, &names)
+        escape(text, &names)
+    }
+
+    /// Charges a label of at most `bytes` once expanded to the label budget (DOT-6). False when
+    /// it does not fit: it and every later label are left out, with one warning at `at`.
+    fn charge_label(&mut self, bytes: usize, at: TextRange) -> bool {
+        if self.label_limit_reached {
+            return false;
+        }
+        match self.label_bytes.checked_add(bytes) {
+            Some(total) if total <= MAX_LABEL_BYTES => {
+                self.label_bytes = total;
+                true
+            }
+            _ => {
+                self.label_limit_reached = true;
+                self.warning(
+                    at,
+                    "DOT node, cluster, and graph labels exceed 64 MiB when expanded; leaving out the rest",
+                );
+                false
+            }
+        }
+    }
+
+    /// A cluster or graph label's text, empty when the label budget is spent.
+    fn budgeted_label(&mut self, v: &Value, graph: &str, node: &str, at: TextRange) -> String {
+        if self.charge_label(label_bound(v, graph.len(), node.len()), at) {
+            self.label_text(&v.text, v.html, graph, node)
+        } else {
+            String::new()
+        }
     }
 
     /// The color `a` names. An unknown one is a warning, once however many nodes or edges
@@ -1527,26 +1732,24 @@ impl Lowerer {
                 text: "\\N".into(),
                 html: false,
             });
+        // A record's fields and a table's cells are parts of the label, so the bound covers them.
+        let drawn = shape != Shape::FilledCircle && {
+            let at = get(&attrs, "label")
+                .map(|a| a.range)
+                .or_else(|| self.mentions[i].first().copied())
+                .unwrap_or_default();
+            self.charge_label(label_bound(&raw, graph.len(), id.len()), at)
+        };
         let mut sections = Vec::new();
-        let label = if shape == Shape::FilledCircle {
+        let label = if !drawn {
             String::new()
         } else if record && !raw.html {
             let fields = record_fields(&raw.text);
-            let mut texts = |f: &Field| {
+            let texts = |f: &Field| {
                 let mut out = Vec::new();
                 leaves(f, &mut out);
                 out.into_iter()
-                    .map(|(t, port)| {
-                        let text = self.label_text(
-                            &Value {
-                                text: t,
-                                html: false,
-                            },
-                            graph,
-                            &id,
-                        );
-                        (text, port)
-                    })
+                    .map(|(t, port)| (self.label_text(&t, false, graph, &id), port))
                     .collect::<Vec<_>>()
             };
             // Each port's line: the title's lines, then the sections' rows (Edge::rows).
@@ -1557,7 +1760,7 @@ impl Lowerer {
                     ports.entry(p).or_insert(row);
                 }
             };
-            let title = fields.first().map(&mut texts).unwrap_or_default();
+            let title = fields.first().map(texts).unwrap_or_default();
             for (t, port) in &title {
                 name(port.clone(), row);
                 row += t.split('\n').count();
@@ -1622,7 +1825,7 @@ impl Lowerer {
             self.record_ports[i] = ports;
             title
         } else {
-            self.label_text(&raw, graph, &id)
+            self.label_text(&raw.text, raw.html, graph, &id)
         };
 
         let words = Self::styles_of(&attrs);
@@ -1749,7 +1952,7 @@ impl Lowerer {
             );
             return None;
         }
-        let Some(&c) = self.cluster_index.get(&name) else {
+        let Some(&c) = self.cluster_index.get(&*name) else {
             self.warn_once(
                 &format!("{key}@{range:?}"),
                 range,
@@ -1793,7 +1996,7 @@ impl Lowerer {
                 get(attrs, key).map(|a| Port {
                     parts: match a.value.text.rsplit_once(':') {
                         Some((p, x)) => vec![p.to_owned(), x.to_owned()],
-                        None => vec![a.value.text.clone()],
+                        None => vec![a.value.text.to_string()],
                     },
                     range: a.range,
                 })
@@ -1943,7 +2146,7 @@ impl Lowerer {
         let name = self.clusters[c].name.clone();
         let title = get(&attrs, "label")
             .map(|a| (a.value.clone(), a.range))
-            .map(|(v, at)| (self.label_text(&v, &name, ""), at))
+            .map(|(v, at)| (self.budgeted_label(&v, &name, "", at), at))
             .map(|(t, at)| {
                 self.queue_formulas([t.as_str()], at);
                 t
@@ -1998,6 +2201,182 @@ mod tests {
             edge_allowance(2, MAX_EDGES - 1, MAX_EDGE_COPY_BYTES - 1, 1),
             (1, true, true)
         );
+    }
+
+    /// A lowerer that has read `src`'s first graph, before `finish`.
+    fn read(src: &str) -> Lowerer {
+        let root = crate::dot::parse(src).syntax();
+        let mut l = Lowerer {
+            src: root.text().to_string(),
+            ..Lowerer::default()
+        };
+        if let Some(g) = root.children().find(|n| n.kind() == DOT_GRAPH) {
+            l.graph(&g);
+        }
+        l
+    }
+
+    fn subgraph_reopened(k: usize, m: usize, body: &str) -> String {
+        let nodes = (0..k).map(|i| format!("a{i}")).collect::<Vec<_>>();
+        let mut src = format!("digraph {{ subgraph s {{ {} }}\n", nodes.join(" "));
+        for _ in 0..m {
+            src.push_str(&format!("subgraph s {{ {body} }}\n"));
+        }
+        src.push('}');
+        src
+    }
+
+    #[test]
+    fn reopened_named_subgraph_is_not_copied_per_body() {
+        let src = subgraph_reopened(500, 500, "rank=same");
+        let root = crate::dot::parse(&src).syntax();
+        let mut l = Lowerer::default();
+        let g = root.children().find(|n| n.kind() == DOT_GRAPH).unwrap();
+        let mentioned = l.stmts(&g, &mut Scope::default());
+        // Each body hands its parent only the nodes written in it.
+        assert_eq!(mentioned.len(), 500);
+        assert_eq!(l.subgraph_nodes["s"].order.len(), 500);
+        // One group for every `rank=same` body of `s`, of all its nodes.
+        assert_eq!(l.rank_groups.len(), 1);
+        let out = l.finish();
+        assert_eq!(out.flowchart.same_rank.len(), 1);
+        assert_eq!(out.flowchart.same_rank[0].len(), 500);
+    }
+
+    #[test]
+    fn named_subgraph_rank_and_operands_keep_earlier_bodies() {
+        let same = |src: &str| lower(&crate::dot::parse(src).syntax()).flowchart.same_rank;
+        // A group is the subgraph's nodes when its `rank` is read.
+        assert_eq!(
+            same("digraph { subgraph s { rank=same; a b } subgraph s { c } }"),
+            [["a", "b"]]
+        );
+        assert_eq!(
+            same("digraph { subgraph s { rank=same; a b } subgraph s { rank=same; c } }"),
+            [["a", "b", "c"]]
+        );
+        // An edge to a reopened subgraph reaches the nodes of all its bodies, and those nodes
+        // are mentioned in the enclosing subgraph.
+        let out = lower(
+            &crate::dot::parse(
+                "digraph { subgraph s { a b } subgraph p { rank=same; x; y -> subgraph s { c } } }",
+            )
+            .syntax(),
+        )
+        .flowchart;
+        let ends: Vec<_> = out
+            .edges
+            .iter()
+            .map(|e| (e.from.as_str(), e.to.as_str()))
+            .collect();
+        assert_eq!(ends, [("y", "a"), ("y", "b"), ("y", "c")]);
+        assert_eq!(out.same_rank, [["a", "b", "x", "y", "c"]]);
+        // Without an edge, a reopened subgraph adds only the nodes written in it.
+        assert_eq!(
+            same("digraph { subgraph s { a b } subgraph p { rank=same; x; subgraph s { c } } }"),
+            [["x", "c"]]
+        );
+    }
+
+    #[test]
+    fn scope_defaults_are_shared_and_replaced() {
+        let l = read("digraph { node [label=x, label=y, bogus=1, shape=box]; a b }");
+        let label = |i: usize| get(&l.node_attrs[i], "label").unwrap().value.text.clone();
+        assert_eq!(&*label(0), "y");
+        assert!(Rc::ptr_eq(&label(0), &label(1)));
+        // One value per key, and nothing a node does not read.
+        let keys: Vec<_> = l.node_attrs[0].iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["label", "shape"]);
+        // A cluster's inherited graph attributes are shared too, `penwidth` among them.
+        let l = read(
+            "digraph { label=t; penwidth=2; label=u; subgraph cluster_a {} subgraph cluster_b {} }",
+        );
+        let keys: Vec<_> = l.clusters[0].attrs.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["label", "penwidth"]);
+        let (a, b) = (
+            &l.clusters[0].attrs[0].value.text,
+            &l.clusters[1].attrs[0].value.text,
+        );
+        assert!(Rc::ptr_eq(a, b));
+    }
+
+    fn label_warnings(out: &Output) -> usize {
+        out.diagnostics
+            .iter()
+            .filter(|d| d.message.contains("labels exceed 64 MiB"))
+            .count()
+    }
+
+    #[test]
+    fn expanded_node_labels_are_budgeted_before_allocation() {
+        // 7,000 copies of a 10,000-byte name is past the budget: left out, not built.
+        let name = "y".repeat(10_000);
+        let src = format!(
+            "digraph {{ \"{name}\" [label=\"{}\"]; later; }}",
+            r"\N".repeat(7_000)
+        );
+        let out = lower(&crate::dot::parse(&src).syntax());
+        let nodes = &out.flowchart.nodes;
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].label.text, "");
+        // Later labels are left out too, under one warning.
+        assert_eq!(nodes[1].label.text, "");
+        assert_eq!(label_warnings(&out), 1);
+        // Ordinary labels are untouched.
+        let out = lower(&crate::dot::parse("digraph { a [label=\"\\N!\"]; b }").syntax());
+        assert_eq!(out.flowchart.nodes[0].label.text, "a!");
+        assert_eq!(out.flowchart.nodes[1].label.text, "b");
+        assert_eq!(label_warnings(&out), 0);
+    }
+
+    #[test]
+    fn inherited_cluster_labels_are_budgeted() {
+        let mut l = read(
+            "digraph G { label=\"\\G title\"; subgraph cluster_a { a } subgraph cluster_b { b } }",
+        );
+        // Room for the graph's title (9 bytes at most), the nodes' (3 each), and the first
+        // cluster's (17), not the second's.
+        l.label_bytes = MAX_LABEL_BYTES - 32;
+        let out = l.finish();
+        assert_eq!(out.flowchart.title.as_deref(), Some("G title"));
+        let titles: Vec<_> = out
+            .flowchart
+            .subgraphs
+            .iter()
+            .map(|s| s.title.text.as_str())
+            .collect();
+        assert_eq!(titles, ["cluster_a title", ""]);
+        assert_eq!(label_warnings(&out), 1);
+    }
+
+    #[test]
+    fn label_bound_covers_expansion() {
+        let n = Names {
+            graph: "graph\\nname",
+            node: "node&amp;x",
+            tail: "",
+            head: "",
+            directed: true,
+        };
+        for text in [
+            r"\N \G \E \T",
+            r"\\N &amp; \n",
+            r"trailing\",
+            r"$$\N$$ \N",
+            r"\\\N",
+        ] {
+            let v = Value {
+                text: text.into(),
+                html: false,
+            };
+            let bound = label_bound(&v, n.graph.len(), n.node.len());
+            assert!(escape(text, &n).len() <= bound, "{text:?}");
+            let fields = record_fields(text);
+            let mut out = Vec::new();
+            fields.iter().for_each(|f| leaves(f, &mut out));
+            let total: usize = out.iter().map(|(t, _)| escape(t, &n).len()).sum();
+            assert!(total <= bound, "{text:?}");
+        }
     }
 
     fn names() -> Names<'static> {

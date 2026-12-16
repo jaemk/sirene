@@ -3,7 +3,7 @@
 
 use super::canvas::{Canvas, Line};
 use super::mathtext::{self, Rows};
-use super::{Charset, Options, ROUND, draw_box, width};
+use super::{Charset, Options, ROUND, cell_width, draw_box, width};
 use crate::flowchart::Label;
 use crate::kanban::{Card, Kanban, Priority};
 use crate::layout::Rect;
@@ -37,6 +37,17 @@ fn wrap(s: &str, max: i32) -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+/// The longest start of `s` at most `room` columns wide, in one pass.
+fn fit(s: &str, room: i32) -> String {
+    let mut used = 0;
+    s.chars()
+        .take_while(|&c| {
+            used += cell_width(c);
+            used <= room
+        })
+        .collect()
 }
 
 /// A priority's marker before a card's details.
@@ -221,10 +232,7 @@ pub fn render(board: &Kanban, options: &Options) -> String {
                 }
             }
             None => {
-                let mut title = column.label.lines().join(" ");
-                while width(&title) > col_w - 4 {
-                    title.pop();
-                }
+                let title = fit(&column.label.lines().join(" "), col_w - 4);
                 canvas.text(x + 2, 0, &format!(" {title} "));
             }
         }
@@ -267,6 +275,19 @@ mod tests {
         assert_eq!(wrap("toolongword x", 4), ["tool", "ongw", "ord", "x"]);
         assert_eq!(wrap("ab cdefgh", 4), ["ab", "cdef", "gh"]);
         assert_eq!(wrap("", 4), Vec::<String>::new());
+    }
+
+    #[test]
+    fn titles_are_cut_in_one_pass() {
+        assert_eq!(fit("abcdef", 4), "abcd");
+        assert_eq!(fit("a日本", 4), "a日");
+        assert_eq!(fit("ae\u{301}x", 2), "ae\u{301}");
+        assert_eq!(fit("abc", -1), "");
+        // A title far wider than its column is cut without rescanning it.
+        let src = format!("kanban\n  {}\n    card\n", "t".repeat(200_000));
+        let (board, _) = crate::kanban::parse(&src).lower();
+        let out = render(&board, &Options::ASCII);
+        assert!(out.lines().next().is_some_and(|l| l.len() < 100), "{out}");
     }
 
     #[test]

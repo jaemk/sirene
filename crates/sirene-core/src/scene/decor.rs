@@ -7,8 +7,7 @@
 
 use super::mathtext::{self, Formulas};
 use super::{
-    Color, Element, Owner, Primitive, Pt, Rect, Scene, Segment, Stroke, TextMetrics, Theme,
-    parse_color,
+    Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, Theme, parse_color,
 };
 use crate::decor::{self, Decorated, HAlign, Rule, Run, VAlign};
 use crate::flowchart::Span;
@@ -71,7 +70,7 @@ pub fn decorated(d: &Decorated, metrics: &impl TextMetrics, theme: &Theme) -> cr
 
     let dx = (width - scene.width) / 2.0;
     for e in &mut scene.elements {
-        translate(&mut e.primitive, Pt::new(dx, top));
+        e.primitive.translate(Pt::new(dx, top));
     }
     let mut elements = Vec::new();
     let mut y = 0.0;
@@ -108,7 +107,7 @@ fn place(part: &Part, y: f32, width: f32, out: &mut Vec<Element>) {
     };
     for p in &part.primitives {
         let mut p = p.clone();
-        translate(&mut p, Pt::new(x, y + PAD));
+        p.translate(Pt::new(x, y + PAD));
         out.push(Element {
             owner: Owner::Diagram,
             primitive: p,
@@ -136,7 +135,7 @@ fn boxed(part: Part, theme: &Theme) -> Part {
         clip: None,
     }];
     for mut p in part.primitives {
-        translate(&mut p, Pt::new(INSET, INSET));
+        p.translate(Pt::new(INSET, INSET));
         primitives.push(p);
     }
     Part {
@@ -468,35 +467,6 @@ fn text_block(
         h,
         primitives,
         align,
-    }
-}
-
-/// Moves a primitive by `d`, and the rectangle it is clipped to.
-fn translate(primitive: &mut Primitive, d: Pt) {
-    let shift = |p: &mut Pt| {
-        p.x += d.x;
-        p.y += d.y;
-    };
-    match primitive {
-        Primitive::Path { segments, clip, .. } => {
-            for s in segments {
-                match s {
-                    Segment::Move(p) | Segment::Line(p) => shift(p),
-                    Segment::Arc { to, .. } => shift(to),
-                    Segment::Cubic { c1, c2, to } => {
-                        shift(c1);
-                        shift(c2);
-                        shift(to);
-                    }
-                    Segment::Close => {}
-                }
-            }
-            if let Some(Rect { x, y, .. }) = clip {
-                *x += d.x;
-                *y += d.y;
-            }
-        }
-        Primitive::Text { center, .. } => shift(center),
     }
 }
 

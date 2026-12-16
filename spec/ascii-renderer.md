@@ -12,15 +12,31 @@ A drawing of more than 2^22 cells keeps its full width (up to 2^22 columns) and 
 as fit, and ends with the line `... cut off: the drawing is <columns> columns by <rows> rows`.
 Tests: `cuts_off_past_the_limit` in `ascii/canvas.rs`.
 
+Text set in columns (a label, then a bar or value) is padded by at most 256 spaces to line up
+with the other rows, and a decoration indents the drawing by at most 256 spaces; a longer label
+runs its own row's columns to the right. Tests: `padding_is_bounded` in `ascii/pie.rs`,
+`ascii/journey.rs`, `ascii/gantt.rs`, `ascii/sankey.rs`, and `ascii/treeview.rs`;
+`a_wide_footer_does_not_indent_every_row` and `block_padding_is_bounded` in `ascii/decor.rs`.
+
 ## ASCIIR-2 Charsets
 
-`ascii` (the default, for `Options::default()` and `sirene ascii`) uses only `-`, `|`, `+`, `.`,
-`'`, `:`, `=`, `/`, `\`, `<`, `>`, `(`, `)`, `^`, `v`, `x`, and `o`. Labels are printed as given,
+`ascii` (the default, for `Options::default()` and `sirene ascii`) draws lines, arrowheads, and
+marks with only `-`, `|`, `+`, `.`, `'`, `:`, `=`, `/`, `\`, `<`, `>`, `(`, `)`, `^`, `v`, `x`,
+`o`, `*`, `@`, `?`, `1`, and `#`. Labels are printed as given,
 except that the stereotypes sirene adds (`«interface»`, `«include»`) are written `<<interface>>`
 and `<<include>>`, sized before layout. `unicode` draws with box-drawing characters (`Options::UNICODE`,
-`sirene text`), and `unicode-math` adds math glyphs in formulas. Tests: `fixture_prefixes_draw` in
-`crates/sirene-core/tests/prefixes.rs` (no drawing characters outside the source's own text) and
-the `ascii` snapshots.
+`sirene text`), and `unicode-math` (as `unicode` outside formulas) adds math glyphs in formulas.
+Tests: `fixture_prefixes_draw` in `crates/sirene-core/tests/prefixes.rs` (no drawing characters
+outside the source's own text), `unicode_math_draws_as_unicode` in `ascii/gantt.rs`, and the
+`ascii` snapshots.
+
+A control character in a label (C0, DEL, or C1, other than the line breaks between rows) is
+written as a space and takes one column, in every diagram type, so the text never holds a
+terminal escape sequence. In drawings laid out on a grid, a combining mark is written after the
+character before it and takes no column; other zero-width characters (joiners, direction marks,
+variation selectors) are dropped. Tests: `control_characters_never_reach_the_output`,
+`sanitize_keeps_line_breaks_and_marks`, and `combining_marks_are_kept_in_labels` in
+`ascii/tests.rs`; `combining_marks_go_with_their_character` in `ascii/canvas.rs`.
 
 ## ASCIIR-3 Nodes
 

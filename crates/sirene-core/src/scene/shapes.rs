@@ -337,6 +337,8 @@ pub(super) struct Outline {
     pub parts: Vec<Vec<Segment>>,
     /// Extra strokes drawn over the body.
     pub lines: Vec<Vec<Segment>>,
+    /// Extra strokes drawn over the body with a 3 px dash and gap.
+    pub dashed: Vec<Vec<Segment>>,
     /// Extra shapes filled with the stroke color.
     pub dots: Vec<Vec<Segment>>,
     /// The body's boundary as a polygon, for clipping edges.
@@ -528,11 +530,8 @@ pub(super) fn outline(shape: Shape, b: BoxF) -> Outline {
         Geo::Collapsed => {
             // A dashed rule above the indicator row, then three dots centered in it.
             let rule = bottom - COLLAPSED_PAD - COLLAPSED_ROW;
-            let mut at = x + 8.0;
-            while at < r - 8.0 {
-                out.lines
-                    .push(line((at, rule), ((at + 3.0).min(r - 8.0), rule)));
-                at += 6.0;
+            if x + 8.0 < r - 8.0 {
+                out.dashed.push(line((x + 8.0, rule), (r - 8.0, rule)));
             }
             for k in [-1.0, 0.0, 1.0] {
                 out.dots.push(ellipse(

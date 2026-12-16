@@ -6,7 +6,7 @@
 //! drawn; formulas are rows (LEMB-4).
 
 use super::mathtext::run_rows;
-use super::{Charset, Options, width};
+use super::{Charset, MAX_ALIGNMENT_PADDING, Options, padding, width};
 use crate::decor::{self, Decorated, HAlign, Run, VAlign};
 use crate::flowchart::Span;
 
@@ -60,7 +60,8 @@ pub fn decorated(d: &Decorated, options: &Options) -> crate::Result<String> {
         .chain(&below)
         .map(|p| p.width)
         .fold(body_width, i32::max);
-    let indent = |n: i32| " ".repeat(n.max(0) as usize);
+    // Bounded, so one wide decoration cannot indent every row of a long drawing by its width.
+    let indent = |n: i32| padding(0, n);
     let set = |p: &Part| -> Vec<String> {
         let pad = match p.align {
             HAlign::Left => 0,
@@ -109,6 +110,8 @@ enum Row {
 /// `rows` of cells as a grid of borders and cell text, each cell set against its left.
 fn table(rows: &[Vec<Vec<String>>], charset: Charset) -> Vec<String> {
     let count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    // A column is at most MAX_ALIGNMENT_PADDING wide, so one long cell cannot widen every row
+    // and border; a longer cell runs past its column.
     let cols: Vec<i32> = (0..count)
         .map(|c| {
             let cells = rows.iter().filter_map(|r| r.get(c));
@@ -116,6 +119,7 @@ fn table(rows: &[Vec<Vec<String>>], charset: Charset) -> Vec<String> {
                 .flat_map(|cell| cell.iter().map(|l| width(l)))
                 .max()
                 .unwrap_or(0)
+                .min(MAX_ALIGNMENT_PADDING)
         })
         .collect();
     // Corners and joins: top, middle, and bottom rows of the grid, and the bar and vertical.
@@ -144,7 +148,7 @@ fn table(rows: &[Vec<Vec<String>>], charset: Charset) -> Vec<String> {
                     .get(c)
                     .and_then(|cell| cell.get(line))
                     .map_or("", String::as_str);
-                let pad = " ".repeat((w - width(cell)).max(0) as usize);
+                let pad = padding(width(cell), *w);
                 text.push_str(&format!(" {cell}{pad} {v}"));
             }
             out.push(text);
@@ -206,17 +210,18 @@ fn block(lines: &[String], within: HAlign, align: HAlign, charset: Charset, bull
     } else {
         w
     };
+    // Rules and padding are bounded, so one long line does not widen every other row.
     let rows = rows
         .into_iter()
         .map(|r| match r {
-            Row::Rule(c) => c.to_string().repeat(w as usize),
+            Row::Rule(c) => c.to_string().repeat(w.min(MAX_ALIGNMENT_PADDING) as usize),
             Row::Text(r) => {
                 let pad = match within {
                     HAlign::Left => 0,
                     HAlign::Center => (w - width(&r)) / 2,
                     HAlign::Right => w - width(&r),
                 };
-                format!("{}{r}", " ".repeat(pad.max(0) as usize))
+                format!("{}{r}", padding(0, pad))
             }
         })
         .collect();
@@ -240,7 +245,7 @@ fn boxed(part: Part, charset: Charset) -> Part {
     let bar = h.to_string().repeat(inner.max(0) as usize);
     let mut rows = vec![format!("{tl}{bar}{tr}")];
     for r in &part.rows {
-        let pad = " ".repeat((part.width - width(r)).max(0) as usize);
+        let pad = padding(width(r), part.width);
         rows.push(format!("{v} {r}{pad} {v}"));
     }
     rows.push(format!("{bl}{bar}{br}"));
@@ -248,5 +253,64 @@ fn boxed(part: Part, charset: Charset) -> Part {
         rows,
         width: inner + 2,
         align: part.align,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wide footer does not indent every row of the drawing by half its width.
+    #[test]
+    fn a_wide_footer_does_not_indent_every_row() {
+        let mut src = format!("@startuml\nfooter {}\n", "x".repeat(20_000));
+        for _ in 0..200 {
+            src.push_str("A -> B : m\n");
+        }
+        src.push_str("@enduml\n");
+        let out = crate::diagram::lower(&src).ascii(&Options::ASCII).unwrap();
+        assert!(out.len() < 20_000 + 1_000 * 300, "{}", out.len());
+        assert!(out.contains(&"x".repeat(20_000)));
+    }
+
+    /// One long cell or line does not widen every other row, rule, and border of a block.
+    #[test]
+    fn block_padding_is_bounded() {
+        let long = "y".repeat(20_000);
+        let mut lines = vec![format!("|{long}|b|")];
+        for _ in 0..100 {
+            lines.push("|a|b|".to_owned());
+            lines.push("----".to_owned());
+            lines.push("c".to_owned());
+        }
+        for within in [HAlign::Left, HAlign::Center, HAlign::Right] {
+            let part = boxed(
+                block(&lines, within, HAlign::Center, Charset::Ascii, "*"),
+                Charset::Ascii,
+            );
+            let size: usize = part.rows.iter().map(String::len).sum();
+            // The ~500 short rows are each padded at most twice (in the block and in the box)
+            // by MAX_ALIGNMENT_PADDING, not to the long row's 20000 columns.
+            assert!(size < 3 * 20_000 + 500 * 600, "{size}");
+            assert!(part.rows.iter().any(|r| r.contains(&long)));
+        }
+        // Short cells still line up.
+        let rows = table(
+            &[
+                vec![vec!["a".to_owned()], vec!["b".to_owned()]],
+                vec![vec!["ccc".to_owned()], vec!["d".to_owned()]],
+            ],
+            Charset::Ascii,
+        );
+        assert_eq!(
+            rows,
+            [
+                "+-----+---+",
+                "| a   | b |",
+                "+-----+---+",
+                "| ccc | d |",
+                "+-----+---+"
+            ]
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! Pie charts as text (MPIE-4).
 
-use super::{Charset, Options, width};
+use super::{Charset, Options, padding, width};
 use crate::pie::{Pie, percent};
 
 /// The length of a 100% bar, in cells.
@@ -33,17 +33,16 @@ fn bar(share: f64, charset: Charset) -> String {
 pub fn render(pie: &Pie, options: &Options) -> String {
     let total = pie.total();
     let ordered = pie.ordered();
-    let label_w = ordered.iter().map(|s| width(&s.label)).max().unwrap_or(0) as usize;
+    let label_w = ordered.iter().map(|s| width(&s.label)).max().unwrap_or(0);
     let values: Vec<String> = ordered.iter().map(|s| s.value.to_string()).collect();
     let value_w = values.iter().map(String::len).max().unwrap_or(0);
     let mut rows = Vec::new();
     for (s, value) in ordered.iter().zip(&values) {
         let share = if total > 0.0 { s.value / total } else { 0.0 };
-        let pad = label_w - width(&s.label) as usize;
         let mut row = format!(
             "{}{}  {}  {:>4}",
             s.label,
-            " ".repeat(pad),
+            padding(width(&s.label), label_w),
             bar(share, options.charset),
             format!("{}%", percent(s.value, total)),
         );
@@ -86,5 +85,27 @@ mod tests {
         assert!(bar(0.5, Charset::Ascii).starts_with(&"#".repeat(20)));
         assert!(bar(0.0125, Charset::Unicode).starts_with('▌'));
         assert!(bar(1.0 / 80.0 + 0.025, Charset::Unicode).starts_with("█▌"));
+    }
+
+    /// One long label does not pad every other row to its width.
+    #[test]
+    fn padding_is_bounded() {
+        let mut src = format!("pie\n  \"{}\" : 1\n", "x".repeat(10_000));
+        for i in 0..100 {
+            src.push_str(&format!("  \"s{i}\" : 1\n"));
+        }
+        let (pie, d) = crate::pie::parse(&src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let out = render(&pie, &Options::ASCII);
+        assert!(out.len() < 10_000 + 101 * 400, "{}", out.len());
+        // Short labels still line up with each other when the widest is in reach.
+        let out = render(
+            &crate::pie::parse("pie\n  \"a\" : 1\n  \"bbb\" : 1\n")
+                .lower()
+                .0,
+            &Options::ASCII,
+        );
+        let bars: Vec<_> = out.lines().map(|l| l.find('#')).collect();
+        assert_eq!(bars[0], bars[1], "{out}");
     }
 }

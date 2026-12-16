@@ -5,14 +5,16 @@ use super::{Owner, Primitive, Pt, Scene, Segment};
 
 impl Scene {
     /// The node, edge, or cluster drawn topmost at `p`: inside a filled path, or within `slop`
-    /// of a stroked one (plus half its width). Text and the diagram's own elements are ignored.
+    /// of a stroked one (plus half its width). A path with neither fill nor stroke is a hit
+    /// area and counts as filled. A clipped path hits only inside its clip rectangle. Text and
+    /// the diagram's own elements are ignored.
     pub fn hit(&self, p: Pt, slop: f32) -> Option<Owner> {
         self.elements.iter().rev().find_map(|e| {
             let Primitive::Path {
                 segments,
                 fill,
                 stroke,
-                ..
+                clip,
             } = &e.primitive
             else {
                 return None;
@@ -20,8 +22,14 @@ impl Scene {
             if e.owner == Owner::Diagram {
                 return None;
             }
+            if clip.is_some_and(|r| {
+                !(r.x..=r.x + r.w).contains(&p.x) || !(r.y..=r.y + r.h).contains(&p.y)
+            }) {
+                return None;
+            }
             let parts = subpaths(segments);
-            let inside = fill.is_some() && parts.iter().any(|(pts, _)| contains(pts, p));
+            let area = fill.is_some() || stroke.is_none();
+            let inside = area && parts.iter().any(|(pts, _)| contains(pts, p));
             let near = stroke.is_some_and(|s| {
                 let reach = slop + s.width / 2.0;
                 parts
@@ -32,7 +40,8 @@ impl Scene {
         })
     }
 
-    /// The bounding box (top left, bottom right) of the paths drawn for `owner`.
+    /// The bounding box (top left, bottom right) of the paths drawn for `owner`, each cut to
+    /// its clip rectangle.
     pub fn bounds(&self, owner: Owner) -> Option<(Pt, Pt)> {
         self.bounds_where(|o| o == owner)
     }
@@ -49,7 +58,17 @@ impl Scene {
             .iter()
             .filter(|e| keep(e.owner))
             .filter_map(|e| match &e.primitive {
-                Primitive::Path { segments, .. } => Some(flatten(segments)),
+                Primitive::Path { segments, clip, .. } => {
+                    let mut pts = flatten(segments);
+                    // Only the part inside the clip rectangle is drawn.
+                    if let Some(r) = clip {
+                        for q in &mut pts {
+                            q.x = q.x.max(r.x).min(r.x + r.w);
+                            q.y = q.y.max(r.y).min(r.y + r.h);
+                        }
+                    }
+                    Some(pts)
+                }
                 Primitive::Text { .. } => None,
             })
             .flatten();
@@ -193,6 +212,62 @@ mod tests {
             })
             .unwrap();
         assert_eq!(s.hit(label, 0.0), Some(Owner::Edge(0)));
+    }
+
+    /// A clipped path counts only inside its clip rectangle, for bounds and for hits.
+    #[test]
+    fn clip_limits_bounds_and_hits() {
+        let strip = Primitive::Path {
+            segments: vec![
+                Segment::Move(Pt::new(10.0, 10.0)),
+                Segment::Line(Pt::new(5000.0, 10.0)),
+                Segment::Line(Pt::new(5000.0, 12.0)),
+                Segment::Line(Pt::new(10.0, 12.0)),
+                Segment::Close,
+            ],
+            fill: Some(Theme::LIGHT.edge),
+            stroke: None,
+            clip: Some(crate::scene::Rect::new(10.0, 0.0, 20.0, 30.0)),
+        };
+        let s = Scene {
+            width: 100.0,
+            height: 100.0,
+            background: Theme::LIGHT.background,
+            elements: vec![crate::scene::Element {
+                owner: Owner::Node(0),
+                primitive: strip,
+            }],
+        };
+        assert_eq!(
+            s.bounds(Owner::Node(0)),
+            Some((Pt::new(10.0, 10.0), Pt::new(30.0, 12.0)))
+        );
+        assert_eq!(s.hit(Pt::new(20.0, 11.0), 0.0), Some(Owner::Node(0)));
+        assert_eq!(s.hit(Pt::new(60.0, 11.0), 0.0), None);
+    }
+
+    /// A node with a square root is as wide as its box, not its radical's uncut rule.
+    #[cfg(feature = "math")]
+    #[test]
+    fn radicals_do_not_widen_their_node() {
+        let s = scene("flowchart LR\n    A[\"$$\\sqrt{x}$$\"] --> B\n");
+        let (a, b) = (
+            s.bounds(Owner::Node(0)).unwrap(),
+            s.bounds(Owner::Node(1)).unwrap(),
+        );
+        assert!(a.1.x < b.0.x, "{a:?} reaches {b:?}");
+        assert!(a.1.x <= s.width, "{a:?}");
+        let over_b = Pt::new((b.0.x + b.1.x) / 2.0, (a.0.y + a.1.y) / 2.0);
+        assert_ne!(s.hit(over_b, 0.0), Some(Owner::Node(0)));
+    }
+
+    /// A brace's body is drawn by nothing but still hits its node.
+    #[test]
+    fn brace_body_hits_its_node() {
+        let s = scene(
+            "flowchart LR\n    A@{ shape: brace, label: \"a comment that is fairly long\" }\n",
+        );
+        assert_eq!(s.hit(center(&s, Owner::Node(0)), 0.0), Some(Owner::Node(0)));
     }
 
     #[test]

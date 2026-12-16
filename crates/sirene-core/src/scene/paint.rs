@@ -72,8 +72,12 @@ impl<'a, M> Px<'a, M> {
     }
 }
 
-fn cells(v: f32) -> i32 {
-    v.ceil() as i32 + 1
+/// The most cells a size is given, leaving the layout room to add gaps and positions without
+/// overflowing `i32`; wider text runs past its box.
+pub(super) const MAX_CELLS: i32 = 1 << 24;
+
+pub(super) fn cells(v: f32) -> i32 {
+    (v.ceil() as i32).saturating_add(1).min(MAX_CELLS)
 }
 
 /// Labels wider than this wrap at spaces, as in mermaid.
@@ -846,13 +850,13 @@ pub(super) fn draw_with(
     let (left, top, right, bottom) = reach.beyond(width, height);
     if left > 0.0 || top > 0.0 {
         for e in &mut elements {
-            translate(&mut e.primitive, Pt::new(left, top));
+            e.primitive.translate(Pt::new(left, top));
         }
     }
     // The title stays centered on the grown scene.
     if titled && left != right {
         for e in &mut elements[..title_elements] {
-            translate(&mut e.primitive, Pt::new((right - left) / 2.0, 0.0));
+            e.primitive.translate(Pt::new((right - left) / 2.0, 0.0));
         }
     }
     let (width, height) = (width + left + right, height + top + bottom);
@@ -907,31 +911,6 @@ impl Reach {
             (max.x - width).max(0.0),
             (max.y - height).max(0.0),
         )
-    }
-}
-
-/// Moves a primitive by `d`.
-fn translate(primitive: &mut Primitive, d: Pt) {
-    let shift = |p: &mut Pt| {
-        p.x += d.x;
-        p.y += d.y;
-    };
-    match primitive {
-        Primitive::Path { segments, .. } => {
-            for s in segments {
-                match s {
-                    Segment::Move(p) | Segment::Line(p) => shift(p),
-                    Segment::Arc { to, .. } => shift(to),
-                    Segment::Cubic { c1, c2, to } => {
-                        shift(c1);
-                        shift(c2);
-                        shift(to);
-                    }
-                    Segment::Close => {}
-                }
-            }
-        }
-        Primitive::Text { center, .. } => shift(center),
     }
 }
 
@@ -1145,6 +1124,13 @@ impl Painter<'_> {
         }
         for l in o.lines {
             self.path(owner, l, None, Some(line));
+        }
+        let dashed = Stroke {
+            dash: Some((3.0, 3.0)),
+            ..line
+        };
+        for l in o.dashed {
+            self.path(owner, l, None, Some(dashed));
         }
         for d in o.dots {
             self.path(owner, d, ink, None);

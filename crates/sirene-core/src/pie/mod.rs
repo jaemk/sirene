@@ -37,8 +37,13 @@ impl Pie {
 
     /// The slices largest first, ties in source order: the order they are drawn and listed.
     pub fn ordered(&self) -> Vec<&Slice> {
-        let mut out: Vec<&Slice> = self.slices.iter().collect();
-        out.sort_by(|a, b| b.value.total_cmp(&a.value));
+        self.order().into_iter().map(|i| &self.slices[i]).collect()
+    }
+
+    /// The indices into [`Pie::slices`] in [`Pie::ordered`] order.
+    pub fn order(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..self.slices.len()).collect();
+        out.sort_by(|&a, &b| self.slices[b].value.total_cmp(&self.slices[a].value));
         out
     }
 }
@@ -87,4 +92,29 @@ impl Parse {
 pub fn parse(src: &str) -> Parse {
     let (green, diagnostics) = parser::parse(src);
     Parse { green, diagnostics }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn order_is_largest_first_ties_in_source_order() {
+        let slice = |label: &str, value: f64| Slice {
+            label: label.to_owned(),
+            value,
+        };
+        let pie = Pie {
+            slices: vec![
+                slice("a", 1.0),
+                slice("b", 3.0),
+                slice("c", 1.0),
+                slice("d", 2.0),
+            ],
+            ..Pie::default()
+        };
+        assert_eq!(pie.order(), [1, 3, 0, 2]);
+        let labels: Vec<&str> = pie.ordered().iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["b", "d", "a", "c"]);
+    }
 }

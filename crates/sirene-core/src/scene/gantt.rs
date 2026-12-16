@@ -25,6 +25,8 @@ const PAD: f32 = 8.0;
 const MIN_LEFT: f32 = 75.0;
 /// Height of an axis's labels, and of the `vert` labels.
 const LABEL_H: f32 = 22.0;
+/// The widest today marker a `stroke-width` style sets.
+const MAX_STROKE: f32 = 100.0;
 
 struct Painter<'a, M> {
     metrics: &'a M,
@@ -183,7 +185,10 @@ fn today_stroke(marker: &TodayMarker) -> Option<Stroke> {
                         }
                     }
                     "stroke-width" => {
-                        if let Ok(w) = v.trim_end_matches("px").parse::<f32>() {
+                        // A width that is not finite or out of range keeps the default.
+                        if let Ok(w) = v.trim_end_matches("px").parse::<f32>()
+                            && (0.0..=MAX_STROKE).contains(&w)
+                        {
                             stroke.width = w;
                         }
                     }
@@ -466,6 +471,17 @@ mod tests {
         assert_eq!(s.color, Color::rgb(0x0000ff).with_alpha(128));
         let d = today_stroke(&TodayMarker::Default).unwrap();
         assert_eq!(d.color, Color::rgb(0xff0000));
+    }
+
+    #[test]
+    fn out_of_range_today_widths_keep_the_default() {
+        let default = today_stroke(&TodayMarker::Default).unwrap().width;
+        for w in ["1e30", "-5px", "NaN", "inf"] {
+            let s = today_stroke(&TodayMarker::Style(format!("stroke-width:{w},stroke:#00f")));
+            assert_eq!(s.unwrap().width, default, "{w}");
+        }
+        let s = today_stroke(&TodayMarker::Style("stroke-width:0".to_owned()));
+        assert_eq!(s.unwrap().width, 0.0);
     }
 
     #[test]

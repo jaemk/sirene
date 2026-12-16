@@ -855,3 +855,87 @@ fn svg_details() {
          </svg>\n"
     );
 }
+
+/// A collapsed subgraph's rule is one dashed path however wide the node, so a huge title
+/// neither loops forever nor pushes a path per dash (LANGS-8).
+#[test]
+fn collapsed_rule_is_one_dashed_path() {
+    let b = shapes::BoxF {
+        x: 0.0,
+        y: 0.0,
+        w: 4.0e8,
+        h: 80.0,
+    };
+    let o = shapes::outline(Shape::Collapsed, b);
+    assert_eq!(o.dashed.len(), 1);
+    assert!(o.lines.is_empty());
+    let s = draw(
+        "flowchart LR\n  subgraph S[a long collapsed title]\n    A\n  end\n  S@{ view: collapsed }\n",
+    );
+    let dashed: Vec<_> = s
+        .elements
+        .iter()
+        .filter_map(|e| match &e.primitive {
+            Primitive::Path {
+                segments,
+                stroke: Some(st),
+                ..
+            } if st.dash == Some((3.0, 3.0)) => Some(segments),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dashed.len(), 1, "{:?}", s.elements);
+    let pts = shapes::flatten(dashed[0]);
+    assert_eq!(pts.len(), 2);
+    assert!(pts[1].x - pts[0].x > 50.0, "{pts:?}");
+}
+
+/// Sizes past `i32` saturate instead of overflowing, and stay small enough for the layout to
+/// add to.
+#[test]
+fn cells_saturate() {
+    assert_eq!(paint::cells(9.2), 11);
+    assert_eq!(paint::cells(3.0e9), paint::MAX_CELLS);
+    assert_eq!(paint::cells(f32::MAX), paint::MAX_CELLS);
+    assert_eq!(paint::cells(f32::INFINITY), paint::MAX_CELLS);
+    assert!(paint::MAX_CELLS.checked_mul(64).is_some());
+}
+
+/// A clipped formula path moves with its clip rectangle when the scene grows left or up for
+/// an end label (DISPLA-1).
+#[cfg(feature = "math")]
+#[test]
+fn clipped_formulas_move_with_a_grown_scene() {
+    let radical = |s: &Scene| {
+        s.elements
+            .iter()
+            .find_map(|e| match &e.primitive {
+                Primitive::Path {
+                    segments,
+                    clip: Some(r),
+                    ..
+                } => Some((shapes::flatten(segments), *r)),
+                _ => None,
+            })
+            .expect("a radical is clipped")
+    };
+    let mut moved = false;
+    for dir in ["TD", "LR", "BT", "RL"] {
+        let mut c = chart(&format!("flowchart {dir}\nA[\"$$\\sqrt{{x}}$$\"] --> B\n"));
+        let plain = flowchart(&c, &Approx, &Theme::LIGHT).unwrap();
+        c.edges[0].start_label = Some(flowchart::Label::plain(
+            "a very very very very very long label at the tail",
+        ));
+        c.edges[0].end_label = Some(flowchart::Label::plain("one\nat\nthe\nhead"));
+        let s = flowchart(&c, &Approx, &Theme::LIGHT).unwrap();
+        let (pts, r) = radical(&s);
+        let lo = pts.iter().fold(f32::MAX, |m, p| m.min(p.x));
+        let hi = pts.iter().fold(f32::MIN, |m, p| m.max(p.x));
+        assert!(lo <= r.x + r.w && hi >= r.x, "{dir}: {lo}..{hi} vs {r:?}");
+        let top = pts.iter().fold(f32::MAX, |m, p| m.min(p.y));
+        assert!(top <= r.y + r.h, "{dir}: {top} vs {r:?}");
+        let (before, _) = radical(&plain);
+        moved |= before.first() != pts.first();
+    }
+    assert!(moved, "no direction grew the scene left or up");
+}

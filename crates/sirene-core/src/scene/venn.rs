@@ -23,6 +23,8 @@ const FILL_OPACITY: f32 = 0.1;
 const STROKE_OPACITY: f32 = 0.95;
 /// Line height of wrapped labels, in ems.
 const LINE: f32 = 1.1;
+/// The widest stroke a `stroke-width` style sets.
+const MAX_STROKE: f32 = 100.0;
 
 fn text(text: String, center: Pt, size: f32, color: Color) -> Element {
     Element {
@@ -219,8 +221,10 @@ pub fn venn(chart: &Venn, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
                 .and_then(number)
                 .unwrap_or(FILL_OPACITY);
             let stroke = style("stroke").and_then(parse_color).unwrap_or(base);
+            // A width that is not finite or out of range keeps the default.
             let width = style("stroke-width")
                 .and_then(number)
+                .filter(|w| (0.0..=MAX_STROKE).contains(w))
                 .unwrap_or(5.0 * SCALE);
             elements.push(Element {
                 owner: Owner::Diagram,
@@ -368,5 +372,23 @@ mod tests {
             wrap_label(&Approx, "a much longer label", 24.0, 100.0).len(),
             3
         );
+    }
+
+    #[test]
+    fn out_of_range_stroke_widths_keep_the_default() {
+        let widths = |src: &str| -> Vec<f32> {
+            let (chart, _) = crate::venn::parse(src).lower();
+            (venn(&chart, &Approx, &Theme::LIGHT).elements.iter())
+                .filter_map(|e| match &e.primitive {
+                    Primitive::Path {
+                        stroke: Some(s), ..
+                    } => Some(s.width),
+                    _ => None,
+                })
+                .collect()
+        };
+        let src = "venn-beta\n  set A\n  set B\n  set C\n  set D\n  style A stroke-width:1e30\n  \
+                   style B stroke-width:-4\n  style C stroke-width:NaN\n  style D stroke-width:3px\n";
+        assert_eq!(widths(src), [5.0 * SCALE, 5.0 * SCALE, 5.0 * SCALE, 3.0]);
     }
 }

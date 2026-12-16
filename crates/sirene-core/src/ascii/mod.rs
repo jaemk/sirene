@@ -424,9 +424,49 @@ pub fn columns(drawing: &str) -> usize {
 /// The columns `Canvas::text` gives `s`: each character's own width, so emoji sequences that
 /// a string width would join measure as drawn.
 fn width(s: &str) -> i32 {
-    s.chars()
-        .map(|c| UnicodeWidthChar::width(c).unwrap_or(0) as i32)
-        .sum()
+    s.chars().map(cell_width).sum()
+}
+
+/// The most spaces added to line one row up with the others (ASCIIR-1), so one long label
+/// cannot multiply the output by the number of rows. Labels are kept whole.
+const MAX_ALIGNMENT_PADDING: i32 = 256;
+
+/// The spaces that pad `used` columns out to `to`, at most [`MAX_ALIGNMENT_PADDING`].
+fn padding(used: i32, to: i32) -> String {
+    " ".repeat((to - used).clamp(0, MAX_ALIGNMENT_PADDING) as usize)
+}
+
+/// What a control character in label text is shown as (ASCIIR-2), as flowchart labels already
+/// clean them.
+const CONTROL: char = ' ';
+
+/// The columns `c` takes as drawn: a control character other than a line break is shown as
+/// [`CONTROL`], so it takes one.
+fn cell_width(c: char) -> i32 {
+    match c {
+        '\n' => 0,
+        c if c.is_control() => 1,
+        c => UnicodeWidthChar::width(c).unwrap_or(0) as i32,
+    }
+}
+
+/// `drawing` with each control character other than a line break (C0, DEL, and C1, as in
+/// label text) replaced by [`CONTROL`], so a label cannot send terminal escape sequences
+/// (ASCIIR-2). Renderers measure these characters as one column, so alignment is kept.
+pub(crate) fn sanitize(drawing: String) -> String {
+    if !drawing.chars().any(|c| c != '\n' && c.is_control()) {
+        return drawing;
+    }
+    drawing
+        .chars()
+        .map(|c| {
+            if c != '\n' && c.is_control() {
+                CONTROL
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Display lines of a label, with markdown emphasis markers dropped (ASCIIR-3). A line with a

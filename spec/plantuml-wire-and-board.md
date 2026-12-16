@@ -65,7 +65,9 @@ from the start point to 10 px across it, heads 15 px long; a line has 5 px heads
 
 sirene follows this, with these differences: PlantUML builds the label of a down link but never
 draws it, and sirene draws it beside the line; a wire diagram has no `skinparam`; and the scene
-grows to hold text, spots, and links that fall past the last component. The text form is the
+grows to hold text, spots, links, and link labels that fall past the last component, and moves
+everything right or down when a label (one wider than a backward or centered link) would start
+left of or above the scene. The text form is the
 same layout on a grid of 8 by 16 pixel cells, with a link's label on the row above it.
 
 A component that exists already, a name no component has, a level with no component to enter,

@@ -299,8 +299,15 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
             covered: 0,
         });
     }
-    let top = lives.iter().map(|life| life.y0).min().unwrap_or(0);
-    let bottom = lives.iter().map(|life| life.y1).max().unwrap_or(-1);
+    // Only the rows and columns the canvas keeps (ASCIIR-1 cut).
+    lives.retain(|life| (0..canvas.width()).contains(&life.col));
+    let top = lives.iter().map(|life| life.y0).min().unwrap_or(0).max(0);
+    let bottom = lives
+        .iter()
+        .map(|life| life.y1)
+        .max()
+        .unwrap_or(-1)
+        .min(canvas.height() - 1);
     for y in top..=bottom {
         let delay = row(y).is_some_and(|r| delayed[r]);
         for life in &mut lives {
@@ -504,5 +511,33 @@ mod tests {
             header_size(ParticipantKind::Actor, &["a".to_owned()]),
             (3, 4)
         );
+    }
+
+    /// A drawing cut to the canvas still has its lifelines and messages in the kept rows;
+    /// rows past the cut are not drawn.
+    #[test]
+    fn a_cut_drawing_draws_the_kept_rows() {
+        let n = 600;
+        let mut src = "sequenceDiagram\n".to_owned();
+        for i in 0..n {
+            src.push_str(&format!("participant P{i}\n"));
+        }
+        for _ in 0..n {
+            src.push_str(&format!("P0->>P{}: m\n", n - 1));
+        }
+        let (seq, d) = crate::sequence::parse(&src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let out = render(&seq, &Options::ASCII);
+        let lines: Vec<&str> = out.lines().collect();
+        let (last, body) = lines.split_last().unwrap();
+        assert!(last.starts_with("... cut off"), "{last}");
+        // Every participant's lifeline reaches the last kept rows, each crossed by a message
+        // there or running on.
+        let tail = &body[body.len() - 4..];
+        for row in tail {
+            let marks = row.chars().filter(|c| matches!(c, '|' | '+')).count();
+            assert!(marks >= n - 1, "{marks} {row}");
+        }
+        assert!(tail.iter().any(|r| r.contains("-->") || r.contains("->")));
     }
 }

@@ -191,6 +191,8 @@ pub fn radar(radar: &Radar, metrics: &impl TextMetrics, theme: &Theme) -> Scene 
         let r = radius * t as f32 / ticks as f32;
         let segments = match radar.graticule {
             Graticule::Circle => shapes::ellipse(center, r, r),
+            // No axes: no polygon to draw.
+            Graticule::Polygon if n == 0 => continue,
             Graticule::Polygon => {
                 let pts: Vec<(f32, f32)> =
                     (0..n).map(|i| at(i, r)).map(|pt| (pt.x, pt.y)).collect();
@@ -386,6 +388,28 @@ mod tests {
                 let half = Styled.styled_width(text, *size, *style) / 2.0;
                 assert!(center.x - half >= 0.0, "{text}");
                 assert!(center.x + half <= scene.width, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn polygon_graticule_without_axes_draws_no_rings() {
+        let chart = Radar {
+            graticule: Graticule::Polygon,
+            curves: vec![Curve {
+                id: "c".into(),
+                label: "c".into(),
+                values: Vec::new(),
+            }],
+            ..Radar::default()
+        };
+        let scene = super::radar(&chart, &Approx, &Theme::LIGHT);
+        for element in &scene.elements {
+            if let Primitive::Path { segments, .. } = &element.primitive {
+                assert!(
+                    matches!(segments.first(), Some(Segment::Move(_))),
+                    "{segments:?}"
+                );
             }
         }
     }

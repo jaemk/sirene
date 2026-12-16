@@ -1,7 +1,7 @@
 //! A Visio page lowered to the display list (VISIO-5 to VISIO-10): the transform stack, geometry,
 //! line and fill, text, groups, masters, layers, and foreign placeholders.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::geom::{self, Geom, Op};
 use super::limits;
@@ -149,36 +149,21 @@ struct Ctx<'a> {
     master_id: Option<u32>,
 }
 
-fn find_shape(shapes: &[Shape], id: u32, depth: usize) -> Option<&Shape> {
+/// The shapes of a master by `ID`, to `MAX_GROUP_DEPTH`. Where IDs repeat, the first in search
+/// order wins: a level's shapes before their children, then each shape's children in order.
+fn index_shapes<'a>(shapes: &'a [Shape], depth: usize, out: &mut HashMap<u32, &'a Shape>) {
     if depth > limits::MAX_GROUP_DEPTH {
-        return None;
+        return;
     }
-    shapes.iter().find(|s| s.id == id).or_else(|| {
-        shapes
-            .iter()
-            .find_map(|s| find_shape(&s.children, id, depth + 1))
-    })
+    for s in shapes {
+        out.entry(s.id).or_insert(s);
+    }
+    for s in shapes {
+        index_shapes(&s.children, depth + 1, out);
+    }
 }
 
 impl<'a> Ctx<'a> {
-    fn new(doc: &'a Document, shape: &'a Shape, inherited: Option<u32>) -> Self {
-        let master_id = shape.master.or(inherited);
-        let master =
-            master_id
-                .and_then(|id| doc.masters.get(&id))
-                .and_then(|m| match shape.master_shape {
-                    Some(ms) => find_shape(&m.shapes, ms, 0),
-                    None if shape.master.is_some() && m.shapes.len() == 1 => m.shapes.first(),
-                    None => None,
-                });
-        Ctx {
-            doc,
-            shape,
-            master,
-            master_id,
-        }
-    }
-
     fn style_id(&self, kind: StyleKind) -> Option<u32> {
         let pick = |s: &Shape| match kind {
             StyleKind::Line => s.line_style,
@@ -232,8 +217,9 @@ impl<'a> Ctx<'a> {
         v.is_finite().then_some(v)
     }
 
-    /// The sections called `name`, merged shape over master shape over style, one per `IX`.
-    fn sections(&self, name: &str) -> Vec<Section> {
+    /// The section lists that sections called `name` merge from, highest priority first: the
+    /// shape's, the master shape's, then (for text sections) the text style chain's.
+    fn layers(&self, name: &str) -> Vec<&'a [Section]> {
         let mut layers: Vec<&'a [Section]> = vec![&self.shape.sections];
         if let Some(m) = self.master {
             layers.push(&m.sections);
@@ -245,19 +231,40 @@ impl<'a> Ctx<'a> {
                     .map(|s| &s.sheet.sections[..]),
             );
         }
+        layers
+    }
+
+    /// What `sections(name, keep)` costs: every row of every layer it reads, and every cell it
+    /// copies (the sections' own, and the kept rows').
+    fn merge_cost(&self, name: &str, keep: &dyn Fn(i32) -> bool) -> usize {
+        let row = |r: &Row| 1 + if keep(r.ix) { r.cells.len() } else { 0 };
+        self.layers(name)
+            .iter()
+            .flat_map(|layer| layer.iter().filter(|s| s.n == name))
+            .map(|s| s.cells.len() + s.rows.iter().map(row).sum::<usize>())
+            .sum()
+    }
+
+    /// The sections called `name`, merged shape over master shape over style, one per `IX`,
+    /// with only the rows whose `IX` `keep` accepts.
+    fn sections(&self, name: &str, keep: &dyn Fn(i32) -> bool) -> Vec<Section> {
+        let layers = self.layers(name);
         let mut merged: BTreeMap<i32, (Cells, BTreeMap<i32, Row>)> = BTreeMap::new();
         for layer in layers.iter().rev() {
             for s in layer.iter().filter(|s| s.n == name) {
                 let (cells, rows) = merged.entry(s.ix).or_default();
                 cells.extend(s.cells.iter().map(|(k, v)| (k.clone(), v.clone())));
-                for r in &s.rows {
+                for r in s.rows.iter().filter(|r| keep(r.ix)) {
                     if r.del {
                         rows.remove(&r.ix);
                         continue;
                     }
                     let e = rows.entry(r.ix).or_insert_with(|| Row {
+                        t: String::new(),
+                        n: r.n.clone(),
+                        ix: r.ix,
+                        del: false,
                         cells: Cells::new(),
-                        ..r.clone()
                     });
                     e.t.clone_from(&r.t);
                     for (k, v) in &r.cells {
@@ -416,9 +423,15 @@ struct Drawer<'a, M: TextMetrics> {
     warnings: Vec<String>,
     seen: HashSet<String>,
     count: usize,
-    /// Geometry rows and text bytes spent on this page, against the per-page budgets.
+    /// Geometry rows, section cells, and text bytes spent on this page, against the per-page
+    /// budgets.
     rows: usize,
+    cells: usize,
     text_bytes: usize,
+    /// Geometry points left on this page (`geom::build`).
+    points: usize,
+    /// The shapes of each master looked up by `MasterShape`, by ID, built on first use.
+    master_shapes: HashMap<u32, HashMap<u32, &'a Shape>>,
     page_w: f64,
     page_h: f64,
 }
@@ -427,7 +440,83 @@ fn finite(v: f64) -> bool {
     v.is_finite() && v.abs() <= limits::MAX_COORD
 }
 
-impl<M: TextMetrics> Drawer<'_, M> {
+fn finite_pt(p: Pt) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+impl<'a, M: TextMetrics> Drawer<'a, M> {
+    /// A drawer for a page of `size` inches, with every budget unspent.
+    fn new(doc: &'a Document, metrics: &'a M, theme: Option<&'a Theme>, size: (f64, f64)) -> Self {
+        let (w, h) = size;
+        Drawer {
+            doc,
+            metrics,
+            theme,
+            root: Mat {
+                a: PX,
+                b: 0.0,
+                c: 0.0,
+                d: -PX,
+                e: 0.0,
+                f: h * PX,
+            },
+            layers: Vec::new(),
+            elements: Vec::new(),
+            warnings: Vec::new(),
+            seen: HashSet::new(),
+            count: 0,
+            rows: 0,
+            cells: 0,
+            text_bytes: 0,
+            points: limits::MAX_PAGE_POINTS,
+            master_shapes: HashMap::new(),
+            page_w: w,
+            page_h: h,
+        }
+    }
+
+    /// The master shape `shape` inherits from, through its own `Master` or `inherited` (VISIO-6).
+    fn master_of(&mut self, shape: &Shape, master_id: Option<u32>) -> Option<&'a Shape> {
+        let doc = self.doc;
+        let id = master_id?;
+        let m = doc.masters.get(&id)?;
+        match shape.master_shape {
+            Some(ms) => self
+                .master_shapes
+                .entry(id)
+                .or_insert_with(|| {
+                    let mut index = HashMap::new();
+                    index_shapes(&m.shapes, 0, &mut index);
+                    index
+                })
+                .get(&ms)
+                .copied(),
+            None if shape.master.is_some() && m.shapes.len() == 1 => m.shapes.first(),
+            None => None,
+        }
+    }
+
+    /// The sections called `name` merged with the rows `keep` accepts, charged to the page's cell
+    /// budget: `None`, with one warning, once it is spent.
+    fn merged(
+        &mut self,
+        ctx: &Ctx,
+        name: &str,
+        keep: &dyn Fn(i32) -> bool,
+    ) -> Option<Vec<Section>> {
+        if self.cells <= limits::MAX_PAGE_CELLS {
+            self.cells = self.cells.saturating_add(ctx.merge_cost(name, keep));
+        }
+        if self.cells > limits::MAX_PAGE_CELLS {
+            self.warn(format!(
+                "the page merges more than {} section cells; the shapes after them are not drawn",
+                limits::MAX_PAGE_CELLS
+            ));
+            return None;
+        }
+        Some(ctx.sections(name, keep))
+    }
+
     fn warn(&mut self, message: String) {
         if self.warnings.len() < 100 && self.seen.insert(message.clone()) {
             self.warnings.push(message);
@@ -536,7 +625,13 @@ impl<M: TextMetrics> Drawer<'_, M> {
                 limits::MAX_SHAPES
             )));
         }
-        let ctx = Ctx::new(self.doc, shape, inherited);
+        let master_id = shape.master.or(inherited);
+        let ctx = Ctx {
+            doc: self.doc,
+            shape,
+            master: self.master_of(shape, master_id),
+            master_id,
+        };
         if shape.kind == ShapeType::Other {
             self.warn("shapes of an unsupported Type are not drawn".into());
             return Ok(());
@@ -573,7 +668,13 @@ impl<M: TextMetrics> Drawer<'_, M> {
             ));
             return;
         }
-        let mut sections = ctx.sections("Geometry");
+        if self.points == 0 {
+            self.warn_points();
+            return;
+        }
+        let Some(mut sections) = self.merged(ctx, "Geometry", &|_| true) else {
+            return;
+        };
         if sections.iter().map(|s| s.rows.len()).sum::<usize>() > limits::MAX_ROWS {
             self.warn(format!(
                 "shape {}: too many geometry rows; skipped",
@@ -597,11 +698,19 @@ impl<M: TextMetrics> Drawer<'_, M> {
             && mh > 1e-9
             && ctx.shape.cells.contains_key("Width")
         {
+            let (sx, sy) = (t.w / mw, t.h / mh);
+            if ![mw, mh, sx, sy].into_iter().all(finite) {
+                self.warn(format!(
+                    "shape {}: its size over its master's is not a usable number; its geometry is skipped",
+                    ctx.shape.id
+                ));
+                return;
+            }
             let scale = Mat {
-                a: t.w / mw,
+                a: sx,
                 b: 0.0,
                 c: 0.0,
-                d: t.h / mh,
+                d: sy,
                 e: 0.0,
                 f: 0.0,
             };
@@ -610,13 +719,18 @@ impl<M: TextMetrics> Drawer<'_, M> {
         let mut begin: Option<Vec<Pt>> = None;
         let mut end: Option<Vec<Pt>> = None;
         let mut warned = Vec::new();
-        let geoms: Vec<Geom> = sections
+        let budget = &mut self.points;
+        let geoms: Option<Vec<Geom>> = sections
             .drain(..)
-            .map(|s| geom::build(&s, t.w, t.h, &mut |msg| warned.push(msg.to_owned())))
+            .map(|s| geom::build(&s, t.w, t.h, budget, &mut |msg| warned.push(msg.to_owned())))
             .collect();
         for w in warned {
             self.warn(format!("shape {}: {w}", ctx.shape.id));
         }
+        let Some(geoms) = geoms else {
+            self.warn_points();
+            return;
+        };
         for g in geoms.iter().filter(|g| !g.no_show) {
             for sub in &g.subs {
                 let mut segments = Vec::with_capacity(sub.ops.len() + 1);
@@ -642,6 +756,13 @@ impl<M: TextMetrics> Drawer<'_, M> {
                             points.push(m.pt(p));
                         }
                     }
+                }
+                if !points.iter().copied().all(finite_pt) {
+                    self.warn(format!(
+                        "shape {}: a path's points are not usable numbers; skipped",
+                        ctx.shape.id
+                    ));
+                    continue;
                 }
                 let fill = look.fill.filter(|_| !g.no_fill);
                 let stroke = look.stroke.filter(|_| !g.no_line);
@@ -686,6 +807,13 @@ impl<M: TextMetrics> Drawer<'_, M> {
             points.reverse();
             self.arrow(&points, stroke, look.end_size);
         }
+    }
+
+    fn warn_points(&mut self) {
+        self.warn(format!(
+            "the page has more than {} geometry points; the shapes after them are not drawn",
+            limits::MAX_PAGE_POINTS
+        ));
     }
 
     /// A filled triangle with its tip at the first of `points`, pointing away from the rest.
@@ -799,7 +927,7 @@ impl<M: TextMetrics> Drawer<'_, M> {
                         .filter(|c| usable(c))
                 })
                 .and_then(|c| c.v.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite())
+                .filter(|v| finite(*v))
         };
         ParaFmt {
             align: get("HorzAlign").map_or(1, |a| a as u8),
@@ -839,11 +967,12 @@ impl<M: TextMetrics> Drawer<'_, M> {
         {
             return;
         }
+        // A `cp`, `pp`, or `tp` marker counts as one byte.
         let bytes: usize = parts
             .iter()
             .map(|p| match p {
                 TextPart::Chars(s) => s.len(),
-                _ => 0,
+                _ => 1,
             })
             .sum();
         self.text_bytes = self.text_bytes.saturating_add(bytes);
@@ -854,18 +983,61 @@ impl<M: TextMetrics> Drawer<'_, M> {
             ));
             return;
         }
-        let char_rows: BTreeMap<i32, Row> = ctx
-            .sections("Character")
+
+        // The text block's box in the shape's frame (VISIO-9).
+        let n = |name: &str| ctx.num(name);
+        let (tw, th) = (n("TxtWidth").unwrap_or(t.w), n("TxtHeight").unwrap_or(t.h));
+        let (pin_x, pin_y) = (
+            n("TxtPinX").unwrap_or(t.w / 2.0),
+            n("TxtPinY").unwrap_or(t.h / 2.0),
+        );
+        let (loc_x, loc_y) = (
+            n("TxtLocPinX").unwrap_or(tw / 2.0),
+            n("TxtLocPinY").unwrap_or(th / 2.0),
+        );
+        let margins = ["LeftMargin", "RightMargin", "TopMargin", "BottomMargin"]
+            .map(|name| n(name).unwrap_or(0.0556));
+        if ![tw, th, pin_x, pin_y, loc_x, loc_y]
             .into_iter()
-            .flat_map(|s| s.rows)
-            .map(|r| (r.ix, r))
-            .collect();
-        let para_rows: BTreeMap<i32, Row> = ctx
-            .sections("Paragraph")
-            .into_iter()
-            .flat_map(|s| s.rows)
-            .map(|r| (r.ix, r))
-            .collect();
+            .chain(margins)
+            .all(finite)
+        {
+            self.warn(format!(
+                "shape {}: its text block is not a usable number; its text is skipped",
+                ctx.shape.id
+            ));
+            return;
+        }
+
+        // Only the rows the markers name, and row 0, are read.
+        let mut cps: HashSet<i32> = HashSet::from([0]);
+        let mut pps: HashSet<i32> = HashSet::from([0]);
+        for part in parts {
+            match part {
+                TextPart::Cp(i) => {
+                    cps.insert(*i);
+                }
+                TextPart::Pp(i) => {
+                    pps.insert(*i);
+                }
+                _ => {}
+            }
+        }
+        let Some(chars) = self.merged(ctx, "Character", &|ix| cps.contains(&ix)) else {
+            return;
+        };
+        let Some(paragraphs) = self.merged(ctx, "Paragraph", &|ix| pps.contains(&ix)) else {
+            return;
+        };
+        let rows_by_ix = |sections: Vec<Section>| -> BTreeMap<i32, Row> {
+            sections
+                .into_iter()
+                .flat_map(|s| s.rows)
+                .map(|r| (r.ix, r))
+                .collect()
+        };
+        let char_rows = rows_by_ix(chars);
+        let para_rows = rows_by_ix(paragraphs);
         let (mut cp, mut pp) = (0, 0);
         let mut paras = vec![Para {
             fmt: Self::para_fmt(&para_rows, 0),
@@ -907,28 +1079,18 @@ impl<M: TextMetrics> Drawer<'_, M> {
             self.warn("text is drawn upright; rotated text is not supported".into());
         }
 
-        // The text block's box in the shape's frame, mapped to the page (VISIO-9).
-        let n = |name: &str| ctx.num(name);
-        let (tw, th) = (n("TxtWidth").unwrap_or(t.w), n("TxtHeight").unwrap_or(t.h));
-        let (pin_x, pin_y) = (
-            n("TxtPinX").unwrap_or(t.w / 2.0),
-            n("TxtPinY").unwrap_or(t.h / 2.0),
-        );
-        let (loc_x, loc_y) = (
-            n("TxtLocPinX").unwrap_or(tw / 2.0),
-            n("TxtLocPinY").unwrap_or(th / 2.0),
-        );
+        // The text block's box mapped to the page.
         let (x0, y0) = (pin_x - loc_x, pin_y - loc_y);
         let corners =
             [(x0, y0), (x0 + tw, y0), (x0 + tw, y0 + th), (x0, y0 + th)].map(|p| total.apply(p));
         let min = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::INFINITY, f64::min);
         let max =
             |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
-        let margin = |name: &str| n(name).unwrap_or(0.0556).max(0.0) * PX;
-        let left = min(|p| p.0) + margin("LeftMargin");
-        let right = max(|p| p.0) - margin("RightMargin");
-        let top = min(|p| p.1) + margin("TopMargin");
-        let bottom = max(|p| p.1) - margin("BottomMargin");
+        let [left_m, right_m, top_m, bottom_m] = margins.map(|m| m.max(0.0) * PX);
+        let left = min(|p| p.0) + left_m;
+        let right = max(|p| p.0) - right_m;
+        let top = min(|p| p.1) + top_m;
+        let bottom = max(|p| p.1) - bottom_m;
         let avail = (right - left).max(1.0);
 
         // Lines.
@@ -1126,28 +1288,7 @@ pub(crate) fn draw(visio: &Visio, metrics: &impl TextMetrics) -> Result<Drawn> {
         .cells
         .get("ThemeIndex")
         .and_then(|c| c.v.trim().parse::<u32>().ok());
-    let mut d = Drawer {
-        doc,
-        metrics,
-        theme: theme_for(doc, theme_index),
-        root: Mat {
-            a: PX,
-            b: 0.0,
-            c: 0.0,
-            d: -PX,
-            e: 0.0,
-            f: h * PX,
-        },
-        layers: Vec::new(),
-        elements: Vec::new(),
-        warnings: Vec::new(),
-        seen: HashSet::new(),
-        count: 0,
-        rows: 0,
-        text_bytes: 0,
-        page_w: w,
-        page_h: h,
-    };
+    let mut d = Drawer::new(doc, metrics, theme_for(doc, theme_index), (w, h));
     let mut pages: Vec<&Page> = Vec::new();
     if let Some(back) = page
         .back_page

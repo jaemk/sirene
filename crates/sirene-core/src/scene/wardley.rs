@@ -1,5 +1,7 @@
 //! Wardley map to scene (MWARD-4), as Mermaid draws it.
 
+use std::collections::HashSet;
+
 use super::shapes;
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
@@ -262,15 +264,12 @@ pub fn wardley(map: &Wardley, metrics: &impl TextMetrics, theme: &Theme) -> Scen
             NODE_RADIUS
         }
     };
-    let links: Vec<_> = map
-        .links
-        .iter()
-        .filter(|l| {
-            // Not from a pipeline's component to its parent.
-            !map.pipelines
-                .iter()
-                .any(|p| p.parent == l.target && p.components.contains(&l.source))
-        })
+    // Not from a pipeline's component to its parent.
+    let in_pipeline: HashSet<(usize, usize)> = (map.pipelines.iter())
+        .flat_map(|p| p.components.iter().map(|&c| (p.parent, c)))
+        .collect();
+    let links: Vec<_> = (map.links.iter())
+        .filter(|l| !in_pipeline.contains(&(l.target, l.source)))
         .collect();
     for l in &links {
         let (s, t) = (pos[l.source], pos[l.target]);
@@ -602,5 +601,37 @@ mod tests {
             "{p:?} {mid}"
         );
         assert!(p.y < x.y - 10.0);
+    }
+
+    #[test]
+    fn pipeline_links_are_filtered_in_linear_time() {
+        let lines = |s: &Scene| {
+            (s.elements.iter())
+                .filter(|e| matches!(&e.primitive, Primitive::Path { segments, fill: None, .. } if segments.len() == 2))
+                .count()
+        };
+        let base = "wardley-beta\ncomponent P [0.5, 0.5]\ncomponent Q [0.6, 0.6]\npipeline P {\n  \
+                    component X [0.2]\n}\n";
+        let none = lines(&draw(base));
+        // A component's link to its own pipeline parent is not drawn; another link is.
+        assert_eq!(lines(&draw(&format!("{base}X -> P\n"))), none);
+        assert_eq!(lines(&draw(&format!("{base}Q -> P\n"))), none + 1);
+
+        let n = 20_000;
+        let mut src =
+            String::from("wardley-beta\ncomponent P [0.5, 0.5]\ncomponent Q [0.6, 0.6]\n");
+        src.push_str("pipeline P {\n");
+        for i in 0..n {
+            src.push_str(&format!("  component C{i} [0.{}]\n", i % 9 + 1));
+        }
+        src.push_str("}\n");
+        for _ in 0..n {
+            src.push_str("Q -> P\n");
+        }
+        let (map, _) = crate::wardley::parse(&src).lower();
+        let started = std::time::Instant::now();
+        let s = wardley(&map, &Approx, &Theme::LIGHT);
+        assert!(started.elapsed().as_secs() < 10);
+        assert!(lines(&s) >= n);
     }
 }

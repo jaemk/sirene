@@ -2,6 +2,7 @@
 //! colors with their type, label, technology, and description; boundaries as dashed boxes
 //! headed at the top left; relations as straight arrows between centers, clipped to the ends.
 
+use super::packet::break_text;
 use super::paint::{self, Px};
 use super::shapes::BoxF;
 use super::style::parse_color;
@@ -61,9 +62,14 @@ impl<M: TextMetrics> Text<'_, M> {
         l.size * self.theme.line_height / self.theme.font_size
     }
 
-    /// `text` broken at spaces to fit `max`, each line in `size` and `style`.
+    /// `text` broken at spaces to fit `max`, and a word wider than `max` broken between
+    /// characters, each line in `size` and `style`.
     fn wrap(&self, text: &str, size: f32, style: TextStyle, max: f32) -> Vec<Line> {
         let mut out = Vec::new();
+        let mut push = |line: String| {
+            let parts = break_text(self.metrics, &line, size, style, max);
+            out.extend(parts.into_iter().map(|text| Line { text, size, style }));
+        };
         for para in text.lines() {
             let mut cur = String::new();
             for word in para.split_whitespace() {
@@ -73,20 +79,12 @@ impl<M: TextMetrics> Text<'_, M> {
                     format!("{cur} {word}")
                 };
                 if !cur.is_empty() && self.metrics.styled_width(&next, size, style) > max {
-                    out.push(Line {
-                        text: std::mem::replace(&mut cur, word.to_owned()),
-                        size,
-                        style,
-                    });
+                    push(std::mem::replace(&mut cur, word.to_owned()));
                 } else {
                     cur = next;
                 }
             }
-            out.push(Line {
-                text: cur,
-                size,
-                style,
-            });
+            push(cur);
         }
         out
     }
@@ -196,7 +194,7 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
         .map(|&parent| {
             let k = seen.entry(parent).or_insert(0usize);
             *k += 1;
-            (parent, (*k - 1) / c.shapes_in_row)
+            (parent, (*k - 1) / c.shapes_in_row.max(1))
         })
         .collect();
     let row = |i: usize| rows[i];
@@ -474,4 +472,47 @@ fn person(top: Pt, color: Color) -> Vec<Primitive> {
             stroke: None,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    #[test]
+    fn long_words_stay_inside_the_element() {
+        let word = "Supercalifragilisticexpialidocious_service_with_a_very_long_identifier";
+        let src = format!(
+            "C4Context\n  System(a, \"A\", \"Short\")\n  System(b, \"{word}\", \"https://example.com/a/really/long/path/without/any/spaces\")\n"
+        );
+        let (c, _) = crate::c4::parse(&src).lower();
+        let scene = c4(&c, &Approx, &Theme::LIGHT).unwrap();
+        let mut pieces = 0;
+        for e in &scene.elements {
+            if let (
+                Owner::Node(1),
+                Primitive::Text {
+                    text,
+                    center,
+                    size,
+                    style,
+                    ..
+                },
+            ) = (e.owner, &e.primitive)
+            {
+                pieces += usize::from(word.contains(text.as_str()));
+                let w = Approx.styled_width(text, *size, *style);
+                assert!(w <= WIDTH - 2.0 * PAD + 0.01, "{text}");
+                assert!(center.x - w / 2.0 >= 0.0 && center.x + w / 2.0 <= scene.width);
+            }
+        }
+        assert!(pieces > 1);
+    }
+
+    #[test]
+    fn zero_shapes_in_row_does_not_divide_by_zero() {
+        let (mut c, _) = crate::c4::parse("C4Context\n  System(a, \"A\")\n").lower();
+        c.shapes_in_row = 0;
+        assert!(c4(&c, &Approx, &Theme::LIGHT).is_ok());
+    }
 }

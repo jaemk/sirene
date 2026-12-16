@@ -16,8 +16,9 @@ digraph classes {
 A `.dot` or `.gv` file, a `dot` or `graphviz` block in Markdown, and any source given with
 `--lang dot` is DOT; so is stdin or another file that starts with `graph`, `digraph`, or `strict`
 and then `{` (after an optional ID). `--lang mermaid` reads a source as Mermaid instead.
-Directories are scanned for `.dot` and `.gv` files. In the editor a DOT graph is read-only on the
-drawing side. Only the first graph in a file is drawn.
+Directories are scanned for `.dot` and `.gv` files. In the editor the drawing side takes
+adding, renaming, connecting, and deleting nodes and edges. Only the first graph in a file is
+drawn.
 
 ## What is read
 
@@ -47,6 +48,10 @@ Colors are X11 names, `#rrggbb`, `#rrggbbaa`, or `H,S,V` fractions. See
 Syntax errors, `->` in a `graph`, `--` in a `digraph`, and subgraphs nested more than 64 deep
 are errors. An attribute that is not drawn, an unknown shape, color, arrow, or style, and a
 second graph in a file are warnings, each once.
+
+A graph keeps at most 100,000 edges, 64 MiB of copied edge data and edge labels, and 64 MiB of
+node, cluster, and graph labels once `\N` and `\G` are put in. Past a limit, later edges are left
+out and later labels are drawn empty, with one warning for each limit.
 
 ## Not drawn
 

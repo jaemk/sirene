@@ -37,45 +37,9 @@ fn rect(b: BoxF) -> Vec<Segment> {
     shapes::polygon(&[(b.x, b.y), (r, b.y), (r, bottom), (b.x, bottom)])
 }
 
-/// Wrap labels at spaces and split overlong words without repeatedly measuring prefixes.
+/// `label` wrapped at spaces, with overlong words split between characters.
 fn label_lines(px: &Px<'_, impl TextMetrics>, label: &str, max: f32) -> Vec<Vec<Span>> {
-    let mut result = Vec::new();
-    let push = |result: &mut Vec<Vec<Span>>, part: String| {
-        if px
-            .metrics
-            .styled_width(&part, px.theme.font_size, TextStyle::default())
-            > max
-        {
-            result.extend(part.chars().map(|ch| vec![Span::plain(ch.to_string())]));
-        } else {
-            result.push(vec![Span::plain(part)]);
-        }
-    };
-    for line in px.wrap(&Label::plain(label).spans(), max) {
-        if px.text_size(std::slice::from_ref(&line)).0 <= max {
-            result.push(line);
-            continue;
-        }
-        let mut part = String::new();
-        let mut width = 0.0;
-        for ch in line.iter().flat_map(|span| span.text.chars()) {
-            let advance = px.metrics.styled_width(
-                ch.encode_utf8(&mut [0; 4]),
-                px.theme.font_size,
-                TextStyle::default(),
-            );
-            if !part.is_empty() && width + advance > max {
-                push(&mut result, std::mem::take(&mut part));
-                width = 0.0;
-            }
-            part.push(ch);
-            width += advance;
-        }
-        if !part.is_empty() {
-            push(&mut result, part);
-        }
-    }
-    result
+    super::packet::wrap_words(px, &Label::plain(label).spans(), max)
 }
 
 /// Draws `chart` (MQUAD-3).
