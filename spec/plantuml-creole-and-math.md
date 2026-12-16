@@ -28,9 +28,12 @@ The translator never fails: text it does not know is letters, and an unclosed br
 with a dot. It follows the JavaScript's rules for previous-symbol sign handling, definitions
 (`lceiling`, `rceiling`), brackets as `\left`/`\right` pairs, matrices of bracketed
 rows, and two-argument symbols. Deviations: `text(...)` escapes TeX specials, `mspace` is
-`\mkern`, HTML entities are not read, rows that are not groups do not make a matrix, and a few
-commands KaTeX lacks are mapped to ones it has (`\operatorname`, `\prec`, `\square`,
-`\twoheadrightarrow`). Source over 64 KiB or nested past the depth limit is an error.
+`\mkern` (an `em` is 18mu), HTML entities are not read, rows that are not groups do not make a
+matrix, and a few commands KaTeX lacks are mapped to ones it has (`\operatorname`, `\prec`,
+`\square`, `\twoheadrightarrow`). Source over 64 KiB or nested past the depth limit is an
+error, and so is a translation that takes more work than 16 units per source byte plus 4096
+(a unit is a parser call or a character read, counted again each time the translator gives up
+a reading and reads the same text again), so translation time is linear in the source.
 
 Errors are reported on the source. The translation keeps a map from each piece of TeX to the
 AsciiMath it came from; an error range in the TeX maps to the union of the source of the

@@ -522,7 +522,9 @@ impl<'a> Parser<'a> {
         options: ArrayOptions,
         style: Option<StyleName>,
     ) -> Result<Array<'a>, MathError> {
-        let at = self.fetch()?.span;
+        // Unexpanded: a macro at the start of the body runs in the table's group, with `\cr`
+        // defined and the first row begun, as KaTeX runs it.
+        let at = self.next_span()?;
         self.expander.begin_group(&at)?;
         if !options.single_row {
             // `\cr` is `\\` without the optional size.

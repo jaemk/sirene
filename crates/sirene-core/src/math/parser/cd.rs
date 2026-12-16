@@ -165,7 +165,8 @@ impl<'a> Parser<'a> {
     /// The table of a `{CD}` environment, with the cursor just after `\begin{CD}`.
     pub(super) fn parse_cd(&mut self, name_span: &Range<usize>) -> Result<Node<'a>, MathError> {
         let mode = self.mode;
-        let at = self.fetch()?.span;
+        // Unexpanded, so a macro at the start runs in the table's group.
+        let at = self.next_span()?;
         // `\\` ends a row, and `\cr` is `\\`.
         self.expander.begin_group(&at)?;
         self.expander.set_text_macro("cr", "\\\\\\relax", false)?;

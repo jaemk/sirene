@@ -26,7 +26,7 @@ use super::{Atom, Built, Class, Grouping, build, expression};
 use crate::math::{
     MathError,
     ast::{AlignSpec, Array, ColSeparation, Measurement, Node, RowTag},
-    boxes::{Bx, Part, Position},
+    boxes::Bx,
     options::{Em, Options},
     style::Style,
     symbols::Mode,
@@ -302,63 +302,19 @@ fn vertical_rule<'t>(
     (thickness, offset, total): (f64, f64, f64),
     options: &Options<'t>,
 ) -> Bx<'t> {
+    let (height, depth) = (Em(offset), Em(total - offset));
     let line = if dashed {
-        // The stack runs bottom to top, so the runs are laid from the bottom.
-        let parts = dash_runs(total, thickness)
-            .into_iter()
-            .rev()
-            .map(|(length, dash)| {
-                if dash {
-                    Part::of(Bx::rule(Em(thickness), Em(length), Em::ZERO, options))
-                } else {
-                    Part::Kern(Em(length))
-                }
-            })
-            .collect();
-        Bx::vlist(Position::Bottom(Em(total - offset)), parts)
+        Bx::dashed_rule(Em(thickness), height, depth, true, options)
     } else {
-        Bx::rule(Em(thickness), Em(offset), Em(total - offset), options)
+        Bx::rule(Em(thickness), height, depth, options)
     };
     let half = Em(-thickness / 2.0);
     Bx::hlist(vec![Bx::kern(half), line, Bx::kern(half)])
 }
 
-/// The runs of a dashed rule of a thickness and a length, from its start: `(length, is_dash)`.
-/// A dash and the gap after it are each three times the thickness, and the rule ends in a dash
-/// that takes up what is left. A rule longer than `MAX_DASHES` steps takes longer dashes instead
-/// of more of them (KaTeX's CSS dashes cost the same at any length), and a length that is not
-/// finite is one run.
-fn dash_runs(length: f64, thickness: f64) -> Vec<(f64, bool)> {
-    const MAX_DASHES: f64 = 1000.0;
-    let mut left = if length.is_finite() {
-        length.max(0.0)
-    } else {
-        0.0
-    };
-    let step = (3.0 * thickness).max(left / (2.0 * MAX_DASHES));
-    let mut runs = Vec::new();
-    while left > 2.0 * step && step > 0.0 {
-        runs.push((step, true));
-        runs.push((step, false));
-        left -= 2.0 * step;
-    }
-    runs.push((left, true));
-    runs
-}
-
-/// `\hdashline`: short rules across `width`.
+/// `\hdashline`: short rules across `width`, one box (`boxes::dash_runs` splits it when drawn).
 fn dashed_line<'t>(width: Em, thickness: f64, options: &Options<'t>) -> Bx<'t> {
-    let parts = dash_runs(width.0, thickness)
-        .into_iter()
-        .map(|(length, dash)| {
-            if dash {
-                Bx::rule(Em(length), Em(thickness), Em::ZERO, options)
-            } else {
-                Bx::kern(Em(length))
-            }
-        })
-        .collect();
-    Bx::hlist(parts)
+    Bx::dashed_rule(width, Em(thickness), Em::ZERO, false, options)
 }
 
 /// `\\` outside a table: a line break, with `size` of extra space below it.
@@ -535,12 +491,49 @@ mod tests {
 
     #[test]
     fn long_dashed_rules_have_a_bounded_number_of_dashes() {
-        let runs = super::dash_runs(1e9, 0.04);
+        use crate::math::boxes::dash_runs;
+        let runs = dash_runs(1e9, 0.04);
         assert!(runs.len() <= 2001, "{}", runs.len());
         let total: f64 = runs.iter().map(|(length, _)| length).sum();
         assert!((total - 1e9).abs() < 1e-3, "{total}");
-        assert_eq!(super::dash_runs(f64::INFINITY, 0.04), vec![(0.0, true)]);
-        assert_eq!(super::dash_runs(f64::NAN, 0.04), vec![(0.0, true)]);
+        assert_eq!(dash_runs(f64::INFINITY, 0.04), vec![(0.0, true)]);
+        assert_eq!(dash_runs(f64::NAN, 0.04), vec![(0.0, true)]);
+    }
+
+    /// The boxes in a tree.
+    fn boxes(bx: &Bx<'_>) -> usize {
+        use crate::math::boxes::BoxKind;
+        1 + match &bx.kind {
+            BoxKind::HList(children) => children.iter().map(boxes).sum(),
+            BoxKind::VList(placed) => placed.iter().map(|p| boxes(&p.child)).sum(),
+            BoxKind::Scaled { child, .. } | BoxKind::Mirrored(child) | BoxKind::Shadowed(child) => {
+                boxes(child)
+            }
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn many_long_dashed_rules_are_a_box_each() {
+        // 2000 tall dashed separators, then 2000 wide `\hdashline`s: up to 1000 dashes each when
+        // drawn, but one box each in the tree.
+        let src = format!(
+            "\\begin{{array}}{{{}}}\\rule{{1em}}{{300em}}\\end{{array}}",
+            ":".repeat(2000)
+        );
+        // A rule, two kerns around it, their list, and a kern between two rules.
+        let n = boxes(&laid_out(&src, false));
+        assert!(n < 5 * 2000 + 100, "{n}");
+        let src = format!(
+            "\\begin{{array}}{{c}}\\kern600em\\\\{} x\\end{{array}}",
+            "\\hdashline".repeat(2000)
+        );
+        let n = boxes(&laid_out(&src, false));
+        assert!(n < 2 * 2000 + 100, "{n}");
+        // The display list stops at the cap, and the formula is an error.
+        assert!(laid_out(&src, false).items().len() <= crate::math::boxes::ITEM_CAP);
+        #[cfg(feature = "math")]
+        assert!(crate::math::typeset(&src, crate::math::MathStyle::Text).is_err());
     }
 
     #[test]

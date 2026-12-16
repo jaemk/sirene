@@ -100,7 +100,9 @@ fn binary_symbols_take_two_arguments() {
 
 #[test]
 fn spacing_commands() {
-    assert_eq!(tex("mspace(1em)"), "\\mkern{16mu}");
+    // An em is 18mu.
+    assert_eq!(tex("mspace(1em)"), "\\mkern{18mu}");
+    assert_eq!(tex("mspace(0.5em)"), "\\mkern{9mu}");
     assert_eq!(tex("mspace(3mu)"), "\\mkern{3mu}");
     assert_eq!(tex("mspace(2 mu)"), "\\mkern{2mu}");
     assert_eq!(tex("mspace(bad)"), "");
@@ -255,6 +257,33 @@ fn deep_nesting_is_an_error() {
     assert!(translate(&src).is_err());
     let src = "frac ".repeat(2_000);
     assert!(translate(&src).is_err());
+}
+
+/// Each `|` before a comma reads the rest, gives it up, and reads it again, so a long run after
+/// many of them is read many times: the work budget counts the characters each reading passes,
+/// so the translation stops in time linear in the source.
+#[test]
+fn a_long_run_read_again_at_every_retry_is_bounded() {
+    use std::time::{Duration, Instant};
+    let long = "a".repeat(30_000);
+    let bars = "|,(".repeat(18);
+    for run in [
+        format!("text({long})"),
+        format!("\"{long}\""),
+        "1".repeat(30_000),
+        format!("{}x", " ".repeat(30_000)),
+    ] {
+        let src = format!("{bars}{run}");
+        let started = Instant::now();
+        let result = translate(&src);
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(5), "{:.20}: {took:?}", run);
+        if let Err(e) = result {
+            assert_eq!(e.message, "AsciiMath formula too complex", "{:.20}", run);
+        }
+        // Read once, the same run translates.
+        assert!(translate(&run).is_ok(), "{:.20}", run);
+    }
 }
 
 #[test]
@@ -509,17 +538,18 @@ fn asciimath_seed_timings() {
         let with_place = started.elapsed() / RUNS;
         // One symbol lookup at the start, and how many lookups the translation makes.
         let chars: Vec<(char, usize)> = src.char_indices().map(|(i, c)| (c, i)).collect();
+        let lookup_work = Cell::new(0);
         let cur = Cur {
             chars: &chars,
             pos: 0,
             pending: Vec::new(),
             end: src.len(),
+            work: &lookup_work,
         };
         let mut p = Parser {
             nest: 0,
             prev: Ty::Unset,
             curr: Ty::Unset,
-            steps: 0,
             max_steps: max_steps(src.len()),
             frames: 0,
         };
@@ -528,22 +558,19 @@ fn asciimath_seed_timings() {
             let _ = p.symbol(&cur);
         }
         let lookup = started.elapsed() / RUNS;
-        let mut cur = cur;
-        let mut p = Parser {
-            steps: 0,
-            frames: 0,
-            ..p
-        };
+        let work = Cell::new(0);
+        let mut cur = Cur { work: &work, ..cur };
+        let mut p = Parser { frames: 0, ..p };
         cur.remove_blanks(0);
         let _ = p.expr(&mut cur, false);
         println!(
-            "{}: {} bytes -> {} bytes of TeX; translate {translating:?}, typeset display {:?}, text {:?}, translate+typeset+place {with_place:?}; one symbol lookup {lookup:?}, {} parser steps",
+            "{}: {} bytes -> {} bytes of TeX; translate {translating:?}, typeset display {:?}, text {:?}, translate+typeset+place {with_place:?}; one symbol lookup {lookup:?}, {} units of work",
             path.display(),
             src.len(),
             t.tex.len(),
             typesetting[0],
             typesetting[1],
-            p.steps,
+            work.get(),
         );
     }
 }

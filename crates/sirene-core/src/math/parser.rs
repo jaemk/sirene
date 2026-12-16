@@ -186,6 +186,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The span of the next token, without expanding it if `fetch` has not read it yet, so a
+    /// macro there runs where the caller reads it, not here.
+    fn next_span(&mut self) -> Result<Range<usize>, MathError> {
+        match &self.next {
+            Some(token) => Ok(token.span.clone()),
+            None => Ok(self.expander.future()?.span.clone()),
+        }
+    }
+
     /// Takes the token `fetch` returned.
     fn consume(&mut self) {
         self.next = None;
@@ -1521,6 +1530,52 @@ mod tests {
             error("\\newcommand{\\arraystretch}{x}\\begin{array}{c}a\\end{array}"),
             "Invalid \\arraystretch: x"
         );
+    }
+
+    /// The first token of a table is read inside the table's group, with `\cr` defined and the
+    /// first row begun, as every later token is.
+    #[test]
+    fn a_table_begins_before_its_first_token_is_read() {
+        let rows = |src: &str, display_mode: bool| {
+            let nodes = parse_with(src, Settings { display_mode }).unwrap();
+            let NodeKind::Array(array) = &nodes[0].kind else {
+                unreachable!("a table");
+            };
+            array.body.len()
+        };
+        assert_eq!(rows("\\begin{matrix}\\cr a\\end{matrix}", false), 2);
+        assert_eq!(rows("\\begin{CD}\\cr A\\end{CD}", true), 3);
+        // A definition there stays in the table.
+        assert_eq!(
+            error("\\begin{matrix}\\def\\x{1}\\end{matrix}\\x"),
+            "Undefined control sequence: \\x"
+        );
+        assert_eq!(
+            display_error("\\begin{CD}\\def\\x{1}\\end{CD}\\x"),
+            "Undefined control sequence: \\x"
+        );
+        // The stretch is read before the body, which cannot change it.
+        let nodes = parse("\\begin{array}{c}\\def\\arraystretch{2}a\\end{array}").unwrap();
+        let NodeKind::Array(array) = &nodes[0].kind else {
+            unreachable!("a table");
+        };
+        assert_eq!(array.arraystretch, 1.0);
+        // `\nonumber` at the start unnumbers the first row.
+        let nodes = parse_with(
+            "\\begin{align}\\nonumber a \\\\ b \\end{align}",
+            Settings { display_mode: true },
+        )
+        .unwrap();
+        let NodeKind::Array(array) = &nodes[0].kind else {
+            unreachable!("a table");
+        };
+        let numbered: Vec<_> = array
+            .tags
+            .iter()
+            .flatten()
+            .map(|tag| matches!(tag, crate::math::ast::RowTag::Numbered(true)))
+            .collect();
+        assert_eq!(numbered, [false, true]);
     }
 
     #[test]

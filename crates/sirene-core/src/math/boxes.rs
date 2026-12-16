@@ -32,6 +32,14 @@ pub(crate) enum BoxKind<'a> {
     Glyph(Glyph<'a>),
     /// A filled rectangle over the whole box: a fraction bar, an overline, `\rule`.
     Rule { color: Option<&'a str> },
+    /// A dashed rule over the whole box (`\hdashline`, a `:` column separator): runs of short
+    /// rules along its length, top down when `vertical`, else from the left, as `dash_runs`
+    /// splits it. One box however many dashes, so a table's box tree grows with its rules, not
+    /// with their length.
+    DashedRule {
+        vertical: bool,
+        color: Option<&'a str>,
+    },
     /// Empty space: a kern, a strut, a phantom's room.
     Space,
     /// Boxes side by side on one baseline, left to right.
@@ -52,6 +60,35 @@ pub(crate) enum BoxKind<'a> {
 
 /// How far `\pmb`'s second copy is offset, right and down, in em (KaTeX's `0.02em 0.01em`).
 pub(crate) const SHADOW_OFFSET: (Em, Em) = (Em(0.02), Em(0.01));
+
+/// `Bx::items` stops after this many items, one past `limits::MAX_ITEMS`, so a tree over that
+/// limit is found without building its whole display list (each nested `\pmb` doubles it).
+pub(crate) const ITEM_CAP: usize = 100_001;
+
+/// A dashed rule longer than this many dash-and-gap steps takes longer dashes instead of more.
+const MAX_DASHES: f64 = 1000.0;
+
+/// The runs of a dashed rule of a thickness and a length, from its start: `(length, is_dash)`.
+/// A dash and the gap after it are each three times the thickness, and the rule ends in a dash
+/// that takes up what is left. A rule longer than `MAX_DASHES` steps takes longer dashes instead
+/// of more of them (KaTeX's CSS dashes cost the same at any length), and a length that is not
+/// finite is one run.
+pub(crate) fn dash_runs(length: f64, thickness: f64) -> Vec<(f64, bool)> {
+    let mut left = if length.is_finite() {
+        length.max(0.0)
+    } else {
+        0.0
+    };
+    let step = (3.0 * thickness).max(left / (2.0 * MAX_DASHES));
+    let mut runs = Vec::new();
+    while left > 2.0 * step && step > 0.0 {
+        runs.push((step, true));
+        runs.push((step, false));
+        left -= 2.0 * step;
+    }
+    runs.push((left, true));
+    runs
+}
 
 /// An SVG path in the coordinates of its view box.
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +194,26 @@ impl<'a> Bx<'a> {
             height,
             depth,
             kind: BoxKind::Rule {
+                color: options.color(),
+            },
+        }
+    }
+
+    /// A dashed rectangle in the options' color, dashed along its height when `vertical`, else
+    /// along its width.
+    pub(crate) fn dashed_rule(
+        width: Em,
+        height: Em,
+        depth: Em,
+        vertical: bool,
+        options: &Options<'a>,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            depth,
+            kind: BoxKind::DashedRule {
+                vertical,
                 color: options.color(),
             },
         }
@@ -366,14 +423,19 @@ impl<'a> Bx<'a> {
     }
 
     /// The glyphs and rules of the tree at absolute positions, in em of the root's font, with
-    /// the root's left edge at x = 0 and its baseline at y = 0, y growing down.
+    /// the root's left edge at x = 0 and its baseline at y = 0, y growing down. At most
+    /// `ITEM_CAP` items: a longer list is cut there.
     pub(crate) fn items(&self) -> Vec<Item<'a>> {
         let mut out = Vec::new();
         self.collect(0.0, 0.0, 1.0, &mut out);
+        out.truncate(ITEM_CAP);
         out
     }
 
     fn collect(&self, x: f64, y: f64, scale: f64, out: &mut Vec<Item<'a>>) {
+        if out.len() >= ITEM_CAP {
+            return;
+        }
         match &self.kind {
             BoxKind::Glyph(glyph) => out.push(Item::Glyph {
                 x,
@@ -389,6 +451,9 @@ impl<'a> Bx<'a> {
                 height: (self.height.0 + self.depth.0) * scale,
                 color: *color,
             }),
+            BoxKind::DashedRule { vertical, color } => {
+                self.collect_dashes(x, y, scale, *vertical, *color, out);
+            }
             BoxKind::Space => {}
             BoxKind::HList(children) => {
                 let mut x = x;
@@ -425,6 +490,46 @@ impl<'a> Bx<'a> {
                 child.collect(x + dx.0 * scale, y + dy.0 * scale, scale, out);
                 child.collect(x, y, scale, out);
             }
+        }
+    }
+
+    /// The dashes of a `DashedRule` box, each a rule item.
+    fn collect_dashes(
+        &self,
+        x: f64,
+        y: f64,
+        scale: f64,
+        vertical: bool,
+        color: Option<&'a str>,
+        out: &mut Vec<Item<'a>>,
+    ) {
+        let across = self.height.0 + self.depth.0;
+        let (length, thickness) = if vertical {
+            (across, self.width.0)
+        } else {
+            (self.width.0, across)
+        };
+        let top = y - self.height.0 * scale;
+        let mut at = 0.0;
+        for (run, dash) in dash_runs(length, thickness) {
+            if out.len() >= ITEM_CAP {
+                return;
+            }
+            if dash {
+                let (x, y, width, height) = if vertical {
+                    (x, top + at * scale, thickness * scale, run * scale)
+                } else {
+                    (x + at * scale, top, run * scale, thickness * scale)
+                };
+                out.push(Item::Rule {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color,
+                });
+            }
+            at += run;
         }
     }
 }
@@ -764,5 +869,57 @@ mod tests {
         };
         assert_eq!((*x1, *y1), (SHADOW_OFFSET.0.0, SHADOW_OFFSET.1.0));
         assert_eq!((*x2, *y2), (0.0, 0.0));
+    }
+
+    #[test]
+    fn items_stop_at_the_cap() {
+        // Forty nested shadows hold 2^40 glyphs; collecting stops at the cap.
+        let mut tree = Bx::glyph("x", Face::MathItalic, Mode::Math, &opts());
+        for _ in 0..40 {
+            tree = Bx::shadowed(tree);
+        }
+        assert_eq!(tree.items().len(), ITEM_CAP);
+    }
+
+    #[cfg(feature = "math")]
+    #[test]
+    fn the_cap_is_one_past_the_item_limit() {
+        assert_eq!(ITEM_CAP, super::super::limits::MAX_ITEMS + 1);
+    }
+
+    #[test]
+    fn dashed_rules_are_runs_of_rule_items() {
+        let rules = |bx: Bx<'_>| -> Vec<(f64, f64, f64, f64)> {
+            bx.items()
+                .into_iter()
+                .map(|item| match item {
+                    Item::Rule {
+                        x,
+                        y,
+                        width,
+                        height,
+                        ..
+                    } => (x, y, width, height),
+                    other => unreachable!("a rule: {other:?}"),
+                })
+                .collect()
+        };
+        // Across: 0.04 thick dashes from x = 0 to 1, a dash first and last.
+        let across = rules(Bx::dashed_rule(Em(1.0), Em(0.04), Em::ZERO, false, &opts()));
+        assert_eq!(across.len(), dash_runs(1.0, 0.04).len().div_ceil(2));
+        assert!(across.len() > 3, "{across:?}");
+        let (x0, y0, w0, h0) = across[0];
+        assert!(close((x0, y0, h0), (0.0, -0.04, 0.04)) && (w0 - 0.12).abs() < 1e-9);
+        let (xn, _, wn, _) = across[across.len() - 1];
+        assert!((xn + wn - 1.0).abs() < 1e-9, "{across:?}");
+        // Down: from 0.5 above the baseline to 0.5 below it.
+        let down = rules(Bx::dashed_rule(Em(0.04), Em(0.5), Em(0.5), true, &opts()));
+        let (x0, y0, w0, _) = down[0];
+        assert!(close((x0, y0, w0), (0.0, -0.5, 0.04)), "{down:?}");
+        let (_, yn, _, hn) = down[down.len() - 1];
+        assert!((yn + hn - 0.5).abs() < 1e-9, "{down:?}");
+        // However long, one box and a bounded number of items.
+        let long = Bx::dashed_rule(Em(1e9), Em(0.04), Em::ZERO, false, &opts());
+        assert!(long.items().len() <= 1001);
     }
 }

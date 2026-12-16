@@ -31,7 +31,7 @@
 //! - A row of a matrix that is not a bracketed group (`(a),x,(b)`) makes no matrix, where the
 //!   JavaScript makes garbage.
 //! - The translation never throws: where the JavaScript would, an empty group is read.
-//! - A formula is bounded in size, nesting, and work (`MAX_FRAMES`, `steps`).
+//! - A formula is bounded in size, nesting, and work (`MAX_FRAMES`, `max_steps`).
 //!
 //! Adapted from ASCIIMathTeXImg.js (asciimath-based/ in <https://github.com/asciimath/asciimathml>),
 //! Copyright (c) Peter Jipsen and David Lippman, MIT licensed; see THIRD-PARTY-NOTICES.
@@ -40,6 +40,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use super::error::MathError;
@@ -49,9 +50,11 @@ use table::{Id, SYMS, Sym, Ty};
 /// Parser frames (each `S`, `I`, and `E` being read) open at once.
 const MAX_FRAMES: usize = limits::MAX_DEPTH * 4;
 
-/// The work, in parser calls, a source of `n` bytes may take: the translator reads a binary
-/// symbol's arguments again when its second one is missing, so nested ones could take time
-/// exponential in their depth without this.
+/// The work a source of `n` bytes may take, in parser calls plus characters read (each character
+/// the cursor passes, and each one `text(...)` or a number scans ahead): the translator reads a
+/// binary symbol's arguments, or what follows a `|`, again when it gives up a reading, so nested
+/// ones could take time exponential in their depth without this. Counting characters, not only
+/// calls, keeps a call that reads a long run from costing the source's length at every retry.
 fn max_steps(n: usize) -> usize {
     16 * n + 4096
 }
@@ -169,17 +172,18 @@ pub fn translate(source: &str) -> Res<Translation> {
         });
     }
     let chars: Vec<(char, usize)> = source.char_indices().map(|(i, c)| (c, i)).collect();
+    let work = Cell::new(0);
     let mut cur = Cur {
         chars: &chars,
         pos: 0,
         pending: Vec::new(),
         end: source.len(),
+        work: &work,
     };
     let mut p = Parser {
         nest: 0,
         prev: Ty::Unset,
         curr: Ty::Unset,
-        steps: 0,
         max_steps: max_steps(source.len()),
         frames: 0,
     };
@@ -318,9 +322,17 @@ struct Cur<'a> {
     /// Characters to read before the source, last first, with the source they stand for.
     pending: Vec<(char, Range<usize>)>,
     end: usize,
+    /// The work done so far (see `max_steps`), shared by every copy of the cursor, so a reading
+    /// that is given up and done again counts again.
+    work: &'a Cell<usize>,
 }
 
 impl Cur<'_> {
+    /// Counts `n` more units of work.
+    fn charge(&self, n: usize) {
+        self.work.set(self.work.get().saturating_add(n));
+    }
+
     fn get(&self, i: usize) -> Option<(char, Range<usize>)> {
         let n = self.pending.len();
         if i < n {
@@ -340,6 +352,7 @@ impl Cur<'_> {
     }
 
     fn pop(&mut self, n: usize) {
+        self.charge(n);
         for _ in 0..n {
             if self.pending.pop().is_none() {
                 self.pos = (self.pos + 1).min(self.chars.len());
@@ -458,7 +471,6 @@ struct Parser {
     /// `-` after an infix symbol is a sign.
     prev: Ty,
     curr: Ty,
-    steps: usize,
     max_steps: usize,
     frames: usize,
 }
@@ -470,8 +482,8 @@ impl Parser {
     }
 
     fn enter(&mut self, cur: &Cur<'_>) -> Res<()> {
-        self.steps += 1;
-        if self.steps > self.max_steps {
+        cur.charge(1);
+        if cur.work.get() > self.max_steps {
             return Err(self.fail(cur, "AsciiMath formula too complex"));
         }
         self.frames += 1;
@@ -951,6 +963,7 @@ fn number_or_char(cur: &Cur<'_>) -> (String, bool) {
             }
         }
     }
+    cur.charge(k);
     if (integ && k > 1) || k > 2 {
         return (cur.look(k - 1), false);
     }
@@ -971,17 +984,21 @@ fn text(cur: &mut Cur<'_>, sym: &Tok) -> Node {
         Some('[') => Some(']'),
         _ => None,
     };
-    // The index of the closing character; 0 where there is none to look for.
-    let mut i = match (close, sym.sym.id) {
-        (Some(c), _) => (0..cur.remaining()).find(|&k| cur.peek(k) == Some(c)),
-        (None, Id::Quote) => (1..cur.remaining())
-            .find(|&k| cur.peek(k) == Some('"'))
-            .or(Some(0)),
-        (None, _) => Some(0),
-    };
-    // A closing character that is missing: the text runs to the end.
     let len = cur.remaining();
-    let i = *i.get_or_insert(len);
+    let find = |from: usize, c: char| (from..len).find(|&k| cur.peek(k) == Some(c));
+    // The index of the closing character, 0 where there is none to look for, and how far the
+    // search for it read.
+    let (i, scanned) = match (close, sym.sym.id) {
+        // A closing character that is missing: the text runs to the end.
+        (Some(c), _) => {
+            let i = find(0, c).unwrap_or(len);
+            (i, i)
+        }
+        (None, Id::Quote) => find(1, '"').map_or((0, len), |k| (k, k)),
+        (None, _) => (0, 0),
+    };
+    // The search and the copy of the body: a retry reads them again.
+    cur.charge(scanned.saturating_add(i));
     let body: String = (1..i).map_while(|k| cur.peek(k)).collect();
     let end = cur.span(i + 1).end;
     let src = src_start..end.max(src_start);
@@ -1014,8 +1031,8 @@ fn text(cur: &mut Cur<'_>, sym: &Tok) -> Node {
     Node::new(Frag::one(tex, Some(src)))
 }
 
-/// `mspace(1em)`: a space of that many `mu` (an `em` is 18) or `em`, as `\mkern`; nothing for
-/// anything else.
+/// `mspace(1em)`: a space of that many `mu` or `em` (an `em` is 18 `mu`), as `\mkern`; nothing
+/// for anything else.
 fn mspace(body: &str) -> String {
     let s = body.strip_prefix('-').unwrap_or(body);
     let negative = s.len() != body.len();
@@ -1046,7 +1063,7 @@ fn mspace(body: &str) -> String {
         value = -value;
     }
     if unit == "em" {
-        value *= 16.0;
+        value *= 18.0;
     }
     if !value.is_finite() {
         return String::new();
