@@ -34,22 +34,37 @@ mod wardley;
 mod wire;
 mod xychart;
 
-// Each diagram type's renderer, for sirene-gui and the tests; not part of the documented API.
-// `Diagram::ascii` is the entry point.
-#[doc(hidden)]
-pub use self::{
-    architecture::render as architecture, block::render as block, c4::render as c4,
-    cynefin::render as cynefin, decor::decorated, ditaa::render as ditaa,
-    equation::render as equation, eventmodel::render as eventmodel, gantt::render as gantt,
-    git::render as git_graph, info::render as info, ishikawa::render as ishikawa,
-    journey::render as journey, kanban::render as kanban, mindmap::render as mindmap,
-    packet::render as packet, pie::render as pie, quadrant::render as quadrant,
-    radar::render as radar, railroad::render as railroad, salt::render as salt,
-    sankey::render as sankey, sequence::render as sequence, timeline::render as timeline,
-    timing::render as timing, treemap::render as treemap, treeview::render as treeview,
-    venn::render as venn, wardley::render as wardley, wire::render as wire,
-    xychart::render as xychart,
-};
+pub use architecture::render as architecture;
+pub use block::render as block;
+pub use c4::render as c4;
+pub use cynefin::render as cynefin;
+pub use decor::decorated;
+pub use ditaa::render as ditaa;
+pub use equation::render as equation;
+pub use eventmodel::render as eventmodel;
+pub use gantt::render as gantt;
+pub use git::render as git_graph;
+pub use info::render as info;
+pub use ishikawa::render as ishikawa;
+pub use journey::render as journey;
+pub use kanban::render as kanban;
+pub use mindmap::render as mindmap;
+pub use packet::render as packet;
+pub use pie::render as pie;
+pub use quadrant::render as quadrant;
+pub use radar::render as radar;
+pub use railroad::render as railroad;
+pub use salt::render as salt;
+pub use sankey::render as sankey;
+pub use sequence::render as sequence;
+pub use timeline::render as timeline;
+pub use timing::render as timing;
+pub use treemap::render as treemap;
+pub use treeview::render as treeview;
+pub use venn::render as venn;
+pub use wardley::render as wardley;
+pub use wire::render as wire;
+pub use xychart::render as xychart;
 
 use unicode_width::UnicodeWidthChar;
 
@@ -92,9 +107,7 @@ impl Options {
     };
 }
 
-/// Spacing in cells (ASCIIR-8). A `layout::Config`, for the benches and tests; not part of the
-/// documented API.
-#[doc(hidden)]
+/// Spacing in cells (ASCIIR-8).
 pub const CONFIG: Config = Config {
     vertical: Spacing {
         node_gap: 3,
