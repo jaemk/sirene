@@ -39,6 +39,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Frontmatter YAML `# comments` are ignored.
 - Markdown formula scanning and PlantUML legend tables with formulas no longer grow quadratically; fences in list items accept tab-indented lines.
 - The docs pages for diagram kinds with drawing edits list those edits instead of calling the drawing side read-only.
+- State, class, and ER label edits escape `<`, `&`, and (state) `\`, keep a trailing `%%` comment out of the label, and quote ids that are statement keywords.
+- Sequence edits keep participant order when declaring one, drop the matching deactivation when deleting an activating message, and drop every alias when renaming a participant back to its id.
+- Mindmap and kanban renames keep Markdown labels; timeline edits count events as lowering does after a section.
+- Formulas inside Markdown HTML blocks and comments are not drawn.
+- Flow-style frontmatter `config: {...}` is read, and an unreadable value is a warning.
 - `bin/check-versions.sh` requires every published crate to carry the root version.
 - Collapsed subgraphs with long titles draw one dashed rule; formulas keep their clip when the scene grows; selection bounds and hit tests respect clips and brace bodies.
 - PlantUML wire diagrams grow to hold spots and link labels.

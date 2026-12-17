@@ -191,7 +191,7 @@ fn use_case_diagrams_are_read_only(cx: &mut TestAppContext) {
     assert_eq!(
         class.read_only(),
         Some(
-            "class diagrams take only adding, renaming, connecting, and deleting classes and relations, and setting relation kinds"
+            "class diagrams take only adding, renaming, connecting, and deleting classes and relations, setting relation kinds, and adding and removing members"
         )
     );
     assert!(class.is_class() && class.own_edits() && !class.is_state());

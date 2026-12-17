@@ -69,10 +69,12 @@ pub(crate) fn node_sources(text: &str) -> Vec<String> {
     if bare { vec![s, quoted] } else { vec![quoted] }
 }
 
-/// Whether node `i` of `src` reads as `want`, with `count` nodes in all.
-fn reads(src: &str, i: usize, want: &str, count: usize) -> bool {
+/// Whether node `i` of `src` reads as `want` (markdown when `markdown`), with `count` nodes in
+/// all.
+fn reads(src: &str, i: usize, want: &str, markdown: bool, count: usize) -> bool {
     let (map, _, _) = lower::lower_ranges(&super::parse(src).syntax());
-    map.nodes.len() == count && map.nodes.get(i).is_some_and(|n| n.label.text == want)
+    map.nodes.len() == count
+        && (map.nodes.get(i)).is_some_and(|n| n.label.text == want && n.label.markdown == markdown)
 }
 
 /// The label of node `i`.
@@ -112,7 +114,7 @@ pub fn add_node(src: &str, parent: Option<usize>, text: &str) -> Option<(usize, 
                 range: at..at,
                 text: format!("{lead}  {line}{nl}"),
             };
-            reads(&edit.apply(src), 0, &want, count).then_some((0, edit))
+            reads(&edit.apply(src), 0, &want, false, count).then_some((0, edit))
         });
     };
     let node = doc.map.nodes.get(p)?;
@@ -136,26 +138,37 @@ pub fn add_node(src: &str, parent: Option<usize>, text: &str) -> Option<(usize, 
         // The new node must lower under `p` as written, with every other node kept.
         let out = edit.apply(src);
         let (after, _, _) = lower::lower_ranges(&super::parse(&out).syntax());
-        let kept =
-            after.nodes.get(i).and_then(|n| n.parent) == Some(p) && reads(&out, i, &want, count);
+        let kept = after.nodes.get(i).and_then(|n| n.parent) == Some(p)
+            && reads(&out, i, &want, false, count);
         kept.then_some((i, edit))
     })
 }
 
 /// Where the label of node statement `stmt` is written, and the sources for `text` to try there
-/// in order: quoted inside a shape, else the bare text, then a quoted `[...]`.
+/// in order: quoted inside a shape, else the bare text, then a quoted `[...]`. A `markdown`
+/// label is written as a markdown string, so it stays markdown.
 pub(crate) fn label_sources(
     stmt: &SyntaxNode,
     text: &str,
+    markdown: bool,
 ) -> Option<(std::ops::Range<usize>, Vec<String>)> {
+    let s = text_source(text);
+    let quoted = if markdown {
+        format!("\"`{s}`\"")
+    } else {
+        format!("\"{s}\"")
+    };
     Some(match stmt.children().find(|n| n.kind() == SHAPE) {
         Some(shape) => {
             let content = [MD_STRING, STRING, TEXT]
                 .into_iter()
                 .find_map(|k| token(&shape, k))?;
-            let quoted = format!("\"{}\"", text_source(text));
             (span(content.text_range()), vec![quoted])
         }
+        None if markdown => (
+            span(token(stmt, IDENT)?.text_range()),
+            vec![format!("[{quoted}]")],
+        ),
         None => (span(token(stmt, IDENT)?.text_range()), node_sources(text)),
     })
 }
@@ -169,17 +182,19 @@ pub fn set_label(src: &str, i: usize, text: &str) -> Option<TextEdit> {
     let doc = Doc::new(src);
     let stmt = doc.statements.get(i)?;
     let want = normalize(text);
-    if doc.map.nodes[i].label.text == want {
+    let old = &doc.map.nodes.get(i)?.label;
+    if old.text == want {
         return None;
     }
-    let (range, sources) = label_sources(stmt, text)?;
+    let markdown = old.markdown;
+    let (range, sources) = label_sources(stmt, text, markdown)?;
     let count = doc.map.nodes.len();
     sources.into_iter().find_map(|text| {
         let edit = TextEdit {
             range: range.clone(),
             text,
         };
-        reads(&edit.apply(src), i, &want, count).then_some(edit)
+        reads(&edit.apply(src), i, &want, markdown, count).then_some(edit)
     })
 }
 
@@ -257,6 +272,25 @@ mod tests {
         assert!(set_label(SRC, 3, " ").is_none());
         assert!(set_label(SRC, 9, "x").is_none());
         assert_eq!(label(SRC, 1).as_deref(), Some("Square"));
+    }
+
+    #[test]
+    fn keeps_markdown_labels() {
+        let src = "mindmap\n  root((\"`**Big** idea`\"))\n    a[\"<b>x</b> y\"]\n";
+        let out = set_label(src, 0, "**Big** plan").unwrap().apply(src);
+        assert!(out.contains("root((\"`**Big** plan`\"))"), "{out}");
+        let label = &map(&out).nodes[0].label;
+        assert_eq!(
+            (label.text.as_str(), label.markdown),
+            ("**Big** plan", true)
+        );
+        let out = set_label(src, 1, "**x** z").unwrap().apply(src);
+        assert!(out.contains("a[\"`**x** z`\"]"), "{out}");
+        assert!(map(&out).nodes[1].label.markdown);
+        // A plain label stays plain.
+        let out = set_label(SRC, 3, "**B**").unwrap().apply(SRC);
+        let label = &map(&out).nodes[3].label;
+        assert_eq!((label.text.as_str(), label.markdown), ("**B**", false));
     }
 
     #[test]

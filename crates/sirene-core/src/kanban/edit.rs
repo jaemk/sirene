@@ -78,6 +78,16 @@ fn items(board: &Kanban) -> Vec<(bool, String)> {
     out
 }
 
+/// Whether each column and card label, in order, is markdown.
+fn markdown(board: &Kanban) -> Vec<bool> {
+    let mut out = Vec::new();
+    for c in &board.columns {
+        out.push(c.label.markdown);
+        out.extend(c.cards.iter().map(|card| card.label.markdown));
+    }
+    out
+}
+
 fn read(src: &str) -> Vec<(bool, String)> {
     items(&super::parse(src).lower().0)
 }
@@ -118,13 +128,16 @@ pub fn set_label(src: &str, i: usize, text: &str) -> Option<TextEdit> {
         return None;
     }
     expect[i].1 = want;
-    let (range, sources) = label_sources(&doc.statements[i], text)?;
+    let marks = markdown(&doc.board);
+    let (range, sources) =
+        label_sources(doc.statements.get(i)?, text, marks.get(i) == Some(&true))?;
     sources.into_iter().find_map(|text| {
         let edit = TextEdit {
             range: range.clone(),
             text,
         };
-        (read(&edit.apply(src)) == expect).then_some(edit)
+        let board = super::parse(&edit.apply(src)).lower().0;
+        (items(&board) == expect && markdown(&board) == marks).then_some(edit)
     })
 }
 
@@ -200,6 +213,15 @@ mod tests {
         assert!(set_label(SRC, 1, "Write docs").is_none());
         assert!(set_label(SRC, 1, " ").is_none());
         assert!(set_label(SRC, 9, "x").is_none());
+    }
+
+    #[test]
+    fn keeps_markdown_labels() {
+        let src = "kanban\n  todo[Todo]\n    a[\"`**Big** idea`\"]\n";
+        let out = set_label(src, 1, "**Big** plan").unwrap().apply(src);
+        assert!(out.contains("    a[\"`**Big** plan`\"]\n"), "{out}");
+        let card = &super::super::parse(&out).lower().0.columns[0].cards[0].label;
+        assert_eq!((card.text.as_str(), card.markdown), ("**Big** plan", true));
     }
 
     #[test]

@@ -132,9 +132,12 @@ fn text(lines: &[(usize, &str)], covered: &[bool], out: &mut Vec<Part>) {
     // The content columns of the open list items, and the blockquote depth they are in.
     let mut items: Vec<usize> = Vec::new();
     let mut depth = 0;
+    // The end of the open HTML block, whose lines are not read.
+    let mut html: Option<HtmlEnd> = None;
     for (i, &(at, line)) in lines.iter().enumerate() {
         if covered.get(i).copied().unwrap_or(false) {
             flush(&mut para, out);
+            html = None;
             continue;
         }
         let (q, qlen) = quotes(line, usize::MAX);
@@ -142,10 +145,20 @@ fn text(lines: &[(usize, &str)], covered: &[bool], out: &mut Vec<Part>) {
             items.clear();
             depth = q;
             flush(&mut para, out);
+            html = None;
         }
         let rest = &line[qlen..];
         if rest.trim().is_empty() {
             flush(&mut para, out);
+            if html == Some(HtmlEnd::Blank) {
+                html = None;
+            }
+            continue;
+        }
+        if let Some(end) = html {
+            if end.ends(rest) {
+                html = None;
+            }
             continue;
         }
         let mut pos = spaces(rest);
@@ -164,6 +177,15 @@ fn text(lines: &[(usize, &str)], covered: &[bool], out: &mut Vec<Part>) {
         let t = rest[pos..].trim_end();
         // Indented code, unless it continues a paragraph.
         if pos - base >= 4 && para.is_empty() {
+            continue;
+        }
+        if pos - base <= 3
+            && let Some(end) = html_start(t, para.is_empty())
+        {
+            flush(&mut para, out);
+            if !end.ends(t) {
+                html = Some(end);
+            }
             continue;
         }
         if is_break(t) {
@@ -185,6 +207,209 @@ fn text(lines: &[(usize, &str)], covered: &[bool], out: &mut Vec<Part>) {
         }
     }
     flush(&mut para, out);
+}
+
+/// How a CommonMark HTML block ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HtmlEnd {
+    /// On a line that holds this text (lowercase, matched without case).
+    Contains(&'static str),
+    /// Before a blank line (types 6 and 7).
+    Blank,
+}
+
+impl HtmlEnd {
+    /// Whether the line `t` ends the block (and is its last line).
+    fn ends(self, t: &str) -> bool {
+        match self {
+            HtmlEnd::Contains(end) => t.to_ascii_lowercase().contains(end),
+            HtmlEnd::Blank => false,
+        }
+    }
+}
+
+/// The tag names of HTML block type 6.
+const BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+/// The end of the CommonMark HTML block that the line `t` (its indentation taken off) starts,
+/// if it starts one. Type 7 (any other tag alone on its line) does not interrupt a paragraph, so
+/// it is tried only when `para_empty`.
+fn html_start(t: &str, para_empty: bool) -> Option<HtmlEnd> {
+    let rest = t.strip_prefix('<')?;
+    if rest.starts_with("!--") {
+        return Some(HtmlEnd::Contains("-->"));
+    }
+    if rest.starts_with('?') {
+        return Some(HtmlEnd::Contains("?>"));
+    }
+    if rest.starts_with("![CDATA[") {
+        return Some(HtmlEnd::Contains("]]>"));
+    }
+    if rest
+        .strip_prefix('!')
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()))
+    {
+        return Some(HtmlEnd::Contains(">"));
+    }
+    let (closing, name_at) = match rest.strip_prefix('/') {
+        Some(r) => (true, r),
+        None => (false, rest),
+    };
+    let len = name_at
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        .count();
+    let name = name_at[..len].to_ascii_lowercase();
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let after = &name_at[len..];
+    let ends_name = |a: &str| a.is_empty() || a.starts_with([' ', '\t', '>']);
+    if !closing {
+        let end = match name.as_str() {
+            "script" => Some("</script>"),
+            "pre" => Some("</pre>"),
+            "style" => Some("</style>"),
+            "textarea" => Some("</textarea>"),
+            _ => None,
+        };
+        if let Some(end) = end
+            && ends_name(after)
+        {
+            return Some(HtmlEnd::Contains(end));
+        }
+    }
+    if BLOCK_TAGS.contains(&name.as_str()) && (ends_name(after) || after.starts_with("/>")) {
+        return Some(HtmlEnd::Blank);
+    }
+    let raw = matches!(name.as_str(), "script" | "pre" | "style" | "textarea");
+    if para_empty && !raw && tag_alone(after, closing) {
+        return Some(HtmlEnd::Blank);
+    }
+    None
+}
+
+/// Whether `after`, the text after a tag name, completes an open tag (attributes, an optional
+/// `/`, and `>`) or, when `closing`, a closing tag, followed only by whitespace.
+fn tag_alone(after: &str, closing: bool) -> bool {
+    let b = after.as_bytes();
+    let ws = |b: &[u8], p: usize| {
+        b[p.min(b.len())..]
+            .iter()
+            .take_while(|c| matches!(c, b' ' | b'\t'))
+            .count()
+    };
+    let mut p = 0;
+    if !closing {
+        loop {
+            let w = ws(b, p);
+            let q = p + w;
+            let name = b
+                .get(q)
+                .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b':'));
+            if w == 0 || !name {
+                break;
+            }
+            p = q + b[q..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'-'))
+                .count();
+            let q = p + ws(b, p);
+            if b.get(q) != Some(&b'=') {
+                continue;
+            }
+            let v = q + 1 + ws(b, q + 1);
+            p = match b.get(v) {
+                Some(&quote @ (b'"' | b'\'')) => {
+                    match b[v + 1..].iter().position(|c| *c == quote) {
+                        Some(n) => v + 1 + n + 1,
+                        None => return false,
+                    }
+                }
+                Some(_) => {
+                    let n = b[v..]
+                        .iter()
+                        .take_while(|c| {
+                            !matches!(c, b' ' | b'\t' | b'"' | b'\'' | b'=' | b'<' | b'>' | b'`')
+                        })
+                        .count();
+                    if n == 0 {
+                        return false;
+                    }
+                    v + n
+                }
+                None => return false,
+            };
+        }
+    }
+    p += ws(b, p);
+    if !closing && b.get(p) == Some(&b'/') {
+        p += 1;
+    }
+    b.get(p) == Some(&b'>') && b[p + 1..].iter().all(|c| matches!(c, b' ' | b'\t'))
 }
 
 /// Whether `t` is a thematic break or a setext heading's underline.
@@ -439,6 +664,49 @@ mod tests {
         // A `$` in a code span is not a formula; an unclosed run is text.
         assert_eq!(sources("`` $a$ `` and ``` $b$"), ["b"]);
         assert_eq!(sources("\\``$a$` $c$"), ["c"]);
+    }
+
+    #[test]
+    fn html_blocks_are_not_read() {
+        // A comment, to its `-->`, across blank lines.
+        assert_eq!(
+            sources("# Notes\n\n<!--\nOld: $x_1$ per unit.\n\n$y$\n-->\n$z$\n"),
+            ["z"]
+        );
+        assert_eq!(sources("<!-- $a$ -->\n$b$\n"), ["b"]);
+        // Types 1, 3, 4, and 5, to their end text.
+        assert_eq!(sources("<PRE>\n$a$\n\n$b$\n</pre> $c$\n$d$\n"), ["d"]);
+        assert_eq!(sources("<?x\n$a$\n?>\n<!DOCTYPE\n$b$ >\n$c$\n"), ["c"]);
+        assert_eq!(sources("<![CDATA[\n$a$\n]]>\n$b$\n"), ["b"]);
+        // Type 6 to a blank line; it interrupts a paragraph.
+        assert_eq!(
+            sources("$a$\n<div class=\"x\">\n$b$\n\n$c$\n</details>\n$d$\n"),
+            ["a", "c"]
+        );
+        // Type 7: a tag alone on its line, not interrupting a paragraph.
+        assert_eq!(sources("<span a=1 b='2' c>\n$a$\n\n$b$\n"), ["b"]);
+        assert_eq!(sources("$a$\n<span>\n$b$\n"), ["a", "b"]);
+        assert_eq!(sources("</custom-tag >\n$a$\n\n$b$\n"), ["b"]);
+        // Inline HTML and autolinks open a paragraph; indented tags are code.
+        assert_eq!(sources("<b>$a$</b>\n"), ["a"]);
+        assert_eq!(sources("<https://x.y>\n$a$\n"), ["a"]);
+        assert_eq!(sources("<span a=>\n$a$\n"), ["a"]);
+        // In a blockquote and a list item; the quote's end ends the block.
+        assert_eq!(sources("> <!--\n> $a$\n$b$\n"), ["b"]);
+        assert_eq!(sources("- <div>\n  $a$\n\n- $b$\n"), ["b"]);
+    }
+
+    #[test]
+    fn html_blocks_keep_later_formulas_in_place() {
+        let src = "<!--\n$x_1$\n-->\n\n$$y$$\n";
+        let found: Vec<_> = parts(src)
+            .into_iter()
+            .map(|p| match p {
+                Part::Math(m) => Some((m.line, m.kind)),
+                Part::Diagram(_) => None,
+            })
+            .collect();
+        assert_eq!(found, [Some((5, MathKind::Display))]);
     }
 
     #[test]

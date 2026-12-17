@@ -26,6 +26,14 @@ flowchart LR
   A --> B
 ```
 
+A flow mapping works too, e.g:
+
+```yaml
+config: {theme: dark, themeVariables: {primaryColor: '#ff0000'}}
+```
+
+A `config:` or `themeVariables:` value that cannot be read is a warning.
+
 Themes: `default`, `base`, `dark`, `forest`, `neutral`, `neo`, `neo-dark`, `redux`,
 `redux-dark`, `redux-color`, and `redux-dark-color`. An unknown name is a warning.
 
