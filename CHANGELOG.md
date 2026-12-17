@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-16
+
 ### Changed
 
 - `sirene_core::ascii`'s per-diagram renderers (`ascii::pie`, `ascii::sequence`, ...),
@@ -81,7 +83,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Directory batches name the file in page and render errors.
 - The man page documents every subcommand's options; completions leave out the hidden `man` command.
 - A leading byte order mark no longer counts as a column on line 1; the wasm module reports diagnostic columns in UTF-16 units, as `highlight` and `complete` do.
-- docs.rs documents the `png` feature's API; the library page depends on `sirene-core` 0.10.
+- docs.rs documents the `png` feature's API; the library page depends on `sirene-core` 0.11.
 
 ## [0.10.1] - 2026-12-15
 
