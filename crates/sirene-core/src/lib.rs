@@ -1,4 +1,6 @@
 #![doc = include_str!("../README.md")]
+// docs.rs builds with every feature and `--cfg docsrs`, marking what each feature adds.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(
     not(test),
     deny(
@@ -121,3 +123,20 @@ pub use diagram::{Diagram, Kind, Lang, Lowered, lower, lower_as, lower_bytes, lo
 pub use error::{Error, Result};
 pub use rowan::{TextRange, TextSize};
 pub use scene::Theme;
+
+#[cfg(test)]
+mod tests {
+    /// docs/src/library.md's dependency line names this crate's minor version, so a reader gets
+    /// the API the page documents.
+    #[test]
+    fn library_docs_name_the_current_version() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let page = std::fs::read_to_string(dir.join("../../docs/src/library.md")).unwrap();
+        let minor = format!(
+            "sirene-core = {{ version = \"{}.{}\"",
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR")
+        );
+        assert!(page.contains(&minor), "library.md should say {minor}");
+    }
+}

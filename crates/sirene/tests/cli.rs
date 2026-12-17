@@ -260,7 +260,10 @@ fn prints_the_man_page() {
         .stdout(
             predicate::str::starts_with(".ie")
                 .and(predicate::str::contains(".TH sirene 1"))
-                .and(predicate::str::contains("completions")),
+                .and(predicate::str::contains("completions"))
+                .and(predicate::str::contains(".SS \"sirene png\""))
+                .and(predicate::str::contains("\\-\\-quality"))
+                .and(predicate::str::contains("(1)").not()),
         )
         .stderr("");
     sirene()
@@ -788,13 +791,17 @@ fn png_from_stdin() {
 
 #[test]
 fn png_failures() {
-    sirene()
-        .args(["png", "--scale", "0", "-"])
-        .write_stdin("flowchart\nA\n")
-        .assert()
-        .failure()
-        .stdout("")
-        .stderr("error: scale must be a positive number, not 0\n");
+    // A bad scale is a usage error, before stdin is read.
+    for scale in ["0", "-1", "NaN", "inf"] {
+        sirene()
+            .args(["png", &format!("--scale={scale}"), "-"])
+            .assert()
+            .code(2)
+            .stdout("")
+            .stderr(predicate::str::contains(format!(
+                "invalid value '{scale}' for '--scale <SCALE>': expected a positive number"
+            )));
+    }
     sirene()
         .args(["png", "-o", "does/not/exist.png", "-"])
         .write_stdin("flowchart\nA\n")
@@ -810,6 +817,112 @@ fn png_failures() {
         .stderr(predicate::str::starts_with(
             "error: cannot read does/not/exist.mmd: ",
         ));
+}
+
+/// CLI-5: a missing output directory is named, never the temporary file, and a read-only output
+/// is refused and kept.
+#[test]
+fn write_errors_name_the_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("missing/dir/a.svg");
+    sirene()
+        .args(["svg", "-o"])
+        .arg(&out)
+        .write_stdin("flowchart\nA\n")
+        .assert()
+        .code(1)
+        .stderr(format!(
+            "error: cannot write {}: the directory {} does not exist\n",
+            out.display(),
+            tmp.path().join("missing/dir").display()
+        ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro = tmp.path().join("ro.svg");
+        std::fs::write(&ro, "old").unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Root may write a read-only file; then so may sirene.
+        if std::fs::OpenOptions::new().write(true).open(&ro).is_err() {
+            sirene()
+                .args(["svg", "-o"])
+                .arg(&ro)
+                .write_stdin("flowchart\nA\n")
+                .assert()
+                .code(1)
+                .stderr(
+                    predicate::str::starts_with(format!("error: cannot write {}: ", ro.display()))
+                        .and(predicate::str::contains("ermission denied"))
+                        .and(predicate::str::contains(".sirene-").not()),
+                );
+            assert_eq!(std::fs::read_to_string(&ro).unwrap(), "old");
+        }
+    }
+}
+
+/// CLI-9: in a directory, a file that reads but cannot be drawn is named.
+#[test]
+fn directory_render_errors_name_the_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("in");
+    std::fs::create_dir(&dir).unwrap();
+    for name in ["a.mmd", "b.mmd"] {
+        std::fs::write(dir.join(name), "flowchart\nA\n").unwrap();
+    }
+    sirene()
+        .arg("svg")
+        .arg(&dir)
+        .args(["--page", "2", "-o"])
+        .arg(tmp.path().join("out"))
+        .assert()
+        .code(1)
+        .stderr(format!(
+            "error: cannot render {}: --page 2 is out of range; the drawing has 1 page\n\
+             error: cannot render {}: --page 2 is out of range; the drawing has 1 page\n",
+            dir.join("a.mmd").display(),
+            dir.join("b.mmd").display()
+        ));
+}
+
+/// `--page` with a Markdown file is a usage error, not ignored.
+#[test]
+fn page_with_markdown_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let md = tmp.path().join("doc.md");
+    std::fs::write(&md, "```mermaid\nflowchart\nA\n```\n").unwrap();
+    for command in ["svg", "png"] {
+        sirene()
+            .arg(command)
+            .arg(&md)
+            .args(["--page", "5", "-o"])
+            .arg(tmp.path().join("out"))
+            .assert()
+            .code(2)
+            .stderr(format!(
+                "error: --page picks a page of a Visio drawing; {} is a Markdown file\n",
+                md.display()
+            ));
+    }
+    assert!(!tmp.path().join("out").exists());
+}
+
+/// CLI-3: source text quoted in a diagnostic prints its terminal controls escaped.
+#[test]
+fn diagnostics_escape_terminal_controls() {
+    let out = sirene()
+        .args(["check", "-"])
+        .write_stdin("classDiagram\n  class A\n  cssClass \"\x1b]0;pwned\x07\x1b[31mRED\u{202e}\x1b[2J\" hot\n")
+        .assert()
+        .get_output()
+        .stderr
+        .clone();
+    let err = String::from_utf8(out).unwrap();
+    assert!(err.contains("<stdin>:3:"), "{err}");
+    assert!(
+        err.contains("\\u{1b}]0;pwned\\u{7}\\u{1b}[31mRED\\u{202e}\\u{1b}[2J"),
+        "{err}"
+    );
+    assert!(!err.contains(['\x1b', '\x07', '\u{202e}']), "{err:?}");
 }
 
 /// Output never replaces its own source: PNG by default or with `--output`,

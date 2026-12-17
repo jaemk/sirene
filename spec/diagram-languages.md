@@ -4,26 +4,32 @@ How languages other than Mermaid flowcharts fit the pipeline. Each language has 
 Mermaid state (`mermaid-state-diagrams.md`), class (`mermaid-class-diagrams.md`), ER
 (`mermaid-er-diagrams.md`), sequence (`mermaid-sequence-diagrams.md`), pie
 (`mermaid-pie-charts.md`), gantt (`mermaid-gantt-charts.md`), mindmap
-(`mermaid-mindmaps.md`), journey (`mermaid-journeys.md`), quadrant chart (`mermaid-quadrant-charts.md`), XY chart (`mermaid-xy-charts.md`), requirement (`mermaid-requirement-diagrams.md`), kanban (`mermaid-kanban-boards.md`), packet (`mermaid-packet-diagrams.md`), radar chart (`mermaid-radar-charts.md`), sankey (`mermaid-sankey-diagrams.md`), treemap (`mermaid-treemaps.md`), block (`mermaid-block-diagrams.md`), and the remaining Mermaid types (`mermaid-charts.md`); Visio `.vsdx` drawings (`visio.md`); Graphviz DOT (`graphviz-dot.md`); D2 (`d2.md`); PlantUML
-(`plantuml.md`), with its sequence diagrams in `plantuml-sequence-diagrams.md`.
+(`mermaid-mindmaps.md`), journey (`mermaid-journeys.md`), quadrant chart (`mermaid-quadrant-charts.md`), XY chart (`mermaid-xy-charts.md`), requirement (`mermaid-requirement-diagrams.md`), kanban (`mermaid-kanban-boards.md`), packet (`mermaid-packet-diagrams.md`), radar chart (`mermaid-radar-charts.md`), sankey (`mermaid-sankey-diagrams.md`), treemap (`mermaid-treemaps.md`), block (`mermaid-block-diagrams.md`), and the remaining Mermaid types (`mermaid-charts.md`); Visio `.vsdx` drawings (`visio.md`); Graphviz DOT (`graphviz-dot.md`); PlantUML
+(`plantuml.md`), with its sequence diagrams in `plantuml-sequence-diagrams.md`. D2 (`d2.md`) is
+planned, not implemented.
 
 ## LANGS-1 Detecting the language
 
-A file's extension names its language: `.mmd` and `.mermaid` Mermaid, `.dot` and `.gv` DOT, `.d2`
-D2, `.puml`, `.plantuml`, `.pu`, and `.iuml` PlantUML, and `.tex` and `.latex` one TeX formula
+A file's extension names its language: `.mmd` and `.mermaid` Mermaid, `.dot` and `.gv` DOT,
+`.puml`, `.plantuml`, `.pu`, and `.iuml` PlantUML, and `.tex` and `.latex` one TeX formula
 (LEMB-3; detection never picks it), and `.vsdx` a Visio drawing (VISIO-12; read from bytes, so
 the string entry points never detect it; a file starting `PK\x03\x04` is read as one). Stdin, and a file with another extension,
 is detected from its first statement: `@startuml` (or another `@start...`) is PlantUML; `graph`,
-`digraph`, or `strict` followed by an optional ID and `{` is DOT; anything else is Mermaid. D2 has
-no header, so it needs its extension or `--lang d2`. Every command takes `--lang
-mermaid|dot|d2|plantuml` to override detection. Within Mermaid, the header keyword picks the
+`digraph`, or `strict` followed by an optional ID and `{` is DOT; anything else is Mermaid.
+Every command takes `--lang mermaid|dot|plantuml|latex|visio` (also `graphviz`, `puml`, `tex`,
+and `vsdx`) to override detection (CLI-13). Within Mermaid, the header keyword picks the
 diagram type (FLOWCH-4). The library reports the type a source was read as in
 `diagram::Lowered::kind`, with `Kind::lang` and a message name (`Kind::name`, e.g. `sequence
 diagram`); `-v` logs it as `read as a NAME`.
 
 In Markdown (MARKDO-1), a block's info string picks the language: `mermaid`; `dot` or
-`graphviz`; `d2`; `plantuml` or `puml`, in any case, also as `{.mermaid}` or `{mermaid}`.
-Blocks of other languages are left alone.
+`graphviz`; `plantuml` or `puml`, in any case, also as `{.mermaid}` or `{mermaid}`. Formula
+blocks (`math`, `latex`, `tex`) are read as in MARKDO-5. Blocks of other languages are left
+alone.
+
+Planned: D2 (`d2.md`, research). It would take `.d2` files, `d2` Markdown blocks, and
+`--lang d2`, since D2 has no header to detect; none of these exist yet, and a `.d2` file is
+read as Mermaid by the rule above.
 
 ## LANGS-2 Pipeline
 
@@ -31,7 +37,8 @@ Each language has a parser to a lossless syntax tree with diagnostics (the `synt
 `diagnostic` modules, as FLOWCH-1 to FLOWCH-3), and lowers to one of three models:
 
 - the graph model: the flowchart model (FLOWMO) with the additions in LANGS-3, for flowcharts,
-  state, class, ER, requirement, use case, DOT, D2, and PlantUML's graph-shaped diagrams. It reuses the layered layout
+  state, class, ER, requirement, use case, DOT, and PlantUML's graph-shaped diagrams (and D2,
+  when it is added). It reuses the layered layout
   (LAYOUT), the scene builder (DISPLA), the ASCII renderer, and hit testing.
 - the sequence model (MSEQ-2), for Mermaid and PlantUML sequence diagrams, with its own layout,
   scene builder, and ASCII renderer.
@@ -41,7 +48,10 @@ SVG, PNG, themes, and text metrics (DISPLA-4 to DISPLA-12) are shared by all of 
 diagnostic's position is in the source the user wrote, as now.
 
 `diagram::lower` returns a `diagram::Diagram`: `Graph` (a `Flowchart`) or one of the other models
-(`Sequence`, MSEQ-2; `Git`, MGIT-2; `Timeline`, TIMELI-2; `Pie`, MPIE-2; `Gantt`, MGANTT-3; `Mindmap`, MMIND-2; `Journey`, MJOUR-2; `Quadrant`, MQUAD-2; `XyChart`, MXY-2; `Kanban`, MKAN-2; `Packet`, MPKT-2; `Radar`, MRADAR-2; `Sankey`, MSANKEY-2; `Treemap`, MTREE-2; `Block`, MBLOCK-2; `Architecture`, MARCH-2; `C4`, MC4-2; `Info`, MINFO-2; `Ishikawa`, MISH-2; `Venn`, MVENN-2; `Wardley`, MWARD-2; `TreeView`, MTREEV-2; ZenUML lowers to `Sequence`, MZEN-2). `Diagram::scene` and `Diagram::ascii`
+(`Sequence`, MSEQ-2; `Git`, MGIT-2; `Timeline`, TIMELI-2; `Pie`, MPIE-2; `Gantt`, MGANTT-3; `Mindmap`, MMIND-2; `Journey`, MJOUR-2; `Quadrant`, MQUAD-2; `XyChart`, MXY-2; `Kanban`, MKAN-2; `Packet`, MPKT-2; `Radar`, MRADAR-2; `Sankey`, MSANKEY-2; `Treemap`, MTREE-2; `Block`, MBLOCK-2; `Architecture`, MARCH-2; `C4`, MC4-2; `Info`, MINFO-2; `Ishikawa`, MISH-2; `Venn`, MVENN-2; `Wardley`, MWARD-2; `TreeView`, MTREEV-2; `Wireframe`, PlantUML Salt; `Wire`, PWIRE-2; `Ditaa`; `Railroad`;
+`Cynefin`; `EventModel`; `Timing`; `Equation`, a formula, LEMB-3; `Decorated`, a PlantUML
+diagram with a header, footer, caption, or legend, PCOM-1; `Visio`, VISIO-11; ZenUML lowers to
+`Sequence`, MZEN-2). `Diagram::scene` and `Diagram::ascii`
 draw any of them, and the CLI, Markdown rendering, and the editor's drawing and export go through
 them. A graph, sequence diagram, mindmap, timeline, or list of items (WYSIWY-28) is hit-tested
 and edited; the others draw
@@ -73,17 +83,20 @@ end markers (`Arrow::Triangle`, `Diamond`, `HollowDiamond`, and the crow's feet 
 diagrams. End labels take no room in the layout. In ASCII the crow's feet are `?` (zero or one),
 `1`, `*` (zero or more), and `+` (one or more).
 
-`diagram::Kind::of` is `Kind::Dot` for a source that starts with a DOT graph header (DOT-1), and
-otherwise reads the Mermaid header keyword after frontmatter, comments, and directives;
+`diagram::Kind::of` is a PlantUML kind for a source with an `@start...` line, `Kind::Dot` for one
+that starts with a DOT graph header (DOT-1), and otherwise reads the Mermaid header keyword after
+frontmatter, comments, and directives;
 `diagram::lower` sends the source to its parser, and the CLI and the editor go through it.
-`Kind::of_lang` and `diagram::lower_as` take a `diagram::Lang` (Mermaid, DOT, PlantUML, or Latex) that
-overrides detection: `--lang`, else `Lang::of_path` (the extension) or `Lang::of_info` (the
-Markdown block's info word), as DOT-5. `--lang` takes `mermaid`, `dot`, `plantuml`, and `latex` (also `tex`) so far.
+`Kind::of_lang` and `diagram::lower_as` take a `diagram::Lang` (Mermaid, DOT, PlantUML, Latex,
+or Visio) that overrides detection: `--lang`, else `Lang::of_path` (the extension) or
+`Lang::of_info` (the Markdown block's info word), as DOT-5. `--lang` takes `mermaid`, `dot`
+(also `graphviz`), `plantuml` (also `puml`), `latex` (also `tex`), and `visio` (also `vsdx`).
 
 ## LANGS-4 Commands
 
 `check`, `ascii`, `svg`, `png`, `--watch`, directories, and Markdown files work for every
-language. A directory is scanned for every extension in LANGS-1. Every Mermaid 12.3 type is
+language. A directory is scanned for every extension in LANGS-1 except `.tex` and `.latex`
+(LEMB-3), which are read only when named. Every Mermaid 12.3 type is
 drawn.
 
 ## LANGS-5 Editor

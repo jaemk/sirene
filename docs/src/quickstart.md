@@ -45,7 +45,8 @@ writes a `.png` beside each diagram file (`.mmd`, `.puml`, `.dot`, and the other
 
 ## Other languages
 
-PlantUML and Graphviz DOT files render the same way, with the drawing read-only in the editor:
+PlantUML and Graphviz DOT files render the same way; their pages list the drawing edits each
+kind takes in the editor:
 
 ```plantuml
 @startuml
@@ -69,7 +70,11 @@ npm install @jaemk/sirene
 ```
 
 ```js
-const { readFileSync } = require("node:fs");
+// hello.mjs
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 const SireneWasm = require("@jaemk/sirene");
 
 const sirene = await SireneWasm.load(readFileSync(require.resolve("@jaemk/sirene/sirene.wasm")));

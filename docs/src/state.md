@@ -40,4 +40,6 @@ These are warnings on the line that has them, and the rest of the diagram is dra
 - `click`
 - floating notes (`note "text" as N`), which Mermaid parses but does not draw either
 - transitions between two concurrent regions of one composite state
+- transitions between a composite state and a state inside it
+- `--` outside a composite state (it separates regions only inside one)
 - other stereotypes, such as `<<history>>`, which draw as a plain state

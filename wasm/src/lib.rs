@@ -23,7 +23,7 @@
 //! 3. `output_ptr`/`output_len` locate the drawing (SVG or ASCII text, or PNG bytes), or the error
 //!    message after a 1. `diagnostics_ptr`/`diagnostics_len` locate a JSON array of the problems
 //!    found reading the source: `{"severity", "line", "column", "message"}`, line and column
-//!    1-based, column in characters.
+//!    1-based, column in UTF-16 code units (a leading byte order mark not counted).
 //!
 //! `highlight(lang)` reads the same input and writes the spans to color to the output named by
 //! `highlight_ptr`/`highlight_len`: a JSON array of `[start, end, "class"]`, offsets in UTF-16 code
@@ -414,7 +414,7 @@ fn diagnostics_json(src: &str, lowered: &Lowered) -> String {
     let index = LineIndex::new(src);
     let items: Vec<String> = (lowered.diagnostics.iter())
         .map(|d| {
-            let (line, column) = index.line_col(d);
+            let (line, column) = index.line_col_utf16(d);
             let severity = d.severity;
             format!(
                 r#"{{"severity":"{severity}","line":{line},"column":{column},"message":{}}}"#,
@@ -548,6 +548,24 @@ mod tests {
         );
         assert!(
             diagnostics.starts_with(r#"[{"severity":"error","line":2,"#),
+            "{diagnostics}"
+        );
+    }
+
+    /// The column counts UTF-16 units, as `highlight` and `complete` do, and skips a leading BOM.
+    #[test]
+    fn diagnostic_columns_in_utf16_units() {
+        // Line 2 is 14 characters and 16 UTF-16 units; the error is at the trailing space.
+        let src = "flowchart LR\n  A[\"\u{1F600}\u{1F600}\"] --> \n";
+        let (_, diagnostics) = draw(src.as_bytes(), FORMAT_SVG, LANG_DETECT, THEME_LIGHT);
+        assert!(
+            diagnostics.starts_with(r#"[{"severity":"error","line":2,"column":16,"#),
+            "{diagnostics}"
+        );
+        let src = "\u{feff}flowchart LR; A -->\n";
+        let (_, diagnostics) = draw(src.as_bytes(), FORMAT_SVG, LANG_DETECT, THEME_LIGHT);
+        assert!(
+            diagnostics.starts_with(r#"[{"severity":"error","line":1,"column":20,"#),
             "{diagnostics}"
         );
     }

@@ -61,6 +61,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The editor opens a ZIP file without a `.vsdx` extension as Visio, makes a Visio source pane read-only, and does nothing on Reload of an untitled document.
 - The status clears "changed on disk" when the file returns to the saved text; saving settings keeps a symlinked settings file.
 - The docs build checks mdBook's archive against a pinned SHA-256.
+- Diagnostics escape terminal control and bidi characters from the source.
+- Visio page outputs never overwrite the input file; `ascii` and `text` on a drawing of several pages report that a Visio drawing has no text form.
+- `--scale` must be a finite number above 0 and is checked before reading (exit 2); `--page` with a Markdown file is a usage error.
+- Writing over a read-only output file fails as a shell redirect would; write errors name the missing directory instead of a temporary file.
+- Directory batches name the file in page and render errors.
+- The man page documents every subcommand's options; completions leave out the hidden `man` command.
+- A leading byte order mark no longer counts as a column on line 1; the wasm module reports diagnostic columns in UTF-16 units, as `highlight` and `complete` do.
+- docs.rs documents the `png` feature's API; the library page depends on `sirene-core` 0.10.
 
 ## [0.10.1] - 2026-12-15
 

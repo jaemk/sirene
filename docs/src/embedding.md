@@ -221,7 +221,7 @@ An unknown value for `format`, `lang`, or `theme` throws.
 | `ok` | `true` when a drawing was made, also when its source has mistakes |
 | `output` | the SVG document, or the text for `ascii` and `text`; `null` when `ok` is false |
 | `error` | why nothing was drawn; `null` when `ok` |
-| `diagnostics` | `[{ severity, line, column, message }]`, `severity` `"error"` or `"warning"`, `line` and `column` from 1 (both 1 for a Visio drawing) |
+| `diagnostics` | `[{ severity, line, column, message }]`, `severity` `"error"` or `"warning"`, `line` and `column` from 1 (both 1 for a Visio drawing); `column` counts UTF-16 code units from the line start, as `highlight` does, not counting a leading byte order mark |
 | `pages` | the page count of a Visio drawing |
 
 `highlight(source, { lang })` returns the spans to color in a source, `[{ start, end, class }]`, in

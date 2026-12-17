@@ -6,8 +6,12 @@ reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
 
 ```toml
 [dependencies]
-sirene-core = { version = "0.8", features = ["png"] }  # `png` only for PNG output
+sirene-core = { version = "0.10", features = ["png"] }  # `png` only for PNG output
 ```
+
+Features: `math` (default) typesets formulas with embedded KaTeX fonts (without it a formula is
+drawn as its source, with a warning); `png` adds `Lowered::png`, `Lowered::svg_with_font`,
+`Lowered::png_with_font`, `scene::png`, and `scene::font`.
 
 ```rust
 use std::path::Path;
@@ -43,7 +47,9 @@ fn main() -> sirene_core::Result<()> {
 
 - Reading never fails: problems are `Diagnostic`s with byte ranges and a `Severity` (an error
   is what Mermaid would refuse to draw). The diagram is still drawn. `diagnostic::LineIndex`
-  finds the lines and columns of many diagnostics in one pass.
+  finds the lines and columns of many diagnostics in one pass, columns in characters
+  (`line_col`) or UTF-16 code units (`line_col_utf16`); a leading byte order mark is not
+  counted.
 - A Visio `.vsdx` is bytes, not text: `diagram::lower_bytes(&bytes, Lang::of_path(path))` reads
   it, and `Lowered::page_count` and `Lowered::with_page` (from 0) pick the page to draw. Its
   diagnostics have empty ranges.

@@ -35,7 +35,7 @@ In the editor a treemap is read-only on the drawing side.
 | `title`, frontmatter `title` | the title above |
 | `accTitle`, `accDescr` | read, not drawn |
 | `config.treemap.valueFormat` | a d3-format string such as `",.2f"`, `"$,"`, `".1%"`, or `".2s"` |
-| `config.treemap.showValues` | `false` leaves values out |
+| `config.treemap.showValues` | `false` leaves values out of the image (the text form keeps them) |
 | `config.treemap` | also `padding`, `diagramPadding`, `nodeWidth`, and `nodeHeight` |
 
 A section's value is the sum of its items. Several top-level items are allowed.

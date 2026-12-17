@@ -14,9 +14,14 @@ categories = ["parser-implementations", "visualization"]
 [lints]
 workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["math"]
-## The embedded KaTeX fonts that formulas are drawn with (`math::fonts`).
+## Formula typesetting with embedded KaTeX fonts; without it a formula is drawn as its source,
+## with a warning.
 math = ["dep:ttf-parser"]
 ## PNG output (`scene::png`) with an embedded font, and chosen fonts (`scene::font`).
 png = ["dep:resvg", "dep:ttf-parser"]
