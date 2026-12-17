@@ -14,6 +14,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The AppImage build downloads musl's source from Alpine's distfiles when musl.libc.org does not answer.
 - Layout assigns edge tracks in near-linear time: dense graphs (every node of one rank to every node of the next), stars, and nwdiag networks no longer take minutes.
 - SVG clip path ids are unique per drawing, so two inlined drawings with formulas no longer clip each other; SVG and PNG text keeps runs of spaces.
 - JSON and YAML tables with many nested values, long wrapped labels, text sequence notes with combining marks, repeated notes on one side of a node, and many overlapping text edges no longer grow quadratically.
