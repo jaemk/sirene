@@ -33,7 +33,7 @@ read-only on the drawing side.
 
 A union of three or more sets also overlaps each pair of them. A set or union given again is the
 same one, with the last size and label given. A union naming a set not declared before it, or
-one set twice, is an error. A diagram has at most 64 sets and 128 unions, and a union at most 8
+one set twice, is an error, and so is a `text` naming a set not declared before it. A diagram has at most 64 sets and 128 unions, and a union at most 8
 sets.
 
 ## Not drawn

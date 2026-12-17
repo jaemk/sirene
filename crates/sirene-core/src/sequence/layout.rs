@@ -458,6 +458,9 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 y += s.frame_end;
             }
             Event::Create(p) => {
+                // A header drawn inside a frame widens it.
+                let half = hw(*p) / 2.0;
+                rows.extend(x[*p] - half, x[*p] + half);
                 head_y[*p] = y;
                 y += header_h + s.row_gap;
             }
@@ -676,6 +679,17 @@ mod tests {
         assert!(l.destroyed[2] && !l.destroyed[0]);
         assert!(l.life_end[2] < l.footer_y);
         assert_eq!(l.life_end[0], l.footer_y);
+    }
+
+    #[test]
+    fn a_frame_holds_a_header_created_inside_it() {
+        let (_, l) = place(
+            "sequenceDiagram\n  A->>B: x\n  alt c\n  create participant R\n  B->>R: new\n  end\n",
+        );
+        let f = &l.frames[0];
+        // Headers 5 wide, so 2.5 each side of the lifeline, then the pad.
+        assert!(f.x1 >= l.x[2] + 2.5 + SPACING.frame_pad, "{f:?} {:?}", l.x);
+        assert!(f.x0 <= l.x[1] - SPACING.frame_pad);
     }
 
     #[test]

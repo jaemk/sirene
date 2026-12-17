@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Axis, Point, PointStyle, QuadrantChart};
+use super::{Axis, LOW_ARROW, Point, PointStyle, QuadrantChart};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Style, text};
 use crate::scene::{Color, parse_color};
@@ -50,7 +50,7 @@ pub(crate) fn lower_statements(
                 };
                 // `x-axis Low -->` with no high label: Mermaid appends the arrow to the low one.
                 if axis.high.is_none() && token(&stmt, ARROW).is_some() {
-                    axis.low = axis.low.map(|low| format!("{low} ⟶"));
+                    axis.low = axis.low.map(|low| format!("{low}{LOW_ARROW}"));
                 }
                 match token(&stmt, AXIS_KW)
                     .map(|t| t.text().to_ascii_lowercase())

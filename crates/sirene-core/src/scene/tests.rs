@@ -844,7 +844,8 @@ fn svg_details() {
     assert_eq!(
         svg::write(&scene),
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10.5\" height=\"0\" \
-         viewBox=\"0 0 10.5 0\" font-family=\"trebuchet ms, verdana, arial, sans-serif\">\n\
+         viewBox=\"0 0 10.5 0\" font-family=\"trebuchet ms, verdana, arial, sans-serif\" \
+         xml:space=\"preserve\">\n\
          <rect width=\"100%\" height=\"100%\" fill=\"#102030\" fill-opacity=\"0.5\"/>\n\
          <path d=\"M1 2 C1 3 2 3 2 2 A1 1 0 1 0 1 2 Z\" fill=\"none\" stroke=\"#ff0000\" \
          stroke-width=\"1.25\" stroke-dasharray=\"2 1\"/>\n\

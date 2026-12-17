@@ -46,13 +46,16 @@ pub fn render(b: &Block, options: &Options) -> String {
             pad_y: 1.0,
         },
     );
+    // Nested groups can lay out past `i32`; the canvas keeps far less than `MAX_SIZE`, so clamping
+    // there only moves what is cut off anyway, and keeps the sums below in range.
+    let cells = |v: f64| v.round().clamp(-layout::MAX_SIZE, layout::MAX_SIZE) as i32;
     let rect = |r: layout::Rect| Rect {
-        x: r.x.round() as i32,
-        y: r.y.round() as i32,
-        w: r.w.round() as i32,
-        h: r.h.round() as i32,
+        x: cells(r.x),
+        y: cells(r.y),
+        w: cells(r.w),
+        h: cells(r.h),
     };
-    let mut canvas = Canvas::new(placed.width.round() as i32, placed.height.round() as i32);
+    let mut canvas = Canvas::new(cells(placed.width), cells(placed.height));
 
     for (g, group) in b.groups.iter().enumerate().skip(1) {
         let r = rect(placed.groups[g]);
@@ -98,7 +101,7 @@ pub fn render(b: &Block, options: &Options) -> String {
     let mut out = String::new();
     if let Some(t) = &chart.title {
         let t = clean(t);
-        let pad = ((placed.width.round() as i32 - width(&t)).max(0) / 2) as usize;
+        let pad = ((canvas.width() - width(&t)).max(0) / 2) as usize;
         out.push_str(&format!("{}{t}\n\n", " ".repeat(pad)));
     }
     out.push_str(&canvas.render(options.charset));
@@ -178,5 +181,24 @@ mod tests {
     fn edges_list_below_the_grid() {
         let out = ascii("block-beta\na b\na --> b\nb -- \"go\" --- a\n");
         assert!(out.ends_with("\na --> b\nb --- a: go\n"), "{out}");
+    }
+
+    /// Nested groups laid out wider than `i32` are cut off, not overflowed.
+    #[test]
+    fn wider_than_i32_is_cut_off() {
+        let mut src = String::from("block-beta\n");
+        for g in 0..6 {
+            src.push_str(&format!("block:g{g}\n"));
+            for k in 0..40 {
+                src.push_str(&format!("c{g}_{k} "));
+            }
+            src.push('\n');
+        }
+        src.push_str(&"end\n".repeat(6));
+        let out = ascii(&src);
+        assert!(out.contains("... cut off"), "{} bytes", out.len());
+        // The box helpers saturate too.
+        let r = crate::layout::Rect::new(i32::MAX, i32::MIN, i32::MAX, 0);
+        assert_eq!((r.right(), r.bottom()), (i32::MAX, i32::MIN));
     }
 }

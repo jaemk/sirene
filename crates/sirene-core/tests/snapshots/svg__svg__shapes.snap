@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "flowchart LR\n    rect[rect]\n    round(round)\n    stadium([stadium])\n    subroutine[[subroutine]]\n    cylinder[(cylinder)]\n    circle((circle))\n    dbl(((double circle)))\n    ellipse(-ellipse-)\n    odd>odd]\n    diamond{diamond}\n    hexagon{{hexagon}}\n    leanR[/lean right/]\n    leanL[\\lean left\\]\n    trap[/trapezoid\\]\n    invTrap[\\inverted trapezoid/]\n    bare\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="226" height="1119" viewBox="0 0 226 1119" font-family="trebuchet ms, verdana, arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="226" height="1119" viewBox="0 0 226 1119" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <path d="M84 16 L142 16 L142 52 L84 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
 <text x="113" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">rect</text>

@@ -53,7 +53,10 @@ pub struct Sizes<'a> {
     pub node: &'a dyn Fn(usize) -> NodeSize,
     /// A group's title: its size, at the top.
     pub title: &'a dyn Fn(usize) -> (f64, f64),
-    /// Between grid cells.
+    /// The gap an edge's label needs, by edge: across a column gap it runs through, and down a
+    /// row gap; zero for no label.
+    pub label: &'a dyn Fn(usize) -> (f64, f64),
+    /// Between grid cells, at least.
     pub gap_x: f64,
     pub gap_y: f64,
     /// Inside a group's border.
@@ -330,6 +333,44 @@ impl<'a> Ctx<'a> {
             row_label[j] = row_label[j].max(lh);
         }
         let row_h: Vec<f64> = row_box.iter().zip(&row_label).map(|(b, l)| b + l).collect();
+        // The gap after each column and row: wider where a label sits in it. A label goes on an
+        // edge's longest run, which for an edge between neighboring columns (or rows) out of
+        // facing sides lies in the gap between them.
+        let mut gap_x = vec![self.s.gap_x; cols.len().saturating_sub(1)];
+        let mut gap_y = vec![self.s.gap_y; rows.len().saturating_sub(1)];
+        for &i in within(&self.ports_in, container) {
+            let p = &a.ports[i];
+            let (lw, lh) = (self.s.label)(i);
+            let ends = (
+                self.item_in(container, p.from).and_then(|c| at.get(&c)),
+                self.item_in(container, p.to).and_then(|c| at.get(&c)),
+            );
+            let (Some(&u), Some(&v)) = ends else {
+                continue;
+            };
+            let (cu, cv) = (index(&cols, u.0), index(&cols, v.0));
+            let (ru, rv) = (index(&rows, u.1), index(&rows, v.1));
+            let widen = |gaps: &mut [f64], a: usize, b: usize, need: f64| {
+                if a.abs_diff(b) == 1
+                    && let Some(g) = gaps.get_mut(a.min(b))
+                {
+                    *g = g.max(need);
+                }
+            };
+            match (p.from_side.is_x(), p.to_side.is_x()) {
+                (true, true) => widen(&mut gap_x, cu, cv, lw),
+                (false, false) => {
+                    widen(&mut gap_y, ru, rv, lh);
+                    // On a straight run down a column, the label spreads across the column.
+                    if cu == cv
+                        && let Some(w) = col_w.get_mut(cu)
+                    {
+                        *w = w.max(lw);
+                    }
+                }
+                _ => {}
+            }
+        }
         let (pad, title) = match container {
             Some(g) => (self.s.pad, (self.s.title)(g)),
             None => (0.0, (0.0, 0.0)),
@@ -337,26 +378,18 @@ impl<'a> Ctx<'a> {
         let top = pad + title.1;
         let mut xs = Vec::with_capacity(cols.len());
         let mut x = pad;
-        for w in &col_w {
+        for (i, w) in col_w.iter().enumerate() {
             xs.push(x);
-            x += w + self.s.gap_x;
+            x += w + gap_x.get(i).copied().unwrap_or(0.0);
         }
         let mut ys = Vec::with_capacity(rows.len());
         let mut y = top;
-        for h in &row_h {
+        for (j, h) in row_h.iter().enumerate() {
             ys.push(y);
-            y += h + self.s.gap_y;
+            y += h + gap_y.get(j).copied().unwrap_or(0.0);
         }
-        let grid_w = if cols.is_empty() {
-            0.0
-        } else {
-            x - self.s.gap_x - pad
-        };
-        let grid_h = if rows.is_empty() {
-            0.0
-        } else {
-            y - self.s.gap_y - top
-        };
+        let grid_w = x - pad;
+        let grid_h = y - top;
         let items = cells
             .iter()
             .map(|&c| {
@@ -595,9 +628,15 @@ mod tests {
         let Diagram::Architecture(a) = diagram::lower(src).diagram else {
             panic!("not an architecture diagram")
         };
+        // A label needs a cell across and down per character.
+        let label = |e: usize| {
+            let n = a.chart.edges[e].label.as_ref().map_or(0, |l| l.text.len());
+            (n as f64, n as f64)
+        };
         let sizes = Sizes {
             node: &|_| ((10.0, 10.0), (0.0, 0.0)),
             title: &|_| (0.0, 2.0),
+            label: &label,
             gap_x: 4.0,
             gap_y: 4.0,
             pad: 1.0,
@@ -720,6 +759,23 @@ mod tests {
             assert_eq!(p.nodes[i].x, 14.0);
             assert_eq!(p.nodes[i].y, 14.0 * (i - 1) as f64);
         }
+    }
+
+    /// A label wider than the gap widens the column (or row) gap its edge crosses, and only
+    /// that one.
+    #[test]
+    fn labels_widen_their_gap() {
+        let (_, p) = placed(
+            "architecture-beta\nservice a\nservice b\nservice c\nservice d\n\
+             a:R -[a long label]- L:b\nb:R -- L:c\nc:B -[sixteen chars ab]- T:d\n",
+        );
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| p.nodes[i]);
+        assert_eq!(b.x - a.right(), 12.0);
+        assert_eq!(d.y - c.bottom(), 16.0);
+        // The column of `c` and `d` is as wide as the label down it, 16 rather than 10.
+        assert_eq!(c.x - b.right(), 4.0 + 3.0);
+        assert_eq!(p.width, c.right() + 3.0);
+        assert_eq!(p.edges[0].0, [(10.0, 5.0), (22.0, 5.0)]);
     }
 
     #[test]

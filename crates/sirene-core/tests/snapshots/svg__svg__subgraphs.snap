@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "flowchart LR\n    c1-->a2\n    subgraph one\n        a1-->a2\n    end\n    subgraph ide1 [titled one]\n        direction TB\n        subgraph inner[\"quoted title\"]\n            direction RL\n            i1 --> f1\n        end\n    end\n    subgraph Title With Spaces\n        x\n    end\n    subgraph \"Only a string\"\n        y\n    end\n    subgraph\n        z\n    end\n    one --> ide1 --> c1\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="711" height="428" viewBox="0 0 711 428" font-family="trebuchet ms, verdana, arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="711" height="428" viewBox="0 0 711 428" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <path d="M482 37 L695 37 L695 191 L482 191 Z" fill="#ffffde" stroke="#aaaa33" stroke-width="1"/>
 <text x="589" y="50" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">titled one</text>

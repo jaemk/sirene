@@ -310,6 +310,25 @@ fn block_deep_cells() {
     check(&src, &[]);
 }
 
+/// Groups nested 6 deep with 40 blocks beside each grow as the product of their cell counts,
+/// past `i32`: the drawing is a "too large" error and the text is cut off, with no overflow.
+#[test]
+fn block_wide_nesting() {
+    let mut src = String::from("block-beta\n");
+    for g in 0..6 {
+        writeln!(src, "block:g{g}").unwrap();
+        let cells: Vec<String> = (0..40).map(|k| format!("c{g}_{k}")).collect();
+        writeln!(src, "{}", cells.join(" ")).unwrap();
+    }
+    src.push_str(&"end\n".repeat(6));
+    let l = diagram::lower(&src);
+    assert_eq!(l.diagnostics, []);
+    let e = l.diagram.scene(&Approx, &Theme::LIGHT).unwrap_err();
+    assert!(e.to_string().contains("too large"), "{e}");
+    let text = l.diagram.ascii(&Options::UNICODE).unwrap();
+    assert!(text.contains("cut off"), "{} bytes", text.len());
+}
+
 /// Unclosed strings and metadata on many lines do not each rescan the rest.
 #[test]
 fn unclosed_lines() {

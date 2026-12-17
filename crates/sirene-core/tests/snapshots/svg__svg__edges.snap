@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "flowchart LR\n    A-->B\n    A --- B\n    A---->B\n    A --x B\n    A --o B\n    A <--> B\n    A x--x B\n    A o--o B\n    A ==> B\n    A === B\n    A ====> B\n    A <==> B\n    A-.->B\n    A -.- B\n    A -...-> B\n    A <-.-> B\n    A ~~~ B\n    A ~~~~~ B\n    A---|open label|B\n    A-->|arrow label|B\n    A --> |spaced| B\n    A-- inline -->B\n    A -- inline long ----> B\n    A == thick label ==> B\n    A -. dotted label .-> B\n    A -- \"quoted -- text\" --> B\n    A -->|\"quoted |pipe|\"| B\n    A e1@--> B\n    A e2@-- labelled --> B\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="791" height="724" viewBox="0 0 791 724" font-family="trebuchet ms, verdana, arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="791" height="724" viewBox="0 0 791 724" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <path d="M742 200 L733 204.5 L733 195.5 Z" fill="#333333"/>
 <path d="M49 184 L52 184 A8 8 0 0 0 60 176 L60 24 A8 8 0 0 1 68 16 L542 16 C556 16 556 32 570 32 L707 32 A8 8 0 0 1 715 40 L715 192 A8 8 0 0 0 723 200 L734 200" fill="none" stroke="#333333" stroke-width="1.5"/>

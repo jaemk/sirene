@@ -27,11 +27,14 @@ Tests: `syntax_errors` and the parser's unit tests.
 and `group_parent`; `ports`, each edge's ends and sides and whether an end is its group; and
 `aligns`.
 
-An id declared twice, an unknown group after `in`, and an edge to an unknown id or to a group are
-errors and skipped (a node with an unknown group is placed outside any group). `{group}` on a node
+As in Mermaid, groups are read first, in order, then services and junctions, then edges and
+`align`: a service, junction, edge, or `align` may name what is declared below it, and a group's
+parent must be declared above it. An id declared twice, an unknown group after `in`, and an edge
+to an unknown id or to a group are errors and skipped (a node with an unknown group is placed
+outside any group). `{group}` on a node
 outside a group, or on both ends in one group, is a warning and the edge ends at the node. An
 `align` member that is not a node, and an `align` with fewer than two, are warnings. Tests:
-`model`, `errors`.
+`model`, `errors`, and the lowering's unit tests.
 
 ## MARCH-3 Drawing
 
@@ -43,7 +46,10 @@ diagonal one) to the next free cell, so
 its edge does not run through the item in the way; a group takes one cell of its parent's grid;
 `align` moves its members into one row or column.
 Each column and row is as large as its largest item, items are centered, and the boxes of a row
-share a middle line with labels below. Edges go straight or with one or two right-angle turns
+share a middle line with labels below. The gap between two columns (or rows) is at least the
+caller's, and wider where a labeled edge between items in them leaves and enters by facing sides,
+to fit its label with room for the line and arrowheads beside it (24 pixels more than the label,
+4 cells across and 2 rows down in text); a column with such an edge straight down it is as wide. Edges go straight or with one or two right-angle turns
 from side to side; a `{group}` end is on the group's side, level with the node, and an edge
 below a service starts under its label.
 
@@ -55,7 +61,7 @@ scene's unit tests.
 
 ## MARCH-4 ASCII
 
-The same grid in cells (6 columns and 3 rows between items): a service is a box labeled
+The same grid in cells (6 columns and 3 rows between items, more for a label): a service is a box labeled
 `label (icon)` (its id without a label), a junction is `●`, a group is a box titled on the top
 border, and edges are the flowchart's lines and arrows. The title is centered above. Tests:
 `snapshots`, `ascii_charset_snapshots`, and the renderer's unit tests.

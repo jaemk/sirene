@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "flowchart TB\n    A -- text --> B -- text2 --> C\n    a --> b & c--> d\n    A & B--> C & D\n    X[x] & Y(y) --> Z{z}\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="398" height="342" viewBox="0 0 398 342" font-family="trebuchet ms, verdana, arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="398" height="342" viewBox="0 0 398 342" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <path d="M82 148 L77.5 139 L86.5 139 Z" fill="#333333"/>
 <path d="M122 52 L122 55 A8 8 0 0 1 114 63 L87 63 A8 8 0 0 0 79 71 L79 105 C79 119 82 119 82 133 L82 140" fill="none" stroke="#333333" stroke-width="1.5"/>

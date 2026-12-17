@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use rowan::TextRange;
 
-use super::{Block, Cell, CellKind, Group, Heading};
+use super::{Block, Cell, CellKind, Group, Heading, MAX_PADDING};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::lower::{edge_style, label_diagnostics, label_of};
 use crate::flowchart::{ClassDef, Edge, Label, Node, Shape, Style, Subgraph, text};
@@ -26,7 +26,10 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Block, Vec<Diagnostic>) {
         {
             l.block.chart.title = text::frontmatter_title(tok.text());
             for (k, v) in text::frontmatter_config(tok.text(), "block") {
-                let n = v.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+                let n = v
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|n| (0.0..=MAX_PADDING).contains(n));
                 if k == "padding" {
                     match n {
                         Some(n) => l.block.padding = n,
@@ -74,7 +77,6 @@ struct Lowerer {
 
 /// The most cells a block diagram holds before its `space` cells are left out.
 pub const MAX_CELLS: usize = 100_000;
-
 fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     node.children_with_tokens().filter_map(|e| e.into_token())
 }

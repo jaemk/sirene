@@ -47,8 +47,8 @@ styles apply on top. The title is centered above. Every element is owned by the 
 ## MTREE-4 ASCII
 
 An outline, largest first: each item's name, formatted value, and a bar for its share of the total
-(eighth blocks in Unicode, `#` in ASCII), with a blank line between top-level items. The title is
-centered above. Tests: `snapshots`, `ascii_charset_snapshots`, and the renderer's unit tests.
+(eighth blocks in Unicode, `#` in ASCII), with a blank line between top-level items. A section with
+no items is left out, as in the drawing. The title is centered above. Tests: `snapshots`, `ascii_charset_snapshots`, and the renderer's unit tests.
 
 ## MTREE-5 Not drawn
 

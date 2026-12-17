@@ -40,11 +40,14 @@ group edges. In the editor an architecture diagram is read-only on the drawing s
 The icons `cloud`, `database`, `disk`, `internet`, and `server` are drawn; any other icon, such
 as `logos:aws-s3`, is a question mark.
 
+As in Mermaid, an edge, `align`, or a service's `in` may name a service or group declared further
+down; a group's `in` names a group declared above it.
+
 ## Errors
 
 A statement that is none of the above, a missing id, side, or edge, and an unclosed `(`, `[`, or
-`-[` are errors. An id declared twice, a group that is not declared above, an edge to an unknown
-id or to a group are errors. `{group}` on a service outside a group, or on both ends in one group,
+`-[` are errors. An id declared twice, an unknown group after `in` (for a group's `in`, one not
+declared above), and an edge to an unknown id or to a group are errors. `{group}` on a service outside a group, or on both ends in one group,
 is a warning and drawn from the service. An `align` with an unknown id or fewer than two members
 is a warning.
 

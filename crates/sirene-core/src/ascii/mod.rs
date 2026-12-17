@@ -220,20 +220,43 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
         let line = if s.region { Line::Dotted } else { Line::Light };
         draw_box(&mut canvas, *r, line);
     }
+    // Per target and side, where the next note's connector starts: past the node, then past
+    // each note on that side the connector's row or column crosses. Notes of one side go
+    // outward in order, so each connector spans only the gap before its note.
+    let mut starts: std::collections::HashMap<(layout::Item, u8), i32> =
+        std::collections::HashMap::new();
     for ((target, note), &r) in chart.placed_notes().zip(&layout.notes) {
         let n = match target {
             layout::Item::Node(i) => layout.nodes[i],
             layout::Item::Cluster(c) => layout.clusters[c],
         };
         let (cx, cy) = (n.x + n.w / 2, n.y + n.h / 2);
+        let crosses_row = r.y <= cy && cy <= r.bottom();
+        let crosses_column = r.x <= cx && cx <= r.right();
         if r.x > n.right() {
-            canvas.hline(n.right() + 1, r.x - 1, cy, Line::Dotted);
+            let from = starts.entry((target, RIGHT)).or_insert(n.right() + 1);
+            canvas.hline(*from, r.x - 1, cy, Line::Dotted);
+            if crosses_row {
+                *from = r.right() + 1;
+            }
         } else if r.right() < n.x {
-            canvas.hline(r.right() + 1, n.x - 1, cy, Line::Dotted);
+            let to = starts.entry((target, LEFT)).or_insert(n.x - 1);
+            canvas.hline(r.right() + 1, *to, cy, Line::Dotted);
+            if crosses_row {
+                *to = r.x - 1;
+            }
         } else if r.y > n.bottom() {
-            canvas.vline(cx, n.bottom() + 1, r.y - 1, Line::Dotted);
+            let from = starts.entry((target, DOWN)).or_insert(n.bottom() + 1);
+            canvas.vline(cx, *from, r.y - 1, Line::Dotted);
+            if crosses_column {
+                *from = r.bottom() + 1;
+            }
         } else {
-            canvas.vline(cx, r.bottom() + 1, n.y - 1, Line::Dotted);
+            let to = starts.entry((target, UP)).or_insert(n.y - 1);
+            canvas.vline(cx, r.bottom() + 1, *to, Line::Dotted);
+            if crosses_column {
+                *to = r.y - 1;
+            }
         }
         draw_box(&mut canvas, r, Line::Light);
         canvas.glyph(r.right(), r.y, glyph('╮', '.'));
@@ -255,21 +278,23 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
         ends.insert(s.id.as_str(), (r, false));
     }
     let rect_of = |id: &str| -> (Rect, bool) { ends[id] };
+    let mut pen = Pen::default();
     for (e, route) in chart.edges.iter().zip(&layout.edges) {
         if let Some(route) = route
             && e.stroke != Stroke::Invisible
         {
             draw_edge_in(
                 &mut canvas,
+                &mut pen,
                 e,
                 &route.points,
-                rect_of(&e.from),
-                rect_of(&e.to),
+                [rect_of(&e.from), rect_of(&e.to)],
                 route.label,
                 rows,
             );
         }
     }
+    pen.flush(&mut canvas);
     for (n, r) in chart.nodes.iter().zip(&layout.nodes) {
         draw_node_text_in(&mut canvas, n, *r, rows);
     }
@@ -405,6 +430,35 @@ impl Measure for CellsIn<'_> {
             y += 1 + section.len() as i32;
         }
         None
+    }
+
+    /// Every line's middle in one pass, as `row` numbers them: a table with a nested value per
+    /// row asks for each row once per edge.
+    fn rows(&self, node: &Node) -> Option<Vec<i32>> {
+        let title = title_lines(node, self.0).len();
+        let mut out: Vec<i32> = (0..title).map(|row| 1 + row as i32).collect();
+        let mut y = if node.untitled() { 0 } else { 1 + title as i32 };
+        let delim = node.label.delim;
+        let formulas = node.sections.iter().flatten().any(|r| {
+            r.cells
+                .iter()
+                .any(|c| crate::flowchart::formula::has(&clean(c), delim))
+        });
+        for section in &node.sections {
+            if formulas {
+                let blocks = section_blocks(self.0, node, section);
+                let mut above = 0;
+                for b in blocks.iter().take(section.len()) {
+                    out.push(y + 1 + (above + b.len().saturating_sub(1) / 2) as i32);
+                    above += b.len();
+                }
+                y += 1 + blocks.iter().map(Vec::len).sum::<usize>() as i32;
+            } else {
+                out.extend((0..section.len()).map(|k| y + 1 + k as i32));
+                y += 1 + section.len() as i32;
+            }
+        }
+        Some(out)
     }
 }
 
@@ -765,8 +819,9 @@ fn draw_node_text_in(canvas: &mut Canvas, node: &Node, r: Rect, rows: &Rows) {
 }
 
 /// Every cell along an orthogonal path, in order, within one cell of a `width` by `height`
-/// canvas. Past that, a run keeps only its corners, so a path through a drawing cut down to
-/// the canvas costs no more than the canvas; the cells left out would not be drawn.
+/// canvas. Past that, a run keeps only its corners. Drawing goes by [`Path`]'s runs instead;
+/// this lists the cells they cover, for tests.
+#[cfg(test)]
 fn cells(points: &[Point], width: i32, height: i32) -> Vec<Point> {
     let mut out = Vec::new();
     for (i, &p) in points.iter().enumerate() {
@@ -785,6 +840,7 @@ fn cells(points: &[Point], width: i32, height: i32) -> Vec<Point> {
 
 /// Pushes the cells after `a` up to `b` on a straight run: those within one cell of the
 /// canvas, and `b`.
+#[cfg(test)]
 fn run(out: &mut Vec<Point>, a: Point, b: Point, width: i32, height: i32) {
     let (ex, ey) = (
         i64::from(b.x) - i64::from(a.x),
@@ -817,6 +873,237 @@ fn run(out: &mut Vec<Point>, a: Point, b: Point, width: i32, height: i32) {
     }
     if k0 > k1 || k1 < n {
         out.push(b);
+    }
+}
+
+/// A straight run of an edge's path: the cells `a + d * k` for steps `k` in `0..=n`, `n >= 1`.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    a: Point,
+    dx: i32,
+    dy: i32,
+    n: i64,
+}
+
+impl Run {
+    /// The cell `k` steps along. Steps in `0..=n` lie between the run's ends, so in `i32`.
+    fn at(&self, k: i64) -> Point {
+        Point {
+            x: (i64::from(self.a.x) + i64::from(self.dx) * k) as i32,
+            y: (i64::from(self.a.y) + i64::from(self.dy) * k) as i32,
+        }
+    }
+
+    /// The steps whose cell is in `r`, as an inclusive range; empty when the first is past the
+    /// last.
+    fn inside(&self, r: Rect) -> (i64, i64) {
+        let axis = |c: i32, d: i32, lo: i32, len: i32| -> (i64, i64) {
+            let (c, lo) = (i64::from(c), i64::from(lo));
+            let hi = lo + i64::from(len) - 1;
+            match d {
+                0 if (lo..=hi).contains(&c) => (i64::MIN, i64::MAX),
+                0 => (1, 0),
+                1 => (lo - c, hi - c),
+                _ => (c - hi, c - lo),
+            }
+        };
+        let (x0, x1) = axis(self.a.x, self.dx, r.x, r.w);
+        let (y0, y1) = axis(self.a.y, self.dy, r.y, r.h);
+        (x0.max(y0), x1.min(y1))
+    }
+}
+
+/// A position on a [`Path`]: a run and a step along it. `(0, 0)` is the start; each run's steps
+/// `1..=n` follow in order.
+type Pos = (usize, i64);
+
+/// An edge's path as straight runs, each starting where the one before ends. Work on it goes
+/// by runs, not cells, so a long edge costs no more than a short one (ASCIIR-4).
+struct Path {
+    start: Point,
+    runs: Vec<Run>,
+}
+
+impl Path {
+    fn new(points: &[Point]) -> Option<Path> {
+        let &start = points.first()?;
+        let mut runs = Vec::new();
+        for w in points.windows(2) {
+            let &[a, p] = w else {
+                continue;
+            };
+            // Across, then down: a diagonal step is taken as two runs.
+            let corner = Point { x: p.x, y: a.y };
+            for (from, to) in [(a, corner), (corner, p)] {
+                let (ex, ey) = (
+                    i64::from(to.x) - i64::from(from.x),
+                    i64::from(to.y) - i64::from(from.y),
+                );
+                let n = ex.abs().max(ey.abs());
+                if n > 0 {
+                    runs.push(Run {
+                        a: from,
+                        dx: ex.signum() as i32,
+                        dy: ey.signum() as i32,
+                        n,
+                    });
+                }
+            }
+        }
+        Some(Path { start, runs })
+    }
+
+    /// The first step of run `r` that is a position: the start on the first run, and past the
+    /// corner it shares with the run before on the others.
+    fn first_step(r: usize) -> i64 {
+        i64::from(r > 0)
+    }
+
+    fn cell(&self, (r, k): Pos) -> Point {
+        self.runs.get(r).map_or(self.start, |run| run.at(k))
+    }
+
+    /// The start of a path with no runs, if it is outside `rect`.
+    fn lone_outside(&self, rect: Rect) -> Option<Pos> {
+        let within = |c: i32, lo: i32, len: i32| {
+            (i64::from(lo)..i64::from(lo) + i64::from(len)).contains(&i64::from(c))
+        };
+        let inside = within(self.start.x, rect.x, rect.w) && within(self.start.y, rect.y, rect.h);
+        (!inside).then_some((0, 0))
+    }
+
+    /// The first position whose cell is outside `rect`.
+    fn first_outside(&self, rect: Rect) -> Option<Pos> {
+        if self.runs.is_empty() {
+            return self.lone_outside(rect);
+        }
+        self.runs.iter().enumerate().find_map(|(r, run)| {
+            let lo = Self::first_step(r);
+            let (i0, i1) = run.inside(rect);
+            if !(i0..=i1).contains(&lo) {
+                Some((r, lo))
+            } else if i1 < run.n {
+                Some((r, i1 + 1))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The last position whose cell is outside `rect`.
+    fn last_outside(&self, rect: Rect) -> Option<Pos> {
+        if self.runs.is_empty() {
+            return self.lone_outside(rect);
+        }
+        self.runs.iter().enumerate().rev().find_map(|(r, run)| {
+            let lo = Self::first_step(r);
+            let (i0, i1) = run.inside(rect);
+            if !(i0..=i1).contains(&run.n) {
+                Some((r, run.n))
+            } else if i0 > lo {
+                Some((r, i0 - 1))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The cell after `pos`, if any.
+    fn after(&self, (r, k): Pos) -> Option<Point> {
+        let run = self.runs.get(r)?;
+        if k < run.n {
+            Some(run.at(k + 1))
+        } else {
+            self.runs.get(r + 1).map(|next| next.at(1))
+        }
+    }
+
+    /// The cell before `pos`, if any.
+    fn before(&self, (r, k): Pos) -> Option<Point> {
+        let run = self.runs.get(r)?;
+        (k > 0).then(|| run.at(k - 1))
+    }
+}
+
+/// Line bits for the cells `lo..=hi` of row `at`, or of column `at`.
+#[derive(Debug, Clone, Copy)]
+struct Span {
+    column: bool,
+    at: i32,
+    line: Line,
+    bit: u8,
+    lo: i32,
+    hi: i32,
+}
+
+/// Edge lines gathered as spans, merged before drawing so that edges over the same cells cost
+/// those cells once, not once per edge (ASCIIR-4).
+#[derive(Default)]
+struct Pen {
+    spans: Vec<Span>,
+}
+
+impl Pen {
+    /// Adds the steps `lo..=hi` of `run`, each joining a cell to the one before it, leaving out
+    /// the cells in `skip`.
+    fn run(&mut self, run: &Run, lo: i64, hi: i64, line: Line, skip: Option<Rect>) {
+        if lo > hi {
+            return;
+        }
+        let (ahead, back) = bits(run.at(0), run.at(1));
+        let (s0, s1) = skip.map_or((1, 0), |r| run.inside(r));
+        // A step's first cell points ahead, its second back.
+        for (bit, j0, j1) in [(ahead, lo - 1, hi - 1), (back, lo, hi)] {
+            let pieces = if s0 > s1 {
+                [(j0, j1), (1, 0)]
+            } else {
+                [(j0, j1.min(s0 - 1)), (j0.max(s1 + 1), j1)]
+            };
+            for (p0, p1) in pieces {
+                if p0 > p1 {
+                    continue;
+                }
+                let (a, b) = (run.at(p0), run.at(p1));
+                let column = run.dx == 0;
+                let (at, lo, hi) = if column {
+                    (a.x, a.y.min(b.y), a.y.max(b.y))
+                } else {
+                    (a.y, a.x.min(b.x), a.x.max(b.x))
+                };
+                self.spans.push(Span {
+                    column,
+                    at,
+                    line,
+                    bit,
+                    lo,
+                    hi,
+                });
+            }
+        }
+    }
+
+    /// Draws the spans gathered, each cell once per row or column, line style, and bit.
+    fn flush(&mut self, canvas: &mut Canvas) {
+        let mut spans = std::mem::take(&mut self.spans);
+        spans.sort_unstable_by_key(|s| (s.column, s.at, s.line as u8, s.bit, s.lo));
+        let same = |a: &Span, b: &Span| {
+            (a.column, a.at, a.line, a.bit) == (b.column, b.at, b.line, b.bit)
+                && i64::from(b.lo) <= i64::from(a.hi) + 1
+        };
+        let mut open: Option<Span> = None;
+        for s in spans {
+            match &mut open {
+                Some(o) if same(o, &s) => o.hi = o.hi.max(s.hi),
+                _ => {
+                    if let Some(o) = open.replace(s) {
+                        canvas.add_span(o.column, o.at, o.lo, o.hi, o.bit, o.line);
+                    }
+                }
+            }
+        }
+        if let Some(o) = open {
+            canvas.add_span(o.column, o.at, o.lo, o.hi, o.bit, o.line);
+        }
     }
 }
 
@@ -867,16 +1154,27 @@ fn draw_edge(
     to: (Rect, bool),
     label: Option<Rect>,
 ) {
-    draw_edge_in(canvas, edge, points, from, to, label, &Rows::default());
+    let mut pen = Pen::default();
+    draw_edge_in(
+        canvas,
+        &mut pen,
+        edge,
+        points,
+        [from, to],
+        label,
+        &Rows::default(),
+    );
+    pen.flush(canvas);
 }
 
-/// [`draw_edge`] with the formulas of the end labels already set in `rows`.
+/// [`draw_edge`] with the formulas of the end labels already set in `rows`, and the line left
+/// in `pen` to draw with the other edges'.
 fn draw_edge_in(
     canvas: &mut Canvas,
+    pen: &mut Pen,
     edge: &Edge,
     points: &[Point],
-    (from, from_glyph): (Rect, bool),
-    (to, to_glyph): (Rect, bool),
+    [(from, from_glyph), (to, to_glyph)]: [(Rect, bool); 2],
     label: Option<Rect>,
     rows: &Rows,
 ) {
@@ -885,39 +1183,31 @@ fn draw_edge_in(
         Stroke::Dotted => Line::Dotted,
         _ => Line::Light,
     };
-    let path = cells(points, canvas.width(), canvas.height());
-    let Some(first) = path.iter().position(|&p| !from.contains(p)) else {
+    let Some(path) = Path::new(points) else {
         return;
     };
-    let Some(last) = path.iter().rposition(|&p| !to.contains(p)) else {
+    let Some(first) = path.first_outside(from) else {
+        return;
+    };
+    let Some(last) = path.last_outside(to) else {
         return;
     };
     if first > last {
         return;
     }
-    let in_label = |p: Point| label.is_some_and(|r| r.contains(p));
-    for i in first..last {
-        let (a, b) = (path[i], path[i + 1]);
-        let (ab, ba) = bits(a, b);
-        if !in_label(a) {
-            canvas.add(a.x, a.y, ab, line);
-        }
-        if !in_label(b) {
-            canvas.add(b.x, b.y, ba, line);
-        }
+    // The steps after `first` up to `last`, each joining a cell to the one before it.
+    for (r, run) in path.runs.iter().enumerate().take(last.0 + 1).skip(first.0) {
+        let lo = if r == first.0 { first.1 + 1 } else { 1 };
+        let hi = if r == last.0 { last.1 } else { run.n };
+        pen.run(run, lo, hi, line, label);
     }
     // Each end: the endpoint cell next to the outermost drawn cell, if the path reaches one.
     let ends = [
-        (first.checked_sub(1), first, edge.start, from_glyph),
-        (
-            (last + 1 < path.len()).then_some(last + 1),
-            last,
-            edge.end,
-            to_glyph,
-        ),
+        (path.before(first), path.cell(first), edge.start, from_glyph),
+        (path.after(last), path.cell(last), edge.end, to_glyph),
     ];
-    for (inside, outside, arrow, glyph) in ends {
-        let (Some(i), o) = (inside.map(|i| path[i]), path[outside]) else {
+    for (inside, o, arrow, glyph) in ends {
+        let Some(i) = inside else {
             continue;
         };
         match arrow {
@@ -932,11 +1222,11 @@ fn draw_edge_in(
     }
     // End labels beside the line's outermost cells: right of a vertical run, above a
     // horizontal one (LANGS-3).
-    for (label, at, next) in [
-        (&edge.start_label, first, first + 1),
-        (&edge.end_label, last, last.wrapping_sub(1)),
+    for (label, p, next) in [
+        (&edge.start_label, path.cell(first), path.after(first)),
+        (&edge.end_label, path.cell(last), path.before(last)),
     ] {
-        let (Some(l), Some(&p)) = (label, path.get(at)) else {
+        let Some(l) = label else {
             continue;
         };
         // One row of text; a PlantUML label with a formula is the formula's rows.
@@ -945,13 +1235,13 @@ fn draw_edge_in(
         } else {
             vec![l.lines().join(" ")]
         };
-        let vertical = path.get(next).is_none_or(|q| q.x == p.x);
+        let vertical = next.is_none_or(|q| q.x == p.x);
         let rows_above = text.len() as i32;
         for (i, text) in text.iter().enumerate() {
             if vertical {
                 canvas.text(p.x + 1, p.y + i as i32, text);
             } else {
-                let x = if path.get(next).is_some_and(|q| q.x < p.x) {
+                let x = if next.is_some_and(|q| q.x < p.x) {
                     p.x - width(text) + 1
                 } else {
                     p.x
@@ -965,3 +1255,208 @@ fn draw_edge_in(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod draw_tests {
+    use super::*;
+    use std::fmt::Write as _;
+
+    fn ascii(src: &str) -> String {
+        crate::diagram::lower(src)
+            .diagram
+            .ascii(&Options::ASCII)
+            .unwrap()
+    }
+
+    /// Each note's connector stops at the note before it on that side, so earlier note boxes
+    /// keep their borders, and many notes draw in near-linear time.
+    #[test]
+    fn notes_on_one_side_chain_their_connectors() {
+        let out = ascii(
+            "stateDiagram-v2\na --> b\nnote right of a : n0\nnote right of a : n1\nnote right of a : n2\n",
+        );
+        let row = out.lines().find(|l| l.contains("n0")).unwrap_or_default();
+        assert!(row.contains("| a |..| n0 |..| n1 |..| n2 |"), "{out}");
+
+        let mut src = String::from("stateDiagram-v2\na --> b\n");
+        for i in 0..12_000 {
+            let _ = writeln!(src, "note right of a : n{i}");
+        }
+        let started = std::time::Instant::now();
+        let out = ascii(&src);
+        assert!(started.elapsed().as_secs() < 10);
+        assert!(out.contains("| n11999 |"));
+    }
+
+    /// Long edges over the same cells cost the canvas, not the sum of their lengths.
+    #[test]
+    fn overlapping_edges_draw_in_linear_time() {
+        const W: i32 = 100_000;
+        let chart = crate::flowchart::parse("flowchart\nA --- B\n")
+            .lower()
+            .flowchart;
+        let e = &chart.edges[0];
+        let away = (Rect::new(-9, -9, 1, 1), false);
+        let mut canvas = Canvas::new(W, 3);
+        let mut pen = Pen::default();
+        let started = std::time::Instant::now();
+        for i in 0..20_000 {
+            let line = [Point::new(0, 1), Point::new(W - 1 - i, 1)];
+            draw_edge_in(
+                &mut canvas,
+                &mut pen,
+                e,
+                &line,
+                [away, away],
+                None,
+                &Rows::default(),
+            );
+        }
+        pen.flush(&mut canvas);
+        assert!(started.elapsed().as_secs() < 5);
+        let out = canvas.render(Charset::Ascii);
+        assert_eq!(out, format!("\n{}\n\n", "-".repeat(W as usize)));
+    }
+
+    /// An edge drawn cell by cell along `cells`, as before spans: the reference for
+    /// `spans_match_cells`.
+    fn cell_by_cell(
+        canvas: &mut Canvas,
+        edge: &Edge,
+        points: &[Point],
+        (from, from_glyph): (Rect, bool),
+        (to, to_glyph): (Rect, bool),
+        label: Option<Rect>,
+    ) {
+        let line = match edge.stroke {
+            Stroke::Thick => Line::Heavy,
+            Stroke::Dotted => Line::Dotted,
+            _ => Line::Light,
+        };
+        let path = cells(points, canvas.width(), canvas.height());
+        let Some(first) = path.iter().position(|&p| !from.contains(p)) else {
+            return;
+        };
+        let Some(last) = path.iter().rposition(|&p| !to.contains(p)) else {
+            return;
+        };
+        if first > last {
+            return;
+        }
+        let in_label = |p: Point| label.is_some_and(|r| r.contains(p));
+        for i in first..last {
+            let (a, b) = (path[i], path[i + 1]);
+            let (ab, ba) = bits(a, b);
+            if !in_label(a) {
+                canvas.add(a.x, a.y, ab, line);
+            }
+            if !in_label(b) {
+                canvas.add(b.x, b.y, ba, line);
+            }
+        }
+        let ends = [
+            (first.checked_sub(1), first, edge.start, from_glyph),
+            (
+                (last + 1 < path.len()).then_some(last + 1),
+                last,
+                edge.end,
+                to_glyph,
+            ),
+        ];
+        for (inside, outside, arrow, glyph) in ends {
+            let (Some(i), o) = (inside.map(|i| path[i]), path[outside]) else {
+                continue;
+            };
+            match arrow {
+                None if glyph => {}
+                None => {
+                    let (oi, io) = bits(o, i);
+                    canvas.add(o.x, o.y, oi, line);
+                    canvas.add(i.x, i.y, io, line);
+                }
+                Some(a) => canvas.arrow(o.x, o.y, arrow_glyph(a, bits(o, i).0)),
+            }
+        }
+    }
+
+    /// Random edges drawn as spans look as they do drawn cell by cell.
+    #[test]
+    fn spans_match_cells() {
+        let chart = crate::flowchart::parse(
+            "flowchart\nA --> B\nA --- B\nA <--> B\nA -.- B\nA ==> B\nA o--x B\n",
+        )
+        .lower()
+        .flowchart;
+        let mut seed: u64 = 7;
+        let mut next = |n: i32| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) % n as u64) as i32
+        };
+        let (w, h) = (12, 9);
+        let rect = |next: &mut dyn FnMut(i32) -> i32| {
+            Rect::new(next(w + 4) - 2, next(h + 4) - 2, next(4), next(4))
+        };
+        for round in 0..2_000 {
+            let mut old = Canvas::new(w, h);
+            let mut new = Canvas::new(w, h);
+            let mut pen = Pen::default();
+            for _ in 0..1 + next(5) {
+                let e = &chart.edges[next(chart.edges.len() as i32) as usize];
+                let points: Vec<Point> = (0..1 + next(4))
+                    .map(|_| Point::new(next(w), next(h)))
+                    .collect();
+                let from = (rect(&mut next), next(4) == 0);
+                let to = (rect(&mut next), next(4) == 0);
+                let label = (next(2) == 0).then(|| rect(&mut next));
+                cell_by_cell(&mut old, e, &points, from, to, label);
+                draw_edge_in(
+                    &mut new,
+                    &mut pen,
+                    e,
+                    &points,
+                    [from, to],
+                    label,
+                    &Rows::default(),
+                );
+            }
+            pen.flush(&mut new);
+            assert_eq!(
+                new.render(Charset::Unicode),
+                old.render(Charset::Unicode),
+                "round {round}"
+            );
+        }
+    }
+
+    /// Spans merge only within a row and line style; a label's cells are left out, and a
+    /// crossing makes a junction as drawing cell by cell does.
+    #[test]
+    fn spans_draw_as_cells() {
+        let chart = crate::flowchart::parse("flowchart\nA --- B\nC -.- D\n")
+            .lower()
+            .flowchart;
+        let away = (Rect::new(-9, -9, 1, 1), false);
+        let mut canvas = Canvas::new(7, 3);
+        let p = Point::new;
+        let label = Some(Rect::new(2, 1, 2, 1));
+        draw_edge(
+            &mut canvas,
+            &chart.edges[0],
+            &[p(0, 1), p(6, 1)],
+            away,
+            away,
+            label,
+        );
+        draw_edge(
+            &mut canvas,
+            &chart.edges[1],
+            &[p(5, 0), p(5, 2)],
+            away,
+            away,
+            None,
+        );
+        assert_eq!(canvas.render(Charset::Unicode), "     ┆\n──  ─┼─\n     ┆\n");
+    }
+}
