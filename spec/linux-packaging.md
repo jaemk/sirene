@@ -63,7 +63,8 @@ release's RPM to `sudo dnf upgrade` to update (UPDATE-4).
 ## LINUXP-5 AppImage
 
 `bin/appimage.sh ARCH APPDIR OUT` builds a type 2 AppImage for `x86_64` or `aarch64`.
-It checks the SHA-256 of each source archive and builds the upstream 20251108 runtime source
+It checks the SHA-256 of each source archive (musl falls back to Alpine's distfiles copy when
+musl.libc.org does not answer) and builds the upstream 20251108 runtime source
 with patched libfuse 3.15.0, squashfuse, and zstd in a pinned Alpine Docker image. The runtime
 is followed by a zstd SquashFS of APPDIR (LINUXP-1), with mode 0755. The build needs Docker,
 `curl`, and `mksquashfs`.
