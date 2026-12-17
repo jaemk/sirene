@@ -200,8 +200,9 @@ past 1.0) in the same change, which the check accepts. `sirene-gui` and `sirene`
 
 `sirene-core`'s documented API is the crate root and its `ascii`, `diagnostic`, `diagram`,
 `error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
-The other modules, and `scene`'s per-diagram painters, are `#[doc(hidden)]`: public for
-`sirene-gui`, `sirene-wasm`, and the tests, and outside the semver check. docs.rs builds the reference with all features
+The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `scene`'s
+per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
+tests, and outside the semver check. docs.rs builds the reference with all features
 (`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
 names the `math` and `png` features. `Kind`, `Lang`,
 `Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown::Block`,
