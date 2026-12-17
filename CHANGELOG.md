@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `sirene_core::ascii`'s per-diagram renderers (`ascii::pie`, `ascii::sequence`, ...),
+  `ascii::decorated`, and `ascii::CONFIG` are hidden from the docs and not covered by semver;
+  `Diagram::ascii` and `ascii::render` draw text.
+
 ### Fixed
 
 - Layout assigns edge tracks in near-linear time: dense graphs (every node of one rank to every node of the next), stars, and nwdiag networks no longer take minutes.

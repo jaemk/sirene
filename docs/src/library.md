@@ -6,7 +6,7 @@ reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
 
 ```toml
 [dependencies]
-sirene-core = { version = "0.10", features = ["png"] }  # `png` only for PNG output
+sirene-core = { version = "0.11", features = ["png"] }  # `png` only for PNG output
 ```
 
 Features: `math` (default) typesets formulas with embedded KaTeX fonts (without it a formula is
