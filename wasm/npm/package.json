@@ -12,8 +12,9 @@
   "bugs": "https://github.com/jaemk/sirene/issues",
   "license": "MIT OR Apache-2.0",
   "main": "sirene-wasm.js",
+  "types": "sirene-wasm.d.ts",
   "exports": {
-    ".": "./sirene-wasm.js",
+    ".": { "types": "./sirene-wasm.d.ts", "default": "./sirene-wasm.js" },
     "./sirene.wasm": "./sirene.wasm",
     "./sirene-wasm.js": "./sirene-wasm.js",
     "./package.json": "./package.json"
@@ -21,6 +22,7 @@
   "files": [
     "sirene.wasm",
     "sirene-wasm.js",
+    "sirene-wasm.d.ts",
     "LICENSE-MIT",
     "LICENSE-APACHE",
     "THIRD-PARTY-NOTICES"

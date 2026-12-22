@@ -22,6 +22,8 @@ const r = sirene.render("flowchart LR\n  a --> b\n", { format: "svg", theme: "li
 // r.ok, r.output, r.error, r.diagnostics, r.pages
 ```
 
+TypeScript types are included.
+
 A Visio `.vsdx` is drawn from its bytes: `sirene.render(bytes, { lang: "visio", page: 0 })`,
 where `bytes` is a `Uint8Array` and `page` (from 0, default 0) picks a page of `r.pages`.
 

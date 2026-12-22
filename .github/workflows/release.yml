@@ -398,8 +398,8 @@ jobs:
           dist="sirene-wasm-${VERSION}"
           mkdir -p "$dist" wasm-dist
           cp target/wasm32-unknown-unknown/wasm/sirene_wasm.wasm "$dist/sirene.wasm"
-          cp docs/assets/sirene-wasm.js LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$dist/"
-          tar -czf "wasm-dist/${dist}.tar.gz" "$dist/sirene.wasm" "$dist/sirene-wasm.js" "$dist/LICENSE-MIT" "$dist/LICENSE-APACHE" "$dist/THIRD-PARTY-NOTICES"
+          cp docs/assets/sirene-wasm.js wasm/npm/sirene-wasm.d.ts LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES "$dist/"
+          tar -czf "wasm-dist/${dist}.tar.gz" "$dist/sirene.wasm" "$dist/sirene-wasm.js" "$dist/sirene-wasm.d.ts" "$dist/LICENSE-MIT" "$dist/LICENSE-APACHE" "$dist/THIRD-PARTY-NOTICES"
       # The @jaemk/sirene npm package, from the same files; `publish` uploads it.
       - name: npm package
         run: bash bin/npm-package.sh "$VERSION" target/wasm32-unknown-unknown/wasm/sirene_wasm.wasm npm-dist

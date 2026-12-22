@@ -4,7 +4,7 @@
 // is a plain script that sets `globalThis.SireneWasm` (and `module.exports` under CommonJS).
 //
 //   var sirene = await SireneWasm.load(fetch("sirene.wasm"));
-//   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "dark" });
+//   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "light" });
 //   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics, r.pages
 //   // r.diagnostics: [{ severity, line, column, message }], column in UTF-16 units from 1
 //   // options.font names a font family for the SVG's text, and options.fontSize sets its pixels.
@@ -37,7 +37,7 @@
     options = options || {};
     var format = code(FORMATS, options.format || "svg", "format");
     var lang = code(LANGS, options.lang || "detect", "language");
-    var theme = code(THEMES, options.theme || "dark", "theme");
+    var theme = code(THEMES, options.theme || "light", "theme");
     // A Visio .vsdx is binary: pass its bytes (a Uint8Array) with lang "visio", or let the
     // "PK" magic detect it. `page` (from 0) picks one of its pages; `pages` is the count.
     var bytes = typeof source === "string" ? new TextEncoder().encode(source) : new Uint8Array(source);
