@@ -13,7 +13,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src), 0);
     p.start(ROOT);
     p.header(HEADERS, "erDiagram", id_len);
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -337,7 +337,6 @@ impl Parser<'_> {
         } else if after.starts_with('{') {
             self.builder.start_node_at(checkpoint, ENTITY.into());
             self.ws();
-            self.token(L_BRACE, 1);
             self.attributes();
             self.finish();
         } else if after.starts_with(['|', '}', '-', '.']) {
@@ -353,12 +352,13 @@ impl Parser<'_> {
 
     /// Attributes, each `type name [PK, FK] ["comment"]`, up to the closing `}`.
     fn attributes(&mut self) {
+        let open = self.pos;
+        self.token(L_BRACE, 1);
         loop {
             self.trivia();
             let r = self.rest();
             if r.is_empty() {
-                let at = self.pos;
-                self.error(at, at, "unclosed attribute block: expected `}`");
+                self.unclosed(open..open + 1, "unclosed attribute block: expected `}`");
                 return;
             }
             if r.starts_with('}') {

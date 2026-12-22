@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::shown;
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
     Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke, Style,
@@ -614,7 +615,8 @@ impl Lowerer {
                     *range,
                     format!(
                         "transitions between concurrent regions are not supported; ignoring `{} --> {}`",
-                        e.from, e.to
+                        shown(&e.from),
+                        shown(&e.to)
                     ),
                 ));
             } else if nested {
@@ -622,7 +624,8 @@ impl Lowerer {
                     *range,
                     format!(
                         "transitions between a composite state and a state inside it are not supported; ignoring `{} --> {}`",
-                        e.from, e.to
+                        shown(&e.from),
+                        shown(&e.to)
                     ),
                 ));
             }

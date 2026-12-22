@@ -488,6 +488,19 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
 
 pub(crate) const LINK_NOTE: &str = "a note on a link needs a link before it; ignoring it";
 
+/// The message for a statement that cannot be read: `expected`, unless it stops at an arrow.
+pub(crate) fn unread(text: &str, expected: &str) -> String {
+    match text.trim_end().rsplit_once(char::is_whitespace) {
+        Some((_, last)) if is_arrow(last) => format!("expected a name after `{last}`"),
+        _ => expected.to_owned(),
+    }
+}
+
+/// Whether `s` is a link's arrow, such as `-->`, `..`, or `<|--`.
+pub(crate) fn is_arrow(s: &str) -> bool {
+    s.len() > 1 && s.contains(['-', '.']) && s.chars().all(|c| "-.<>|*o#+^()".contains(c))
+}
+
 /// Adds a `note on link` to the last edge's label; `false` with no edge.
 pub(crate) fn link_note(chart: &mut Flowchart, text: String) -> bool {
     let Some(edge) = chart.edges.last_mut() else {

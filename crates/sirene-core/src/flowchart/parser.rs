@@ -147,7 +147,11 @@ fn no_header(r: &str) -> (String, Skipped) {
             Kind::Flowchart => Skipped::Statement,
             _ => Skipped::All,
         };
-        let message = format!("unknown diagram type `{word}`; did you mean `{header}`?");
+        let message = if header == word {
+            "a DOT graph starts with `digraph {` or `digraph name {`".to_owned()
+        } else {
+            format!("unknown diagram type `{word}`; did you mean `{header}`?")
+        };
         return (message, skipped);
     }
     let message = "expected a diagram type first, such as `flowchart LR` or `sequenceDiagram`";

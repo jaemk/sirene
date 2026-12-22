@@ -720,7 +720,7 @@ fn config_nesting() {
 #[test]
 fn dot_graphs() {
     let d = draw(&format!("digraph {{ {} }}", "{ a -> ".repeat(DEEP)));
-    assert_eq!(d[0], ("subgraphs nested more than 64 deep".to_owned(), 1));
+    assert!(d.contains(&("subgraphs nested more than 64 deep".to_owned(), 1)));
     draw(&format!(
         "digraph {{ a [label=\"{}\" shape=record] }}",
         "{".repeat(DEEP)

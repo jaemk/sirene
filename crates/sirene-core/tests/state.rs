@@ -350,6 +350,11 @@ fn unsupported_is_a_warning() {
         .into_graph();
     assert!(c.edges.is_empty());
 
+    // `[*]` is shown as written.
+    let w = warnings("stateDiagram-v2\n  state A {\n    [*] --> A\n  }\n");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].ends_with("ignoring `[*] --> A`"), "{w:?}");
+
     let src =
         "stateDiagram-v2\n  state A {\n    a1 --> a2\n  }\n  A --> a1\n  a2 --> A\n  A --> B\n";
     let w = warnings(src);

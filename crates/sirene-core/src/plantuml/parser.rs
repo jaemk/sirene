@@ -789,10 +789,14 @@ impl Parser<'_> {
     /// The lines after this one up to one of `closers` (lowercase, words separated by one
     /// space), each a `TEXT`, and the closer an `END_KW`.
     fn body(&mut self, closers: &[&str], what: &str) {
+        let before = &self.src[..self.pos];
+        let line = before.rfind('\n').map_or(0, |i| i + 1);
+        let opener = line + crate::lines::ws_len(&before[line..])..before.trim_end().len();
+        let message = format!("unclosed `{what}`: expected `{}`", closers[0]);
         loop {
             let nl = crate::lines::newline_len(self.rest());
             if nl == 0 {
-                self.unclosed(format!("unclosed `{what}`: expected `{}`", closers[0]));
+                self.unclosed(opener, message);
                 return;
             }
             self.token(NEWLINE, nl);
@@ -800,7 +804,7 @@ impl Parser<'_> {
             let r = self.rest();
             let len = crate::lines::trim_end_len(r, crate::lines::line_len(r));
             if self.end_len().is_some() {
-                self.unclosed(format!("unclosed `{what}`: expected `{}`", closers[0]));
+                self.unclosed(opener, message);
                 return;
             }
             if closers.contains(&squeeze(&r[..len]).as_str()) {

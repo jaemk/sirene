@@ -467,13 +467,13 @@ impl Parser<'_> {
             self.finish();
             return;
         }
+        let open = self.pos;
         self.token(L_BRACE, 1);
         self.eol();
         loop {
             self.trivia();
             if self.at_eof() {
-                let at = self.pos;
-                self.error(at, at, "unclosed `pipeline`: expected `}`");
+                self.unclosed(open..open + 1, "unclosed `pipeline`: expected `}`");
                 break;
             }
             if self.rest().starts_with('}') {

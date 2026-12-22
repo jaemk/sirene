@@ -14,7 +14,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "zenuml", word_len);
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -332,9 +332,10 @@ impl Parser<'_> {
     fn body(&mut self, depth: usize) {
         self.ws();
         if self.rest().starts_with('{') {
+            let open = self.pos;
             self.token(L_BRACE, 1);
             self.end();
-            Base::block(self, depth + 1, "block", STATEMENT, Parser::statement);
+            Base::block(self, open, depth + 1, "block", STATEMENT, Parser::statement);
         } else {
             self.end();
         }
@@ -415,10 +416,11 @@ impl Parser<'_> {
             self.finish();
             return false;
         }
+        let open = self.pos;
         self.token(L_BRACE, 1);
         self.end();
         let before = self.diagnostics.len();
-        Base::block(self, depth + 1, "block", STATEMENT, Parser::statement);
+        Base::block(self, open, depth + 1, "block", STATEMENT, Parser::statement);
         let closed = !self.diagnostics[before..]
             .iter()
             .any(|d| d.message.starts_with("unclosed block"));

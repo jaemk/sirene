@@ -151,8 +151,9 @@ more than 64 deep`, which is reported once per diagram (once per rule in a railr
 - Blocks with a closer (flowchart subgraphs, composite states, class namespaces, C4 boundaries,
   ZenUML blocks, DOT subgraphs): a deeper block is not read. Its
   text through the matching closer is one `ERROR` node, so the tree still holds every byte.
-  Blocks left open at the end of the source are one `unclosed` error per kind of block in the
-  shared line parser (`lines::Base`).
+  Blocks left open at the end of the source are one `unclosed` error in the shared line parser
+  (`lines::Base`), on the innermost one's `{` or keyword. A flowchart has one on each open
+  `subgraph`.
 - Block diagrams nest 8 deep, since sizing a block visits its children twice per level.
 - Flowchart subgraphs nest at most 65 deep however they are made, so listing a subgraph as a
   member of another cannot build a deeper chain than blocks can; a member past that is left

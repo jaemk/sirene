@@ -14,7 +14,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "C4Context", word_len);
-    Base::block(&mut p, 0, "boundary", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -124,9 +124,17 @@ impl Parser<'_> {
             } else {
                 self.ws();
             }
+            let open = self.pos;
             self.token(L_BRACE, 1);
             self.end();
-            Base::block(self, depth + 1, "boundary", STATEMENT, Parser::statement);
+            Base::block(
+                self,
+                open,
+                depth + 1,
+                "boundary",
+                STATEMENT,
+                Parser::statement,
+            );
             self.finish();
         } else {
             self.end();

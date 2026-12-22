@@ -25,6 +25,25 @@ fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || !c.is_ascii()
 }
 
+/// The length of a name with `-`, `.`, or `/` inside it, such as `my-node`, at the start of `s`,
+/// which starts with a name of `n` bytes; `None` when it is a plain name. DOT has no such names,
+/// but a letter after the character makes nothing else of it.
+fn joined_name_len(s: &str, n: usize) -> Option<usize> {
+    let joined = |at: usize, next: fn(char) -> bool| {
+        let r = &s[at..];
+        r.starts_with(['-', '.', '/']) && r[1..].starts_with(next)
+    };
+    if !joined(n, is_name_start) {
+        return None;
+    }
+    let mut end = n;
+    while joined(end, is_name_char) {
+        let r = &s[end + 1..];
+        end += 1 + r.find(|c| !is_name_char(c)).unwrap_or(r.len());
+    }
+    Some(end)
+}
+
 /// The length of a numeral such as `-1.5` or `.5` at the start of `s`, or 0.
 fn numeral_len(s: &str) -> usize {
     let sign = usize::from(s.starts_with('-'));
@@ -93,13 +112,16 @@ impl Iterator for Lexer<'_> {
                     error(
                         &mut self.diagnostics,
                         self.at,
-                        src.len(),
+                        self.at + 2,
                         "unclosed comment: expected `*/`",
                     );
                     (COMMENT, r.len())
                 }
             }
-        } else if r.starts_with("->") || r.starts_with("--") {
+        } else if r.starts_with("-->") {
+            // Mermaid's arrow, which `edge_op` reports, like `=>`.
+            (ARROW, 3)
+        } else if r.starts_with("->") || r.starts_with("--") || r.starts_with("=>") {
             (ARROW, 2)
         } else if c == '"' {
             (
@@ -108,7 +130,7 @@ impl Iterator for Lexer<'_> {
                     error(
                         &mut self.diagnostics,
                         self.at,
-                        src.len(),
+                        self.at + 1,
                         "unclosed string: expected `\"`",
                     );
                     r.len()
@@ -121,7 +143,7 @@ impl Iterator for Lexer<'_> {
                     error(
                         &mut self.diagnostics,
                         self.at,
-                        src.len(),
+                        self.at + 1,
                         "unclosed HTML string: expected `>`",
                     );
                     r.len()
@@ -134,6 +156,22 @@ impl Iterator for Lexer<'_> {
         } else if is_name_start(c) {
             let n = r.find(|c: char| !is_name_char(c)).unwrap_or(r.len());
             let word = &r[..n];
+            if let Some(n) = joined_name_len(r, n) {
+                error(
+                    &mut self.diagnostics,
+                    self.at,
+                    self.at + n,
+                    format!("`{}` needs quotes: `\"{}\"`", &r[..n], &r[..n]),
+                );
+                let start = self.at;
+                self.at += n;
+                self.line_start = false;
+                return Some(Tok {
+                    kind: IDENT,
+                    start,
+                    end: self.at,
+                });
+            }
             let kind = if KEYWORDS.iter().any(|kw| word.eq_ignore_ascii_case(kw)) {
                 DOT_KW
             } else {
@@ -239,6 +277,10 @@ pub(crate) fn is_dot(src: &str) -> bool {
     next = it.next();
     if let Some(t) = next.filter(|t| matches!(t.kind, IDENT | NUMBER | STRING | HTML_STRING)) {
         let quoted = t.kind == STRING;
+        // An unclosed one runs to the end, which `parse` reports.
+        if quoted && string_len(&src[t.start..t.end]).is_none() {
+            return true;
+        }
         next = it.next();
         // A quoted ID may continue as `"a" + "b"`.
         while quoted && next.is_some_and(|t| t.kind == PLUS) {
@@ -257,6 +299,10 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     }
     let mut lexer = Lexer::new(src);
     let toks: Vec<Tok> = lexer.by_ref().collect();
+    let unclosed = lexer
+        .diagnostics
+        .last()
+        .is_some_and(|d| d.message.starts_with("unclosed"));
     let mut p = Parser {
         src,
         toks,
@@ -265,6 +311,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
         diagnostics: lexer.diagnostics,
         directed: false,
         depth: 0,
+        unclosed,
     };
     p.builder.start_node(ROOT.into());
     p.trivia();
@@ -293,6 +340,8 @@ struct Parser<'a> {
     directed: bool,
     /// How many subgraphs enclose the statement being parsed.
     depth: usize,
+    /// Whether something left open at the end was reported. Nothing more is reported there.
+    unclosed: bool,
 }
 
 impl Parser<'_> {
@@ -305,6 +354,15 @@ impl Parser<'_> {
         self.toks[self.pos..]
             .iter()
             .find(|t| !t.kind.is_trivia())
+            .map(|t| t.kind)
+    }
+
+    /// The kind of the token after that one.
+    fn peek_second(&self) -> Option<SyntaxKind> {
+        self.toks[self.pos..]
+            .iter()
+            .filter(|t| !t.kind.is_trivia())
+            .nth(1)
             .map(|t| t.kind)
     }
 
@@ -366,9 +424,27 @@ impl Parser<'_> {
     fn error_here(&mut self, message: &str) {
         let (start, end) = match self.peek_tok() {
             Some(t) => (t.start, t.end),
+            None if self.unclosed => return,
             None => (self.src.len(), self.src.len()),
         };
         error(&mut self.diagnostics, start, end, message);
+    }
+
+    /// Reports `message` on the opener at `open` that nothing closes; at the end of the source
+    /// once, not again for each one around it.
+    fn error_unclosed(&mut self, open: usize, message: &str) {
+        if self.peek().is_none() {
+            if self.unclosed {
+                return;
+            }
+            self.unclosed = true;
+        }
+        error(&mut self.diagnostics, open, open + 1, message);
+    }
+
+    /// Where the next token that is not trivia starts.
+    fn next_start(&self) -> usize {
+        self.peek_tok().map_or(self.src.len(), |t| t.start)
     }
 
     /// Expects `kind`, reporting `message` when it is missing.
@@ -440,27 +516,19 @@ impl Parser<'_> {
         if self.at_id() {
             self.id();
         }
+        let open = self.next_start();
         if self.expect(L_BRACE, "expected `{`") {
-            self.stmt_list();
+            self.stmt_list(open);
         }
         self.finish();
     }
 
-    /// Statements up to and including the closing `}`.
-    fn stmt_list(&mut self) {
+    /// Statements up to and including the `}` that closes the `{` at `open`.
+    fn stmt_list(&mut self, open: usize) {
         loop {
             match self.peek() {
                 None => {
-                    // Once for the innermost block, not for each one around it.
-                    let message = "unclosed block: expected `}`";
-                    let end = offset(self.src.len());
-                    let reported = self
-                        .diagnostics
-                        .last()
-                        .is_some_and(|d| d.message == message && d.range == TextRange::empty(end));
-                    if !reported {
-                        self.error_here(message);
-                    }
+                    self.error_unclosed(open, "unclosed block: expected `}`");
                     return;
                 }
                 Some(R_BRACE) => {
@@ -503,6 +571,11 @@ impl Parser<'_> {
             self.port();
             self.finish();
             self.after_operand(checkpoint);
+        } else if self.at(COMMA) {
+            self.error_here("unexpected `,`; an edge to several nodes is `a -> {b c}`");
+            self.start(ERROR);
+            self.bump();
+            self.finish();
         } else {
             self.skip_until(
                 &[],
@@ -611,8 +684,9 @@ impl Parser<'_> {
                 self.id();
             }
         }
+        let open = self.next_start();
         if self.expect(L_BRACE, "expected `{`") {
-            self.stmt_list();
+            self.stmt_list(open);
         }
         self.finish();
         self.depth -= 1;
@@ -661,11 +735,19 @@ impl Parser<'_> {
     fn attr_lists(&mut self) {
         while self.at(L_BRACKET) {
             self.start(DOT_ATTR_LIST);
+            let open = self.next_start();
             self.bump();
             loop {
                 match self.peek() {
                     None | Some(L_BRACE | R_BRACE | DOT_KW) => {
-                        self.error_here("unclosed attribute list: expected `]`");
+                        self.error_unclosed(open, "unclosed attribute list: expected `]`");
+                        break;
+                    }
+                    // A node of the next statement.
+                    Some(IDENT | NUMBER | STRING | HTML_STRING)
+                        if matches!(self.peek_second(), Some(ARROW | L_BRACKET)) =>
+                    {
+                        self.error_unclosed(open, "unclosed attribute list: expected `]`");
                         break;
                     }
                     Some(R_BRACKET) => {
@@ -791,14 +873,58 @@ mod tests {
             e("digraph { a -> }"),
             ["expected a node or subgraph after the edge operator"]
         );
+        assert_eq!(e("digraph { \"a }"), ["unclosed string: expected `\"`"]);
+        let at = |s: &str| -> Vec<_> {
+            let found = parse(s).1;
+            found
+                .iter()
+                .map(|d| (s[d.range].to_owned(), d.message.clone()))
+                .collect()
+        };
+        let list = "unclosed attribute list: expected `]`".to_owned();
+        assert_eq!(at("digraph { a [b=c"), [("[".to_owned(), list.clone())]);
+        // The next statement is read.
+        let src = "digraph {\n a -> b [color=red\n c -> d\n e [color=red\n f [color=red]\n}";
+        assert_eq!(tree(src).0.matches("DOT_EDGE_STMT@").count(), 2);
         assert_eq!(
-            e("digraph { \"a }"),
-            [
-                "unclosed string: expected `\"`",
-                "unclosed block: expected `}`"
-            ]
+            at(src),
+            [("[".to_owned(), list.clone()), ("[".to_owned(), list)]
         );
+        // One error, whatever an unclosed string, HTML string, or comment is in.
+        for src in [
+            "digraph \"x {\n a -> b\n}",
+            "digraph { a [label=\"x]; }",
+            "digraph { a [label=<x] }",
+            "digraph { a -> /* b }",
+        ] {
+            assert!(is_dot(src), "{src}");
+            assert_eq!(at(src).len(), 1, "{src}: {:?}", at(src));
+        }
         assert_eq!(e("digraph { node }"), ["expected `[` and attributes"]);
+        // Mermaid's arrows and names with other characters are read as meant.
+        for (src, message) in [
+            ("digraph { a --> b }", "`-->` in a `digraph`: expected `->`"),
+            ("digraph { a=>b }", "`=>` in a `digraph`: expected `->`"),
+            ("graph { a --> b }", "`-->` in a `graph`: expected `--`"),
+            (
+                "digraph { my-node-2 -> b }",
+                "`my-node-2` needs quotes: `\"my-node-2\"`",
+            ),
+            ("digraph { a.b->src/x.y }", "`a.b` needs quotes: `\"a.b\"`"),
+            (
+                "digraph { a -> b, c }",
+                "unexpected `,`; an edge to several nodes is `a -> {b c}`",
+            ),
+        ] {
+            let (t, d) = tree(src);
+            assert_eq!(d[0], message, "{src}");
+            assert_eq!(d.len(), 1 + usize::from(src.contains('/')), "{src}: {d:?}");
+            assert_eq!(t.matches("DOT_EDGE_STMT@").count(), 1, "{src}");
+        }
+        assert!(is_dot("digraph my-graph { a }"));
+        // Two nodes, as in Graphviz.
+        assert!(e("digraph { a-1 }").is_empty());
+        assert!(e("graph { a--b c--d }").is_empty());
         assert_eq!(
             e("digraph { = }"),
             ["expected a node, edge, attribute, or subgraph statement"]

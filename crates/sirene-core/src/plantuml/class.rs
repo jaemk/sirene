@@ -348,7 +348,7 @@ impl Lower {
             let i = self.class(&id_of(target), line.range_of(target.trim()));
             return self.add_member(i, member);
         }
-        self.error(line.range, STATEMENT);
+        self.error(line.range, lines::unread(&line.text, STATEMENT));
     }
 
     /// `hide`/`show` of members, empty members, circles, and stereotypes; `false` for the
@@ -545,11 +545,19 @@ impl Lower {
                 break;
             } else {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                self.warn(
-                    line.range_of(&rest[..end]),
-                    format!("`{}` is not drawn; ignoring it", &rest[..end]),
-                );
+                let word = &rest[..end];
                 rest = rest[end..].trim_start();
+                if rest.is_empty() && lines::is_arrow(word) {
+                    self.error(
+                        line.range_of(word),
+                        format!("expected a name after `{word}`"),
+                    );
+                } else {
+                    self.warn(
+                        line.range_of(word),
+                        format!("`{word}` is not drawn; ignoring it"),
+                    );
+                }
             }
         }
         if body {

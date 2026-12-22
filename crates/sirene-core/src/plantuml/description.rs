@@ -334,7 +334,7 @@ impl Lower {
         if t.starts_with([':', '(', '[']) {
             return self.declare(line, t, "", None, cursor);
         }
-        self.error(line.range, STATEMENT);
+        self.error(line.range, lines::unread(&line.text, STATEMENT));
     }
 
     /// `skinparam actorStyle awesome` or `hollow`; `false` for the settings that are not drawn.
@@ -555,11 +555,16 @@ impl Lower {
                 break;
             } else {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                self.warn(
-                    range_of(&rest[..end]),
-                    format!("`{}` is not drawn; ignoring it", &rest[..end]),
-                );
+                let word = &rest[..end];
                 rest = rest[end..].trim_start();
+                if rest.is_empty() && lines::is_arrow(word) {
+                    self.error(range_of(word), format!("expected a name after `{word}`"));
+                } else {
+                    self.warn(
+                        range_of(word),
+                        format!("`{word}` is not drawn; ignoring it"),
+                    );
+                }
             }
         }
         decor
@@ -979,8 +984,9 @@ mod tests {
         );
         assert_eq!(shape(&g, "N"), Shape::Note);
         assert_eq!(g.edges[0].label.as_ref().unwrap().text, "x");
-        let (_, d) =
-            lower_src("actor\n}\nwhat is this\nactor A ?\nA -[wavy]-> B\ncomponent C [\n  open\n");
+        let (_, d) = lower_src(
+            "actor\n}\nwhat is this\nactor A ?\n[A] -->\nA -[wavy]-> B\ncomponent C [\n  open\n",
+        );
         assert_eq!(
             d,
             [
@@ -988,6 +994,7 @@ mod tests {
                 "`}` without a `{` to close",
                 STATEMENT,
                 "`?` is not drawn; ignoring it",
+                "expected a name after `-->`",
                 "`-[wavy]->`: style `wavy` is not drawn; ignoring it",
                 "unclosed `[`: expected `]`",
             ]
