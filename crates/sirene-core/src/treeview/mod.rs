@@ -200,6 +200,7 @@ fn entry(n: &SyntaxNode) -> Option<Entry> {
     let mut named = false;
     for t in tokens(n) {
         let s = t.text();
+        annotate(&mut e, t.kind(), s);
         match t.kind() {
             STRING => {
                 e.name = s[1..s.len() - 1].to_owned();
@@ -209,14 +210,6 @@ fn entry(n: &SyntaxNode) -> Option<Entry> {
                 e.name = s.to_owned();
                 named = true;
             }
-            CLASS_SHORTHAND => e.class = Some(s[3..].trim().to_owned()),
-            TREE_ICON => {
-                let name = &s[5..s.len() - 1];
-                e.icon = Some(if name.is_empty() { "none" } else { name }.to_owned());
-            }
-            TREE_DESC => {
-                e.description = Some(s[2..].trim().to_owned()).filter(|d| !d.is_empty());
-            }
             _ => {}
         }
     }
@@ -225,6 +218,42 @@ fn entry(n: &SyntaxNode) -> Option<Entry> {
         e.directory = true;
     }
     named.then_some(e)
+}
+
+/// Sets what an annotation token `s` says about `e`.
+fn annotate(e: &mut Entry, kind: crate::syntax::SyntaxKind, s: &str) {
+    match kind {
+        CLASS_SHORTHAND => e.class = Some(s[3..].trim().to_owned()),
+        TREE_ICON => {
+            let name = &s[5..s.len() - 1];
+            e.icon = Some(if name.is_empty() { "none" } else { name }.to_owned());
+        }
+        TREE_DESC => {
+            e.description = Some(s[2..].trim().to_owned()).filter(|d| !d.is_empty());
+        }
+        _ => {}
+    }
+}
+
+/// Splits a name, bare or in double quotes, from the annotations after it, for PlantUML's file
+/// trees (PFILES-1): an entry with the annotations and no name, the name, and what could not
+/// be read.
+pub(crate) fn annotated(s: &str) -> (Entry, &str, &str) {
+    let quoted = s.strip_prefix('"').and_then(|r| r.split_once('"'));
+    let (name, rest) = quoted.unwrap_or_else(|| s.split_at(parser::bare_len(s)));
+    let mut e = Entry::default();
+    let rest = annotations(&mut e, rest);
+    (e, name, rest)
+}
+
+/// Sets the annotations at the start of `rest` on `e`, and returns what follows them.
+pub(crate) fn annotations<'a>(e: &mut Entry, mut rest: &'a str) -> &'a str {
+    while let Some((kind, n)) = parser::annotation_len(rest) {
+        let r = rest.trim_start_matches([' ', '\t']);
+        annotate(e, kind, &r[..n]);
+        rest = &r[n..];
+    }
+    rest.trim()
 }
 
 /// The largest `treeView` size setting, in pixels.

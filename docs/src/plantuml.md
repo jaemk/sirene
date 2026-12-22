@@ -57,6 +57,38 @@ bars (`A -> B ++ #pink`, `activate A #pink`), notes (`note left #yellow : text`)
 (`alt#gold #aqua text`, `else #pink`). `& C -> D` draws a message in the row of the one before it.
 `autoactivate on` activates the target of each message until `autoactivate off`.
 
+## Gantt charts and mindmaps
+
+`[Task] is colored in Lavender/LightBlue` sets a bar's fill and outline.
+`2026-01-05 to 2026-01-09 are colored in salmon`, `2026-01-05 and 9 days are ...`,
+`then 10 days are ...`, and `saturday are ...` color days behind the bars. Mindmap lines take
+`*`, `#`, `+`, or `-` marks, and `**[#orange] text` fills a node.
+
+```plantuml
+@startgantt
+Project starts 2026-01-05
+[Design] lasts 4 days
+[Design] is colored in Lavender/SlateBlue
+then [Build] lasts 6 days
+2026-01-08 to 2026-01-09 are colored in salmon
+@endgantt
+```
+
+## File trees
+
+`@startfiles` takes paths from the root (`/src/main.rs`), indented names, or the output of `tree`
+pasted as it is. `:::highlight`, `icon(name)`, and `## text` may follow a name.
+
+```plantuml
+@startfiles
+.
+├── src/
+│   ├── main.rs :::highlight ## the entry point
+│   └── lib.rs
+└── Cargo.toml
+@endfiles
+```
+
 ## Salt
 
 `@startsalt` draws a `{ ... }` grid: `|` between columns and a line per row. Cells are text,
@@ -167,8 +199,9 @@ These are evaluated before the diagram is read: `!define NAME value`, `!define N
 `!definelong` ... `!enddefinelong`, `!undef`, `$variable = value` (also `!$variable = value`,
 `?=`, and `!global`), `!if`, `!ifdef`, `!ifndef`, `!elseif`, `!else`, `!endif`, `!while` ...
 `!endwhile`, `!function` and `!procedure` with `!return` (also the one-line
-`!function $f($a) !return $a + 1`), and the builtins `%strlen`, `%substr`, `%upper`, `%lower`,
-`%string`, `%intval`, `%not`, `%true`, `%false`, `%newline`, `%variable_exists`, and
+`!function $f($a) !return $a + 1`), and the builtins `%strlen`, `%substr`, `%strpos`, `%upper`,
+`%lower`, `%string`, `%intval`, `%boolval`, `%not`, `%true`, `%false`, `%chr`, `%ord`, `%mod`,
+`%dec2hex`, `%hex2dec`, `%newline` (also `%n` and `%breakline`), `%variable_exists`, and
 `%function_exists`. Expressions have integers, strings, `+ - * /`, comparisons, `&&`, `||`, and
 `!`. Another `%name(...)` is an error in an expression and a warning in text, where it is kept
 as written. A `%name(...)` call in text is evaluated whether or not the document has other

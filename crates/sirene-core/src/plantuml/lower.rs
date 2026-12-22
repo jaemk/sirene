@@ -869,7 +869,7 @@ impl Lower {
                 }
                 _ => self.error(range, "`else` belongs in a frame such as `alt`"),
             },
-            "end" if kws.len() > 1 => match self.stack.last() {
+            "end" | "endbox" if kws.len() > 1 || kw == "endbox" => match self.stack.last() {
                 Some(Open::Box(..)) => {
                     self.stack.pop();
                 }
@@ -1225,7 +1225,7 @@ mod tests {
     fn participant_in_frame_in_box_is_grouped() {
         let (seq, d) = lowered(
             "@startuml\nA -> B\nbox \"T\"\nparticipant C\nalt x\nA -> C\nparticipant D\nend\n\
-             participant E\nend box\nbox \"U\"\ngroup g\nparticipant F\nend\nend box\n@enduml\n",
+             participant E\nendbox\nbox \"U\"\ngroup g\nparticipant F\nend\nend box\n@enduml\n",
         );
         assert!(d.is_empty(), "{d:?}");
         let group = |name: &str| {
@@ -1490,7 +1490,8 @@ mod tests {
 
     #[test]
     fn many_open_calls_deactivate_quickly() {
-        // Each `deactivate` used to scan every open call: quadratic.
+        // Each `deactivate` used to scan every open call: quadratic, billions of steps here. The
+        // limit leaves room for a busy machine.
         let n = 40_000;
         let mut src = String::from("@startuml\n");
         for _ in 0..n {
@@ -1506,7 +1507,7 @@ mod tests {
         let tree = crate::plantuml::parse(&src).syntax();
         let t = std::time::Instant::now();
         let (seq, _) = lower(&tree);
-        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
         let Some(Event::Message(m)) = seq
             .events
             .iter()

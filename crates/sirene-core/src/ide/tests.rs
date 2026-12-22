@@ -157,7 +157,7 @@ fn plantuml_directives_settings_and_colors() {
     let got = labels("@startuml\n!def|\n@enduml", None);
     assert_eq!(got, ["!define", "!definelong"]);
     let got = labels("@startuml\nA -> B : %str|\n@enduml", None);
-    assert_eq!(got, ["%strlen", "%string"]);
+    assert_eq!(got, ["%strlen", "%string", "%strpos"]);
     let got = labels("@startuml\nskinparam ArrowC|\n@enduml", None);
     assert_eq!(got, ["ArrowColor"]);
     let got = labels("@startuml\nskinparam Backg|\n@enduml", None);

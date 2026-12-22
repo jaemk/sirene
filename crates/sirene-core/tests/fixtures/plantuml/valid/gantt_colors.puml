@@ -1,0 +1,12 @@
+@startgantt
+Project starts 2026-01-05
+saturday are closed
+sunday are closed
+[Design] lasts 3 days
+[Design] is colored in Lavender/LightBlue
+then [Code] lasts 5 days and is colored in Coral
+2026-01-07 to 2026-01-08 are colored in salmon
+2026-01-12 and 1 day are colored in lightgreen
+then 2 days are colored in lightblue
+today is 9 days after start and is colored in #AAF
+@endgantt

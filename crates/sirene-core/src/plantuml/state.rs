@@ -102,6 +102,9 @@ fn stereotype_shape(s: &str, name: &str) -> Option<(Shape, Label)> {
         "history" => (Shape::Circle, Label::plain("H")),
         "history*" => (Shape::Circle, Label::plain("H*")),
         "entrypoint" | "exitpoint" => (Shape::Circle, Label::plain(name)),
+        "inputpin" | "outputpin" | "expansioninput" | "expansionoutput" => {
+            (Shape::Rect, Label::plain(name))
+        }
         _ => return None,
     })
 }

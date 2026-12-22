@@ -1027,7 +1027,7 @@ pub(super) fn text_on(fill: Color, theme: &Theme) -> Color {
 }
 
 /// The WCAG contrast ratio of two opaque colors, from 1 to 21.
-fn contrast(a: Color, b: Color) -> f32 {
+pub(super) fn contrast(a: Color, b: Color) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }

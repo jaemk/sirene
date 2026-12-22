@@ -26,8 +26,10 @@ target. `[H]` and `[H*]` are the shallow and deep history of the enclosing state
 
 `<<choice>>` is a diamond, `<<fork>>` and `<<join>>` a bar, `<<start>>` and `<<end>>` the
 start and end circles, `<<history>>` and `<<history*>>` a circle with `H` or `H*`, and
-`<<entryPoint>>` and `<<exitPoint>>` a circle with the name. Other stereotypes are warnings, and
-the state is drawn plain.
+`<<entryPoint>>` and `<<exitPoint>>` a circle with the name. `<<inputPin>>`, `<<outputPin>>`,
+`<<expansionInput>>`, and `<<expansionOutput>>` are a square-cornered box with the name, inside
+the composite state and not on its border. Other stereotypes are warnings, and the state is
+drawn plain.
 
 ## PSTA-4 Descriptions and colors
 

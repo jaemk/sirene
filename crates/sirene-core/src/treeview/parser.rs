@@ -72,7 +72,7 @@ fn metadata(t: &str) -> bool {
 
 /// The length of a bare name: up to the end of the line or an annotation (` :::class`,
 /// ` icon(`, or ` ##`), without trailing whitespace.
-fn bare_len(s: &str) -> usize {
+pub(super) fn bare_len(s: &str) -> usize {
     let line = &s[..crate::lines::line_len(s)];
     let mut end = line.len();
     for (i, c) in line.char_indices() {
@@ -96,7 +96,7 @@ fn stops(s: &str) -> bool {
 }
 
 /// An annotation at `s`, after its leading whitespace: its kind and its length.
-fn annotation_len(s: &str) -> Option<(crate::syntax::SyntaxKind, usize)> {
+pub(super) fn annotation_len(s: &str) -> Option<(crate::syntax::SyntaxKind, usize)> {
     let ws = crate::lines::ws_len(s);
     if ws == 0 {
         return None;

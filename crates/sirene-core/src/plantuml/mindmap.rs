@@ -68,7 +68,11 @@ impl Reader {
         if wbs && t.starts_with('(') && self.arrow(line) {
             return;
         }
-        let Some(c) = t.chars().next().filter(|c| matches!(c, '*' | '+' | '-')) else {
+        let Some(c) = t
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '*' | '+' | '-' | '#'))
+        else {
             return self.d.push(Diagnostic::new(line.range, STATEMENT));
         };
         let stars = t.len() - t.trim_start_matches(c).len();
@@ -278,12 +282,6 @@ pub(crate) fn lower_mindmap(root: &SyntaxNode) -> (Mindmap, Vec<Diagnostic>) {
                 continue;
             }
         };
-        if item.color.is_some() {
-            r.d.push(Diagnostic::warning(
-                item.range,
-                "node colors are not drawn in mindmaps; ignoring it",
-            ));
-        }
         let i = map.nodes.len();
         let (depth, section) = match parent {
             Some(p) => {
@@ -321,6 +319,7 @@ pub(crate) fn lower_mindmap(root: &SyntaxNode) -> (Mindmap, Vec<Diagnostic>) {
             children: Vec::new(),
             depth,
             section,
+            color: item.color.clone(),
         });
         if let Some(p) = parent {
             map.nodes[p].children.push(i);
@@ -440,6 +439,24 @@ mod tests {
         };
         assert_eq!(m.nodes[0].children, [1, 3]);
         assert_eq!(m.nodes[1].children, [2]);
+    }
+
+    #[test]
+    fn mindmap_headings_and_colors() {
+        let (diagram, d) =
+            lower("@startmindmap\n# r\n##[#Orange] a\n###[#red]_ b\n## c\n@endmindmap\n");
+        assert!(d.is_empty(), "{d:?}");
+        let Diagram::Mindmap(m) = &diagram else {
+            panic!("not a mindmap")
+        };
+        assert_eq!(m.nodes[0].children, [1, 3]);
+        assert_eq!(m.nodes[1].children, [2]);
+        let colors: Vec<_> = m.nodes.iter().map(|n| n.color.as_deref()).collect();
+        assert_eq!(colors, [None, Some("#ffa500"), Some("#ff0000"), None]);
+        let theme = &crate::scene::Theme::LIGHT;
+        let scene = diagram.scene(&crate::scene::Approx, theme).unwrap();
+        let svg = crate::scene::svg::write(&scene);
+        assert!(svg.contains("#ffa500") && svg.contains("#ff0000"), "{svg}");
     }
 
     #[test]

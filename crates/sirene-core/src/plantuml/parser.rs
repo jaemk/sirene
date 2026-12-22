@@ -55,6 +55,7 @@ const KEYWORDS: &[&str] = &[
     "critical",
     "group",
     "end",
+    "endbox",
     "box",
     "hide",
     "show",
@@ -907,6 +908,7 @@ impl Parser<'_> {
                 }
                 self.eol();
             }
+            "endbox" => self.eol(),
             _ => self.rest_of_line(TEXT),
         }
         self.finish();

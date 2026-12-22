@@ -1,0 +1,10 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startmindmap\n# Trip\n##[#Orange] Travel\n###[#lightgreen]_ Train\n### Car\n## Food\n@endmindmap\n"
+---
+
+(Trip)
+├── (Travel)
+│   ├── Train
+│   └── (Car)
+└── (Food)

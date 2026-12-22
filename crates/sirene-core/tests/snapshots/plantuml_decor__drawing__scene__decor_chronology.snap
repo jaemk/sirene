@@ -14,7 +14,7 @@ text "2024-01-15" (68.0, 108.0) #ffffff
 path 9 points (16.0, 168.0)-(120.0, 208.0) fill stroke
 text "Freeze" (68.0, 188.0) #222222
 path 9 points (132.0, 88.0)-(236.0, 128.0) fill
-text "2024-02-01" (184.0, 108.0) #ffffff
+text "2024-02-01" (184.0, 108.0) #222222
 path 9 points (132.0, 168.0)-(236.0, 208.0) fill stroke
 text "Ship" (184.0, 188.0) #222222
 path 4 points (16.0, 232.0)-(208.4, 268.0) fill stroke
