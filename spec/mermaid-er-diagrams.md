@@ -13,12 +13,17 @@ corpus under `crates/sirene-core/tests/fixtures/er/` (LANGS-6).
   `zero or one`, `one or zero`, `zero or more`, `zero or many`, `one or more`, `one or many`,
   `only one`, `many(0)`, `many(1)`, `many`, `one`, `0+`, `1+`, `1`, joined by `to` (identifying)
   or `optionally to` (non-identifying), the words separated by any whitespace, tabs
-  included. The label after `:` may be quoted.
+  included. Symbols and words mix (`1--o{`, `0+ .. one`), and `u` at the left is Mermaid's
+  parent marker. The label after `:` may be quoted.
 - Entities: `A`, `"Quoted name"`, an alias `A[Alias]` or `A["Alias"]`, and attribute blocks
   `A { string name PK, FK "comment" }`, one attribute per line: type, name, keys (`PK`, `FK`,
-  `UK`, comma separated), and an optional quoted comment. `~T~` in a type is `<T>`.
-- `direction`, `classDef`, `class A,B name`, `A:::name` (also in a relationship), `style`;
-  applied once every entity exists.
+  `UK`, comma separated), and an optional quoted comment. `~T~` in a type is `<T>` and may hold
+  spaces, as may a type in backticks.
+- `subgraph name`, `subgraph "name"`, or either with `[title]`, up to its `end`, nested. The
+  tree keeps the statements flat: a `SUBGRAPH_HEADER`, its statements, and a `SUBGRAPH_END`.
+  `end` is a keyword only while a subgraph is open.
+- `direction` (a subgraph's own inside one), `classDef`, `class A,B name,name`,
+  `A:::name,name` (also in a relationship), `style`; applied once every entity exists.
 - Comments, directives, frontmatter `title`, `accTitle`, `accDescr`.
 
 The parser shares the line-oriented machinery of the state and class parsers (`crate::lines`)
@@ -33,6 +38,13 @@ a plain box. A relationship is an edge with crow's-foot markers at both ends (`A
 `One`, `ZeroMany`, `OneMany`), dotted when non-identifying, labeled in the middle. Every entity
 named is drawn, even in an incomplete relationship. Styling of an unknown entity is a warning.
 Tests: `relationships`, `attributes`, `names_and_styling`.
+
+A subgraph is a `Subgraph` holding the entities and subgraphs named in it. The first to name an
+entity keeps it, except that one nested inside takes it over, as in Mermaid, where inner
+subgraphs close first; naming it in another is a warning. An entity named like a subgraph is that
+subgraph, so relationships, `class`, and `style` can name one. A relationship between a subgraph
+and something in it is a warning and not drawn (LAYOUT-2). The parent marker is
+`Arrow::Diamond`. Tests: `subgraphs`, `snapshots`.
 
 ## MER-3 Layout and drawing
 

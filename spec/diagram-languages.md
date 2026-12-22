@@ -223,7 +223,8 @@ parser property tests and for a replay of the fuzz corpora.
 
 Detection recognizes Mermaid frontmatter, comments, and directives using the parser's recovery
 boundaries. A recognized Mermaid header takes precedence over PlantUML markers in frontmatter.
-The closing frontmatter delimiter starts at column one, so an indented `---` stays in the block.
+The closing frontmatter delimiter is indented as the opening one is, so a deeper `---` stays in
+the block, and frontmatter indented as a whole (a template literal) is read.
 An unclosed directive recovers as specified in LANGS-13. Explicit language selection still overrides
 detection, and PlantUML markers following leading text remain detectable. Combined diagnostics
 are stably ordered by source offset before the display limit and its summary are applied.

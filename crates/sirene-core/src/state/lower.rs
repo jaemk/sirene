@@ -534,15 +534,18 @@ impl Lowerer {
     }
 
     fn class(&mut self, stmt: &SyntaxNode) {
-        let (Some(ids), Some(class)) = (child(stmt, ID_LIST), token(stmt, IDENT)) else {
+        let Some(ids) = child(stmt, ID_LIST) else {
             return;
         };
+        let classes: Vec<SyntaxToken> = tokens(stmt).filter(|t| t.kind() == IDENT).collect();
         for t in tokens(&ids).filter(|t| t.kind() == IDENT) {
-            self.styling.push((
-                t.text().to_owned(),
-                Styling::Class(class.text().to_owned()),
-                t.text_range(),
-            ));
+            for class in &classes {
+                self.styling.push((
+                    t.text().to_owned(),
+                    Styling::Class(class.text().to_owned()),
+                    t.text_range(),
+                ));
+            }
         }
     }
 

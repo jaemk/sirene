@@ -96,6 +96,7 @@ impl Parser<'_> {
             return;
         }
         self.token(IDENT, n);
+        self.gap_before('(');
         if !junction && self.rest().starts_with('(') {
             self.start(SHAPE);
             self.token(L_PAREN, 1);
@@ -111,13 +112,14 @@ impl Parser<'_> {
             self.token(R_PAREN, 1);
             self.finish();
         }
+        self.gap_before('[');
         if !junction && self.rest().starts_with('[') {
             self.start(LABEL);
             self.token(L_BRACKET, 1);
             let r = self.rest();
             let line = crate::lines::line_len(r);
-            let text = if r.starts_with('"') {
-                r[1..line].find('"').map(|i| (STRING, i + 2))
+            let text = if let Some(n) = crate::lines::quoted_len(r) {
+                Some((STRING, n))
             } else {
                 r[..line].find(']').map(|i| (TEXT, i))
             };
@@ -153,6 +155,14 @@ impl Parser<'_> {
         }
         self.end();
         self.finish();
+    }
+
+    /// The whitespace ahead, when `next` follows it.
+    fn gap_before(&mut self, next: char) {
+        let r = self.rest();
+        if r[crate::lines::ws_len(r)..].starts_with(next) {
+            self.ws();
+        }
     }
 
     /// `align row|column a b ...`.
@@ -260,9 +270,13 @@ impl Parser<'_> {
             self.start(EDGE_LABEL);
             let r = self.rest();
             let line = crate::lines::line_len(r);
-            match r[..line].find("]-") {
-                Some(n) => {
-                    self.token(TEXT, n);
+            let quoted = crate::lines::quoted_len(r).filter(|n| r[*n..].starts_with("]-"));
+            let text = quoted
+                .map(|n| (STRING, n))
+                .or_else(|| r[..line].find("]-").map(|n| (TEXT, n)));
+            match text {
+                Some((kind, n)) => {
+                    self.token(kind, n);
                     self.finish();
                     self.token(STROKE, 2);
                     true
@@ -318,6 +332,26 @@ mod tests {
         assert_eq!(t.matches("METADATA@").count(), 1);
         assert_eq!(t.matches("EDGE_LABEL@").count(), 1);
         assert_eq!(t.matches("SETTING_STMT@").count(), 1);
+    }
+
+    #[test]
+    fn titles_on_the_header_line_and_quoted_labels() {
+        let (t, d) = tree(
+            "architecture-beta title T\nservice a (server) [\"The \\\"Main\\\" API\"]\n\
+             service b['It\\'s']\na:R -[\"uses it\"]- L:b\n",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("STRING@").count(), 3, "{t}");
+        let (a, _) = super::super::parse(
+            "architecture-beta title T\nservice a[\"The \\\"Main\\\" API\"]\nservice b['It\\'s']\n\
+             a:R -[\"uses it\"]- L:b\n",
+        )
+        .lower();
+        assert_eq!(a.chart.title.as_deref(), Some("T"));
+        let labels: Vec<&str> = a.chart.nodes.iter().map(|n| n.label.text.as_str()).collect();
+        assert_eq!(labels, ["The \"Main\" API", "It's"]);
+        let edge = a.chart.edges[0].label.as_ref().map(|l| l.text.as_str());
+        assert_eq!(edge, Some("uses it"));
     }
 
     #[test]

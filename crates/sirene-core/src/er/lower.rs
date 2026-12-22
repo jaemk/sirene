@@ -1,15 +1,16 @@
 //! Lowers an ER diagram syntax tree to the graph model (MER-2).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
-use super::parser::WORDS;
+use super::parser::{Relation, WORDS, relation};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
-    Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Row, Shape, Stroke, Style,
+    Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Row, Shape, Stroke, Style, Subgraph,
 };
 use crate::flowchart::{formula, text};
+use crate::lines::{MAX_DEPTH, too_deep};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -26,9 +27,19 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         match stmt.kind() {
             DIRECTION_STMT => {
                 if let Some(d) = text_of(&stmt, DIR).and_then(|d| Direction::from_text(&d)) {
-                    l.chart.direction = d;
+                    match l.open.last() {
+                        // Inside a subgraph it is that subgraph's own.
+                        Some(&(g, _)) => {
+                            if let Some(g) = g.and_then(|g| l.chart.subgraphs.get_mut(g)) {
+                                g.direction = Some(d);
+                            }
+                        }
+                        None => l.chart.direction = d,
+                    }
                 }
             }
+            SUBGRAPH_HEADER => l.subgraph(&stmt),
+            SUBGRAPH_END => l.end(&stmt),
             ENTITY => l.entity(&stmt),
             RELATION_STMT => l.relation(&stmt),
             CLASSDEF_STMT => l.class_def(&stmt),
@@ -78,36 +89,25 @@ fn marker(symbol: &str) -> Arrow {
 
 /// The two ends and line of a relationship token, symbols or words (MER-1).
 pub(crate) fn relationship(rel: &str) -> (Arrow, Stroke, Arrow) {
-    // `1\tto\t1` is six ASCII bytes too: the symbol form has no whitespace.
-    if rel.len() == 6 && rel.is_ascii() && !rel.contains(char::is_whitespace) {
-        let stroke = if &rel[2..4] == "--" {
-            Stroke::Normal
-        } else {
-            Stroke::Dotted
-        };
-        return (marker(&rel[..2]), stroke, marker(&rel[4..]));
-    }
+    let Some((Relation { start, dotted, end }, _)) = relation(rel) else {
+        return (Arrow::One, Stroke::Normal, Arrow::One);
+    };
+    // Mermaid's lexer ignores case.
     let card = |s: &str| -> Arrow {
+        if s.eq_ignore_ascii_case("u") {
+            return Arrow::Diamond;
+        }
         WORDS
             .iter()
-            .find(|(w, _)| s.trim() == *w)
-            .map_or(Arrow::One, |(_, sym)| marker(sym))
+            .find(|(w, _)| s.eq_ignore_ascii_case(w))
+            .map_or_else(|| marker(s), |(_, sym)| marker(sym))
     };
-    // The words may be separated by any whitespace.
-    // Mermaid's lexer ignores case.
-    let rel = rel
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
-    let rel = rel.as_str();
-    let (sep, stroke) = if rel.contains(" optionally to ") {
-        (" optionally to ", Stroke::Dotted)
+    let stroke = if dotted {
+        Stroke::Dotted
     } else {
-        (" to ", Stroke::Normal)
+        Stroke::Normal
     };
-    let (a, b) = rel.split_once(sep).unwrap_or((rel, ""));
-    (card(a), stroke, card(b))
+    (card(start), stroke, card(end))
 }
 
 #[derive(Default)]
@@ -119,6 +119,17 @@ struct Lowerer {
     class_index: HashMap<String, usize>,
     /// `:::`, `class`, and `style`, applied once every entity exists.
     styling: Vec<(String, Styling, TextRange)>,
+    /// The subgraphs waiting for their `end`, with the range of each header: an index in the
+    /// chart's, or `None` for one that is not drawn (nested too deep, or in itself).
+    open: Vec<(Option<usize>, TextRange)>,
+    /// Subgraph ids to indexes in the chart's subgraphs.
+    subgraph_index: HashMap<String, usize>,
+    /// The subgraph each entity and subgraph is in.
+    owners: HashMap<String, usize>,
+    /// Members already reported as belonging to another subgraph, by member and subgraph.
+    told: HashSet<(String, usize)>,
+    /// Whether the nesting limit was reported.
+    deep: bool,
 }
 
 enum Styling {
@@ -137,7 +148,105 @@ impl Lowerer {
             .extend(formula::check_label(Some(tok), label, tok.text_range()));
     }
 
-    /// The entity an `ENTITY_REF` names, created if new, with its alias and `:::` class.
+    /// Opens a subgraph: a new one, or one with the same id again, inside the one open.
+    fn subgraph(&mut self, stmt: &SyntaxNode) {
+        let range = stmt.text_range();
+        let names: Vec<SyntaxToken> = tokens(stmt)
+            .filter(|t| matches!(t.kind(), IDENT | STRING | TEXT))
+            .collect();
+        let Some(id) = names.first().map(name) else {
+            return;
+        };
+        let index = self.subgraph_index.get(&id).copied();
+        let in_itself =
+            index.is_some_and(|i| self.open.iter().any(|(g, _)| *g == Some(i)));
+        if self.open.len() >= MAX_DEPTH {
+            if !std::mem::replace(&mut self.deep, true) {
+                self.diagnostics
+                    .push(Diagnostic::new(range, too_deep("subgraphs", MAX_DEPTH)));
+            }
+            self.open.push((None, range));
+            return;
+        }
+        if in_itself {
+            self.warning(range, format!("subgraph `{id}` cannot be nested in itself"));
+            self.open.push((None, range));
+            return;
+        }
+        // The title is the text in brackets, else the name.
+        let title = names.get(1).or(names.first());
+        let label = Label::plain(title.map(|t| name(t).trim().to_owned()).unwrap_or_default());
+        if let Some(t) = title {
+            self.check(t, &label);
+        }
+        self.place(&id, range);
+        let i = index.unwrap_or_else(|| {
+            let i = self.chart.subgraphs.len();
+            (self.chart.subgraphs).push(Subgraph::new(id.clone(), label, range));
+            self.subgraph_index.insert(id, i);
+            i
+        });
+        self.open.push((Some(i), range));
+    }
+
+    /// Closes the innermost subgraph.
+    fn end(&mut self, stmt: &SyntaxNode) {
+        if let Some((Some(g), header)) = self.open.pop()
+            && let Some(g) = self.chart.subgraphs.get_mut(g)
+            && g.range == header
+        {
+            g.range = header.cover(stmt.text_range());
+        }
+    }
+
+    /// Whether `inner` is in subgraph `outer`, at any depth.
+    fn inside(&self, inner: &str, outer: &str) -> bool {
+        // Each step goes one subgraph out, and no subgraph is placed in its own descendant.
+        let mut at = inner;
+        while let Some(owner) = self.owners.get(at).and_then(|&g| self.chart.subgraphs.get(g)) {
+            if owner.id == outer {
+                return true;
+            }
+            at = &owner.id;
+        }
+        false
+    }
+
+    /// Puts the entity or subgraph `id`, named at `range`, in the innermost open subgraph. The
+    /// first subgraph to name it keeps it, except that one inside that takes it over, as in
+    /// Mermaid, where inner subgraphs close first.
+    fn place(&mut self, id: &str, range: TextRange) {
+        let Some(g) = self.open.iter().rev().find_map(|&(g, _)| g) else {
+            return;
+        };
+        let Some(group) = self.chart.subgraphs.get(g).map(|s| s.id.clone()) else {
+            return;
+        };
+        if id == group {
+            return;
+        }
+        if self.inside(&group, id) {
+            // A relationship to a subgraph around this one is not a member of it.
+            return;
+        }
+        if let Some(&old) = self.owners.get(id) {
+            if old == g {
+                return;
+            }
+            let Some(owner) = self.chart.subgraphs.get(old).map(|s| s.id.clone()) else {
+                return;
+            };
+            if !self.inside(&group, &owner) {
+                if self.told.insert((id.to_owned(), g)) {
+                    self.warning(range, format!("`{id}` already belongs to subgraph `{owner}`"));
+                }
+                return;
+            }
+        }
+        self.owners.insert(id.to_owned(), g);
+    }
+
+    /// The entity an `ENTITY_REF` names, created if new, with its alias and `:::` classes.
     fn reference(&mut self, r: &SyntaxNode) -> Option<usize> {
         let names: Vec<SyntaxToken> = tokens(r)
             .filter(|t| matches!(t.kind(), IDENT | STRING))
@@ -170,6 +279,7 @@ impl Lowerer {
             }
         };
         self.chart.nodes[i].mentions.push(r.text_range());
+        self.place(&id, r.text_range());
         for t in names.iter().skip(1) {
             match colons {
                 Some(at) if t.text_range().start() > at => self.styling.push((
@@ -300,15 +410,18 @@ impl Lowerer {
     }
 
     fn class(&mut self, stmt: &SyntaxNode) {
-        let (Some(ids), Some(class)) = (child(stmt, ID_LIST), token(stmt, IDENT)) else {
+        let Some(ids) = child(stmt, ID_LIST) else {
             return;
         };
+        let classes: Vec<SyntaxToken> = tokens(stmt).filter(|t| t.kind() == IDENT).collect();
         for t in tokens(&ids).filter(|t| t.kind() == IDENT) {
-            self.styling.push((
-                t.text().to_owned(),
-                Styling::Class(class.text().to_owned()),
-                t.text_range(),
-            ));
+            for class in &classes {
+                self.styling.push((
+                    t.text().to_owned(),
+                    Styling::Class(class.text().to_owned()),
+                    t.text_range(),
+                ));
+            }
         }
     }
 
@@ -327,23 +440,74 @@ impl Lowerer {
     }
 
     fn finish(mut self) -> (Flowchart, Vec<Diagnostic>) {
+        if let Some(&(_, range)) = self.open.last() {
+            self.diagnostics.push(Diagnostic::new(
+                range,
+                "unclosed `subgraph`: expected `end`",
+            ));
+        }
         for (id, styling, range) in std::mem::take(&mut self.styling) {
-            let Some(&i) = self.node_index.get(&id) else {
-                self.warning(range, format!("unknown entity `{id}`"));
-                continue;
+            let target = if let Some(&g) = self.subgraph_index.get(&id) {
+                (self.chart.subgraphs.get_mut(g)).map(|g| (&mut g.classes, &mut g.styles))
+            } else {
+                (self.node_index.get(&id))
+                    .and_then(|&i| self.chart.nodes.get_mut(i))
+                    .map(|n| (&mut n.classes, &mut n.styles))
             };
-            let n = &mut self.chart.nodes[i];
-            match styling {
-                Styling::Class(c) => n.classes.push(c),
-                Styling::Styles(s) => n.styles.extend(s),
+            match (target, styling) {
+                (Some((classes, _)), Styling::Class(c)) => classes.push(c),
+                (Some((_, styles)), Styling::Styles(s)) => styles.extend(s),
+                (None, _) => self.warning(range, format!("unknown entity `{id}`")),
             }
         }
+        self.group();
         (self.chart, self.diagnostics)
+    }
+
+    /// Fills in the subgraphs' members, in the order they were first named. An entity named like
+    /// a subgraph is that subgraph.
+    fn group(&mut self) {
+        if self.chart.subgraphs.is_empty() {
+            return;
+        }
+        let index = &self.subgraph_index;
+        self.chart.nodes.retain(|n| !index.contains_key(&n.id));
+        let ids: Vec<(u32, String)> = (self.chart.nodes.iter())
+            .map(|n| (n.mentions.first().map_or(0, |r| r.start().into()), &n.id))
+            .chain((self.chart.subgraphs.iter()).map(|s| (s.range.start().into(), &s.id)))
+            .map(|(at, id)| (at, id.clone()))
+            .collect();
+        let mut ids = ids;
+        ids.sort_by_key(|(at, _)| *at);
+        for (_, id) in ids {
+            if let Some(g) = (self.owners.get(&id)).and_then(|&g| self.chart.subgraphs.get_mut(g)) {
+                g.members.push(id);
+            }
+        }
+        // As in flowcharts, an edge between a subgraph and something in it has no route
+        // (LAYOUT-2).
+        let nested: Vec<(TextRange, String)> = (self.chart.edges.iter())
+            .filter(|e| self.inside(&e.to, &e.from) || self.inside(&e.from, &e.to))
+            .map(|e| {
+                let message = format!(
+                    "a relationship between a subgraph and an entity inside it is not drawn; \
+                     ignoring `{}` to `{}`",
+                    e.from, e.to
+                );
+                (e.range, message)
+            })
+            .collect();
+        for (range, message) in nested {
+            self.warning(range, message);
+        }
     }
 }
 
-/// `~T~` generics in a type as `<T>`.
+/// `~T~` generics in a type as `<T>`, and a type in backticks as written in them.
 fn generic(s: &str) -> String {
+    if let Some(quoted) = s.strip_prefix('`').and_then(|s| s.strip_suffix('`')) {
+        return quoted.to_owned();
+    }
     let mut out = String::new();
     let mut open = false;
     for c in s.chars() {
@@ -383,6 +547,15 @@ mod tests {
             relationship("1\toptionally to\tmany(1)"),
             (One, Stroke::Dotted, OneMany)
         );
+    }
+
+    #[test]
+    fn mixed_symbols_and_words() {
+        use Arrow::*;
+        assert_eq!(relationship("1--1"), (One, Stroke::Normal, One));
+        assert_eq!(relationship("1.-o{"), (One, Stroke::Dotted, ZeroMany));
+        assert_eq!(relationship("0+ .. ONE"), (ZeroMany, Stroke::Dotted, One));
+        assert_eq!(relationship("u--o{"), (Diamond, Stroke::Normal, ZeroMany));
     }
 
     #[test]

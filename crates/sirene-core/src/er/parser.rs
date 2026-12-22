@@ -10,7 +10,7 @@ use crate::lines::Base;
 use crate::syntax::SyntaxKind::*;
 
 pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
-    let mut p = Parser(Base::new(src));
+    let mut p = Parser(Base::new(src), 0);
     p.start(ROOT);
     p.header(HEADERS, "erDiagram", id_len);
     Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
@@ -22,7 +22,8 @@ pub(crate) const HEADERS: &[&str] = &["erDiagram"];
 
 const STATEMENT: &str = "expected an entity, relationship, or other statement";
 
-struct Parser<'a>(Base<'a>);
+/// The parser, and how many subgraphs are open.
+struct Parser<'a>(Base<'a>, usize);
 
 impl<'a> Deref for Parser<'a> {
     type Target = Base<'a>;
@@ -99,35 +100,85 @@ fn words_len(s: &str) -> usize {
         .map_or(0, |(w, _)| w.len())
 }
 
-/// Length of a relationship at the start of `s`: symbols such as `||--o{`, or words such as
-/// `one or more to zero or many` (`optionally to` for a non-identifying one).
-pub(crate) fn relation_len(s: &str) -> usize {
-    // Either spelling of a cardinality symbol is read on either side (`o{` and `}o`).
-    let end = ["|o", "o|", "||", "}o", "o{", "}|", "|{"];
-    let line = ["--", "..", ".-", "-."];
-    if s.get(..6).is_some_and(|p| p.is_ascii())
-        && end.contains(&&s[..2])
-        && line.contains(&&s[2..4])
-        && end.contains(&&s[4..6])
-    {
-        return 6;
+/// A relationship's two cardinalities as written, and whether its line is dotted.
+pub(crate) struct Relation<'a> {
+    pub start: &'a str,
+    pub dotted: bool,
+    pub end: &'a str,
+}
+
+/// The relationship at the start of `s` and its length: a cardinality, a line, and a
+/// cardinality, each a symbol or words, such as `||--o{`, `1--0+`, or `one or more to zero or
+/// many` (`optionally to` for a non-identifying one).
+pub(crate) fn relation(s: &str) -> Option<(Relation<'_>, usize)> {
+    let start = cardinality_len(s);
+    if start == 0 {
+        return None;
     }
-    let a = words_len(s);
-    if a == 0 {
-        return 0;
-    }
-    let mut at = a + crate::lines::ws_len(&s[a..]);
-    let connector = ["optionally to", "to"].into_iter().find(|c| {
-        let r = &s[at..];
-        starts_with_ci(r, c) && (id_len(&r[c.len()..]) == 0 || r[c.len()..].starts_with(' '))
-    });
-    let Some(c) = connector else {
-        return 0;
+    let mut at = start + crate::lines::ws_len(&s[start..]);
+    let r = &s[at..];
+    let symbol = ["--", "..", ".-", "-."].iter().find(|l| r.starts_with(**l));
+    let word = || {
+        ["optionally to", "to"].into_iter().find(|c| {
+            starts_with_ci(r, c) && (id_len(&r[c.len()..]) == 0 || r[c.len()..].starts_with(' '))
+        })
     };
-    at += c.len();
+    let (n, dotted) = match symbol {
+        Some(l) => (l.len(), *l != "--"),
+        None => word().map(|w| (w.len(), w != "to"))?,
+    };
+    at += n;
     at += crate::lines::ws_len(&s[at..]);
-    let b = words_len(&s[at..]);
-    if b == 0 { 0 } else { at + b }
+    let end = cardinality_len(&s[at..]);
+    if end == 0 {
+        return None;
+    }
+    let relation = Relation {
+        start: &s[..start],
+        dotted,
+        end: &s[at..at + end],
+    };
+    Some((relation, at + end))
+}
+
+/// Length of a cardinality at the start of `s`: a symbol, `u` for a parent, or words.
+fn cardinality_len(s: &str) -> usize {
+    // Either spelling of a symbol is read on either side (`o{` and `}o`).
+    let symbols = ["|o", "o|", "||", "}o", "o{", "}|", "|{"];
+    if symbols.iter().any(|c| s.starts_with(c)) {
+        return 2;
+    }
+    if s.starts_with(['u', 'U']) && s[1..].starts_with(['.', '-', '|']) {
+        return 1;
+    }
+    words_len(s)
+}
+
+/// Length of a relationship at the start of `s`, or 0.
+pub(crate) fn relation_len(s: &str) -> usize {
+    relation(s).map_or(0, |(_, n)| n)
+}
+
+/// Length of an attribute's type at the start of `s`: a word, one in backticks, or a generic
+/// whose `~...~` may hold spaces.
+fn type_len(s: &str) -> usize {
+    let word = |s: &str| {
+        s.find(|c: char| c.is_whitespace() || c == '}')
+            .unwrap_or(s.len())
+    };
+    let line = &s[..crate::lines::line_len(s)];
+    if s.starts_with('`')
+        && let Some(i) = line[1..].find('`')
+    {
+        return i + 2;
+    }
+    let n = word(s);
+    if s[..n].matches('~').count() % 2 == 1
+        && let Some(i) = line[n..].find('~')
+    {
+        return n + i + 1 + word(&line[n + i + 1..]);
+    }
+    n
 }
 
 impl Parser<'_> {
@@ -143,12 +194,79 @@ impl Parser<'_> {
             self.style(id_len, "an entity name");
         } else if keyword(r, "accTitle") || keyword(r, "accDescr") {
             self.acc();
+        } else if keyword(r, "subgraph") && self.names_subgraph() {
+            self.subgraph();
+        } else if self.1 > 0 && starts_with_ci(r, "end") && id_len(r) == "end".len() {
+            self.start(SUBGRAPH_END);
+            self.token(END_KW, "end".len());
+            self.end();
+            self.finish();
+            self.1 -= 1;
         } else {
             self.entity_stmt();
         }
     }
 
-    /// An entity: a name or `"quoted name"`, an optional `[alias]`, and an optional `:::name`.
+    /// Whether a name follows the `subgraph` ahead, which is otherwise an entity's name.
+    fn names_subgraph(&self) -> bool {
+        let r = &self.rest()["subgraph".len()..];
+        let ws = crate::lines::ws_len(r);
+        let name = &r[ws..];
+        ws > 0 && (name.starts_with('"') || id_len(name) > 0) && relation_len(name) == 0
+    }
+
+    /// `subgraph name`, `subgraph "name"`, or either with `[title]`; its statements follow, up to
+    /// an `end`.
+    fn subgraph(&mut self) {
+        self.start(SUBGRAPH_HEADER);
+        self.token(SUBGRAPH_KW, "subgraph".len());
+        self.ws();
+        let r = self.rest();
+        let (kind, n) = if r.starts_with('"') {
+            (STRING, self.string_len().unwrap_or(0))
+        } else {
+            (IDENT, id_len(r))
+        };
+        if n == 0 {
+            self.fail("unclosed name: expected `\"`");
+            self.finish();
+            return;
+        }
+        self.token(kind, n);
+        self.1 += 1;
+        self.ws();
+        if self.rest().starts_with('[') {
+            self.token(SHAPE_OPEN, 1);
+            let r = self.rest();
+            let line = &r[..crate::lines::line_len(r)];
+            let (kind, n) = if r.starts_with('"') {
+                (STRING, self.string_len().unwrap_or(0))
+            } else {
+                (TEXT, line.find(']').unwrap_or(0))
+            };
+            self.token(kind, n);
+            if self.rest().starts_with(']') {
+                self.token(SHAPE_CLOSE, 1);
+            } else {
+                self.fail("expected `]` after the title");
+                self.finish();
+                return;
+            }
+        }
+        self.end();
+        self.finish();
+    }
+
+    /// The whitespace ahead, when `next` follows it.
+    fn ws_before(&mut self, next: &str) {
+        let r = self.rest();
+        if r[crate::lines::ws_len(r)..].starts_with(next) {
+            self.ws();
+        }
+    }
+
+    /// An entity: a name or `"quoted name"`, an optional `[alias]`, and an optional
+    /// `:::name,name`.
     fn reference(&mut self) -> bool {
         let r = self.rest();
         let (kind, n) = if r.starts_with('"') {
@@ -164,6 +282,7 @@ impl Parser<'_> {
         }
         self.start(ENTITY_REF);
         self.token(kind, n);
+        self.ws_before("[");
         if self.rest().starts_with('[') {
             self.token(SHAPE_OPEN, 1);
             let r = self.rest();
@@ -177,10 +296,10 @@ impl Parser<'_> {
                 self.token(SHAPE_CLOSE, 1);
             }
         }
+        self.ws_before(":::");
         if self.rest().starts_with(":::") {
             self.token(TRIPLE_COLON, 3);
-            let n = id_len(self.rest());
-            self.token(IDENT, n);
+            self.ids(id_len);
         }
         self.finish();
         true
@@ -250,7 +369,7 @@ impl Parser<'_> {
                 s.find(|c: char| c.is_whitespace() || c == '}')
                     .unwrap_or(s.len())
             };
-            let n = word(r);
+            let n = type_len(r);
             self.token(IDENT, n);
             self.ws();
             let n = word(self.rest());
@@ -312,6 +431,16 @@ mod tests {
             ("}|..|{ B", 6),
             ("|o.-o| B", 6),
             ("||-- B", 0),
+            ("1--1 B", 4),
+            ("1--o{ B", 5),
+            ("1.-1 B", 4),
+            ("u--o{ B", 5),
+            ("0+ .. one B", 9),
+            ("|| -- |{ B", 8),
+            ("user B", 0),
+            ("u B", 0),
+            ("1 B", 0),
+            ("1--B", 0),
             ("one or more to zero or many B", 27),
             ("1 to many(1) B", 12),
             ("only one optionally to one B", 26),
@@ -323,6 +452,18 @@ mod tests {
         ] {
             assert_eq!(relation_len(s), n, "{s}");
         }
+    }
+
+    #[test]
+    fn types() {
+        assert_eq!(type_len("int id"), 3);
+        assert_eq!(type_len("List~int~ xs"), 9);
+        assert_eq!(type_len("~str ing~ name"), 9);
+        assert_eq!(type_len("~timestamp with time zone~[] at"), 28);
+        assert_eq!(type_len("a~b c"), 3);
+        assert_eq!(type_len("a~b\n~ c"), 3);
+        assert_eq!(type_len("`big int` n"), 9);
+        assert_eq!(type_len("`x n"), 2);
     }
 
     #[test]

@@ -1,0 +1,13 @@
+erDiagram
+    A 1--1 B : one to one
+    C 1..o{ D : dotted
+    E 0+ -- one or more F : mixed
+    PROJECT u--o{ MEMBER : parent
+    G [Alias] ||--|| H:::x,y : spaced
+    T {
+        ~str ing~ generic
+        ~timestamp with time zone~ at "NN"
+        `double precision` total
+    }
+    classDef x fill:#efe
+    classDef y color:#060

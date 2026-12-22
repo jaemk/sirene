@@ -67,14 +67,16 @@ fn equation(src: &str, body: Range<usize>, inline: bool) -> (Equation, Vec<Diagn
     (equation, d)
 }
 
-/// How many characters without a glyph a warning names before it stops with `...`.
-#[cfg(feature = "math")]
-const MAX_NAMED: usize = 16;
-
 #[cfg(feature = "math")]
 fn diagnose(equation: &Equation, body: Range<usize>, d: &mut Vec<Diagnostic>) {
     let e = match equation.typeset() {
-        Ok(formula) => return missing(equation, &formula.missing_glyphs(), body, d),
+        Ok(formula) => {
+            if let Some((span, message)) = super::missing_glyphs(&equation.source, &formula) {
+                let at = range(body.start + span.start, body.start + span.end);
+                d.push(Diagnostic::warning(at, message));
+            }
+            return;
+        }
         Err(e) => e,
     };
     let end = body.start + equation.source.len();
@@ -92,34 +94,6 @@ fn diagnose(equation: &Equation, body: Range<usize>, d: &mut Vec<Diagnostic>) {
             }
     });
     d.push(Diagnostic::new(range(start, stop.max(start)), e.message));
-}
-
-/// One warning for the characters the formula sets that no math font draws (LMATH-5), on the
-/// first of them in the source, or on the whole formula when a macro made it.
-#[cfg(feature = "math")]
-fn missing(equation: &Equation, chars: &[char], body: Range<usize>, d: &mut Vec<Diagnostic>) {
-    let Some(first) = chars.first() else {
-        return;
-    };
-    let (start, stop) = match equation.source.find(*first) {
-        Some(i) => (body.start + i, body.start + i + first.len_utf8()),
-        None => (body.start, body.start + equation.source.len()),
-    };
-    let mut named: Vec<String> = chars
-        .iter()
-        .take(MAX_NAMED)
-        .map(|c| format!("'{c}' (U+{:04X})", u32::from(*c)))
-        .collect();
-    if chars.len() > MAX_NAMED {
-        named.push("...".to_owned());
-    }
-    d.push(Diagnostic::warning(
-        range(start, stop),
-        format!(
-            "no glyph in the math fonts (SVG and PNG leave a blank space): {}",
-            named.join(", ")
-        ),
-    ));
 }
 
 #[cfg(not(feature = "math"))]

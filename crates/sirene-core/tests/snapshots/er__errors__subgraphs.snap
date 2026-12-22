@@ -1,0 +1,16 @@
+---
+source: crates/sirene-core/tests/er.rs
+expression: "erDiagram\n    subgraph a\n        X\n        a ||--|| X : inside\n    end\n    subgraph b\n        X\n        Y\n    end\n    subgraph c\n        subgraph c\n            Z\n        end\n"
+---
+4:9: warning: a relationship between a subgraph and an entity inside it is not drawn; ignoring `a` to `X`
+7:9: warning: `X` already belongs to subgraph `a`
+10:5: error: unclosed `subgraph`: expected `end`
+11:9: warning: subgraph `c` cannot be nested in itself
+
+┌── a ──┐   ┌── b ──┐   ┌── c ──┐
+│       │   │       │   │       │
+│ ┌───┐ │   │ ┌───┐ │   │ ┌───┐ │
+│ │ X │ │   │ │ Y │ │   │ │ Z │ │
+│ └───┘ │   │ └───┘ │   │ └───┘ │
+│       │   │       │   │       │
+└───────┘   └───────┘   └───────┘

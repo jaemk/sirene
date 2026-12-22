@@ -279,7 +279,7 @@ fn autonumber() {
          autonumber resume\nA -> B\n@enduml\n",
     );
     assert!(d.is_empty(), "{d:?}");
-    let numbers: Vec<Option<u32>> = s.messages().map(|m| m.number).collect();
+    let numbers: Vec<Option<u32>> = s.messages().map(|m| m.number.map(|n| (n.0 / 100) as u32)).collect();
     assert_eq!(numbers, [Some(10), Some(15), None, Some(20)]);
 }
 
@@ -367,7 +367,6 @@ fn errors() {
             "`a` is not drawn; ignoring it",
             "participant colors are not drawn; ignoring `#red`",
             "arrow styles are not drawn; drawing a plain arrow",
-            "`o` arrow ends are drawn as filled heads",
             "`return` needs a participant activated by a message",
             "`newpage` is not drawn yet; ignoring it",
             "expected a message such as `A -> B : text`, or a statement such as `participant`, \

@@ -7,18 +7,19 @@ corpus under `crates/sirene-core/tests/fixtures/class/` (LANGS-6).
 
 ## MCLASS-1 Syntax
 
-- Classes: `class A`, `class A["Label"]`, generics `class List~T~`, members in a body (one per
+- Classes: `class A`, `class A["Label"]` (a label may span lines), generics `class List~T~`, members in a body (one per
   line, `class A {` ... `}`) or one at a time `A : +int id`.
 - Members: visibility `+ - # ~`, `$` static, `*` abstract (at the end, or right after a method's
   `)`); a member with `(` is a method, with its return type after `)`. `~T~` in a member is
   `<T>`.
-- Annotations: `<<interface>>`, `<<abstract>>`, `<<service>>`, `<<enumeration>>`, in the body or
-  `<<interface>> A`.
+- Annotations: `<<interface>>`, `<<abstract>>`, `<<service>>`, `<<enumeration>>`, in the body,
+  after the class (`class A <<interface>>`), or `<<interface>> A`.
 - Relations: `<|--` inheritance, `*--` composition, `o--` aggregation, `-->` association, `--`
   link, `..>` dependency, `..|>` realization, `..` dashed link; either direction and both ends
   (`<|--|>`); cardinality `A "1" --> "*" B`; label `: text`. A relation needs space around an
   `o` end, so `ClassA o-- B`, not `ClassAo--B`.
-- `namespace N { ... }`, `note for A "text"` (`\n` breaks lines), `direction`.
+- `namespace N { ... }` and `namespace N["Label"] { ... }`, `note for A "text"` (`\n` and line
+  breaks start a line; a quote left open does not run on to the next string), `direction`.
 - Styling: `classDef`, `cssClass "A,B" name`, `class A:::name`, `A:::name` in a relation,
   `style`; applied once every class exists.
 - Comments, directives, frontmatter `title`, `accTitle`, `accDescr`.

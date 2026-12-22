@@ -49,16 +49,19 @@ const SYNC: Arrow = Arrow {
     line: LineStyle::Solid,
     head: Head::Filled,
     both: false,
+    reversed: false,
 };
 const ASYNC: Arrow = Arrow {
     line: LineStyle::Solid,
     head: Head::Open,
     both: false,
+    reversed: false,
 };
 const REPLY: Arrow = Arrow {
     line: LineStyle::Dotted,
     head: Head::Open,
     both: false,
+    reversed: false,
 };
 
 /// A call whose body is being lowered.
@@ -178,6 +181,7 @@ impl Lower {
             text: display(text),
             activate: false,
             deactivate: false,
+            circles: [false; 2],
             number: None,
         }
     }

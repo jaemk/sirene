@@ -1,0 +1,17 @@
+---
+source: crates/sirene-core/tests/er.rs
+expression: "erDiagram\n    A 1--1 B : one to one\n    C 1..o{ D : dotted\n    E 0+ -- one or more F : mixed\n    PROJECT u--o{ MEMBER : parent\n    G [Alias] ||--|| H:::x,y : spaced\n    T {\n        ~str ing~ generic\n        ~timestamp with time zone~ at \"NN\"\n        `double precision` total\n    }\n    classDef x fill:#efe\n    classDef y color:#060\n"
+---
+                                                        +---------------------------------------+
+                                                        |                   T                   |
+   +---+      +---+   +---+   +---------+   +-------+   +---------------------------------------+
+   | A |      | C |   | E |   | PROJECT |   | Alias |   | <str ing>                  generic    |
+   +---+      +---+   +---+   +---------+   +-------+   | <timestamp with time zone> at      NN |
+     1          1       *          *            1       | double precision           total      |
+     |          :       |          |            |       +---------------------------------------+
+     |          :       |          |            |
+one to one   dotted   mixed     parent       spaced
+     1          *       +          *            1
+   +---+      +---+   +---+   +--------+      +---+
+   | B |      | D |   | F |   | MEMBER |      | H |
+   +---+      +---+   +---+   +--------+      +---+

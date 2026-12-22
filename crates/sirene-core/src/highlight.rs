@@ -96,7 +96,7 @@ fn class(kind: SyntaxKind) -> Option<Class> {
         DIRECTIVE | FRONTMATTER => Class::Meta,
         STRING | MD_STRING | HTML_STRING => Class::String,
         NUMBER | RR_REPEAT | RR_NUMVAL => Class::Number,
-        ARROW | STROKE | STROKE_OPEN | RELATION | ACTIVATION | REGION_SEP | RR_OP | PLUS | DASH
+        ARROW | STROKE | STROKE_OPEN | RELATION | ACTIVATION | CENTRAL | REGION_SEP | RR_OP | PLUS | DASH
         | EQ | PORT => Class::Operator,
         SEMI | COMMA | COLON | AMP | TRIPLE_COLON | AT | SHAPE_OPEN | SHAPE_CLOSE | PIPE
         | META_OPEN | META_CLOSE | L_PAREN | R_PAREN | L_BRACE | R_BRACE | L_BRACKET

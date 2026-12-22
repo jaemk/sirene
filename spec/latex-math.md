@@ -75,8 +75,9 @@ The KaTeX fonts cover Latin, Greek, and the math symbols. A character of another
 lays out (Cyrillic, CJK, Hangul, and the rest of `supported_script`) borrows `M`'s metrics in
 text mode, as in KaTeX, but no embedded face has its outline, so SVG and PNG leave its room blank
 where KaTeX's browser draws it with a fallback font; the ASCII renderer prints it.
-`Formula::missing_glyphs` lists such characters, and a `.tex` file or a Markdown formula
-(`equation::tex`) reports them as one warning on the first of them, naming up to 16. The bundled
+`Formula::missing_glyphs` lists such characters, and every formula (a `.tex` file, Markdown,
+`@startlatex`, and a diagram's labels) reports them as one warning on the first of them, naming
+up to 16 (`equation::missing_glyphs`). The bundled
 Noto Sans text face exists only with the `png` feature (and has no CJK), so it is not a fallback.
 
 ## LMATH-6 Limits

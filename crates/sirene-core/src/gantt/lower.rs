@@ -264,6 +264,8 @@ fn task(
 ) -> Option<Raw> {
     let name = text_of(stmt, TASK_NAME)?;
     let data = text_of(stmt, TASK_DATA).unwrap_or_default();
+    // A comment after the data.
+    let data = data.split_once(" %%").map_or(data.as_str(), |(d, _)| d.trim_end());
     let range = stmt.text_range();
     let mut fields: Vec<&str> = data.split(',').map(str::trim).collect();
     let mut tags = Tags::default();
@@ -331,14 +333,15 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
     let mut failed = vec![false; raws.len()];
     for (i, r) in raws.iter().enumerate() {
         if let Some(id) = r.id.as_deref() {
-            if ids.contains_key(id) {
-                diagnostics.push(Diagnostic::new(
+            // As in Mermaid both tasks are drawn and the id names the last one; a marker is
+            // often repeated on purpose.
+            if let Some(before) = ids.insert(id, i)
+                && !(r.tags.vert && raws[before].tags.vert)
+            {
+                diagnostics.push(Diagnostic::warning(
                     r.range,
-                    format!("`{id}` is already a task id"),
+                    format!("`{id}` is already a task id; it now names this task"),
                 ));
-                failed[i] = true;
-            } else {
-                ids.insert(id, i);
             }
         }
     }
@@ -450,14 +453,19 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
             } else if let Some(t) = time::add_duration(start, &r.end) {
                 (t, false)
             } else {
-                diagnostics.push(Diagnostic::new(
-                    r.range,
-                    format!(
-                        "`{}` is not an end date in `{}`, a duration such as `3d`, or `until ID`",
-                        r.end, g.date_format
-                    ),
-                ));
-                break 'task None;
+                // Mermaid draws such a task with no duration, which is how a marker or
+                // milestone is often written.
+                if !((r.tags.milestone || r.tags.vert) && matches!(r.end.as_str(), "" | "0")) {
+                    diagnostics.push(Diagnostic::warning(
+                        r.range,
+                        format!(
+                            "`{}` is not an end date in `{}`, a duration such as `3d`, or \
+                             `until ID`; drawing the task with no duration",
+                            r.end, g.date_format
+                        ),
+                    ));
+                }
+                (start, false)
             };
             let moved = if manual || g.excludes.is_empty() || endless {
                 None

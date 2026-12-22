@@ -213,7 +213,7 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `note "text"` or `note for A "text"`.
+    /// `note "text"` or `note for A "text"`, whose text may run over several lines.
     fn note(&mut self) {
         self.start(NOTE_STMT);
         self.token(NOTE_KW, 4);
@@ -230,7 +230,8 @@ impl Parser<'_> {
             self.token(IDENT, n);
             self.ws();
         }
-        match self.string_len() {
+        let closed = |s: &str| crate::lines::is_stmt_end(s.trim_start_matches([' ', '\t']));
+        match self.long_string_len(closed) {
             Some(n) => {
                 self.token(STRING, n);
                 self.end();
@@ -251,6 +252,10 @@ impl Parser<'_> {
             return;
         }
         self.token(IDENT, n);
+        if !self.label() {
+            self.finish();
+            return;
+        }
         self.ws();
         if self.rest().starts_with('{') {
             self.token(L_BRACE, 1);
@@ -261,7 +266,27 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `class A`, with `~T~`, `["Label"]`, `:::name`, and a `{ ... }` body.
+    /// An optional `["Label"]`, which may run over several lines. Returns false after an error.
+    fn label(&mut self) -> bool {
+        let r = self.rest();
+        let ws = crate::lines::ws_len(r);
+        if !r[ws..].starts_with("[\"") {
+            return true;
+        }
+        self.ws();
+        self.token(SHAPE_OPEN, 1);
+        if let Some(n) = self.long_string_len(|after| after.starts_with(']')) {
+            self.token(STRING, n);
+        }
+        if !self.rest().starts_with(']') {
+            self.fail("expected `\"]`");
+            return false;
+        }
+        self.token(SHAPE_CLOSE, 1);
+        true
+    }
+
+    /// `class A`, with `~T~`, `["Label"]`, `:::name`, `<<annotation>>`, and a `{ ... }` body.
     fn class(&mut self) {
         self.start(CLASS_DECL);
         self.token(CLASS_KW, 5);
@@ -271,20 +296,21 @@ impl Parser<'_> {
             self.finish();
             return;
         }
-        if self.rest().starts_with("[\"") {
-            self.token(SHAPE_OPEN, 1);
-            if let Some(n) = self.string_len() {
-                self.token(STRING, n);
-            }
-            if self.rest().starts_with(']') {
-                self.token(SHAPE_CLOSE, 1);
-            } else {
-                self.fail("expected `\"]`");
-                self.finish();
-                return;
-            }
+        if !self.label() {
+            self.finish();
+            return;
         }
         self.ws();
+        if self.rest().starts_with(":::") {
+            self.token(TRIPLE_COLON, 3);
+            let n = id_len(self.rest());
+            self.token(IDENT, n);
+            self.ws();
+        }
+        if self.rest().starts_with("<<") {
+            self.stereotype();
+            self.ws();
+        }
         if self.rest().starts_with('{') {
             self.token(L_BRACE, 1);
             self.body();
@@ -433,6 +459,27 @@ mod tests {
         ] {
             assert_eq!(relation_len(s), n, "{s}");
         }
+    }
+
+    #[test]
+    fn strings_over_lines() {
+        let parse = |src: &str| {
+            let (green, d) = parse(src);
+            let root = crate::syntax::SyntaxNode::new_root(green);
+            assert_eq!(root.to_string(), src);
+            d.into_iter().map(|d| d.message).collect::<Vec<_>>()
+        };
+        assert!(parse("classDiagram\nnote \"a\nb\"\nnote for A \"c\n\nd\"\n").is_empty());
+        assert!(parse("classDiagram\nclass A[\"a\nb\"]\nnamespace N[\"x\ny\"] {\n}\n").is_empty());
+        // An open quote does not take the string on the next line.
+        assert_eq!(
+            parse("classDiagram\nnote \"a\nnote \"b\"\nclass B\n"),
+            ["expected a quoted note"]
+        );
+        let many = format!("classDiagram\n{}", "note \"a\n".repeat(50_001));
+        let start = std::time::Instant::now();
+        assert_eq!(parse(&many).len(), 50_001);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]

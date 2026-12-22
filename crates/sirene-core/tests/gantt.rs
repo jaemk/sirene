@@ -373,6 +373,34 @@ fn waits() {
     assert_eq!(task(&g, "g").end, date(2014, 1, 6));
 }
 
+/// MGANTT-1: a task with an end that cannot be read has no duration, quietly for a marker or
+/// milestone without one; a comment is not part of the end; a repeated id names the last task.
+#[test]
+fn ends_without_a_duration() {
+    let (g, d) = gantt::parse(
+        "gantt\n  a : a, 2014-01-01, 2d %% not yet official\n  m : milestone, m, 2014-01-02, 0\n  \
+         v : vert, 2014-01-03,\n  v2 : vert, v, 2014-01-03, 0d\n  v3 : vert, v, 2014-01-04, 0d\n  \
+         b : a, 2014-01-10, soon\n  c : after a, 1d\n",
+    )
+    .lower_at(NOW);
+    let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "`a` is already a task id; it now names this task",
+            "`soon` is not an end date in `YYYY-MM-DD`, a duration such as `3d`, or `until ID`; \
+             drawing the task with no duration",
+        ]
+    );
+    assert!(d.iter().all(|d| d.severity == Severity::Warning));
+    assert_eq!(task(&g, "a").end, date(2014, 1, 3));
+    for (name, day) in [("m", 2), ("v", 3), ("v3", 4), ("b", 10)] {
+        let t = task(&g, name);
+        assert_eq!((t.start, t.end), (date(2014, 1, day), date(2014, 1, day)));
+    }
+    assert_eq!(task(&g, "c").start, date(2014, 1, 10));
+}
+
 /// MGANTT-3: what cannot be read or dated is an error, and the task is skipped.
 #[test]
 fn errors() {
@@ -390,15 +418,19 @@ fn errors() {
                 Severity::Error,
                 "`first` has no start and no task before it"
             ),
-            (Severity::Error, "`a` is already a task id"),
+            (
+                Severity::Warning,
+                "`a` is already a task id; it now names this task"
+            ),
             (Severity::Error, "no task has the id `x`"),
             (
                 Severity::Error,
                 "`2014-02-30` is not a date in `YYYY-MM-DD`"
             ),
             (
-                Severity::Error,
-                "`soon` is not an end date in `YYYY-MM-DD`, a duration such as `3d`, or `until ID`"
+                Severity::Warning,
+                "`soon` is not an end date in `YYYY-MM-DD`, a duration such as `3d`, or `until ID`; \
+                 drawing the task with no duration"
             ),
             (Severity::Error, CIRCLE_F),
             (Severity::Error, CIRCLE_G),
@@ -410,7 +442,7 @@ fn errors() {
         ]
     );
     let names: Vec<&str> = g.tasks().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["a"]);
+    assert_eq!(names, ["a", "b", "e"]);
 }
 
 // `g` and `f2` wait on each other, and `f` waits on `g`.

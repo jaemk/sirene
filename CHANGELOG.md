@@ -6,6 +6,22 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Mermaid sequence half arrows (`-|\`, `-|/`, `-\\`, `-//`, dotted with `--`), the reversed ones (`/|-` and the like), central connections (`A->>()B`), and decimal `autonumber` starts and steps. PlantUML's half heads and `o` ends draw the same way instead of as open and filled heads.
+- Mermaid ER `subgraph ... end`, nested, with titles, directions, styles, and relationships to a subgraph; cardinalities such as `1--o{` and `u--o{`; several classes in `class A,B x,y` and `A:::x,y`; types with spaces.
+- Mermaid class `class A <<interface>>`, `class A["Label"]:::name`, `namespace N["Label"]`, and notes and labels over several lines.
+- `class a, b x, y` takes spaces and several classes in state, requirement, and block diagrams.
+- Mindmap shapes whose text runs over several lines, and architecture diagrams with `title` on the header line and escaped quotes in labels.
+- Frontmatter indented as a whole is read.
+- Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
+
+### Fixed
+
+- A gantt task whose end cannot be read is drawn with no duration and a warning, as in Mermaid, and a repeated task id is a warning; both tasks were left out before. A `%%` comment after a task's data is not part of its end.
+- An `autonumber` badge no longer covers the head of a two-headed arrow, and fits numbers of four or more digits.
+- `hide empty description` and `scale N width` in a state diagram, and a data block's `{` on its own line in an event model, are no longer errors.
+
 ## [0.11.0] - 2026-12-16
 
 ### Changed

@@ -288,3 +288,47 @@ fn diagnostics_messages() {
     );
     assert!(messages("erDiagram\n").is_empty());
 }
+
+/// MER-1, MER-2: subgraphs hold the entities named in them, nest, take relationships and styles,
+/// and an inner one takes an entity over from the ones around it.
+#[test]
+fn subgraphs() {
+    let l = diagram::lower(
+        "erDiagram\n  direction LR\n  subgraph a [The A]\n    direction TB\n    X ||--|| Y : r\n    \
+         subgraph \"b c\"\n      X\n    END\n  end\n  \"b c\" ||--|| Z : s\n  class a hot\n  \
+         style \"b c\" fill:#fff\n  classDef hot fill:#f00\n  end ||--|| Z : t\n",
+    );
+    let c = l.diagram.graph().expect("a graph");
+    let groups: Vec<_> = (c.subgraphs.iter())
+        .map(|s| (s.id.as_str(), s.title.text.as_str(), s.members.join(",")))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("a", "The A", "Y,b c".to_owned()),
+            ("b c", "b c", "X".to_owned())
+        ]
+    );
+    assert_eq!(c.subgraphs[0].classes, ["hot"]);
+    assert!(c.subgraphs[0].direction.is_some() && c.subgraphs[1].direction.is_none());
+    // The subgraph is an end of the relationship, not an entity, and `end` is an entity's name
+    // when no subgraph is open.
+    assert_eq!((c.edges[1].from.as_str(), c.edges[1].to.as_str()), ("b c", "Z"));
+    let ids: Vec<&str> = c.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["X", "Y", "Z", "end"]);
+    l.svg(&Theme::LIGHT).unwrap();
+
+    // Nested past the limit, and one placed in its own descendant.
+    let deep = format!(
+        "erDiagram\n{}X\n{}",
+        (0..200).map(|i| format!("subgraph s{i}\n")).collect::<String>(),
+        "end\n".repeat(200)
+    );
+    let l = diagram::lower(&deep);
+    assert_eq!(l.diagnostics.len(), 1, "{:?}", l.diagnostics);
+    l.svg(&Theme::LIGHT).unwrap();
+    let l = diagram::lower(
+        "erDiagram\nsubgraph a\nsubgraph b\nend\nend\nsubgraph b\nsubgraph a\nX\nend\nend\n",
+    );
+    l.svg(&Theme::LIGHT).unwrap();
+}

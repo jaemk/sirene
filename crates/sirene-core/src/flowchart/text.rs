@@ -496,7 +496,7 @@ pub(crate) fn callback_args(s: &str) -> Vec<String> {
 
 /// The top-level `title:` value of a frontmatter block, including its `---` lines (FLOWMO-3).
 pub(crate) fn frontmatter_title(block: &str) -> Option<String> {
-    block.lines().find_map(|line| {
+    crate::lines::frontmatter_lines(block).find_map(|line| {
         let value = strip_yaml_comment(line.strip_prefix("title:")?);
         Some(yaml_scalar(value.trim())).filter(|t| !t.is_empty())
     })
@@ -521,7 +521,7 @@ pub(crate) fn frontmatter_config(block: &str, section: &str) -> Vec<(String, Str
     let mut config_child = None;
     let mut in_section = false;
     let mut section_child = None;
-    for line in block.lines() {
+    for line in crate::lines::frontmatter_lines(block) {
         if line.trim().is_empty() || line.trim() == "---" || line.trim_start().starts_with('#') {
             continue;
         }

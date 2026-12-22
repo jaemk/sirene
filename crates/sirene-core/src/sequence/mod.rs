@@ -84,6 +84,14 @@ pub enum Head {
     Cross,
     /// `-)` and `--)`, an async message.
     Open,
+    /// `-|\`: the half of a filled head above the line, whichever way the message runs.
+    HalfTop,
+    /// `-|/`: the half of a filled head below the line.
+    HalfBottom,
+    /// `-\\`: the stroke of an open head above the line.
+    StickTop,
+    /// `-//`: the stroke of an open head below the line.
+    StickBottom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +100,34 @@ pub struct Arrow {
     pub head: Head,
     /// `<<->>` and `<<-->>`: a filled head at both ends.
     pub both: bool,
+    /// `/|-` and the like: the head is at the sender's end.
+    pub reversed: bool,
 }
 
 impl Arrow {
     /// The arrow `s` spells, one of the parser's arrows.
     pub fn parse(s: &str) -> Option<Arrow> {
+        // The half heads, with the dashes after them when reversed.
+        if s.starts_with(['/', '\\']) {
+            let head = match s.trim_end_matches('-') {
+                "/|" => Head::HalfTop,
+                "\\|" => Head::HalfBottom,
+                "//" => Head::StickTop,
+                "\\\\" => Head::StickBottom,
+                _ => return None,
+            };
+            let line = if s.ends_with("--") {
+                LineStyle::Dotted
+            } else {
+                LineStyle::Solid
+            };
+            return Some(Arrow {
+                line,
+                head,
+                both: false,
+                reversed: true,
+            });
+        }
         let both = s.starts_with("<<");
         let body = s.trim_start_matches('<');
         let line = if body.starts_with("--") {
@@ -109,9 +140,61 @@ impl Arrow {
             ">>" => Head::Filled,
             "x" => Head::Cross,
             ")" => Head::Open,
+            "|\\" => Head::HalfTop,
+            "|/" => Head::HalfBottom,
+            "\\\\" => Head::StickTop,
+            "//" => Head::StickBottom,
             _ => return None,
         };
-        Some(Arrow { line, head, both })
+        Some(Arrow {
+            line,
+            head,
+            both,
+            reversed: false,
+        })
+    }
+}
+
+/// A message's `autonumber` number, in hundredths: Mermaid counts in steps such as `0.01`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Number(pub u64);
+
+impl Number {
+    pub fn whole(n: u32) -> Number {
+        Number(u64::from(n) * 100)
+    }
+
+    /// `10`, `10.5`, or `.01`: at most two decimals, as in Mermaid.
+    pub fn parse(s: &str) -> Option<Number> {
+        let (whole, part) = s.split_once('.').map_or((s, None), |(w, p)| (w, Some(p)));
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        if !digits(whole) || (whole.is_empty() && part.is_none()) {
+            return None;
+        }
+        let whole: u32 = if whole.is_empty() {
+            0
+        } else {
+            whole.parse().ok()?
+        };
+        let hundredths = match part {
+            None => 0,
+            Some(p) if digits(p) && p.len() == 1 => p.parse::<u64>().ok()? * 10,
+            Some(p) if digits(p) && p.len() == 2 => p.parse().ok()?,
+            Some(_) => return None,
+        };
+        Some(Number(u64::from(whole) * 100 + hundredths))
+    }
+}
+
+/// Without trailing zeros: `10`, `10.5`, `10.01`.
+impl std::fmt::Display for Number {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (whole, part) = (self.0 / 100, self.0 % 100);
+        match part {
+            0 => write!(f, "{whole}"),
+            p if p % 10 == 0 => write!(f, "{whole}.{}", p / 10),
+            p => write!(f, "{whole}.{p:02}"),
+        }
     }
 }
 
@@ -125,8 +208,10 @@ pub struct Message {
     pub activate: bool,
     /// `-` after the arrow: the sender stops being active.
     pub deactivate: bool,
+    /// `()` beside the sender and beside the target: a small circle on that lifeline.
+    pub circles: [bool; 2],
     /// The number `autonumber` gives it.
-    pub number: Option<u32>,
+    pub number: Option<Number>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +384,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers() {
+        for (s, n, shown) in [
+            ("10", 1000, "10"),
+            ("10.1", 1010, "10.1"),
+            ("10.10", 1010, "10.1"),
+            (".01", 1, "0.01"),
+            ("0.5", 50, "0.5"),
+            ("4294967295", 429_496_729_500, "4294967295"),
+        ] {
+            assert_eq!(Number::parse(s), Some(Number(n)), "{s}");
+            assert_eq!(Number(n).to_string(), shown);
+        }
+        for s in ["", ".", "1.", "1.001", "-1", "+1", "1e3", "x", "4294967296"] {
+            assert_eq!(Number::parse(s), None, "{s}");
+        }
+    }
+
+    #[test]
     fn arrows() {
         for (s, line, head, both) in [
             ("->", LineStyle::Solid, Head::None, false),
@@ -312,8 +415,38 @@ mod tests {
             ("<<->>", LineStyle::Solid, Head::Filled, true),
             ("<<-->>", LineStyle::Dotted, Head::Filled, true),
         ] {
-            assert_eq!(Arrow::parse(s), Some(Arrow { line, head, both }), "{s}");
+            let reversed = false;
+            let arrow = Arrow {
+                line,
+                head,
+                both,
+                reversed,
+            };
+            assert_eq!(Arrow::parse(s), Some(arrow), "{s}");
         }
+        for (end, start, head) in [
+            ("|\\", "/|", Head::HalfTop),
+            ("|/", "\\|", Head::HalfBottom),
+            ("\\\\", "//", Head::StickTop),
+            ("//", "\\\\", Head::StickBottom),
+        ] {
+            for (dashes, line) in [("-", LineStyle::Solid), ("--", LineStyle::Dotted)] {
+                for (s, reversed) in [
+                    (format!("{dashes}{end}"), false),
+                    (format!("{start}{dashes}"), true),
+                ] {
+                    let arrow = Arrow {
+                        line,
+                        head,
+                        both: false,
+                        reversed,
+                    };
+                    assert_eq!(Arrow::parse(&s), Some(arrow), "{s}");
+                    assert!(parser::ARROWS.contains(&s.as_str()), "{s}");
+                }
+            }
+        }
+        assert_eq!(Arrow::parse("/-"), None);
         assert_eq!(Arrow::parse("=>"), None);
         assert_eq!(
             ParticipantKind::from_type("Database"),

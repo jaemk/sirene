@@ -684,15 +684,18 @@ fn from_hsl(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
 /// The `config:` settings of a frontmatter token that the parser accepted.
 fn frontmatter(src: &str, at: usize, out: &mut ThemeConfig) {
     let opener = src.split_inclusive('\n').next().map_or(0, str::len);
+    let outer = crate::lines::frontmatter_marker(&src[..opener]).unwrap_or_default();
     // The body's lines (start in `src`, text without the line break), up to the closing marker.
     let mut lines = Vec::new();
     let mut body_end = opener;
     for line in src.get(opener..).unwrap_or_default().split_inclusive('\n') {
         let text = line.trim_end_matches(['\n', '\r']);
-        if crate::lines::is_frontmatter_marker(text) {
+        if crate::lines::frontmatter_marker(text) == Some(outer) {
             break;
         }
-        lines.push((body_end, text));
+        // Without the indentation the delimiters have.
+        let cut = text.strip_prefix(outer).unwrap_or(text.trim_start());
+        lines.push((body_end + text.len() - cut.len(), cut));
         body_end += line.len();
     }
     let body = src.get(..body_end).unwrap_or(src);
@@ -1140,6 +1143,25 @@ mod tests {
         let quotes = format!("---\nconfig: {{a: '{}}}\n---\npie\n", "\\'".repeat(50_000));
         assert_eq!(ThemeConfig::read(&quotes).unread_frontmatter.len(), 1);
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// Frontmatter indented as a whole, as in a template literal, reads like any other.
+    #[test]
+    fn indented_frontmatter() {
+        let src = "  ---\n  title: T\n  config:\n    theme: dark\n    themeVariables:\n      lineColor: red\n    pie:\n      textPosition: 0.5\n  ---\n  pie\n  \"a\": 1\n";
+        let l = crate::diagram::lower(src);
+        assert_eq!(l.diagnostics, []);
+        let (name, range) = l.theme.name.clone().unwrap_or_default();
+        assert_eq!((name.as_str(), &src[range]), ("dark", "dark"));
+        assert_eq!(l.theme.variables, [("lineColor".into(), "red".into())]);
+        let crate::diagram::Diagram::Pie(pie) = l.diagram else {
+            panic!("expected a pie");
+        };
+        assert_eq!(pie.title.as_deref(), Some("T"));
+        // A deeper `---` is content; the closing one is indented as the opening one is.
+        let src = "---\ntitle: |\n  a\n  ---\n---\npie\n";
+        assert_eq!(crate::lines::frontmatter_len(src), Some((26, true)));
+        assert_eq!(crate::lines::frontmatter_len(" ---\n---\n"), Some((4, false)));
     }
 
     #[test]

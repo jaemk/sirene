@@ -44,10 +44,11 @@ not supported yet").
 
 `FROM ARROW TO [: text]`, with optional spaces:
 
-- The line is `-` (solid) or `--` (dashed); the head is `>` (filled), `>>`, `\`, `/`, `\\`, or
-  `//` (open), `x` before or after the head (cross), and `o` after it (drawn as filled, a
-  warning once). `<-` and `<<-` point back: the message runs from `TO` to `FROM`. `<->` has a
-  head at both ends.
+- The line is `-` (solid) or `--` (dashed); the head is `>` (filled), `>>` (open), `\` or `/`
+  (the half of a filled one above or below the line), `\\` or `//` (half of an open one), and `x`
+  before or after the head (cross). An `o` at either end is a circle on that lifeline, as
+  Mermaid's `()` is (MSEQ-4). `<-` and `<<-` point back: the message runs from `TO` to `FROM`.
+  `<->` has a head at both ends.
 - `-[#color]>` and other bracketed styles are a warning and drawn plain.
 - `[->`, `[o->`, and `[x->` come in from the left edge of the diagram, and `->]` (and `->o]`,
   `->x]`) go out to the right edge; the edges are hidden participants (MSEQ-2's hidden kind)

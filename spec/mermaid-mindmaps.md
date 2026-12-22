@@ -11,8 +11,9 @@ the corpus under `crates/sirene-core/tests/fixtures/mindmap/` (LANGS-6).
 - A node line: an id, an id and a shape, or a shape alone. The id is the text up to a shape
   delimiter (`(`, `[`, `)`, `{`, `}`) or the end of the line, so it may hold spaces.
 - Shapes: `[text]`, `(text)`, `((text))`, `)text(`, `))text((`, `{{text}}`. The text inside is
-  raw text up to the closing delimiter, a `"string"`, or a markdown ``"`string`"``, which may span
-  lines.
+  raw text up to the closing delimiter, a `"string"`, or a markdown ``"`string`"``. Each may span
+  lines; raw text does only up to its own closing delimiter with no other bracket before it, so
+  a shape left open ends at its line.
 - `::icon(name)` and `:::class names` on lines of their own.
 - `@{ ... }` metadata after a node, shared with kanban boards (MKAN-1); in a mindmap it is a
   warning and ignored.

@@ -7,9 +7,10 @@ and the corpus under `crates/sirene-core/tests/fixtures/architecture/` (LANGS-6)
 
 ## MARCH-1 Syntax
 
-- Header: `architecture-beta` or `architecture`.
+- Header: `architecture-beta` or `architecture`, with a `title` on the same line or below.
 - `group id(icon)[label] in parent`, `service id(icon)[label] in parent`, and
-  `junction id in parent`; the icon, label, and `in` are optional, and a label may be quoted.
+  `junction id in parent`; the icon, label, and `in` are optional, and a label may be in
+  double or single quotes, with `\` escapes.
 - Edges: `a:R -- L:b`, with `<` and `>` for arrows at either end, `-[label]-` for a label, and
   `{group}` after an id to end at its group.
 - `align row ...` and `align column ...`.
