@@ -70,5 +70,6 @@
 
 # Project
 
+- [Compatibility](compatibility.md)
 - [Development](development.md)
 - [Releasing](releasing.md)
