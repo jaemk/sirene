@@ -99,10 +99,11 @@ syntax_kinds! {
     PERIOD,
     EVENT,
     // Sequence diagrams: a statement keyword such as `participant` or `loop`, a message arrow
-    // such as `->>`, and the `+` or `-` after it.
+    // such as `->>`, the `+` or `-` after it, and the `()` of a central connection.
     SEQ_KW,
     ARROW,
     ACTIVATION,
+    CENTRAL,
     // Pie charts: `showData` after the header keyword.
     SHOW_DATA_KW,
     // Gantt charts: a setting keyword such as `dateFormat`, and a task's name and data.
@@ -184,6 +185,8 @@ syntax_kinds! {
     EDGE_LABEL,
     SUBGRAPH,
     SUBGRAPH_HEADER,
+    // ER diagrams keep statements flat: a `SUBGRAPH_HEADER`, its statements, and this `end`.
+    SUBGRAPH_END,
     DIRECTION_STMT,
     CLASSDEF_STMT,
     CLASS_STMT,

@@ -22,19 +22,19 @@ relations, setting relation kinds, and adding and removing members.
 
 | Syntax | Drawn as |
 |---|---|
-| `class A`, `class A["Label"]`, `class List~T~` | a box titled `A`, `Label`, or `List<T>`; generics nest (`List~List~int~~` is `List<List<int>>`) |
+| `class A`, `class A["Label"]`, `class List~T~` | a box titled `A`, `Label`, or `List<T>` (a label may run over several lines); generics nest (`List~List~int~~` is `List<List<int>>`) |
 | ``class `Animal Class!` `` | a class name in backticks, which may hold spaces and punctuation |
 | `class A { ... }`, `A : +int id` | members: attributes, then methods (a member with `(`) |
 | `+make()$`, `+draw()*` | static members underlined, abstract ones italic |
-| `<<interface>>` in a body, or `<<interface>> A` | `«interface»` above the name |
+| `<<interface>>` in a body, `class A <<interface>>`, or `<<interface>> A` | `«interface»` above the name |
 | `<\|--`, `*--`, `o--`, `-->`, `--` | hollow triangle, filled diamond, hollow diamond, arrow, plain line |
 | `..>`, `..\|>`, `..` | the same, dotted |
 | `A --() B`, `A ()-- B` | a lollipop interface: a small circle at the `()` end |
 | `A "1" --> "*" B : label` | cardinalities beside each end, the label in the middle |
-| `namespace N { ... }` | a box around the classes declared in it with `class` |
+| `namespace N { ... }`, `namespace N["Label"] { ... }` | a box around the classes declared in it with `class` |
 | `link A "url"`, `click A href "url" "tip"` | a link, with an optional tooltip and target (`_blank`) |
 | `callback A "fn"`, `click A call fn(args)` | a callback, as in flowcharts |
-| `note for A "text"` | a note beside the class |
+| `note for A "text"` | a note beside the class; `\n` or a line break in the text starts a line |
 | `note "text"` | a note on its own |
 | `direction`, `classDef`, `cssClass "A,B" name`, `A:::name`, `style` | as in flowcharts |
 

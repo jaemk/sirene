@@ -54,6 +54,15 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Architecture, Vec<Diagnostic>) {
     (l.arch, l.diagnostics)
 }
 
+/// The label of a `LABEL` or `EDGE_LABEL` node: a string in either quote, with `\` escapes, or
+/// text.
+fn label(node: &SyntaxNode) -> Label {
+    match token(node, STRING) {
+        Some(s) => text::label(&crate::lines::unquote_escaped(s.text()), false),
+        None => label_of(node),
+    }
+}
+
 /// Whether a declaration is a `group`.
 fn is_group(stmt: &SyntaxNode) -> bool {
     token(stmt, REQ_KW).is_some_and(|kw| kw.text() == "group")
@@ -137,7 +146,7 @@ impl Lowerer {
             .and_then(|s| token(&s, TEXT))
             .map(|t| t.text().trim().to_owned())
             .filter(|t| !t.is_empty());
-        let label = child(stmt, LABEL).map(|l| label_of(&l)).unwrap_or_default();
+        let label = child(stmt, LABEL).map(|l| label(&l)).unwrap_or_default();
         if kw.text() == "group" {
             // LANGS-8: the groups around `parent`, itself included; never more than the limit.
             let around = |mut g: usize| {
@@ -266,7 +275,7 @@ impl Lowerer {
             .any(|t| t.text() == ">")
             .then_some(Arrow::Point);
         let label = child(&link, EDGE_LABEL)
-            .map(|l| label_of(&l))
+            .map(|l| label(&l))
             .filter(|l| !l.text.trim().is_empty());
         let id_of = |n: usize, group: bool, parent: Option<usize>| match (group, parent) {
             (true, Some(g)) => self.arch.chart.subgraphs[g].id.clone(),

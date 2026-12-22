@@ -203,8 +203,8 @@ that does not typeset is drawn as its source, with one error at the offending co
 
 The math fonts (KaTeX's) cover Latin, Greek, and the math symbols. A character of another script
 (Cyrillic, CJK, Hangul, ...), e.g. in `\text{...}`, takes the room of an `M` and draws nothing
-in SVG and PNG; ASCII prints it. A `.tex` file or a Markdown formula with such characters gets
-one warning naming them.
+in SVG and PNG; ASCII prints it. A formula with such characters, in a file, Markdown, or a
+diagram's label, gets one warning naming them.
 
 ## `sirene check`
 

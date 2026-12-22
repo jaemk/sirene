@@ -57,21 +57,28 @@ pub(crate) fn line_len(s: &str) -> usize {
     }
 }
 
-/// YAML frontmatter delimiters start in the first column, outside indented content.
-pub(crate) fn is_frontmatter_marker(line: &str) -> bool {
-    line.trim_end() == "---"
+/// The indentation of a YAML frontmatter delimiter: `---` alone on `line`. The closing one is
+/// indented as the opening one is, so a deeper `---` is content.
+pub(crate) fn frontmatter_marker(line: &str) -> Option<&str> {
+    let indent = line.trim_end().strip_suffix("---")?;
+    indent.chars().all(is_space).then_some(indent)
+}
+
+/// A frontmatter block's lines without the indentation of its delimiters.
+pub(crate) fn frontmatter_lines(block: &str) -> impl Iterator<Item = &str> {
+    let indent = block.lines().next().and_then(frontmatter_marker);
+    let indent = indent.unwrap_or_default();
+    (block.lines()).map(move |l| l.strip_prefix(indent).unwrap_or_else(|| l.trim_start()))
 }
 
 /// Frontmatter length and whether it closed, after any leading BOM.
 pub(crate) fn frontmatter_len(src: &str) -> Option<(usize, bool)> {
     let first = line_len(src);
-    if !is_frontmatter_marker(&src[..first]) {
-        return None;
-    }
+    let indent = frontmatter_marker(&src[..first])?;
     let mut at = first + newline_len(&src[first..]);
     while at < src.len() {
         let len = line_len(&src[at..]);
-        if is_frontmatter_marker(&src[at..at + len]) {
+        if frontmatter_marker(&src[at..at + len]) == Some(indent) {
             return Some((at + len, true));
         }
         at += len + newline_len(&src[at + len..]);
@@ -246,6 +253,8 @@ pub(crate) struct Base<'a> {
     pub builder: GreenNodeBuilder<'static>,
     pub diagnostics: Vec<Diagnostic>,
     pub directives: DirectiveEnd,
+    /// The next `"`, for strings over several lines.
+    quote: Next,
 }
 
 /// Whether only spaces come between the start of `pos`'s line and `pos`. Reads back only over
@@ -269,13 +278,23 @@ pub(crate) struct Next {
 impl Next {
     /// The offset in `src` of the first `needle` at or after `pos`.
     pub fn find(&mut self, src: &str, pos: usize, needle: &str) -> Option<usize> {
+        self.find_any(src, pos, |s| s.find(needle))
+    }
+
+    /// [`find`](Self::find) for what `first` finds, which every call must give alike.
+    pub fn find_any(
+        &mut self,
+        src: &str,
+        pos: usize,
+        first: impl Fn(&str) -> Option<usize>,
+    ) -> Option<usize> {
         if let Some(at) = self.at
             && pos >= self.from
             && at.is_none_or(|a| pos <= a)
         {
             return at;
         }
-        let at = src[pos..].find(needle).map(|i| pos + i);
+        let at = first(&src[pos..]).map(|i| pos + i);
         self.from = pos;
         self.at = Some(at);
         at
@@ -324,6 +343,17 @@ impl MetaClose {
 /// layout, and drawing all recurse over the nesting, so the bound keeps each off the end of the
 /// stack.
 pub(crate) const MAX_DEPTH: usize = 64;
+
+/// `noun` with its article, for messages: `an actor`, `a use case`.
+pub(crate) fn with_article(noun: &str) -> String {
+    // No noun in the messages starts with a sounded `u`.
+    let article = if noun.starts_with(['a', 'e', 'i', 'o']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {noun}")
+}
 
 /// The error for a block nested deeper than `limit`; `what` is a plural noun.
 pub(crate) fn too_deep(what: &str, limit: usize) -> String {
@@ -560,6 +590,7 @@ impl<'a> Base<'a> {
             src,
             pos: 0,
             builder: GreenNodeBuilder::new(),
+            quote: Next::default(),
             diagnostics: diagnostic.into_iter().collect(),
             directives: DirectiveEnd::default(),
         }
@@ -679,6 +710,20 @@ impl<'a> Base<'a> {
         (r.as_bytes()[end] == b'"').then_some(end + 2)
     }
 
+    /// [`string_len`](Self::string_len), or the length of a string that closes on a later line,
+    /// as Mermaid reads one, when what follows it is `closed`: a quote left open does not run on
+    /// to the next string.
+    pub fn long_string_len(&mut self, closed: fn(&str) -> bool) -> Option<usize> {
+        if let Some(n) = self.string_len() {
+            return Some(n);
+        }
+        if !self.rest().starts_with('"') {
+            return None;
+        }
+        let end = self.quote.find(self.src, self.pos + 1, "\"")? + 1;
+        closed(&self.src[end..]).then_some(end - self.pos)
+    }
+
     fn at_line_start(&self) -> bool {
         only_space_before(self.src, self.pos)
     }
@@ -707,7 +752,15 @@ impl<'a> Base<'a> {
         if let Some(kw) = keyword {
             self.start(HEADER);
             self.token(GRAPH_KW, kw.len());
-            self.end();
+            // These langium grammars need no newline before a title.
+            let after = &self.rest()[ws_len(self.rest())..];
+            let titled = ["architecture-beta", "packet", "treemap-beta"].contains(&first)
+                && ["title", "accTitle", "accDescr"]
+                    .iter()
+                    .any(|t| identifier_keyword(after, t));
+            if !titled {
+                self.end();
+            }
             self.finish();
         } else {
             let end = self.pos + stmt_len(r);
@@ -788,9 +841,17 @@ impl<'a> Base<'a> {
         self.finish();
     }
 
-    /// A comma-separated list of ids. Returns whether it holds one.
+    /// A comma-separated list of ids, with or without spaces around the commas. Returns whether
+    /// it holds one.
     pub fn id_list(&mut self, id_len: fn(&str) -> usize) -> bool {
         self.start(ID_LIST);
+        let any = self.ids(id_len);
+        self.finish();
+        any
+    }
+
+    /// The ids of [`id_list`](Self::id_list) as tokens of the current node.
+    pub fn ids(&mut self, id_len: fn(&str) -> usize) -> bool {
         let mut any = false;
         loop {
             let n = id_len(self.rest());
@@ -799,12 +860,14 @@ impl<'a> Base<'a> {
             }
             self.token(IDENT, n);
             any = true;
-            if !self.rest().starts_with(',') {
+            let r = self.rest();
+            if !r[ws_len(r)..].starts_with(',') {
                 break;
             }
+            self.ws();
             self.token(COMMA, 1);
+            self.ws();
         }
-        self.finish();
         any
     }
 
@@ -822,16 +885,14 @@ impl<'a> Base<'a> {
         self.finish();
     }
 
-    /// `class a,b name`, applying a `classDef` to the ids; `what` names an id.
+    /// `class a,b name,name`, applying each `classDef` named to the ids; `what` names an id.
     pub fn class_stmt(&mut self, id_len: fn(&str) -> usize, what: &str) {
         self.start(CLASS_STMT);
         self.token(CLASS_KW, "class".len());
         self.ws();
         if self.id_list(id_len) {
             self.ws();
-            let n = id_len(self.rest());
-            if n > 0 {
-                self.token(IDENT, n);
+            if self.ids(id_len) {
                 self.end();
             } else {
                 self.fail("expected a class name");

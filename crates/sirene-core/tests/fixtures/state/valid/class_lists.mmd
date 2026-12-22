@@ -1,0 +1,15 @@
+stateDiagram-v2
+    hide empty description
+    scale 350 width
+    [*] --> Still
+    Still --> Moving
+    state "Accumulate enough
+    data" as long
+    Moving --> long
+    classDef movement font-style:italic
+    classDef hot fill:#f96
+    class Moving, Still movement, hot
+    state Trip
+    {
+        Out --> Back
+    }

@@ -98,6 +98,8 @@ const KEYWORDS: &[&str] = &[
     "style",
     "accTitle",
     "accDescr",
+    "subgraph",
+    "end",
 ];
 
 /// Entity `id` as source: quoted unless it is a plain name and no statement keyword.
@@ -126,6 +128,8 @@ fn symbol(marker: Arrow, left: bool) -> &'static str {
         (Arrow::ZeroMany, false) => "o{",
         (Arrow::OneMany, true) => "}|",
         (Arrow::OneMany, false) => "|{",
+        // A parent is written at the start only.
+        (Arrow::Diamond, true) => "u",
         _ => "||",
     }
 }

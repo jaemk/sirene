@@ -13,12 +13,17 @@ PlantUML sequence diagrams lower to the same model (PUML-3). Reference:
   stays in the first `box` that declares it, and a declaration in another is an error.
   Tests include `box_contents` and `quoted_participant_metadata_delimiters`.
 - Messages `A->>B: text` with arrows `->`, `-->`, `->>`, `-->>`, `-x`, `--x`, `-)`, `--)`,
-  `<<->>`, `<<-->>`; `+` and `-` after the arrow activate and deactivate the target.
+  `<<->>`, `<<-->>`; the half arrows `-|\`, `-|/`, `-\\`, `-//` and their reversed forms `/|-`,
+  `\|-`, `//-`, `\\-` (each dotted with `--`); `+` and `-` after the arrow activate and
+  deactivate the target, and `()` before or after it is a central connection. Tests include
+  `half_arrows_and_central_connections`.
 - `activate A`, `deactivate A`; `autonumber`, `autonumber START`, `autonumber START STEP`,
   and `autonumber off`. Every message advances the counter, even while numbering is off.
   Bare `autonumber` resumes the current number and step; a nonzero `START` sets the next
   number, and `autonumber START` resets the step to 1. A supplied zero leaves the current
   number or step unchanged (except the single-argument form still resets the step to 1).
+  Numbers have up to two decimals (`sequence::Number`, in hundredths). Tests include
+  `autonumber_decimals`.
 - Notes: `note left of A`, `note right of A`, `note over A,B`.
 - Blocks: `loop`, `alt` / `else`, `opt`, `par` / `and`, `critical` / `option`, `break`, `rect`,
   each closed by `end`, nested.
@@ -54,11 +59,13 @@ text renderer, in pixels or cells.
 
 ## MSEQ-4 Drawing
 
-Solid and dashed lines, filled and open arrowheads, crosses, and async half-arrows as the arrow
-names. Actors are stick figures, and the typed participants use their shapes; `autonumber` puts a
-numbered badge at each message's start. In ASCII, lifelines are `│` (`|`) and heavy while active,
-messages `────►` and `┄┄┄►` (`--->`, `...>`), with `>` for an open head and `×` (`x`) for a
-cross; actors are stick figures and the other participants boxes; frames use the box characters,
+Solid and dashed lines, filled and open arrowheads, crosses, and half heads as the arrow names. A
+top half is above the line and a bottom half below it, whichever way the message runs (Mermaid
+turns them with the arrow). A reversed arrow has its head at the sender's end, and a central
+connection is a small circle on the lifeline. Actors are stick figures, and the typed participants use their shapes; `autonumber` puts a
+numbered badge at each message's start, beside the lifeline when a head or circle is there. In ASCII, lifelines are `│` (`|`) and heavy while active,
+messages `────►` and `┄┄┄►` (`--->`, `...>`), with `>` for an open head, `\` and `/`
+for half heads, `○` (`o`) for a central connection, and `×` (`x`) for a cross; actors are stick figures and the other participants boxes; frames use the box characters,
 `rect` and `box` dotted ones; numbers prefix the label (`1. `). Every element is owned by the
 diagram (LANGS-2).
 

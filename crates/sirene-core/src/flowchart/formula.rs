@@ -114,18 +114,28 @@ pub(crate) fn body_of(text: &str, open: usize, close: usize) -> &str {
         .unwrap_or_default()
 }
 
-/// What is wrong with the formula run `text`: an error when it does not typeset, and without the
-/// `math` feature a warning, since it is drawn as its source.
+/// What is wrong with the formula run `text`: an error when it does not typeset, a warning when
+/// it has characters no math font draws (LMATH-5), and without the `math` feature a warning,
+/// since it is drawn as its source.
 #[cfg(feature = "math")]
 pub(crate) fn issue(delim: Delim, text: &str) -> Option<Issue> {
     let (open, close) = delim.lens(text);
     let src = delim.source(body_of(text, open, close));
-    let e = delim.flavor(text).typeset(&src, delim.style()).err()?;
-    Some(Issue {
-        message: e.message,
-        span: e.span,
-        warning: false,
-    })
+    match delim.flavor(text).typeset(&src, delim.style()) {
+        Err(e) => Some(Issue {
+            message: e.message,
+            span: e.span,
+            warning: false,
+        }),
+        Ok(formula) => {
+            let (span, message) = crate::equation::missing_glyphs(&src, &formula)?;
+            Some(Issue {
+                message,
+                span,
+                warning: true,
+            })
+        }
+    }
 }
 
 #[cfg(not(feature = "math"))]
@@ -417,6 +427,45 @@ mod tests {
         // Text with no formula has nothing to report.
         assert!(check_text(None, &lines(&["plain"]), fallback, Delim::Dollar).is_empty());
         assert!(check_text(None, &lines(&["$$x$$"]), fallback, Delim::Dollar).is_empty());
+    }
+
+    /// LMATH-5: a character no math font draws is a warning on it, in every language with label
+    /// formulas; a formula that also fails to typeset has its error only.
+    #[cfg(feature = "math")]
+    #[test]
+    fn a_character_without_a_glyph_is_a_warning() {
+        use crate::diagnostic::Severity;
+        for (src, lang) in [
+            ("flowchart\nA[\"$$\\text{\u{4e2d}x\u{6587}}$$\"]\n", None),
+            (
+                "sequenceDiagram\nA->>B: $$\\text{\u{4e2d}x\u{6587}}$$\n",
+                None,
+            ),
+            (
+                "@startuml\nA -> B : <latex>\\text{\u{4e2d}x\u{6587}}</latex>\n@enduml\n",
+                None,
+            ),
+            ("@startlatex\n\\text{\u{4e2d}x\u{6587}}\n@endlatex\n", None),
+            (
+                "digraph { a [label=\"$$\\text{\u{4e2d}x\u{6587}}$$\"] }\n",
+                Some(crate::Lang::Dot),
+            ),
+        ] {
+            let d = crate::diagram::lower_as(src, lang).diagnostics;
+            let [d] = d.as_slice() else {
+                panic!("one diagnostic for {src:?}, got {d:?}");
+            };
+            assert_eq!(d.severity, Severity::Warning, "{src:?}");
+            assert_eq!(
+                d.message,
+                "no glyph in the math fonts (SVG and PNG leave a blank space): \
+                 '\u{4e2d}' (U+4E2D), '\u{6587}' (U+6587)"
+            );
+            assert_eq!(at(src, d), "\u{4e2d}", "{src:?}");
+        }
+        let raw = "$$\\foo{\u{4e2d}}$$";
+        let d = errors(0.into(), raw, lines(&[raw]), whole(raw), Delim::Dollar);
+        assert_eq!((d.len(), d[0].severity), (1, Severity::Error));
     }
 
     #[cfg(not(feature = "math"))]

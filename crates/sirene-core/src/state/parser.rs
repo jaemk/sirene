@@ -61,6 +61,20 @@ fn keyword(s: &str, kw: &str) -> bool {
     s.starts_with(kw) && id_len(s) == kw.len()
 }
 
+/// Length of a PlantUML setting Mermaid reads and ignores: `hide empty description` or `scale
+/// 350 width`.
+fn ignored_len(s: &str) -> Option<usize> {
+    let line = s[..crate::lines::line_len(s)].trim_end();
+    let line = line.split("%%").next().unwrap_or(line).trim_end();
+    let words: Vec<&str> = line.split_whitespace().take(4).collect();
+    let ignored = match words.as_slice() {
+        ["hide", "empty", "description"] => true,
+        ["scale", n, "width"] => n.bytes().all(|b| b.is_ascii_digit()),
+        _ => false,
+    };
+    ignored.then_some(line.len())
+}
+
 impl Parser<'_> {
     fn statement(&mut self, depth: usize) {
         let r = self.rest();
@@ -84,6 +98,11 @@ impl Parser<'_> {
             self.note();
         } else if keyword(r, "state") {
             self.state(depth);
+        } else if let Some(n) = ignored_len(r) {
+            self.start(SETTING_STMT);
+            self.token(SETTING_KW, n);
+            self.end();
+            self.finish();
         } else {
             self.reference_stmt();
         }
@@ -167,7 +186,8 @@ impl Parser<'_> {
         self.token(STATE_KW, 5);
         self.ws();
         if self.rest().starts_with('"') {
-            match self.string_len() {
+            let named = |s: &str| keyword(s.trim_start_matches([' ', '\t']), "as");
+            match self.long_string_len(named) {
                 Some(n) => self.token(STRING, n),
                 None => {
                     self.builder.start_node_at(checkpoint, STATE_STMT.into());
@@ -201,6 +221,10 @@ impl Parser<'_> {
             self.token(IDENT, n);
         }
         self.ws();
+        // A composite state's `{` may be on a line of its own.
+        if crate::lines::newline_len(self.rest()) > 0 && self.rest().trim_start().starts_with('{') {
+            self.trivia();
+        }
         let r = self.rest();
         let close = if r.starts_with("<<") {
             Some(">>")

@@ -180,7 +180,11 @@ impl Parser<'_> {
             if self.rest().starts_with(':') {
                 self.token(COLON, 1);
                 self.ws();
-                match self.string_len() {
+                let closed = |s: &str| {
+                    let s = s.trim_start_matches([' ', '\t']);
+                    crate::lines::is_stmt_end(s) || s.starts_with('}')
+                };
+                match self.long_string_len(closed) {
                     Some(n) => self.token(STRING, n),
                     None => {
                         let line = &self.rest()[..crate::lines::line_len(self.rest())];

@@ -3,7 +3,7 @@
 use rowan::TextRange;
 
 use super::{
-    Arrow, BlockKind, Event, Group, Message, Note, NoteSide, Participant, ParticipantKind,
+    Arrow, BlockKind, Event, Group, Message, Note, NoteSide, Number, Participant, ParticipantKind,
     Sequence, Text,
 };
 use crate::diagnostic::Diagnostic;
@@ -93,7 +93,7 @@ struct Lower {
     numbering: bool,
     /// The next `autonumber` number and the step; 0 means the default of 1.
     /// Messages advance it even while numbering is off, as Mermaid does.
-    counter: (u32, u32),
+    counter: (Number, Number),
     /// The index of each participant id.
     ids: std::collections::HashMap<String, usize>,
     /// The statement of each message, in order.
@@ -141,6 +141,8 @@ fn group(s: &str) -> Group {
         title: (!title.is_empty()).then(|| title.to_owned()),
     }
 }
+
+const NUMBERS: &str = "expected `off`, or a start number and a step of at most two decimals";
 
 impl Lower {
     fn error(&mut self, range: TextRange, message: impl Into<String>) {
@@ -279,15 +281,23 @@ impl Lower {
 
     fn message(&mut self, stmt: &SyntaxNode) {
         let ids = tokens(stmt, IDENT);
-        let (Some(from), Some(to), Some(arrow)) = (
-            ids.first(),
-            ids.get(1),
-            token(stmt, ARROW).and_then(|a| Arrow::parse(a.text())),
-        ) else {
+        let (Some(from), Some(to), Some(arrow_token)) =
+            (ids.first(), ids.get(1), token(stmt, ARROW))
+        else {
+            return;
+        };
+        let Some(arrow) = Arrow::parse(arrow_token.text()) else {
             return;
         };
         let from = self.ensure(from.text().trim());
         let to = self.ensure(to.text().trim());
+        let circles = {
+            let at = arrow_token.text_range().start();
+            let circle = |before: bool| {
+                (tokens(stmt, CENTRAL).iter()).any(|c| (c.text_range().start() < at) == before)
+            };
+            [circle(true), circle(false)]
+        };
         let activation = token(stmt, ACTIVATION);
         let mut activate = activation.as_ref().is_some_and(|a| a.text() == "+");
         let mut deactivate = activation.as_ref().is_some_and(|a| a.text() == "-");
@@ -301,8 +311,9 @@ impl Lower {
         if activate {
             activate = self.activate(to, stmt.text_range());
         }
-        let (n, step) = (self.counter.0.max(1), self.counter.1.max(1));
-        self.counter = (n.saturating_add(step), step);
+        let or_one = |n: Number| if n.0 == 0 { Number::whole(1) } else { n };
+        let (n, step) = (or_one(self.counter.0), or_one(self.counter.1));
+        self.counter = (Number(n.0.saturating_add(step.0)), step);
         let number = self.numbering.then_some(n);
         let text = text_of(stmt, TEXT).map_or_else(Vec::new, |t| display(&t));
         self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
@@ -314,6 +325,7 @@ impl Lower {
             text,
             activate,
             deactivate,
+            circles,
             number,
         }));
     }
@@ -452,27 +464,29 @@ impl Lower {
     /// `autonumber`, `autonumber off`, `autonumber START`, or `autonumber START STEP`.
     fn autonumber(&mut self, args: &str, range: TextRange) {
         let words: Vec<&str> = args.split_whitespace().collect();
-        let number = |i: usize, default: u32| -> Option<u32> {
-            words.get(i).map_or(Some(default), |w| w.parse().ok())
-        };
+        let number = |i: usize| words.get(i).map_or(Some(Number(0)), |w| Number::parse(w));
         match words.as_slice() {
             [off] if off.eq_ignore_ascii_case("off") => self.numbering = false,
-            _ if words.len() <= 2 => match (number(0, 0), number(1, 0)) {
+            _ if words.len() <= 2 => match (number(0), number(1)) {
                 (Some(start), Some(step)) => {
                     // Mermaid keeps the current number or step when it is
                     // absent or 0; a lone START sets the step to 1.
                     self.numbering = true;
-                    if start != 0 {
+                    if start.0 != 0 {
                         self.counter.0 = start;
                     }
-                    let step = if words.len() == 1 { 1 } else { step };
-                    if step != 0 {
+                    let step = if words.len() == 1 {
+                        Number::whole(1)
+                    } else {
+                        step
+                    };
+                    if step.0 != 0 {
                         self.counter.1 = step;
                     }
                 }
-                _ => self.error(range, "expected `off`, or a start number and a step"),
+                _ => self.error(range, NUMBERS),
             },
-            _ => self.error(range, "expected `off`, or a start number and a step"),
+            _ => self.error(range, NUMBERS),
         }
     }
 

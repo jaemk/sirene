@@ -27,7 +27,8 @@ off.
 | `state c <<choice>>` | a small diamond |
 | `note left of s : text`, `note right of s` ... `end note` | a note beside the state, joined by a dashed line |
 | `direction TB\|BT\|LR\|RL` | the diagram's direction, or a composite state's |
-| `classDef`, `class s1,s2 name`, `s1:::name`, `style` | colors and strokes, as in flowcharts |
+| `classDef`, `class s1,s2 name,name`, `s1:::name`, `style` | colors and strokes, as in flowcharts |
+| `hide empty description`, `scale 350 width` | nothing: Mermaid reads and ignores them too |
 | `%%` comments, frontmatter `title`, `accTitle`, `accDescr` | as in flowcharts |
 
 A note left of a state sits above it in a left-to-right diagram, and one on the right sits below.

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::flowchart::{Delim, Shape, Span};
 use crate::sequence::layout::{self, Placed, Sizes, Spacing};
-use crate::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
+use crate::sequence::{BlockKind, Event, Head, LineStyle, Number, ParticipantKind, Sequence};
 
 const SPACING: Spacing = Spacing {
     margin: 16.0,
@@ -50,6 +50,8 @@ const TAB_PAD: f32 = 8.0;
 /// Arrowhead length and half width.
 const HEAD: f32 = 10.0;
 const HEAD_HALF: f32 = 5.0;
+/// Radius of the circle of a central connection (`()`).
+const CIRCLE: f32 = 4.0;
 /// Radius of an `autonumber` badge.
 const BADGE: f32 = 9.0;
 
@@ -415,6 +417,30 @@ impl<M: TextMetrics> Painter<'_, M> {
                 self.path(chevron, None, Some(solid(1.5, color)));
                 tip
             }
+            Head::HalfTop | Head::HalfBottom => {
+                let half = if head == Head::HalfTop {
+                    -HEAD_HALF
+                } else {
+                    HEAD_HALF
+                };
+                let tri =
+                    shapes::polygon(&[(base.x, base.y + half), (tip.x, tip.y), (base.x, base.y)]);
+                self.path(tri, Some(color), None);
+                base
+            }
+            Head::StickTop | Head::StickBottom => {
+                let half = if head == Head::StickTop {
+                    -HEAD_HALF
+                } else {
+                    HEAD_HALF
+                };
+                self.path(
+                    line(Pt::new(base.x, base.y + half), tip),
+                    None,
+                    Some(solid(1.5, color)),
+                );
+                tip
+            }
             Head::Cross => {
                 let c = Pt::new(tip.x - dir * HEAD_HALF, tip.y);
                 let d = HEAD_HALF;
@@ -450,16 +476,41 @@ impl<M: TextMetrics> Painter<'_, M> {
         self.draw1(name, Pt::new(b.x + w / 2.0, b.y + h / 2.0), true);
     }
 
-    /// An `autonumber` badge centered on `at`.
-    fn badge(&mut self, n: u32, at: Pt) {
+    /// The circle of a central connection, centered on `at`.
+    fn circle(&mut self, at: Pt) {
         self.path(
-            shapes::ellipse(at, BADGE, BADGE),
-            Some(self.theme.edge),
-            None,
+            shapes::ellipse(at, CIRCLE, CIRCLE),
+            Some(self.theme.background),
+            Some(solid(1.5, self.theme.edge)),
         );
+    }
+
+    /// An `autonumber` badge at the start `at` of a message running along `dir`: centered on it,
+    /// or on the lifeline's other side when a head or circle is there (`beside`). It is wider for
+    /// a number that would not fit a circle.
+    fn badge(&mut self, n: Number, at: Pt, dir: f32, beside: bool) {
+        let text = n.to_string();
         let size = self.theme.font_size * 0.75;
+        let half = (self.metrics.width(&text, size) / 2.0 + 2.0).max(BADGE);
+        let at = if beside {
+            Pt::new(at.x - dir * (CIRCLE + 2.0 + half), at.y)
+        } else {
+            at
+        };
+        let shape = if half > BADGE {
+            let b = BoxF {
+                x: at.x - half,
+                y: at.y - BADGE,
+                w: 2.0 * half,
+                h: 2.0 * BADGE,
+            };
+            shapes::rounded(b, BADGE)
+        } else {
+            shapes::ellipse(at, BADGE, BADGE)
+        };
+        self.path(shape, Some(self.theme.edge), None);
         let bg = self.theme.background;
-        self.text_at(&n.to_string(), at, size, bg, TextStyle::default());
+        self.text_at(&text, at, size, bg, TextStyle::default());
     }
 }
 
@@ -724,32 +775,51 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                     LineStyle::Solid => solid(1.5, theme.edge),
                     LineStyle::Dotted => dashed(1.5, theme.edge),
                 };
-                if m.from == m.to {
+                let [c0, c1] = m.circles.map(|c| if c { CIRCLE } else { 0.0 });
+                let at_start = m.arrow.both || m.arrow.reversed;
+                let to_self = m.from == m.to;
+                let dir = if to_self || x1 > x0 { 1.0 } else { -1.0 };
+                // The far end: the target's lifeline, or back at the sender's, lower down.
+                let (far, far_dir) = if to_self {
+                    (Pt::new(x0, y + SPACING.self_h), -1.0)
+                } else {
+                    (Pt::new(x1, y), dir)
+                };
+                let end = Pt::new(far.x - far_dir * c1, far.y);
+                let end = if m.arrow.reversed {
+                    end
+                } else {
+                    p.head(m.arrow.head, end, far_dir, theme.edge)
+                };
+                let start = Pt::new(x0 + dir * c0, y);
+                let start = if at_start {
+                    p.head(m.arrow.head, start, -dir, theme.edge)
+                } else {
+                    start
+                };
+                if to_self {
                     let right = x0 + SPACING.self_w;
-                    let bottom = y + SPACING.self_h;
-                    let end = p.head(m.arrow.head, Pt::new(x0, bottom), -1.0, theme.edge);
                     let path = vec![
-                        Segment::Move(Pt::new(x0, y)),
+                        Segment::Move(start),
                         Segment::Line(Pt::new(right, y)),
-                        Segment::Line(Pt::new(right, bottom)),
+                        Segment::Line(Pt::new(right, far.y)),
                         Segment::Line(end),
                     ];
                     p.path(path, None, Some(stroke));
                     let (tw, _) = p.measure(&m.text);
                     p.lines(&m.text, x0 + SPACING.label_pad + tw / 2.0, label_y);
                 } else {
-                    let dir = if x1 > x0 { 1.0 } else { -1.0 };
-                    let end = p.head(m.arrow.head, Pt::new(x1, y), dir, theme.edge);
-                    let start = if m.arrow.both {
-                        p.head(m.arrow.head, Pt::new(x0, y), -dir, theme.edge)
-                    } else {
-                        Pt::new(x0, y)
-                    };
                     p.path(line(start, end), None, Some(stroke));
                     p.lines(&m.text, (x0 + x1) / 2.0, label_y);
                 }
+                if m.circles[0] {
+                    p.circle(Pt::new(x0, y));
+                }
+                if m.circles[1] {
+                    p.circle(far);
+                }
                 if let Some(n) = m.number {
-                    p.badge(n, Pt::new(x0, y));
+                    p.badge(n, Pt::new(x0, y), dir, at_start || m.circles[0]);
                 }
             }
             (Placed::Note { x, y, w, h }, Event::Note(n)) => {

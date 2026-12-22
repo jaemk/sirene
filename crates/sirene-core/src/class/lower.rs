@@ -415,6 +415,15 @@ impl Lowerer {
             self.check(&s, &l);
             self.chart.nodes[i].label = l;
         }
+        // `class A["Label"]:::name`; one before the label is the reference's.
+        let class = tokens(stmt)
+            .skip_while(|t| t.kind() != TRIPLE_COLON)
+            .find(|t| t.kind() == IDENT);
+        if let Some(c) = class {
+            let id = self.chart.nodes[i].id.clone();
+            self.styling
+                .push((id, Styling::Class(c.text().to_owned()), stmt.text_range()));
+        }
         for t in tokens(stmt) {
             match t.kind() {
                 MEMBER => self.add_member(i, &t),
@@ -520,6 +529,11 @@ impl Lowerer {
                 self.namespaces.len() - 1
             }
         };
+        if let Some(s) = token(stmt, STRING) {
+            let title = text::label(text::unquote(s.text()), false);
+            self.check(&s, &title);
+            self.namespaces[k].title = title;
+        }
         self.block(stmt, Some(k));
     }
 

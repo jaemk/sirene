@@ -309,12 +309,98 @@ fn box_contents() {
     assert_eq!(s.participants[0].label, ["Alice"]);
 }
 
+/// Each message's number, whole ones only.
+fn numbers(s: &Sequence) -> Vec<Option<u64>> {
+    (s.messages())
+        .map(|m| m.number.map(|n| n.0 / 100))
+        .collect()
+}
+
+/// `autonumber` takes up to two decimals, as Mermaid does.
+#[test]
+fn autonumber_decimals() {
+    let shown = |src: &str| -> Vec<String> {
+        (sequence(src).messages())
+            .filter_map(|m| m.number.map(|n| n.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        shown("sequenceDiagram\nautonumber 10.1 .01\nA->>B: a\nA->>B: b\n"),
+        ["10.1", "10.11"]
+    );
+    assert_eq!(
+        shown("sequenceDiagram\nautonumber 1.5\nA->>B: a\nA->>B: b\n"),
+        ["1.5", "2.5"]
+    );
+    assert_eq!(
+        errors("sequenceDiagram\nautonumber 10.001\nA->>B: a\n"),
+        [(
+            Severity::Error,
+            "expected `off`, or a start number and a step of at most two decimals".to_owned()
+        )]
+    );
+}
+
+/// MSEQ-1: half arrows, reversed ones, and central connections. Top is above the line and
+/// bottom below it whichever way the message runs.
+#[test]
+fn half_arrows_and_central_connections() {
+    let s = sequence(
+        "sequenceDiagram\n  A-|\\B: a\n  A--//B: b\n  B/|-A: c\n  A()->>()B: d\n  A-)()B: e\n",
+    );
+    let m: Vec<_> = (s.messages())
+        .map(|m| (m.arrow.head, m.arrow.reversed, m.circles))
+        .collect();
+    assert_eq!(
+        m,
+        [
+            (Head::HalfTop, false, [false, false]),
+            (Head::StickBottom, false, [false, false]),
+            (Head::HalfTop, true, [false, false]),
+            (Head::Filled, false, [true, true]),
+            (Head::Open, false, [false, true]),
+        ]
+    );
+    let ids: Vec<&str> = s.participants.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["A", "B"]);
+    // The half heads: three corners on or above the line for a top one, at the tip's end.
+    let lowered = diagram::lower("sequenceDiagram\n  A-|\\B: a\n  B-|\\A: b\n  A/|-B: c\n");
+    let scene = lowered.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
+    for n in 0..3 {
+        let tri = (scene.elements.iter())
+            .filter(|e| e.owner == Owner::Edge(n))
+            .find_map(|e| match &e.primitive {
+                Primitive::Path {
+                    segments,
+                    fill: Some(_),
+                    ..
+                } => Some(
+                    segments
+                        .iter()
+                        .filter_map(|s| match s {
+                            sirene_core::scene::Segment::Move(p)
+                            | sirene_core::scene::Segment::Line(p) => Some(*p),
+                            _ => None,
+                        })
+                        .collect::<Vec<Pt>>(),
+                ),
+                _ => None,
+            })
+            .expect("a half head");
+        let line = tri.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        assert_eq!(
+            tri.iter().filter(|p| p.y == line).count(),
+            2,
+            "{n}: {tri:?}"
+        );
+    }
+}
+
 /// Mermaid counts messages while numbering is off, and a bare `autonumber` keeps the current
 /// number and step; a start or step of 0 is ignored.
 #[test]
 fn autonumber_counts_while_off() {
-    let numbers =
-        |src: &str| -> Vec<Option<u32>> { sequence(src).messages().map(|m| m.number).collect() };
+    let numbers = |src: &str| numbers(&sequence(src));
     assert_eq!(
         numbers("sequenceDiagram\nA->>B: x\nautonumber\nA->>B: y\n"),
         [None, Some(2)]
@@ -347,8 +433,7 @@ fn statements() {
     assert_eq!(s.groups[0].title.as_deref(), Some("Team"));
     assert_eq!(s.participants[0].group, Some(0));
     assert_eq!(s.participants[1].group, None);
-    let numbers: Vec<Option<u32>> = s.messages().map(|m| m.number).collect();
-    assert_eq!(numbers, [Some(5), Some(7), None, None, None]);
+    assert_eq!(numbers(&s), [Some(5), Some(7), None, None, None]);
     let notes: Vec<(NoteSide, Vec<usize>)> = s
         .events
         .iter()

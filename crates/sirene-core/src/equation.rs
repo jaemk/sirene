@@ -46,6 +46,38 @@ impl Equation {
     }
 }
 
+/// How many characters without a glyph a warning names before it stops with `...`.
+#[cfg(feature = "math")]
+const MAX_NAMED: usize = 16;
+
+/// The warning for the characters `formula`, set from `source`, has that no math font draws
+/// (LMATH-5), and where in `source` it goes: the first of them, or all of `source` when a macro
+/// made it.
+#[cfg(feature = "math")]
+pub(crate) fn missing_glyphs(
+    source: &str,
+    formula: &crate::math::Formula,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let chars = formula.missing_glyphs();
+    let first = chars.first()?;
+    let span = source
+        .find(*first)
+        .map_or(0..source.len(), |i| i..i + first.len_utf8());
+    let mut named: Vec<String> = chars
+        .iter()
+        .take(MAX_NAMED)
+        .map(|c| format!("'{c}' (U+{:04X})", u32::from(*c)))
+        .collect();
+    if chars.len() > MAX_NAMED {
+        named.push("...".to_owned());
+    }
+    let message = format!(
+        "no glyph in the math fonts (SVG and PNG leave a blank space): {}",
+        named.join(", ")
+    );
+    Some((span, message))
+}
+
 /// The one place a formula is read in its language: every consumer (labels, equations, ascii)
 /// goes through these.
 #[cfg(feature = "math")]

@@ -415,12 +415,10 @@ impl Lowerer {
     }
 
     fn class_stmt(&mut self, stmt: &SyntaxNode) {
-        let Some(class) = tokens(stmt).filter(|t| t.kind() == IDENT).last() else {
-            return;
-        };
+        let names: Vec<SyntaxToken> = tokens(stmt).filter(|t| t.kind() == IDENT).collect();
         for id in ids(stmt) {
             if let Some((classes, _)) = self.target(&id) {
-                classes.push(class.text().to_owned());
+                classes.extend(names.iter().map(|n| n.text().to_owned()));
             }
         }
     }

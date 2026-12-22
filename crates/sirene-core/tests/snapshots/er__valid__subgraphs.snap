@@ -1,0 +1,16 @@
+---
+source: crates/sirene-core/tests/er.rs
+expression: "erDiagram\n    direction LR\n    subgraph sales [Sales team]\n        direction TB\n        CUSTOMER ||--o{ ORDER : places\n        CUSTOMER {\n            string name\n        }\n    end\n    subgraph \"Back office\"\n        INVOICE\n        subgraph ledger\n            ENTRY\n        end\n    end\n    sales ||--|| ledger : posts\n    ORDER ||--|| INVOICE : bills\n    classDef hot fill:#f96\n    classDef bold stroke-width:3px\n    class ORDER, INVOICE hot, bold\n    style sales fill:#eef\n"
+---
+
+                                                    ┌─ Back office ─────┐
+                                                    │  ┌─ ledger ────┐  │
+┌─ Sales team ─────────────────────────┐            │  │  ┌───────┐  │  │
+│  ┌─────────────┐                     │          ┌─┼─1│  │ ENTRY │  │  │
+│  │  CUSTOMER   │          ┌───────┐  │          │ │  │  └───────┘  │  │
+│  ├─────────────┤1─places─*│ ORDER │1─┼─┐┌─posts─┘ │  └─────────────┘  │
+│  │ string name │          └───────┘  │1┼┘         │                   │
+│  └─────────────┘                     │ └──bills─┐ │    ┌─────────┐    │
+└──────────────────────────────────────┘          └─┼───1│ INVOICE │    │
+                                                    │    └─────────┘    │
+                                                    └───────────────────┘

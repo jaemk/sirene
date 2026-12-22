@@ -1,0 +1,24 @@
+---
+source: crates/sirene-core/tests/class.rs
+expression: "classDiagram\n    namespace Auth[\"Authentication Service\"] {\n        class UserService {\n            +login()\n        }\n    }\n    class Shape <<interface>>\n    class Empty <<service>> {\n        +run()\n    }\n    class C1[\"Class 1 with\n    a second line\"]:::hot {\n        +x\n    }\n    classDef hot fill:#f96\n    note for Shape \"New shapes only\n    need to implement area()\"\n    note \"A note\n    on its own\"\n    Shape <|.. C1\n"
+---
+
+                                                                                  ┌─ Authentication Service ─┐
+                                                 ┌───────────┐                    │                          │
+                                                 │ «service» │                    │      ┌─────────────┐     │
+ ┌─────────────┐  ┌──────────────────────────╮   │   Empty   │   ┌────────────╮   │      │ UserService │     │
+ │ «interface» │  │     New shapes only      │   ├───────────┤   │   A note   │   │      ├─────────────┤     │
+ │    Shape    │┄┄│ need to implement area() │   ├───────────┤   │ on its own │   │      ├─────────────┤     │
+ └─────────────┘  └──────────────────────────┘   │ +run()    │   └────────────┘   │      │ +login()    │     │
+        △                                        └───────────┘                    │      └─────────────┘     │
+        ┆                                                                         │                          │
+        ┆                                                                         └──────────────────────────┘
+        ┆
+        ┆
+┌───────┴───────┐
+│ Class 1 with  │
+│ a second line │
+├───────────────┤
+│ +x            │
+├───────────────┤
+└───────────────┘

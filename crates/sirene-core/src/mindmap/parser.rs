@@ -16,7 +16,12 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
 /// Parses a document of indented nodes under one of `headers`, the first named in the error
 /// for a missing one. Kanban boards share this grammar (MKAN-1).
 pub(crate) fn parse_with(src: &str, headers: &[&str]) -> (GreenNode, Vec<Diagnostic>) {
-    let mut p = Parser(Base::new(src), Next::default(), MetaClose::default());
+    let mut p = Parser(
+        Base::new(src),
+        Next::default(),
+        MetaClose::default(),
+        Next::default(),
+    );
     p.start(ROOT);
     p.header(headers, headers[0], word_len);
     Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
@@ -38,9 +43,10 @@ pub(crate) const SHAPES: [(&str, &str); 6] = [
     ("[", "]"),
 ];
 
-/// The base parser, the next `` `" `` for strings that may span lines, and the `}` closing
-/// metadata, which skips braces in quoted values.
-struct Parser<'a>(Base<'a>, Next, MetaClose);
+/// The base parser, the next `` `" `` for strings that may span lines, the `}` closing
+/// metadata, which skips braces in quoted values, and the next bracket for text that may span
+/// lines.
+struct Parser<'a>(Base<'a>, Next, MetaClose, Next);
 
 impl<'a> Deref for Parser<'a> {
     type Target = Base<'a>;
@@ -152,6 +158,15 @@ impl Parser<'_> {
         closed
     }
 
+    /// Length of a shape's text that runs over several lines, when the first bracket in it is
+    /// `close`: an open shape does not run on into the nodes below it.
+    fn long_text_len(&mut self, close: &str) -> Option<usize> {
+        let (src, pos) = (self.0.src, self.0.pos);
+        let brackets = |s: &str| s.find(['(', ')', '[', ']', '{', '}']);
+        let at = self.3.find_any(src, pos, brackets)?;
+        src[at..].starts_with(close).then_some(at - pos)
+    }
+
     /// A shape's delimiters around its text: a `"string"`, a markdown ``"`string`"``, or text.
     /// Returns whether it closed.
     fn shape(&mut self, open: &str, close: &str) -> bool {
@@ -177,7 +192,11 @@ impl Parser<'_> {
             self.ws();
         } else if quoted.starts_with('"') {
             self.token(WHITESPACE, ws);
-            match self.string_len() {
+            let closed = |s: &str| {
+                s.trim_start_matches([' ', '\t'])
+                    .starts_with([')', ']', '}', '('])
+            };
+            match self.long_string_len(closed) {
                 Some(n) => self.token(STRING, n),
                 None => {
                     self.fail("unclosed string: expected `\"`");
@@ -187,8 +206,8 @@ impl Parser<'_> {
             }
             self.ws();
         } else {
-            let n = line.find(close).unwrap_or(line.len());
-            self.token(TEXT, n);
+            let n = line.find(close).or_else(|| self.long_text_len(close));
+            self.token(TEXT, n.unwrap_or(line.len()));
         }
         if self.rest().starts_with(close) {
             self.token(SHAPE_CLOSE, close.len());
@@ -234,6 +253,23 @@ mod tests {
         let (t, d) = tree("mindmap\n  a[\"quoted (x)\"]\n  b[\"`**md**\n  next`\"]\n");
         assert!(d.is_empty(), "{d:?}");
         assert!(t.contains("STRING@") && t.contains("MD_STRING@"));
+    }
+
+    #[test]
+    fn text_over_lines() {
+        let (t, d) = tree(
+            "mindmap\n  root((\n    The root\n  ))\n    a[one\n    two]\n    b(\"x\n    y\")\n    c\n",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("NODE@").count(), 4, "{t}");
+        // An open shape ends at its line.
+        let (t, d) = tree("mindmap\n  a[one\n    b[two]\n");
+        assert_eq!(d, ["unclosed `[`: expected `]`"]);
+        assert_eq!(t.matches("NODE@").count(), 2, "{t}");
+        let many = format!("mindmap\n  r\n{}", "    a[x\n".repeat(50_000));
+        let start = std::time::Instant::now();
+        assert_eq!(tree(&many).1.len(), 50_000);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]

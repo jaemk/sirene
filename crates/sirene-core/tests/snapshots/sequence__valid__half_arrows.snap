@@ -1,0 +1,43 @@
+---
+source: crates/sirene-core/tests/sequence.rs
+expression: "sequenceDiagram\n    autonumber 1 .5\n    participant A as Alice\n    participant B as Bob\n    A-|\\B: top half\n    A--|/B: bottom half, dotted\n    B-|\\A: top half, leftward\n    A-\\\\B: top stick\n    A--//B: bottom stick, dotted\n    A/|-B: reversed top half\n    A\\|--B: reversed bottom half\n    A//-B: reversed top stick\n    A\\\\--B: reversed bottom stick\n    A/|-A: reversed, to itself\n"
+---
+
+┌───────┐                  ┌─────┐
+│ Alice │                  │ Bob │
+└───┬───┘                  └──┬──┘
+    │                         │
+    │       1. top half       │
+    ├────────────────────────\│
+    │                         │
+    │1.5. bottom half, dotted │
+    ├┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄/│
+    │                         │
+    │  2. top half, leftward  │
+    │/────────────────────────┤
+    │                         │
+    │     2.5. top stick      │
+    ├────────────────────────\│
+    │                         │
+    │ 3. bottom stick, dotted │
+    ├┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄/│
+    │                         │
+    │ 3.5. reversed top half  │
+    │/────────────────────────┤
+    │                         │
+    │ 4. reversed bottom half │
+    │\┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤
+    │                         │
+    │ 4.5. reversed top stick │
+    │/────────────────────────┤
+    │                         │
+    │5. reversed bottom stick │
+    │\┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤
+    │                         │
+    │ 5.5. reversed, to itself│
+    ├/─┐                      │
+    ├──┘                      │
+    │                         │
+┌───┴───┐                  ┌──┴──┐
+│ Alice │                  │ Bob │
+└───────┘                  └─────┘

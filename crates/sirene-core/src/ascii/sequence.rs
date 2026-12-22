@@ -88,6 +88,9 @@ fn header_size(kind: ParticipantKind, lines: &[String]) -> (i32, i32) {
     (w | 1, h)
 }
 
+/// The circle of a central connection (`()`), on the lifeline.
+const CIRCLE: Glyph = glyph('○', 'o');
+
 fn head_glyph(head: Head, rightward: bool) -> Option<Glyph> {
     match (head, rightward) {
         (Head::None, _) => None,
@@ -96,6 +99,12 @@ fn head_glyph(head: Head, rightward: bool) -> Option<Glyph> {
         (Head::Open, true) => Some(glyph('>', '>')),
         (Head::Open, false) => Some(glyph('<', '<')),
         (Head::Cross, _) => Some(glyph('×', 'x')),
+        (Head::HalfTop | Head::StickTop, true) | (Head::HalfBottom | Head::StickBottom, false) => {
+            Some(glyph('\\', '\\'))
+        }
+        (Head::HalfTop | Head::StickTop, false) | (Head::HalfBottom | Head::StickBottom, true) => {
+            Some(glyph('/', '/'))
+        }
     }
 }
 
@@ -378,7 +387,13 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
                     canvas.vline(end, row, bottom, line);
                     canvas.hline(x0, end, bottom, line);
                     if let Some(g) = head_glyph(m.arrow.head, false) {
-                        canvas.arrow(x0 + 1, bottom, g);
+                        let at = if m.arrow.reversed { row } else { bottom };
+                        canvas.arrow(x0 + 1, at, g);
+                    }
+                    for (circle, y) in m.circles.into_iter().zip([row, bottom]) {
+                        if circle {
+                            canvas.arrow(x0, y, CIRCLE);
+                        }
                     }
                     for (i, t) in lines.iter().enumerate() {
                         canvas.text(x0 + 2, c(label_y) + i as i32, t);
@@ -386,17 +401,22 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
                 } else {
                     let rightward = x1 > x0;
                     let step = if rightward { 1 } else { -1 };
-                    // Up to the target's lifeline, not into it; from the sender's when the
-                    // arrow points both ways.
-                    let start = if m.arrow.both { x0 + step } else { x0 };
-                    let end = x1 - step;
+                    // Up to the lifeline a head points at, not into it.
+                    let at_start = m.arrow.both || m.arrow.reversed;
+                    let start = if at_start { x0 + step } else { x0 };
+                    let end = if m.arrow.reversed { x1 } else { x1 - step };
                     canvas.hline(start.min(end), start.max(end), row, line);
-                    if let Some(g) = head_glyph(m.arrow.head, rightward) {
+                    if !m.arrow.reversed
+                        && let Some(g) = head_glyph(m.arrow.head, rightward)
+                    {
                         canvas.arrow(x1 - step, row, g);
                     }
-                    if m.arrow.both
-                        && let Some(g) = head_glyph(m.arrow.head, !rightward)
-                    {
+                    for (circle, x) in m.circles.into_iter().zip([x0, x1]) {
+                        if circle {
+                            canvas.arrow(x, row, CIRCLE);
+                        }
+                    }
+                    if at_start && let Some(g) = head_glyph(m.arrow.head, !rightward) {
                         canvas.arrow(x0 + step, row, g);
                     }
                     let left = x0.min(x1);
@@ -488,6 +508,7 @@ mod tests {
 
     #[test]
     fn labels() {
+        let three = Some(crate::sequence::Number::whole(3));
         let m = |text: &[&str], number| Message {
             from: 0,
             to: 1,
@@ -495,10 +516,11 @@ mod tests {
             text: text.iter().map(|s| (*s).to_owned()).collect(),
             activate: false,
             deactivate: false,
+            circles: [false; 2],
             number,
         };
-        assert_eq!(label(&m(&["hi"], Some(3))), ["3. hi"]);
-        assert_eq!(label(&m(&[], Some(3))), ["3."]);
+        assert_eq!(label(&m(&["hi"], three)), ["3. hi"]);
+        assert_eq!(label(&m(&[], three)), ["3."]);
         assert!(label(&m(&[""], None)).is_empty());
         assert_eq!(tab(BlockKind::Loop, ""), "loop");
         assert_eq!(tab(BlockKind::Alt, "ok"), "alt [ok]");

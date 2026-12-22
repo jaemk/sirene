@@ -30,12 +30,21 @@ pub(crate) fn lower(root: &SyntaxNode, flavor: Flavor) -> (Equation, Vec<Diagnos
 
 #[cfg(feature = "math")]
 fn diagnose(body: &[lines::Line], equation: &Equation, _: TextRange, d: &mut Vec<Diagnostic>) {
-    if let Err(e) = equation.typeset() {
-        let range = TextRange::new(
-            position(body, e.span.start, false),
-            position(body, e.span.end, true),
-        );
-        d.push(Diagnostic::new(range, e.message));
+    let at = |span: std::ops::Range<usize>| {
+        TextRange::new(
+            position(body, span.start, false),
+            position(body, span.end, true),
+        )
+    };
+    match equation.typeset() {
+        Err(e) => d.push(Diagnostic::new(at(e.span), e.message)),
+        Ok(formula) => {
+            if let Some((span, message)) =
+                crate::equation::missing_glyphs(&equation.source, &formula)
+            {
+                d.push(Diagnostic::warning(at(span), message));
+            }
+        }
     }
 }
 

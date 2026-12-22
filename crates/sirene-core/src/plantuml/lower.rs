@@ -12,7 +12,7 @@ use crate::flowchart::{Delim, formula};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::scene::parse_color;
 use crate::sequence::{
-    Arrow, BlockKind, Event, Group, Head, LineStyle, Message, Note, NoteSide, Participant,
+    Arrow, BlockKind, Event, Group, Head, LineStyle, Message, Note, NoteSide, Number, Participant,
     ParticipantKind, Sequence, Text,
 };
 use crate::syntax::SyntaxKind::{self, *};
@@ -101,8 +101,6 @@ struct Lower {
     /// The `note left`/`note right` events without `of` and the message each goes beside,
     /// resolved once `order` has placed the participants.
     beside: Vec<(usize, usize)>,
-    /// Warnings given once.
-    told_o: bool,
     told_style: bool,
     /// Whether `autoactivate on` makes each message activate its target.
     autoactivate: bool,
@@ -156,26 +154,32 @@ struct Spelled {
     arrow: Arrow,
     /// The head is only at the left: the message runs from the right end to the left.
     reversed: bool,
-    /// An `o` end, drawn as a filled head.
-    circle: bool,
+    /// An `o` at the left and the right end: a circle on that lifeline.
+    circles: [bool; 2],
     /// A `[style]` in the dashes.
     styled: bool,
 }
 
-/// The head one side of an arrow names: `>`/`<` filled, `>>`/`<<` and the half heads open,
-/// and `x` beside one a cross. An `x` alone is a head on the right (`-x`), and an `o` is
-/// never one.
+/// The head one side of an arrow names: `>`/`<` filled, `>>`/`<<` open, `\` and `/` half of a
+/// filled one and doubled half of an open one, and `x` beside one a cross. An `x` alone is a
+/// head on the right (`-x`), and an `o` is never one.
 fn head(s: &str, right: bool) -> Option<Head> {
     let core: String = s.chars().filter(|c| !matches!(c, 'x' | 'o')).collect();
     if core.is_empty() {
         return (right && s.contains('x')).then_some(Head::Cross);
     }
-    Some(if s.contains('x') {
-        Head::Cross
-    } else if core == ">" || core == "<" {
-        Head::Filled
-    } else {
-        Head::Open
+    if s.contains('x') {
+        return Some(Head::Cross);
+    }
+    // A stroke of the head slants away from the tip, so `\` is above the line on the right and
+    // below it on the left.
+    Some(match (core.as_str(), right) {
+        (">" | "<", _) => Head::Filled,
+        ("\\", true) | ("/", false) => Head::HalfTop,
+        ("/", true) | ("\\", false) => Head::HalfBottom,
+        ("\\\\", true) | ("//", false) => Head::StickTop,
+        ("//", true) | ("\\\\", false) => Head::StickBottom,
+        _ => Head::Open,
     })
 }
 
@@ -195,7 +199,7 @@ fn spell(s: &str) -> Spelled {
         LineStyle::Solid
     };
     let (left, right) = (&s[..first], &s[last + 1..]);
-    let circle = left.contains('o') || right.contains('o');
+    let circles = [left.contains('o'), right.contains('o')];
     let (l, r) = (head(left, false), head(right, true));
     let (head, both, reversed) = match (l, r) {
         (Some(l), None) => (l, false, true),
@@ -203,9 +207,15 @@ fn spell(s: &str) -> Spelled {
         (None, r) => (r.unwrap_or(Head::Filled), false, false),
     };
     Spelled {
-        arrow: Arrow { line, head, both },
+        arrow: Arrow {
+            line,
+            head,
+            both,
+            // The message runs the other way instead.
+            reversed: false,
+        },
         reversed,
-        circle,
+        circles,
         styled,
     }
 }
@@ -451,10 +461,10 @@ impl Lower {
         self.calls.push((callee, caller, true));
     }
 
-    fn number(&mut self) -> Option<u32> {
+    fn number(&mut self) -> Option<Number> {
         self.numbering.map(|(n, step)| {
             self.numbering = Some((n.saturating_add(step), step));
-            n
+            Number::whole(n)
         })
     }
 
@@ -484,14 +494,14 @@ impl Lower {
                 "arrow styles are not drawn; drawing a plain arrow",
             );
         }
-        if spelled.circle && !std::mem::replace(&mut self.told_o, true) {
-            self.warning(
-                arrow_tok.text_range(),
-                "`o` arrow ends are drawn as filled heads",
-            );
-        }
         self.color_warning(token(stmt, STYLE_TEXT), "message");
         let (from, to) = if spelled.reversed { (b, a) } else { (a, b) };
+        let [left, right] = spelled.circles;
+        let circles = if spelled.reversed {
+            [right, left]
+        } else {
+            [left, right]
+        };
         self.mentioned[from] = true;
         let modifiers = text_of(stmt, ACTIVATION).unwrap_or_default();
         let range = token(stmt, ACTIVATION).map_or(stmt.text_range(), |t| t.text_range());
@@ -526,6 +536,7 @@ impl Lower {
             text,
             activate,
             deactivate,
+            circles,
             number,
         }));
         self.last_message = Some(self.seq.events.len() - 1);
@@ -774,10 +785,12 @@ impl Lower {
                         line: LineStyle::Dotted,
                         head: Head::Filled,
                         both: false,
+                        reversed: false,
                     },
                     text,
                     activate: false,
                     deactivate,
+                    circles: [false; 2],
                     number,
                 }));
                 self.last_message = Some(self.seq.events.len() - 1);
@@ -1045,8 +1058,12 @@ mod tests {
         assert_eq!(a("->"), (Solid, Filled, false, false));
         assert_eq!(a("-->"), (Dotted, Filled, false, false));
         assert_eq!(a("->>"), (Solid, Open, false, false));
-        assert_eq!(a("-\\"), (Solid, Open, false, false));
-        assert_eq!(a("-//"), (Solid, Open, false, false));
+        assert_eq!(a("-\\"), (Solid, HalfTop, false, false));
+        assert_eq!(a("-/"), (Solid, HalfBottom, false, false));
+        assert_eq!(a("--\\\\"), (Dotted, StickTop, false, false));
+        assert_eq!(a("-//"), (Solid, StickBottom, false, false));
+        assert_eq!(a("/-"), (Solid, HalfTop, false, true));
+        assert_eq!(a("\\\\--"), (Dotted, StickBottom, false, true));
         assert_eq!(a("->x"), (Solid, Cross, false, false));
         assert_eq!(a("-x"), (Solid, Cross, false, false));
         assert_eq!(a("<-"), (Solid, Filled, false, true));
@@ -1061,8 +1078,8 @@ mod tests {
         assert_eq!(a("--[#red]>"), (Dotted, Filled, false, false));
         assert_eq!(a("x->"), (Solid, Filled, false, false));
         assert!(spell("-[#red]>").styled);
-        assert!(spell("->o").circle);
-        assert!(spell("o->").circle);
+        assert_eq!(spell("->o").circles, [false, true]);
+        assert_eq!(spell("o->").circles, [true, false]);
         assert_eq!(a("o->"), (Solid, Filled, false, false));
     }
 
@@ -1104,7 +1121,7 @@ mod tests {
         seq.events
             .iter()
             .filter_map(|e| match e {
-                Event::Message(m) => Some(m.number),
+                Event::Message(m) => Some(m.number.map(|n| (n.0 / 100) as u32)),
                 _ => None,
             })
             .collect()

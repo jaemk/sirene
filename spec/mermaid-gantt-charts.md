@@ -14,7 +14,9 @@ picks it by the header keyword. Tests: `crates/sirene-core/tests/gantt.rs` and t
 - A task: `NAME : DATA`, where DATA is comma-separated: leading tags (`active`, `done`, `crit`,
   `milestone`, `vert`), then `END`, `START, END`, or `ID, START, END`. START is a date or `after
   ID ID...`; END is a date, a duration (`3d`, `1.5h`, `2w`, `30m`, `10s`, `500ms`, `1M`, `1y`), or
-  `until ID ID...`.
+  `until ID ID...`. A task whose END is none of these is drawn with no duration, as in Mermaid,
+  with a warning unless it is a `milestone` or `vert` written with `0` or nothing. A repeated ID
+  is a warning (none for repeated `vert` markers) and names the last task that has it.
 - `click ID href "URL"` and `click ID call fn(args)` are warnings (LANGS-6) and skipped.
 - Comments (`%%`, and `#` to the end of a line), directives, frontmatter `title`, `accTitle`,
   `accDescr`. Keywords match in any case, as in Mermaid.
