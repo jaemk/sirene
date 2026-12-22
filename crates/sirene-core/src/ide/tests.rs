@@ -558,3 +558,193 @@ fn names_from_one_word_pass() {
     assert_eq!(refs.len(), 2, "{refs:?}");
     assert!(refs.iter().all(|r| &src[r.clone()] == "feat-1"), "{refs:?}");
 }
+
+/// `src` with its mentions of the name at the `|` in it marked `<...>`.
+fn marked(src: &str) -> String {
+    let (src, offset) = at_cursor(src);
+    let mut out = String::new();
+    let mut at = 0;
+    for r in references(&src, offset, None) {
+        out.push_str(&src[at..r.start]);
+        out.push('<');
+        out.push_str(&src[r.clone()]);
+        out.push('>');
+        at = r.end;
+    }
+    out + &src[at..]
+}
+
+/// Every statement that names a node, participant, or cluster is a mention; text is not.
+#[test]
+fn mentions_in_every_statement() {
+    for (src, want) in [
+        (
+            "flowchart LR\n  |A[one A] --> B\n  style A fill:#f00\n  class A,B A\n  A:::big\n  click A \"A\"\n  classDef A fill:#fff\n",
+            "flowchart LR\n  <A>[one A] --> B\n  style <A> fill:#f00\n  class <A>,B A\n  <A>:::big\n  click <A> \"A\"\n  classDef A fill:#fff\n",
+        ),
+        (
+            "---\ntitle: x\n---\nclassDiagram\n  class |Foo {\n    +int x\n  }\n  Foo <|-- Bar\n  note for Foo \"Foo is\"\n  style Foo fill:#f00\n  cssClass \"Foo,Bar\" x\n",
+            "---\ntitle: x\n---\nclassDiagram\n  class <Foo> {\n    +int x\n  }\n  <Foo> <|-- Bar\n  note for <Foo> \"Foo is\"\n  style <Foo> fill:#f00\n  cssClass \"<Foo>,Bar\" x\n",
+        ),
+        (
+            "stateDiagram-v2\n  |s1 --> s2\n  note right of s1 : hi s1\n  class s1 big\n",
+            "stateDiagram-v2\n  <s1> --> s2\n  note right of <s1> : hi s1\n  class <s1> big\n",
+        ),
+        (
+            "erDiagram\n  |CUST ||--o{ ORD : has\n  style CUST fill:#f00\n",
+            "erDiagram\n  <CUST> ||--o{ ORD : has\n  style <CUST> fill:#f00\n",
+        ),
+        (
+            "sequenceDiagram\n  title A is A\n  accDescr {\n    A here\n  }\n  |A->>B: hi A\n  alt A is up\n  activate A\n  else A down\n  end\n",
+            "sequenceDiagram\n  title A is A\n  accDescr {\n    A here\n  }\n  <A>->>B: hi A\n  alt A is up\n  activate <A>\n  else A down\n  end\n",
+        ),
+        (
+            "@startuml\ntitle A is A\nlegend\nA here\nend legend\nparticipant |A\nnote over A\nA in note\nend note\nnote over A : A\nA -> B : A\ngroup A\nend\n== A ==\n@enduml\n",
+            "@startuml\ntitle A is A\nlegend\nA here\nend legend\nparticipant <A>\nnote over <A>\nA in note\nend note\nnote over <A> : A\n<A> -> B : A\ngroup A\nend\n== A ==\n@enduml\n",
+        ),
+        (
+            "@startuml\nclass |Foo {\n x\n}\nFoo <|-- Bar\nnote left of Foo : hi\nhide Foo members\n@enduml\n",
+            "@startuml\nclass <Foo> {\n x\n}\n<Foo> <|-- Bar\nnote left of <Foo> : hi\nhide <Foo> members\n@enduml\n",
+        ),
+        (
+            "@startuml\n[First thing] as |F\n[Second thing]\nF --> [Second thing] : F\n@enduml\n",
+            "@startuml\n[First thing] as <F>\n[Second thing]\n<F> --> [Second thing] : F\n@enduml\n",
+        ),
+        (
+            "digraph a { |a -> b; a [label=\"a\"]; c:a -> a:n }\n",
+            "digraph a { <a> -> b; <a> [label=\"a\"]; c:a -> <a>:n }\n",
+        ),
+    ] {
+        assert_eq!(marked(src), want);
+    }
+}
+
+#[test]
+fn renames() {
+    let renamed = |src: &str, to: &str| -> Result<String, String> {
+        let (src, offset) = at_cursor(src);
+        let mut out = src.clone();
+        let ranges = rename(&src, offset, to, None).map_err(|e| e.to_string())?;
+        for r in ranges.into_iter().rev() {
+            out.replace_range(r, to);
+        }
+        Ok(out)
+    };
+    assert_eq!(
+        renamed(
+            "flowchart LR\n  |A[one A] --> B\n  style A fill:#f00\n  B --> A\n",
+            "start"
+        )
+        .unwrap(),
+        "flowchart LR\n  start[one A] --> B\n  style start fill:#f00\n  B --> start\n"
+    );
+    assert_eq!(
+        renamed(
+            "digraph { |\"my node\" -> b; b -> \"my node\" }",
+            "your node"
+        )
+        .unwrap(),
+        "digraph { \"your node\" -> b; b -> \"your node\" }"
+    );
+    let src = "flowchart LR\n  |A --> B\n";
+    assert_eq!(renamed(src, "A").unwrap(), "flowchart LR\n  A --> B\n");
+    assert_eq!(
+        renamed(src, "B").unwrap_err(),
+        "the diagram already has a `B`"
+    );
+    for bad in ["", "a b", "x[y]", "end", "a --> c", "C;D", "%% x"] {
+        assert_eq!(
+            renamed(src, bad).unwrap_err(),
+            format!("`{bad}` cannot be written as a name here"),
+        );
+    }
+    assert_eq!(
+        renamed("|flowchart LR\n  A\n", "x").unwrap_err(),
+        "there is no name here to rename"
+    );
+
+    // Not inside a longer name, nor over itself.
+    assert_eq!(
+        renamed(
+            "flowchart LR\n  |a --> a-b\n  style a-b fill:#f00\n  a-b --> a\n",
+            "x"
+        )
+        .unwrap(),
+        "flowchart LR\n  x --> a-b\n  style a-b fill:#f00\n  a-b --> x\n"
+    );
+    assert_eq!(
+        renamed(
+            "flowchart LR\n  |a-a --> a-a-a\n  style a-a-a fill:#f00\n",
+            "x"
+        )
+        .unwrap(),
+        "flowchart LR\n  x --> a-a-a\n  style a-a-a fill:#f00\n"
+    );
+
+    let (src, offset) = at_cursor("flowchart LR\n  |A[one A] --> B\n");
+    assert_eq!(renamable(&src, offset, None), Some(offset..offset + 1));
+    assert_eq!(renamable(&src, 3, None), None);
+
+    let md = "```mermaid\nflowchart LR\n  A --> B\n```\n\n> ```dot\n> digraph { A -> b; b -> A }\n> ```\n";
+    let at = md.rfind("A }").unwrap();
+    let first = md.find("A ->").unwrap();
+    assert_eq!(
+        markdown::rename(md, at, "C").unwrap(),
+        [first..first + 1, at..at + 1]
+    );
+    assert_eq!(markdown::renamable(md, at), Some(at..at + 1));
+    assert!(markdown::rename(md, md.len(), "C").is_err());
+}
+
+/// The names written in the valid fixtures can be renamed.
+#[test]
+fn fixtures_rename_every_name() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut refused = Vec::new();
+    let mut renamed = 0;
+    let mut dirs = vec![dir];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let Some(lang) = Lang::of_path(&path).filter(|_| dir.ends_with("valid")) else {
+                continue;
+            };
+            let src = std::fs::read_to_string(&path).unwrap();
+            for s in symbols(&src, Some(lang)) {
+                match rename(&src, s.range.start, "renamed1", Some(lang)) {
+                    Ok(_) => renamed += 1,
+                    // An activity's step, a state's `[*]`, and the like.
+                    Err(e) if e.to_string().ends_with("is not written as a name") => {}
+                    Err(_) => {
+                        let file = path.file_name().unwrap().to_string_lossy();
+                        refused.push(format!("{file} {}", s.name));
+                    }
+                }
+            }
+        }
+    }
+    refused.sort();
+    refused.dedup();
+    // The branch a git graph starts on, a DOT cluster's prefix, and names in
+    // brackets in Chen diagrams and WBSs.
+    assert_eq!(
+        refused,
+        [
+            "basic.mmd main",
+            "chen.puml GUEST",
+            "chen.puml MEMBER",
+            "clusters.dot cluster_0",
+            "clusters.dot cluster_1",
+            "features.mmd main",
+            "upward.mmd main",
+            "vertical.mmd main",
+            "wbs.puml P",
+            "wbs.puml T",
+        ]
+    );
+    assert!(renamed > 500, "{renamed}");
+}

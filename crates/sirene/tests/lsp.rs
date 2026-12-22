@@ -328,3 +328,50 @@ fn markdown_documents() {
     assert_eq!(errors[0]["range"]["start"]["line"], 9);
     assert!(errors[0]["range"]["start"]["character"].as_u64().unwrap() >= 2);
 }
+
+#[test]
+fn highlights_and_renames() {
+    let uri = "file:///work/a.mmd";
+    let text = "flowchart LR\n  A[é] --> B\n  B --> A\n  style A fill:#f00\n";
+    let rename = |line, character, name| {
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character},
+               "newName": name})
+    };
+    let (results, _, ok) = session(&[
+        ("initialize", json!({"capabilities": {}}), true),
+        (
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": "mermaid", "version": 1, "text": text}}),
+            false,
+        ),
+        ("textDocument/documentHighlight", at(uri, 1, 2), true),
+        ("textDocument/prepareRename", at(uri, 2, 8), true),
+        ("textDocument/prepareRename", at(uri, 0, 3), true),
+        ("textDocument/rename", rename(1, 2, "start"), true),
+        ("textDocument/rename", rename(1, 2, "B"), true),
+        ("shutdown", Value::Null, true),
+        ("exit", Value::Null, false),
+    ]);
+    assert!(ok);
+    assert_eq!(
+        results[0]["capabilities"]["documentHighlightProvider"],
+        true
+    );
+    assert_eq!(
+        results[0]["capabilities"]["renameProvider"]["prepareProvider"],
+        true
+    );
+    let range = |line: u32, start: u32, end: u32| json!({"start": {"line": line, "character": start}, "end": {"line": line, "character": end}});
+    let mentions = [range(1, 2, 3), range(2, 8, 9), range(3, 8, 9)];
+    let marks: Vec<Value> = mentions.iter().map(|r| json!({"range": r})).collect();
+    assert_eq!(results[1], json!(marks));
+    assert_eq!(results[2], mentions[1]);
+    assert_eq!(results[3], Value::Null);
+    let edits: Vec<Value> = mentions
+        .iter()
+        .map(|r| json!({"range": r, "newText": "start"}))
+        .collect();
+    assert_eq!(results[4], json!({"changes": {uri: edits}}));
+    assert_eq!(results[5]["code"], -32803);
+    assert_eq!(results[5]["message"], "the diagram already has a `B`");
+}

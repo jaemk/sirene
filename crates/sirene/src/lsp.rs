@@ -28,6 +28,7 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+const REQUEST_FAILED: i64 = -32803;
 const INTERNAL_ERROR: i64 = -32603;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
 
@@ -115,6 +116,20 @@ impl Doc {
         match self.read {
             Read::Diagram(lang) => ide::references(&self.text, offset, lang),
             Read::Markdown => ide::markdown::references(&self.text, offset),
+        }
+    }
+
+    fn renamable(&self, offset: usize) -> Option<Range<usize>> {
+        match self.read {
+            Read::Diagram(lang) => ide::renamable(&self.text, offset, lang),
+            Read::Markdown => ide::markdown::renamable(&self.text, offset),
+        }
+    }
+
+    fn rename(&self, offset: usize, name: &str) -> Result<Vec<Range<usize>>, sirene_core::Error> {
+        match self.read {
+            Read::Diagram(lang) => ide::rename(&self.text, offset, name, lang),
+            Read::Markdown => ide::markdown::rename(&self.text, offset, name),
         }
     }
 
@@ -500,6 +515,41 @@ impl<W: Write> Server<W> {
                     to_value(refs)
                 })
             }
+            "textDocument/documentHighlight" => {
+                let p: lsp::DocumentHighlightParams =
+                    serde_json::from_value(params).map_err(invalid)?;
+                self.at(&p.text_document_position_params, |doc, lines, offset| {
+                    let marks: Vec<lsp::DocumentHighlight> = doc
+                        .references(offset)
+                        .into_iter()
+                        .map(|r| lsp::DocumentHighlight {
+                            range: lines.range(r),
+                            kind: None,
+                        })
+                        .collect();
+                    to_value(marks)
+                })
+            }
+            "textDocument/prepareRename" => {
+                let p: lsp::TextDocumentPositionParams =
+                    serde_json::from_value(params).map_err(invalid)?;
+                self.at(&p, |doc, lines, offset| {
+                    to_value(doc.renamable(offset).map(|r| lines.range(r)))
+                })
+            }
+            "textDocument/rename" => {
+                let p: lsp::RenameParams = serde_json::from_value(params).map_err(invalid)?;
+                let uri = p.text_document_position.text_document.uri.as_str();
+                self.at(&p.text_document_position, |doc, lines, offset| {
+                    let edits: Vec<Value> = doc
+                        .rename(offset, &p.new_name)
+                        .map_err(|e| Failure(REQUEST_FAILED, e.to_string()))?
+                        .into_iter()
+                        .map(|r| json!({"range": lines.range(r), "newText": p.new_name}))
+                        .collect();
+                    Ok(json!({"changes": {uri: edits}}))
+                })
+            }
             "textDocument/documentSymbol" => {
                 let p: lsp::DocumentSymbolParams =
                     serde_json::from_value(params).map_err(invalid)?;
@@ -578,6 +628,11 @@ impl<W: Write> Server<W> {
             hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
             definition_provider: Some(lsp::OneOf::Left(true)),
             references_provider: Some(lsp::OneOf::Left(true)),
+            document_highlight_provider: Some(lsp::OneOf::Left(true)),
+            rename_provider: Some(lsp::OneOf::Right(lsp::RenameOptions {
+                prepare_provider: Some(true),
+                work_done_progress_options: Default::default(),
+            })),
             document_symbol_provider: Some(lsp::OneOf::Left(true)),
             semantic_tokens_provider: Some(
                 lsp::SemanticTokensServerCapabilities::SemanticTokensOptions(

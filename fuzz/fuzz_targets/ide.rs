@@ -40,6 +40,10 @@ fuzz_target!(|data: &[u8]| {
     assert!(refs.iter().all(valid), "{src:?} {offset} {refs:?}");
     assert!(refs.windows(2).all(|w| w[0].start <= w[1].start), "{refs:?}");
     assert_eq!(ide::definition(&src, offset, lang), refs.first().cloned());
+    if let Ok(ranges) = ide::rename(&src, offset, "renamed", lang) {
+        assert!(ranges.iter().all(valid), "{src:?} {offset} {ranges:?}");
+        assert!(ranges.windows(2).all(|w| w[0].end <= w[1].start), "{ranges:?}");
+    }
     for s in ide::symbols(&src, lang) {
         assert!(valid(&s.range) && !s.name.is_empty(), "{src:?} {s:?}");
     }
@@ -63,6 +67,9 @@ fn markdown(src: &str, offset: usize) {
     let refs = md::references(src, offset);
     assert!(refs.iter().all(valid), "{src:?} {offset} {refs:?}");
     assert_eq!(md::definition(src, offset), refs.first().cloned());
+    if let Ok(ranges) = md::rename(src, offset, "renamed") {
+        assert!(ranges.iter().all(valid), "{src:?} {offset} {ranges:?}");
+    }
     assert!(md::symbols(src).iter().all(|s| valid(&s.range)), "{src:?}");
     for d in md::diagnostics(src) {
         let r = usize::from(d.range.start())..usize::from(d.range.end());

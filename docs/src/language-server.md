@@ -12,7 +12,8 @@ It provides:
   keywords, `!` directives, `%` builtins, `skinparam` settings, and colors, and TeX commands in
   formulas.
 - Hover on keywords, shapes, DOT attributes, TeX commands, and the names a diagram defines.
-- Go to definition and references for nodes, clusters, participants, and git branches.
+- Go to definition, references, highlights, and rename for nodes, clusters, participants, and git
+  branches. A rename that would change the diagram, such as to a name in use, is refused.
 - Document symbols (the outline), semantic highlighting, and diagnostics as you type.
 
 A file's language comes from its extension (`.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`,
@@ -25,10 +26,10 @@ every file as one language.
 A `.md` or `.markdown` file, or one the editor names `markdown`, is read as Markdown. Each fenced
 block named `mermaid`, `dot`, `graphviz`, `plantuml`, or `puml`, and each formula (`$...$`,
 `$$...$$`, or a block named `math`, `latex`, or `tex`), is read on its own, in blockquotes and
-list items too, as `sirene check` reads them. Completion, hover, references, symbols, highlighting,
-and diagnostics work inside each one; a name belongs to the block that defines it. After an opening
-fence, completion offers the block names above. The Markdown around the blocks is left to the
-editor's own Markdown support.
+list items too, as `sirene check` reads them. Completion, hover, references, rename, symbols,
+highlighting, and diagnostics work inside each one; a name belongs to the block that defines it.
+After an opening fence, completion offers the block names above. The Markdown around the blocks is
+left to the editor's own Markdown support.
 
 ## Neovim
 
