@@ -7,7 +7,8 @@ major release.
 Covered:
 
 - The commands and options of `sirene`, its exit statuses, the names of the files it writes, the
-  `NAME:LINE:COL: SEVERITY: MESSAGE` form of a diagnostic, and the fields of `check --json`.
+  `NAME:LINE:COL: SEVERITY: MESSAGE` form of a diagnostic (`NAME: SEVERITY: MESSAGE` in a Visio
+  drawing, which has no lines), and the fields of `check --json`. A new field is a minor release.
 - The documented API of [`sirene-core`](library.md). Types that grow with new syntax are
   `#[non_exhaustive]`, so a new diagram kind, variant, or field is a minor release. CI checks the
   API against the last release with `cargo semver-checks`.
@@ -23,7 +24,9 @@ Not covered, and can change in any release:
   output across versions.
 - Which sources get an error or a warning, and the wording. Mermaid, PlantUML, and Graphviz change
   their languages, and sirene follows them.
-- `sirene-core`'s `#[doc(hidden)]` items, and the `sirene-gui` crate, which only the binary uses.
+- `sirene-core`'s `#[doc(hidden)]` items, the models in `Diagram`'s variants other than `Graph`,
+  and the `sirene-gui` crate, which only the binary uses.
+- The exports of `sirene.wasm` itself, which the JavaScript library calls.
 - Log output (`-v`, `SIRENE_LOG`), and the text of `--help`.
 
 A higher minimum Rust version (`rust-version` in `Cargo.toml`) is a minor release.
