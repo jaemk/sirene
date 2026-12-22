@@ -650,7 +650,8 @@ fn to_hsl(c: Color) -> (f32, f32, f32) {
     (h * 60.0, s * 100.0, l * 100.0)
 }
 
-fn from_hsl(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
+/// The bytes of a color from a hue in degrees and a saturation and lightness in percent.
+pub(crate) fn from_hsl(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
     let (h, s, l) = (h / 360.0, s / 100.0, l / 100.0);
     let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     if s == 0.0 {

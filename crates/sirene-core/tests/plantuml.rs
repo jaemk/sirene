@@ -6,11 +6,11 @@ use std::fs;
 use std::path::Path;
 
 use sirene_core::Severity;
-use sirene_core::ascii::{Charset, Options};
+use sirene_core::ascii::{self, Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lang, Lowered};
 use sirene_core::flowchart::{Flowchart, Shape, Stroke};
 use sirene_core::plantuml;
-use sirene_core::scene::{Approx, Theme};
+use sirene_core::scene::{Approx, Color, Primitive, Theme};
 use sirene_core::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
@@ -145,12 +145,12 @@ fn events(s: &Sequence) -> Vec<String> {
                 ) + if m.activate { " *" } else { "" }
                     + if m.deactivate { " -" } else { "" }
             }
-            Event::Activate(p) => format!("activate {}", id(*p)),
+            Event::Activate(p, _) => format!("activate {}", id(*p)),
             Event::Deactivate(p) => format!("deactivate {}", id(*p)),
             Event::Create(p) => format!("create {}", id(*p)),
             Event::Destroy(p) => format!("destroy {}", id(*p)),
-            Event::Start(k, l) => format!("{} {l}", k.keyword()),
-            Event::Divider(l) => format!("divider {l}"),
+            Event::Start(b) => format!("{} {}", b.kind.keyword(), b.label),
+            Event::Divider(d) => format!("divider {}", d.label),
             Event::End => "end".to_owned(),
             Event::Separator(t) => format!("separator {t}"),
             Event::Delay(t) => format!("delay {}", t.as_deref().unwrap_or("")),
@@ -352,8 +352,8 @@ fn notes() {
 fn errors() {
     let (s, d) = lowered(
         "@startuml\n!include x.puml\n!include_many y.puml\n!include_once z.puml\n!define X\n\
-         !$a = 1\n!theme plain\nskinparam a b\nparticipant A #red\n\
-         A -[#blue]> B\nA ->o B\nreturn x\nnewpage\nhello there\n@enduml\n",
+         !$a = 1\n!theme plain\nskinparam a b\nparticipant A #nope\n\
+         A -[#blue,wavy]> B\nA ->o B\nreturn x\nnewpage\nhello there\n@enduml\n",
     );
     let messages: Vec<&str> = d.iter().map(|(_, m)| m.as_str()).collect();
     assert_eq!(
@@ -364,8 +364,8 @@ fn errors() {
             "`!include_once` reads other files and is not supported",
             "`!theme` is not supported; ignoring the line",
             "`a` is not drawn; ignoring it",
-            "participant colors are not drawn; ignoring `#red`",
-            "arrow styles are not drawn; drawing a plain arrow",
+            "unknown color `#nope`; drawing the default",
+            "the arrow style `wavy` is not drawn; ignoring it",
             "`return` needs a participant activated by a message",
             "`newpage` is not drawn yet; ignoring it",
             "expected a message such as `A -> B : text`, or a statement such as `participant`, \
@@ -374,6 +374,65 @@ fn errors() {
         "{d:?}"
     );
     assert_eq!(s.messages().count(), 2);
+}
+
+/// PSEQ-2 to PSEQ-4: colors of participants, arrows, bars, notes, and frames, and stereotypes.
+#[test]
+fn sequence_colors() {
+    let src = "@startuml\nparticipant A <<svc>> #red\nactor B\nA -[#blue,bold]> B ++ #green : x\n\
+        note right #yellow : n\nalt#gold #aqua yes\nA -[#lime,dashed]> B\nelse #pink no\n\
+        activate A #navy\nend\ndeactivate A\nreturn\n@enduml\n";
+    let (s, d) = lowered(src);
+    assert_eq!(d, []);
+    assert_eq!(s.participants[0].label, ["«svc»", "A"]);
+    let rgb = |c: u32| Some(Color::rgb(c));
+    assert_eq!(s.participants[0].color, rgb(0xff0000));
+    let m: Vec<_> = s.messages().collect();
+    assert_eq!((m[0].color, m[0].bold), (rgb(0x0000ff), true));
+    assert_eq!(
+        (m[1].color, m[1].arrow.line),
+        (rgb(0x00ff00), LineStyle::Dotted)
+    );
+    let mut found = vec![m[0].bar];
+    for e in &s.events {
+        match e {
+            Event::Note(n) => found.push(n.color),
+            Event::Start(b) => found.extend([b.tab, b.fill]),
+            Event::Divider(d) => found.push(d.fill),
+            Event::Activate(_, c) => found.push(*c),
+            _ => {}
+        }
+    }
+    let want = [0x008000, 0xffff00, 0xffd700, 0x00ffff, 0xffc0cb, 0x000080];
+    assert_eq!(found, want.map(rgb));
+    // A label over a fill is drawn in a color that reads there.
+    let scene = diagram::lower("@startuml\nparticipant A #ffffcc\nA -> A\n@enduml\n")
+        .diagram
+        .scene(&Approx, &Theme::DARK)
+        .unwrap();
+    let color = scene.elements.iter().find_map(|e| match &e.primitive {
+        Primitive::Text { text, color, .. } if text == "A" => Some(*color),
+        _ => None,
+    });
+    assert_eq!(color, Some(Theme::LIGHT.text));
+}
+
+/// PSEQ-3: `&` puts a message or note beside the one before it.
+#[test]
+fn parallel_messages() {
+    let (s, d) = lowered(
+        "@startuml\nA -> B : one\n& C -> D : two\n& note right of D : n\nA -> D : three\n@enduml\n",
+    );
+    assert_eq!(d, []);
+    assert_eq!(
+        s.messages().map(|m| m.parallel).collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    let out = ascii::sequence(&s, &Options::UNICODE);
+    let line = out.lines().find(|l| l.contains("one")).unwrap();
+    assert!(line.contains("two"), "{out}");
+    let (_, d) = lowered("@startuml\nA -> B\n& loop x\nC -> D\nend\n@enduml\n");
+    assert_eq!(d, []);
 }
 
 /// PSALT-1, PSALT-2: a Salt document is a wireframe, drawn as a scene and as text.
@@ -684,11 +743,7 @@ fn frame_colors_are_not_labels() {
         events(&s)[0..4],
         ["alt Successful case", "A>B:", "divider Failure", "A>C:"]
     );
-    assert_eq!(d.len(), 2, "{d:?}");
-    assert!(
-        d.iter()
-            .all(|(sev, m)| *sev == Severity::Warning && m.contains("colors"))
-    );
+    assert_eq!(d, []);
     // A `#` that is not a color stays text.
     let (s, d) = lowered("@startuml\nloop #1 attempt\nA -> B\nend\n@enduml\n");
     assert!(d.is_empty(), "{d:?}");
@@ -1130,6 +1185,180 @@ fn creole_styles_in_graph_labels() {
     let lowered = diagram::lower("@startuml\nrectangle \"**b**\" as A\n@enduml\n");
     let text = lowered.diagram.ascii(&Options::ASCII).unwrap();
     assert!(text.contains('b') && !text.contains("**"), "{text}");
+}
+
+/// PCREO-4: sequence text, class rows, and notes read Creole, a list keeps its lines aligned at
+/// their left, and a marker with no closer is text.
+#[test]
+fn creole_in_every_label() {
+    let text = |src: &str| {
+        let lowered = diagram::lower(src);
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        lowered.ascii(&Options::ASCII).unwrap()
+    };
+    let out = text(
+        "@startuml\nparticipant \"**Bob**\" as B\nA -> B : <color:red>stop</color> 2 ** 3 // 4\n\
+         note over A\n= Plan\n* one\n** //two//\n# first\n# second\n|= a | b |\nend note\n@enduml\n",
+    );
+    for want in [
+        "| Bob |",
+        "stop 2 ** 3 // 4",
+        "| Plan      |",
+        "| * one     |",
+        "|   * two   |",
+        "| 1. first  |",
+        "| 2. second |",
+        "| a | b     |",
+    ] {
+        assert!(out.contains(want), "{want}\n{out}");
+    }
+    let out = text(
+        "@startuml\nclass Foo {\n**name** : <b>String</b>\n# id\n}\nnote right of Foo\n* a\n* long\nend note\n@enduml\n",
+    );
+    for want in [
+        "| name : String |",
+        "| #id           |",
+        "| * a    |",
+        "| * long |",
+    ] {
+        assert!(out.contains(want), "{want}\n{out}");
+    }
+    let lowered = diagram::lower("@startuml\nA -> B : a <color:red>b</color> **c**\n@enduml\n");
+    let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    let find = |t: &str| {
+        scene.elements.iter().find_map(|e| match &e.primitive {
+            Primitive::Text {
+                text, color, style, ..
+            } if text == t => Some((*color, style.bold)),
+            _ => None,
+        })
+    };
+    assert_eq!(find("b"), Some((Color::rgb(0xff0000), false)));
+    assert_eq!(find("c"), Some((Theme::LIGHT.text, true)));
+}
+
+/// PCREO-4: icons and sprites are left out with one warning; a code point is its character.
+#[test]
+fn icons_and_sprites_are_left_out() {
+    let src = "@startuml\nsprite $dot [8x8/16] {\n00FFFF00\n0FFFFFF0\n}\nsprite star <svg viewBox=\"0 0 9 9\">\n\
+               <path d=\"M0 0\"/>\n</svg>\nrectangle \"<$dot> Web <&key> app\" as W\nrectangle \"<$dot*2>\" as D\n\
+               W --> D : <U+2713> <:1f600:> Vec<&str>\n@enduml\n";
+    let icons = diagram::lower(src);
+    let d = &icons.diagnostics;
+    let Diagram::Graph(g) = &icons.diagram else {
+        panic!("expected a graph");
+    };
+    let at = |d: &sirene_core::Diagnostic| {
+        &src[usize::from(d.range.start())..usize::from(d.range.end())]
+    };
+    assert_eq!(d.len(), 2, "{d:?}");
+    assert_eq!(
+        (d[0].message.as_str(), at(&d[0])),
+        ("sprites are not drawn", "sprite $dot [8x8/16] {")
+    );
+    assert_eq!(at(&d[1]), "<$dot>");
+    assert!(d.iter().all(|d| d.severity == Severity::Warning));
+    assert_eq!(g.node("W").unwrap().label.lines(), ["Web app"]);
+    assert_eq!(g.node("D").unwrap().label.lines(), ["dot"]);
+    let label = g.edges[0].label.as_ref().unwrap();
+    assert_eq!(label.lines(), ["\u{2713} \u{1f600} Vec<&str>"]);
+    // A participant or a message named `sprite` is not a definition.
+    let (s, d) = lowered("@startuml\nsprite -> B : x\n@enduml\n");
+    assert_eq!((s.participants.len(), d.len()), (2, 0));
+}
+
+/// The value of the last `fill` in `styles`.
+fn fill(styles: &[sirene_core::flowchart::Style]) -> Option<&str> {
+    let s = styles.iter().rfind(|s| s.property == "fill")?;
+    Some(s.value.as_str())
+}
+
+/// The graph of a document with nothing to report.
+fn clean_graph(src: &str) -> sirene_core::flowchart::Flowchart {
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let Diagram::Graph(g) = lowered.diagram else {
+        panic!("expected a graph");
+    };
+    g
+}
+
+#[test]
+fn note_colors() {
+    for (declare, id) in [
+        ("class A", "class"),
+        ("state A", "state"),
+        ("rectangle A", "component"),
+    ] {
+        let g = clean_graph(&format!(
+            "@startuml\nskinparam noteBackgroundColor yellow\n{declare}\nnote right of A #red : x\n\
+             note left of A\ny\nend note\nnote \"z\" as N #blue\nnote as M #lime\nw\nend note\n@enduml\n"
+        ));
+        let fills: Vec<_> = g.notes.iter().map(|n| fill(&n.styles)).collect();
+        assert_eq!(fills, [Some("#ff0000"), Some("yellow")], "{id}");
+        assert_eq!(fill(&g.node("N").unwrap().styles), Some("#0000ff"), "{id}");
+        assert_eq!(fill(&g.node("M").unwrap().styles), Some("#00ff00"), "{id}");
+        let scene = Diagram::Graph(g).scene(&Approx, &Theme::LIGHT).unwrap();
+        let svg = sirene_core::scene::svg::write(&scene);
+        assert!(svg.contains("#ff0000") && svg.contains("#ffff00"), "{id}");
+    }
+    let d = diagram::lower("@startuml\nclass A\nnote right #nope : x\n@enduml\n").diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].message, "unknown color `#nope`; drawing the default");
+}
+
+#[test]
+fn activity_colors() {
+    let g = clean_graph(
+        "@startuml\n|#lightblue|One|\nstart\n#red:if (a) then (y)\n:b;\n(n) #lime:elseif (c) then (y)\n:d;\nendif\n\
+         #blue:while (e)\n:f;\nendwhile\n#pink:repeat\n#red:repeat the job;\n#yellow:repeat while (g)\n\
+         partition #cyan \"P # 1\" {\n:h;\n}\ncard Q #orange <<s>> {\n:i;\n}\nnote right #red: x\nstop\n@enduml\n",
+    );
+    let of = |label: &str| {
+        let n = g.nodes.iter().find(|n| n.label.text == label).expect(label);
+        fill(&n.styles)
+    };
+    assert_eq!(of("a"), Some("#ff0000"));
+    assert_eq!(of("b"), None);
+    assert_eq!(of("c"), Some("#00ff00"));
+    assert_eq!(of("e"), Some("#0000ff"));
+    assert_eq!(of("repeat the job"), Some("#ff0000"));
+    assert_eq!(of("g"), Some("#ffff00"));
+    let clusters: Vec<_> = g
+        .subgraphs
+        .iter()
+        .map(|s| (s.title.text.as_str(), fill(&s.styles)))
+        .collect();
+    assert_eq!(
+        clusters,
+        [
+            ("One", Some("#add8e6")),
+            ("P # 1", Some("#00ffff")),
+            ("Q", Some("#ffa500"))
+        ]
+    );
+    assert_eq!(fill(&g.notes[0].styles), Some("#ff0000"));
+}
+
+/// Settings that ask for what is drawn anyway are not reported.
+#[test]
+fn settings_without_effect_are_quiet() {
+    for body in ["class A", "A -> B", "start\n:a;"] {
+        let src = format!(
+            "@startuml\n!pragma layout smetana\n!log x\nskinparam shadowing false\n\
+             <style>\nroot {{\n Shadowing 0.0\n}}\n</style>\n{body}\n@enduml\n"
+        );
+        let d = diagram::lower(&src).diagnostics;
+        assert!(d.is_empty(), "{body}: {d:?}");
+    }
+    let src = "@startuml\nallowmixing\nset separator none\nhide footbox\nclass a.b\n@enduml\n";
+    clean_graph(src);
+    let d = diagram::lower("@startuml\nskinparam shadowing true\nclass A\n@enduml\n").diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    let g = clean_graph(
+        "@startuml\nnwdiag {\nnetwork n { // one\n web; // two\n // three\n}\n}\n@enduml\n",
+    );
+    assert_eq!(g.nodes.len(), 2);
 }
 
 /// With math support off the document draws its source as text, with one warning.

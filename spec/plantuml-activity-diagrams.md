@@ -31,6 +31,8 @@ the like (PUML-1). The flow runs top to bottom; `left to right direction` turns 
   draws a diamond per test with the branch labels on its edges; every open branch end joins the
   next node. Without `else`, the test itself is an open end.
 - `switch (s)` ... `case (x)` ... `endswitch` draws one diamond with an edge per case.
+- `#color:if (c)`, and the same before `elseif`, `switch`, `while`, `repeat`, and `repeat while`,
+  fills the diamond (for `repeat :action;`, the action).
 
 ## PACT-4 Loops
 
@@ -55,16 +57,17 @@ warning.
 ## PACT-7 Grouping and lanes
 
 - `partition`, `package`, `rectangle`, `card`, `folder`, and `frame` name `{` ... `}` and
-  `group name` ... `end group` draw the nodes inside them in a titled cluster.
-- `|Lane|` (or `|#color|Lane|`) puts the following nodes in a swimlane; lanes are columns in
-  first-use order. Nodes and groups before the first `|Lane|` go in that lane.
+  `group name` ... `end group` draw the nodes inside them in a titled cluster, filled with a
+  `#color` before or after the name.
+- `|Lane|` (or `|#color|Lane|`, which fills it) puts the following nodes in a swimlane; lanes are
+  columns in first-use order. Nodes and groups before the first `|Lane|` go in that lane.
 - `if (c) is (red) then`: the `is` label names the yes branch when `then` has no label; the
   same for `elseif`.
 
 ## PACT-8 Notes
 
 `note left` or `note right` attaches a note to the last node, either inline after `:` or as a
-block to `end note`; `floating note` does the same.
+block to `end note`; `floating note` does the same. A `#color` after the side fills the note.
 
 ## PACT-9 Diagnostics
 

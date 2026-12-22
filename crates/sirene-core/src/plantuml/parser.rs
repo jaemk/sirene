@@ -471,10 +471,37 @@ impl Parser<'_> {
         true
     }
 
+    /// The `&` before a statement that goes beside the one before it (PSEQ-3), and the length
+    /// it takes with the space after it.
+    fn amp(&mut self) {
+        if self.rest().starts_with('&') {
+            self.token(AMP, 1);
+            self.ws();
+        }
+    }
+
+    fn amp_len(&self) -> usize {
+        let r = self.rest();
+        r.strip_prefix('&')
+            .map_or(0, |after| 1 + crate::lines::ws_len(after))
+    }
+
     fn statement(&mut self) {
         let r = self.rest();
         let line = &r[..crate::lines::line_len(r)];
-        if r.starts_with('!') {
+        if r.starts_with('&') {
+            let r = &r[self.amp_len()..];
+            let line = &r[..crate::lines::line_len(r)];
+            if let Some(kw) = keyword_in(r, &["note", "hnote", "rnote"]) {
+                self.note(kw.len());
+            } else if let Some(kw) = keyword_in(r, KEYWORDS)
+                && find_arrow(line).is_none()
+            {
+                self.keyword_stmt(kw);
+            } else {
+                self.message();
+            }
+        } else if r.starts_with('!') {
             self.directive();
         } else if line.starts_with("==") {
             self.bracketed("=", "==");
@@ -669,6 +696,7 @@ impl Parser<'_> {
     /// `#color`, then `: text` or lines up to `end note`.
     fn note(&mut self, kw: usize) {
         self.start(NOTE_STMT);
+        self.amp();
         self.token(NOTE_KW, kw);
         self.ws();
         let side = keyword_in(self.rest(), &["left", "right", "over", "across"]);
@@ -855,6 +883,7 @@ impl Parser<'_> {
     /// Any other keyword statement: its keyword, then a participant name or text.
     fn keyword_stmt(&mut self, kw: &str) {
         self.start(SEQ_STMT);
+        self.amp();
         self.token(SEQ_KW, kw.len());
         self.ws();
         match kw {
@@ -883,15 +912,16 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `FROM ARROW TO [MODIFIERS] [: TEXT]`, where an end may be `[`, `]`, or `?`. Consumes
+    /// `[&] FROM ARROW TO [MODIFIERS] [#COLOR] [: TEXT]`, where an end may be `[`, `]`, or `?`. Consumes
     /// nothing when the line has no arrow.
     fn message(&mut self) {
-        let r = self.rest();
+        let r = &self.rest()[self.amp_len()..];
         let line = &r[..crate::lines::line_len(r)];
         let Some((at, len)) = find_arrow(line) else {
             return;
         };
         self.start(MESSAGE_STMT);
+        self.amp();
         let from = &line[..crate::lines::trim_end_len(line, at)];
         match from {
             "[" => self.token(L_BRACKET, 1),

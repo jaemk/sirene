@@ -64,20 +64,18 @@ pub(super) fn span_width(
     }
 }
 
-/// The runs of `lines` when some line holds a formula, else `None` (the lines are plain text).
-/// For diagrams whose text is kept as source lines (sequence diagrams).
+/// The runs of `lines` when some line holds a formula or PlantUML markup, else `None` (the lines
+/// are plain text). For diagrams whose text is kept as source lines (sequence diagrams).
 pub(super) fn source_runs(lines: &[String], delim: Delim) -> Option<Vec<Vec<Span>>> {
-    use crate::flowchart::formula;
-    // Without the `math` feature the lines are drawn as the text they are.
-    if !cfg!(feature = "math") || !lines.iter().any(|l| formula::has(l, delim)) {
-        return None;
-    }
-    Some(lines.iter().map(|l| formula::runs(l, delim)).collect())
+    lines
+        .iter()
+        .any(|l| delim.styled(l))
+        .then(|| lines.iter().map(|l| delim.runs(l)).collect())
 }
 
 /// The runs of `text`, the plain string of a painter that keeps its text as strings (Gantt,
-/// timing, chronology; PCREO-3), when `tags` says `<latex>` and `<math>` tags are formulas and it
-/// holds one; else `None` and the painter draws the string as it always has.
+/// timing, chronology; PCREO-3), when `tags` says it is PlantUML text and it holds a formula or
+/// markup; else `None` and the painter draws the string as it always has.
 pub(super) fn tag_runs(text: &str, tags: bool) -> Option<Vec<Vec<Span>>> {
     if !tags {
         return None;
@@ -87,7 +85,7 @@ pub(super) fn tag_runs(text: &str, tags: bool) -> Option<Vec<Vec<Span>>> {
         markdown: false,
         delim: Delim::Latex,
     };
-    label.has_formula().then(|| label.runs())
+    label.styled().then(|| label.runs())
 }
 
 /// `theme` at font size `size`: the formulas of a text drawn at another size than the theme's.
@@ -257,6 +255,29 @@ pub(super) fn line_box(formulas: &Formulas, theme: &Theme, line: &[Span]) -> Opt
     any.then_some((above, below))
 }
 
+/// The primitives of `lines` as [`draw_lines`] places them, with their left edges on one line
+/// instead of centered.
+pub(super) fn draw_lines_left(
+    metrics: &(impl TextMetrics + ?Sized),
+    formulas: &Formulas,
+    theme: &Theme,
+    lines: &[Vec<Span>],
+    center: Pt,
+    color: Color,
+) -> Vec<Primitive> {
+    let size = |l: &[Vec<Span>]| block_size(metrics, formulas, theme, l);
+    let (w, h) = size(lines);
+    let mut top = center.y - h / 2.0;
+    let mut out = Vec::new();
+    for line in lines.chunks(1) {
+        let (lw, lh) = size(line);
+        let at = Pt::new(center.x - (w - lw) / 2.0, top + lh / 2.0);
+        out.extend(draw_lines(metrics, formulas, theme, line, at, color));
+        top += lh;
+    }
+    out
+}
+
 /// The primitives of `lines`, each a row of text and formula runs on one baseline, as tall as
 /// [`line_box`] says, the block centered on `center`. A line with no formula that typesets is a
 /// line height tall with its text on the line's center.
@@ -306,7 +327,7 @@ pub(super) fn draw_lines(
                     text: trimmed.to_owned(),
                     center: at,
                     size,
-                    color,
+                    color: span.color.unwrap_or(color),
                     style,
                 });
             }

@@ -10,6 +10,7 @@ use rowan::GreenNode;
 pub(crate) use parser::HEADERS;
 
 use crate::diagnostic::Diagnostic;
+use crate::scene::Color;
 use crate::syntax::SyntaxNode;
 
 /// Text split into lines at `<br>`.
@@ -48,6 +49,7 @@ impl ParticipantKind {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Participant {
     pub id: String,
@@ -56,9 +58,25 @@ pub struct Participant {
     pub kind: ParticipantKind,
     /// The `box` it was declared in, an index into [`Sequence::groups`].
     pub group: Option<usize>,
+    /// The fill of its header, else the theme's (PSEQ-2).
+    pub color: Option<Color>,
+}
+
+impl Participant {
+    /// A participant of `kind` in no `box`.
+    pub fn new(id: impl Into<String>, label: Text, kind: ParticipantKind) -> Self {
+        Self {
+            id: id.into(),
+            label,
+            kind,
+            group: None,
+            color: None,
+        }
+    }
 }
 
 /// A `box` around participants (MSEQ-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Group {
     /// The CSS color it was given, as written.
@@ -198,6 +216,7 @@ impl std::fmt::Display for Number {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub from: usize,
@@ -212,6 +231,34 @@ pub struct Message {
     pub circles: [bool; 2],
     /// The number `autonumber` gives it.
     pub number: Option<Number>,
+    /// The color of its line and heads, else the theme's (PSEQ-3).
+    pub color: Option<Color>,
+    /// Whether its line is drawn thick.
+    pub bold: bool,
+    /// The fill of the activation bar it opens.
+    pub bar: Option<Color>,
+    /// Whether it shares the row of the message or note before it.
+    pub parallel: bool,
+}
+
+impl Message {
+    /// A message without a number that activates nothing.
+    pub fn new(from: usize, to: usize, arrow: Arrow, text: Text) -> Self {
+        Self {
+            from,
+            to,
+            arrow,
+            text,
+            activate: false,
+            deactivate: false,
+            circles: [false; 2],
+            number: None,
+            color: None,
+            bold: false,
+            bar: None,
+            parallel: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,12 +268,69 @@ pub enum NoteSide {
     Over,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub side: NoteSide,
     /// One participant, or two for a note over both.
     pub participants: Vec<usize>,
     pub text: Text,
+    /// Its fill, else the theme's (PSEQ-4).
+    pub color: Option<Color>,
+    /// Whether it shares the row of the message or note before it.
+    pub parallel: bool,
+}
+
+impl Note {
+    pub fn new(side: NoteSide, participants: Vec<usize>, text: Text) -> Self {
+        Self {
+            side,
+            participants,
+            text,
+            color: None,
+            parallel: false,
+        }
+    }
+}
+
+/// The opening of a block.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub label: String,
+    /// The fill of its tab, and of its body up to the first divider (PSEQ-4).
+    pub tab: Option<Color>,
+    pub fill: Option<Color>,
+}
+
+impl Block {
+    pub fn new(kind: BlockKind, label: impl Into<String>) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            tab: None,
+            fill: None,
+        }
+    }
+}
+
+/// `else`, `and`, or `option` in a block.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Divider {
+    pub label: String,
+    /// The fill of the part of the block below it.
+    pub fill: Option<Color>,
+}
+
+impl Divider {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            fill: None,
+        }
+    }
 }
 
 /// The kind of a block (MSEQ-1).
@@ -287,16 +391,16 @@ impl BlockKind {
 }
 
 /// One step of a sequence diagram, in order (MSEQ-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Message(Message),
     Note(Note),
-    Activate(usize),
+    /// `activate`, and the fill of its bar when one is given.
+    Activate(usize, Option<Color>),
     Deactivate(usize),
-    /// The opening of a block, with its label.
-    Start(BlockKind, String),
-    /// `else`, `and`, or `option`, with its label.
-    Divider(String),
+    Start(Block),
+    Divider(Divider),
     End,
     /// `create`: the participant's header is drawn here instead of at the top.
     Create(usize),
@@ -316,6 +420,7 @@ pub enum Event {
 }
 
 /// A sequence diagram (MSEQ-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sequence {
     pub title: Option<String>,

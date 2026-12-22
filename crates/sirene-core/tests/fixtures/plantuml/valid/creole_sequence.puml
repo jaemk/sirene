@@ -1,0 +1,16 @@
+@startuml
+participant "**Web**\n//browser//" as Web
+participant API
+Web -> API : **GET** /items <color:blue>?page=2</color>
+note right of API
+  = Steps
+  # check the //token//
+  # read the **cache**
+  # reply
+end note
+alt **found**
+  API --> Web : <b>200</b> ""json""
+else //missing//
+  API --> Web : <color:red>404</color>
+end
+@enduml

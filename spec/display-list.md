@@ -48,8 +48,9 @@ variant.
 Node, edge, and subgraph styles apply `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, and
 `color` (text). Precedence, lowest first: for nodes, `classDef default`; for edges,
 `linkStyle default`; then the item's classes in order; then its own `style` or `linkStyle`
-declarations. Colors may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, a common
-CSS name, `none`, or `transparent`. Unknown properties and unparsable values are ignored. A
+declarations. Colors may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` and `hsl()`
+(also `rgba()` and `hsla()`; with commas, or with spaces and `/` before an alpha), a CSS color
+name, `none`, or `transparent`. Unknown properties and unparsable values are ignored. A
 `stroke-width` over 32px is drawn 32px wide, so a source cannot make a line and its markers
 larger than any drawing. A
 `stroke-dasharray` whose dash and gap together are under 1 unit draws a solid line, so a source

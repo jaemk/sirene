@@ -10,9 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Charset;
-#[cfg(feature = "math")]
-use crate::flowchart::Span;
-use crate::flowchart::{Delim, Label};
+use crate::flowchart::{Delim, Label, Span};
 
 /// The formulas of one render as rows, set once each, keyed on the formula span's text (which
 /// holds the delimiters, so says the language and style too).
@@ -26,7 +24,9 @@ pub(super) struct Rows {
 
 #[cfg(not(feature = "math"))]
 #[derive(Default)]
-pub(super) struct Rows(());
+pub(super) struct Rows {
+    charset: Charset,
+}
 
 #[cfg(feature = "math")]
 impl Rows {
@@ -56,53 +56,74 @@ impl Rows {
 
 #[cfg(not(feature = "math"))]
 impl Rows {
-    pub(super) fn new(_: Charset) -> Rows {
-        Rows::default()
+    pub(super) fn new(charset: Charset) -> Rows {
+        Rows { charset }
+    }
+}
+
+impl Rows {
+    /// The characters the text is drawn with.
+    pub(super) fn charset(&self) -> Charset {
+        self.charset
     }
 }
 
 /// The rows of `label` when some line holds a formula, else `None` (the label is its plain
 /// lines).
-#[cfg(feature = "math")]
 pub(super) fn rows(rows: &Rows, label: &Label) -> Option<Vec<String>> {
-    if !label.has_formula() {
-        return None;
-    }
-    let mut out = Vec::new();
-    for line in label.runs() {
-        out.extend(line_rows(rows, &line));
-    }
-    Some(out)
+    label.has_formula().then(|| span_rows(rows, &label.runs()))
 }
 
-/// Without the `math` feature a formula is its source, and not read as markdown.
-#[cfg(not(feature = "math"))]
-pub(super) fn rows(_: &Rows, label: &Label) -> Option<Vec<String>> {
-    if !label.has_formula() {
-        return None;
-    }
-    let line = |l: Vec<crate::flowchart::Span>| l.iter().map(|s| s.text.as_str()).collect();
-    Some(label.runs().into_iter().map(line).collect())
-}
-
-/// `lines` of source text as rows, each line with a formula as many rows as the formula has.
-/// Without a formula, or without the `math` feature, the lines are unchanged.
+/// `lines` of runs as rows, each line with a formula as many rows as the formula has.
 #[cfg(feature = "math")]
-pub(super) fn text_rows(lines: &[String], delim: Delim, charset: Charset) -> Vec<String> {
-    use crate::flowchart::formula;
-    if !lines.iter().any(|l| formula::has(l, delim)) {
-        return lines.to_vec();
-    }
-    let cache = Rows::new(charset);
+fn span_rows(rows: &Rows, lines: &[Vec<Span>]) -> Vec<String> {
+    lines.iter().flat_map(|l| line_rows(rows, l)).collect()
+}
+
+/// Without the `math` feature a formula is its source.
+#[cfg(not(feature = "math"))]
+fn span_rows(_: &Rows, lines: &[Vec<Span>]) -> Vec<String> {
     lines
         .iter()
-        .flat_map(|l| line_rows(&cache, &formula::runs(l, delim)))
+        .map(|l| l.iter().map(|s| s.text.as_str()).collect())
         .collect()
 }
 
-#[cfg(not(feature = "math"))]
-pub(super) fn text_rows(lines: &[String], _: Delim, _: Charset) -> Vec<String> {
-    lines.to_vec()
+/// `lines` of source text as rows, each line with a formula as many rows as the formula has, and
+/// PlantUML markup read. Without either the lines are unchanged.
+pub(super) fn text_rows(lines: &[String], delim: Delim, charset: Charset) -> Vec<String> {
+    if !lines.iter().any(|l| delim.styled(l)) {
+        return lines.to_vec();
+    }
+    let runs: Vec<Vec<Span>> = lines.iter().map(|l| delim.runs(l)).collect();
+    span_rows(&Rows::new(charset), &runs)
+}
+
+/// The rows of a PlantUML note's `lines` (PCREO-4), each as wide as the widest, so they stay
+/// aligned at their left when centered.
+pub(super) fn note_rows(lines: &[String], charset: Charset) -> Vec<String> {
+    let runs = crate::plantuml::creole::block(lines.iter().cloned());
+    left(bullets(span_rows(&Rows::new(charset), &runs), charset))
+}
+
+/// `rows` padded to the width of the widest.
+pub(super) fn left(mut rows: Vec<String>) -> Vec<String> {
+    let w = rows.iter().map(|r| super::width(r)).max().unwrap_or(0);
+    for r in &mut rows {
+        let pad = (w - super::width(r)).max(0) as usize;
+        r.extend(std::iter::repeat_n(' ', pad));
+    }
+    rows
+}
+
+/// `rows` with a list's bullets written `*` in plain ASCII.
+pub(super) fn bullets(mut rows: Vec<String>, charset: Charset) -> Vec<String> {
+    if charset == Charset::Ascii {
+        for r in rows.iter_mut().filter(|r| r.contains('\u{2022}')) {
+            *r = r.replace('\u{2022}', "*");
+        }
+    }
+    rows
 }
 
 /// `lines` of runs as rows, each line as many rows as its tallest formula, the formulas set once
@@ -114,7 +135,7 @@ pub(super) fn run_rows(lines: &[Vec<Span>], charset: Charset) -> Vec<String> {
 }
 
 #[cfg(not(feature = "math"))]
-pub(super) fn run_rows(lines: &[Vec<crate::flowchart::Span>], _: Charset) -> Vec<String> {
+pub(super) fn run_rows(lines: &[Vec<Span>], _: Charset) -> Vec<String> {
     lines
         .iter()
         .map(|l| l.iter().map(|s| s.text.as_str()).collect())
@@ -130,13 +151,12 @@ pub(super) fn section_rows(
     rows: &[crate::flowchart::Row],
     delim: Delim,
 ) -> Option<Vec<Vec<String>>> {
-    use crate::flowchart::formula;
     let cells: Vec<Vec<Vec<Span>>> = rows
         .iter()
         .map(|r| {
             r.cells
                 .iter()
-                .map(|c| formula::runs(&crate::flowchart::clean(c), delim))
+                .map(|c| delim.runs(&crate::flowchart::clean(c)))
                 .collect()
         })
         .collect();
@@ -224,9 +244,9 @@ impl Block {
 }
 
 /// The rows of `text`, a plain string of a painter that keeps its text as strings (Gantt,
-/// timing, chronology; PCREO-3), and the row its first line's baseline is on, when `tags` says
-/// `<latex>` and `<math>` tags are formulas and it holds one; else `None` and the painter draws
-/// the string as it always has. Without the `math` feature the tags are text.
+/// timing, chronology; PCREO-3), and the row its first line's baseline is on, when `tags` says it
+/// is PlantUML text and it holds a formula or markup; else `None` and the painter draws the
+/// string as it always has.
 #[cfg(feature = "math")]
 pub(super) fn tag_rows(rows: &Rows, text: &str, tags: bool) -> Option<(Vec<String>, usize)> {
     if !tags {
@@ -237,7 +257,7 @@ pub(super) fn tag_rows(rows: &Rows, text: &str, tags: bool) -> Option<(Vec<Strin
         markdown: false,
         delim: Delim::Latex,
     };
-    if !label.has_formula() {
+    if !label.styled() {
         return None;
     }
     let mut out: Vec<String> = Vec::new();
@@ -251,8 +271,10 @@ pub(super) fn tag_rows(rows: &Rows, text: &str, tags: bool) -> Option<(Vec<Strin
 }
 
 #[cfg(not(feature = "math"))]
-pub(super) fn tag_rows(_: &Rows, _: &str, _: bool) -> Option<(Vec<String>, usize)> {
-    None
+pub(super) fn tag_rows(rows: &Rows, text: &str, tags: bool) -> Option<(Vec<String>, usize)> {
+    let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let styled = tags && lines.iter().any(|l| Delim::Latex.styled(l));
+    styled.then(|| (text_rows(&lines, Delim::Latex, rows.charset), 0))
 }
 
 /// One line as rows: the blocks side by side on a common baseline.

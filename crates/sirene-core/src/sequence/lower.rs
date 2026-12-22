@@ -3,8 +3,8 @@
 use rowan::TextRange;
 
 use super::{
-    Arrow, BlockKind, Event, Group, Message, Note, NoteSide, Number, Participant, ParticipantKind,
-    Sequence, Text,
+    Arrow, Block, BlockKind, Divider, Event, Group, Message, Note, NoteSide, Number, Participant,
+    ParticipantKind, Sequence, Text,
 };
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Delim, formula, text};
@@ -170,12 +170,11 @@ impl Lower {
             return i;
         }
         self.ids.insert(id.to_owned(), self.seq.participants.len());
-        self.seq.participants.push(Participant {
-            id: id.to_owned(),
-            label: display(id),
-            kind: ParticipantKind::Participant,
-            group: None,
-        });
+        self.seq.participants.push(Participant::new(
+            id,
+            display(id),
+            ParticipantKind::Participant,
+        ));
         self.active.push(Vec::new());
         self.seq.participants.len() - 1
     }
@@ -319,14 +318,11 @@ impl Lower {
         self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
         self.messages.push(stmt.text_range());
         self.seq.events.push(Event::Message(Message {
-            from,
-            to,
-            arrow,
-            text,
             activate,
             deactivate,
             circles,
             number,
+            ..Message::new(from, to, arrow, text)
         }));
     }
 
@@ -350,11 +346,9 @@ impl Lower {
         let participants = names.iter().map(|n| self.ensure(n.text())).collect();
         let text = text_of(stmt, TEXT).map_or_else(Vec::new, |t| display(&t));
         self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
-        self.seq.events.push(Event::Note(Note {
-            side,
-            participants,
-            text,
-        }));
+        self.seq
+            .events
+            .push(Event::Note(Note::new(side, participants, text)));
     }
 
     fn keyword(&mut self, stmt: &SyntaxNode) {
@@ -398,7 +392,7 @@ impl Lower {
                 let source = token(stmt, TEXT);
                 self.check_math(source.as_ref(), std::slice::from_ref(&label), range);
             }
-            self.seq.events.push(Event::Start(kind, label));
+            self.seq.events.push(Event::Start(Block::new(kind, label)));
             return;
         }
         match kw.as_str() {
@@ -406,7 +400,7 @@ impl Lower {
                 let Some(name) = name else { return };
                 let i = self.ensure(&name);
                 if self.activate(i, range) {
-                    self.seq.events.push(Event::Activate(i));
+                    self.seq.events.push(Event::Activate(i, None));
                 }
             }
             "deactivate" => {
@@ -441,7 +435,7 @@ impl Lower {
                     Some(Open::Block(k, _)) if *k == owner => {
                         let source = token(stmt, TEXT);
                         self.check_math(source.as_ref(), std::slice::from_ref(&label), range);
-                        self.seq.events.push(Event::Divider(label));
+                        self.seq.events.push(Event::Divider(Divider::new(label)));
                     }
                     _ => self.error(
                         range,

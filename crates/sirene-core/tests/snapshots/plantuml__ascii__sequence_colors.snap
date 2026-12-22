@@ -1,0 +1,43 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nparticipant Web <<spa>> #LightBlue\nactor User #gold\nbox \"Backend\" #WhiteSmoke\n  participant API\n  database Store #palegreen\nend box\nUser -[#green]> Web : open\n& API -[#gray,dashed]> Store : warm up\nWeb -[#blue,bold]> API ++ #lavender : load\nnote right of API #pink : cached\nalt#Gold #LightCyan found\n  API --> Web : data\nelse #MistyRose missing\n  API -[#red]>x Web : 404\nend\nAPI -> Store\n& note left of Web #yellow : waiting\nreturn done\n@enduml\n"
+---
+                              +....... Backend .......+
+                              :                       :
+         +---------+     o    :                       :
+         | <<spa>> |    /|\   :  +-----+     +-------+:
+         |   Web   |    / \   :  | API |     | Store |:
+         +----+----+   User   :  +--+--+     +---+---+:
+              |          |    :     |            |    :
+              |   open   |    :     |  warm up   |    :
+              |<---------+    :     +...........>|    :
+              |          |    :     |            |    :
+              |        load   :     |            |    :
+              +----------+----+---->|            |    :
+              |          |    :     |            |    :
+              |          |    :     | +--------+ |    :
+              |          |    :     | | cached | |    :
+              |          |    :     | +--------+ |    :
+              |          |    :     |            |    :
+            +-alt [found]+----+-----+-+          |    :
+            | |        data   :     | |          |    :
+            | |<.........+....+.....+ |          |    :
+            | |          |    :     | |          |    :
+            +.[missing]..+....+.....+.+          |    :
+            | |         404   :     | |          |    :
+            | |x---------+----+-----+ |          |    :
+            | |          |    :     | |          |    :
+            +-+----------+----+-----+-+          |    :
+  +---------+ |          |    :     +----------->|    :
+  | waiting | |          |    :     |            |    :
+  +---------+ |          |    :     |            |    :
+              |          |    :     |            |    :
+              |        done   :     |            |    :
+              |<.........+....+.....+            |    :
+              |          |    :     |            |    :
+         +----+----+     o    :  +--+--+     +---+---+:
+         | <<spa>> |    /|\   :  | API |     | Store |:
+         |   Web   |    / \   :  +-----+     +-------+:
+         +---------+   User   :                       :
+                              :                       :
+                              +.......................+

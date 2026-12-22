@@ -122,8 +122,8 @@ fn events(s: &Sequence) -> Vec<String> {
             }
             Event::Deactivate(p) => format!("deactivate {}", id(*p)),
             Event::Create(p) => format!("create {}", id(*p)),
-            Event::Start(k, l) => format!("{} {l}", k.keyword()),
-            Event::Divider(l) => format!("divider {l}"),
+            Event::Start(b) => format!("{} {}", b.kind.keyword(), b.label),
+            Event::Divider(d) => format!("divider {}", d.label),
             Event::End => "end".to_owned(),
             other => format!("{other:?}"),
         })

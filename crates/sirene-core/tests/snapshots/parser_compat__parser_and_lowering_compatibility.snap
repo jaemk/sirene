@@ -461,6 +461,7 @@ model: Sequence {
             label: [],
             kind: Hidden,
             group: None,
+            color: None,
         },
         Participant {
             id: "ifx",
@@ -469,6 +470,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "if_2",
@@ -477,6 +479,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "ifé",
@@ -485,6 +488,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "newbie",
@@ -493,6 +497,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "returnValue",
@@ -501,6 +506,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "A",
@@ -509,6 +515,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
     ],
     groups: [],
@@ -533,6 +540,10 @@ model: Sequence {
                     false,
                 ],
                 number: None,
+                color: None,
+                bold: false,
+                bar: None,
+                parallel: false,
             },
         ),
         Deactivate(
@@ -608,6 +619,7 @@ model: Sequence {
             label: [],
             kind: Hidden,
             group: None,
+            color: None,
         },
         Participant {
             id: "B",
@@ -616,6 +628,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "C",
@@ -624,6 +637,7 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
         Participant {
             id: "A",
@@ -632,13 +646,18 @@ model: Sequence {
             ],
             kind: Participant,
             group: None,
+            color: None,
         },
     ],
     groups: [],
     events: [
         Start(
-            Alt,
-            "x",
+            Block {
+                kind: Alt,
+                label: "x",
+                tab: None,
+                fill: None,
+            },
         ),
         Message(
             Message {
@@ -660,6 +679,10 @@ model: Sequence {
                     false,
                 ],
                 number: None,
+                color: None,
+                bold: false,
+                bar: None,
+                parallel: false,
             },
         ),
         End,
@@ -683,6 +706,10 @@ model: Sequence {
                     false,
                 ],
                 number: None,
+                color: None,
+                bold: false,
+                bar: None,
+                parallel: false,
             },
         ),
         Deactivate(

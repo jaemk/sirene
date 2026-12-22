@@ -323,6 +323,17 @@ impl Parse {
             lowering.extend(skin.diagnostics);
             theme.variables = skin.theme;
         }
+        let plain = matches!(self.kind, Kind::Other("files" | "wire" | "board"));
+        if !raw(self.kind)
+            && !plain
+            && let Some(at) = creole::first_icon(&root.to_string())
+        {
+            let size = |n: usize| rowan::TextSize::new(u32::try_from(n).unwrap_or(u32::MAX));
+            lowering.push(Diagnostic::warning(
+                rowan::TextRange::new(size(at.start), size(at.end)),
+                "icons, sprites, and images are not drawn; left out of the text",
+            ));
+        }
         let (mut diagram, decorations) = decor::apply(diagram, decor::take(), &root);
         lowering.extend(decorations);
         if let Some(e) = &self.expanded {

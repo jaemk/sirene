@@ -11,8 +11,8 @@ bold at the text size), bold, italic, monospace, strikethrough, underline, bulle
 lists with nesting, horizontal rules, tables, `<color:...>`, `<size:...>`, `<back:...>`,
 `<b>`-style tags, and `<latex>` and `<math>` formulas. The model is `Diagram::Decorated` around
 an empty drawing, the text its header. Blank lines before and after the text are dropped; those
-between are kept. An empty document draws nothing and reports nothing. Wave underline, icons
-(`<&name>`), images (`<img:...>`), and `<U+XXXX>` codes are text. Tests: `creole_documents` in
+between are kept. An empty document draws nothing and reports nothing. Wave underline is text;
+icons, images, and `<U+XXXX>` codes are read as in labels (PCREO-4). Tests: `creole_documents` in
 `crates/sirene-core/tests/plantuml.rs`.
 
 ## PCREO-2 Math
@@ -144,18 +144,35 @@ YAML), and `crates/sirene-core/tests/plantuml_math_plain.rs` (Gantt, chronology,
 `plain_string_kinds_typeset_each_formula_once_per_render` in `scene/mathtext.rs` for the
 typeset-once count.
 
-## PCREO-4 Open questions
+## PCREO-4 Creole in labels
 
-- Creole in node and edge labels: `**bold**`, `//italic//`, `<b>`, and `<i>` are styles in the
-  labels of the graph kinds (`Label::spans`, through `creole::label_spans`, for a label with
-  `Delim::Latex` and no formula). Underline, strike, monospace, `<color>`, `<size>`, and `<back>`
-  are read and dropped, so their markers do not show, because a `flowchart::Span` carries only
-  bold and italic; a label with a formula, and the compartment rows, keep their text as written.
-  Drawing the rest starts with a text-run model in the display list (DISPLA).
-- Title formulas are set at one size (1.2 times the text), not mixed with bold text. DOT labels
-  read `$$`, not tags (DOT-3). The Creole
-  of a header, footer, caption, or legend is read by `decor::lines` with the run reader in
-  `plantuml/creole.rs` (`creole::styled`: bold, italic, underline, strike, monospace,
-  `<color>`, `<size>`, `<back>`; lists, rules, tables; PCOM-1), not yet elsewhere. The scene
-  text primitive has no font family (monospace is drawn in the normal font) and the text
-  renderer draws none of the styles.
+The text of every kind but Salt, wire, board, files, and the embedded languages is Creole:
+node, edge, and note labels, compartment titles and rows, subgraph titles, sequence participants,
+messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-3 lists.
+
+- `**bold**`, `//italic//`, `<b>`, `<i>`, and `<color:c>` (also `<color c>`) are drawn: a
+  `flowchart::Span` carries bold, italic, and a color. Underline, strike, monospace, `<size>`, and
+  `<back>` are read and dropped, so their markers do not show. A marker with no closer later in
+  the line is text (`2 ** 3`), as is `//` after a `:`. Styles end with the line.
+- In a label or a note (`creole::block`), a line `* text` or `# text` is a list item, drawn with a
+  bullet (`*` in ASCII) or its number; `= text` is a bold heading; and the cells of `|a|b|` are
+  set apart by bars, `|=` cells bold. A `----` rule is drawn as written. The lines of a note, and
+  of a label with a list item, are aligned at their left; others are centered. In a compartment
+  row these are text, since `# id` is a protected member.
+- `<U+2713>` and `<:1f600:>` are characters. `<&icon>`, `<$sprite>`, `<:smile:>`, and
+  `<img:...>` are left out, and a line with nothing else shows the name in the tag. A document
+  with one has one warning, on the first. `sprite` definitions, on one line or several, are
+  skipped with one warning on the first (`preprocess.rs` `without_sprites`), so such a document
+  has an expansion and its drawing is not editable (PPRE-4).
+
+Tests: `creole_in_every_label`, `icons_and_sprites_are_left_out`, and
+`creole_styles_in_graph_labels` in `crates/sirene-core/tests/plantuml.rs`, and the
+`creole_labels` and `creole_sequence` fixtures.
+
+## PCREO-5 Open questions
+
+- Open: underline, strike, monospace, size, and background in labels. A header, footer, caption,
+  and legend draw them (PCOM-1), but a `Span` has no field for them.
+- Title formulas are set at one size (1.2 times the text). DOT labels read `$$`, not tags (DOT-3).
+  The scene text primitive has no font family (monospace is drawn in the normal font), and the
+  text renderer draws none of the styles.

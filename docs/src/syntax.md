@@ -116,8 +116,9 @@ linkStyle default stroke:#888
 
 These properties are drawn: `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, and `color`
 (text). Others are ignored. Colors may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`,
-`rgba()`, a CSS color name, `none`, or `transparent`. Declarations are split at commas, so
-escape the commas inside a function: `style A fill:rgb(255\,0\,0)`. `\,` is a literal comma.
+`hsl()`, a CSS color name, `none`, or `transparent`. Declarations are split at commas, so
+separate a function's values by spaces, `style A fill:rgb(255 0 0)`, or escape its commas:
+`rgb(255\,0\,0)`. `\,` is a literal comma.
 
 Precedence, lowest first: `classDef default` (nodes) or `linkStyle default` (edges), then the
 item's classes in order, then its own `style` or `linkStyle`. A filled node without a `color`

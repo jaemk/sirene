@@ -8,7 +8,8 @@ and the fixtures `nwdiag.puml` and `errors/nwdiag.puml` with
 
 ## PNW-1 Statements
 
-Statements end at a line end or `;`, and `{` and `}` may share a line with them. The
+Statements end at a line end or `;`, and `{` and `}` may share a line with them; `//` outside
+quotes starts a comment. The
 `nwdiag { }` wrapper is optional. `title` and the shared settings apply (PSEQ-6).
 
 ## PNW-2 Networks

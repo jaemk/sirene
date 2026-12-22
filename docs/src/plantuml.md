@@ -50,6 +50,13 @@ diagram until a use case or component appears. The [examples](examples.md) inclu
 class, activity, and timing diagram. See
 `spec/plantuml.md` and the `spec/plantuml-*.md` pages for what each kind reads.
 
+## Sequence diagrams
+
+Colors are read on participants (`participant A #gold`), arrows (`A -[#red,bold]> B`), activation
+bars (`A -> B ++ #pink`, `activate A #pink`), notes (`note left #yellow : text`), and frames
+(`alt#gold #aqua text`, `else #pink`). `& C -> D` draws a message in the row of the one before it.
+`autoactivate on` activates the target of each message until `autoactivate off`.
+
 ## Salt
 
 `@startsalt` draws a `{ ... }` grid: `|` between columns and a line per row. Cells are text,
@@ -94,8 +101,12 @@ ellipse, `{s}` cylinder. `scale=N` follows `@startditaa`.
 `@startcreole` draws its lines as formatted text, read as a `header`'s are: `= heading`
 (through `====`), `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<color:red>`,
 `<size:18>`, `<back:yellow>`, `*` and `#` lists, `----` rules, `|= a | b |` tables, and
-`<latex>`/`<math>` formulas. In the node, edge, and note labels of the other diagrams,
-`**bold**`, `//italic//`, `<b>`, and `<i>` are drawn, and the other styles are dropped.
+`<latex>`/`<math>` formulas.
+
+The text of the other diagrams (labels, messages, class members, notes) reads the same markup.
+Bold, italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
+monospace, size, and background are read and dropped. `<U+2713>` and `<:1f600:>` are characters.
+Icons (`<&key>`), sprites (`<$name>`), named emoji, and `<img:...>` are left out with a warning.
 
 ```plantuml
 @startcreole
@@ -199,15 +210,13 @@ routing), and so are `!theme` and `<style>` selectors other than element names.
 ## Errors
 
 Syntax a kind does not read is an error on its line; a construct that is read but not drawn
-(a participant's stereotype, an unknown attribute, `manual time-axis`) is a warning.
+(an `autonumber` format, an unknown attribute, `manual time-axis`) is a warning.
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
 errors, since sirene reads no other files, and so are the `%` builtins that read the environment
-(`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, `!pragma`, ...) are warnings and
-skipped. A second `@start` block in a file is a warning. Blocks (packages, containers, `if`,
+(`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, ...) are warnings and skipped, and
+`!pragma` is skipped. A second `@start` block in a file is a warning. Blocks (packages, containers, `if`,
 `while`, partitions, Salt grids, ...) nest at most 64 deep: a deeper block is left out through its
-closer, with one error, and the rest is drawn. A `#color` before a sequence frame or
-`else` label (`alt#Gold text`) is a warning and left out of the label. In sequence diagrams
-`autoactivate on` activates the target of each message until `autoactivate off`.
+closer, with one error, and the rest is drawn.
 
 ## Not drawn
 
