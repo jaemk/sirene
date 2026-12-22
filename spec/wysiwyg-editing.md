@@ -566,7 +566,8 @@ back.
 - Double-click or Rename on a node sets its `label`: the last `label` among its node
   statements is rewritten, else one is added to its last node statement, else `ID [label=...]`
   is added at the end of the graph. Labels are quoted, with `\` and `"` escaped and a line
-  break written `\n`.
+  break written `\n`. In a record only the first field is rewritten, and a node drawn from an
+  HTML table is refused.
 - Double-click or Rename on an edge sets the `label` of its statement; an edge whose statement
   makes several edges (`a -> b -> c`, `a -> {b c}`) is refused.
 - Dragging from a node to another adds `FROM -> TO` (`--` in a `graph`) at the end of the

@@ -12,8 +12,8 @@ use crate::diagnostic::Diagnostic;
 use crate::flowchart::formula;
 use crate::flowchart::text::decode_html_entities;
 use crate::flowchart::{
-    Arrow, Compass, Delim, Direction, Edge, EdgeOrder, Flowchart, Label, Node, RankEnd, Row, Shape,
-    Stroke, Style, Subgraph,
+    Align, Arrow, Compass, Delim, Direction, Edge, EdgeOrder, Field as RecordField, Flowchart,
+    Label, Node, RankEnd, Record, Row, Shape, Stroke, Style, Subgraph,
 };
 use crate::scene::{Color, parse_color};
 use crate::syntax::SyntaxKind::*;
@@ -69,6 +69,67 @@ fn get_text<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
     get(attrs, key).map(|a| &*a.value.text)
 }
 
+/// Attributes that change nothing in a drawing here, so they are ignored without a warning
+/// (DOT-3): links and names for other tools, output pages and resolution, and the positions a
+/// layout run writes into its output.
+const QUIET_ATTRS: &[&str] = &[
+    "URL",
+    "_background",
+    "bb",
+    "center",
+    "charset",
+    "class",
+    "comment",
+    "dpi",
+    "edgeURL",
+    "edgehref",
+    "edgetarget",
+    "edgetooltip",
+    "headURL",
+    "head_lp",
+    "headhref",
+    "headtarget",
+    "headtooltip",
+    "href",
+    "id",
+    "imagepath",
+    "labelURL",
+    "labelhref",
+    "labeltarget",
+    "labeltooltip",
+    "lheight",
+    "lp",
+    "lwidth",
+    "outputorder",
+    "pad",
+    "page",
+    "pagedir",
+    "pos",
+    "ratio",
+    "rects",
+    "resolution",
+    "size",
+    "stylesheet",
+    "tailURL",
+    "tail_lp",
+    "tailhref",
+    "tailtarget",
+    "tailtooltip",
+    "target",
+    "tooltip",
+    "vertices",
+    "viewport",
+    "xdotversion",
+    "xlp",
+];
+
+/// Whether `key` is one of [`QUIET_ATTRS`] or an `xdot` drawing (`_draw_`, `_ldraw_`, ...).
+fn is_quiet(key: &str, target: Target) -> bool {
+    QUIET_ATTRS.contains(&key)
+        || key == "margin" && target == Target::Graph
+        || key.starts_with('_') && key.ends_with("draw_")
+}
+
 /// Whether a `target` reads attribute `key`: a scope passes on only these as defaults. A
 /// cluster also reads `penwidth`.
 fn is_read(target: Target, key: &str) -> bool {
@@ -114,6 +175,7 @@ pub(crate) const GRAPH_ATTRS: &[&str] = &[
 pub(crate) const NODE_ATTRS: &[&str] = &[
     "label",
     "shape",
+    "sides",
     "style",
     "color",
     "fillcolor",
@@ -343,8 +405,11 @@ struct Lowerer {
     node_attrs: Vec<Vec<Attr>>,
     node_cluster: Vec<Option<usize>>,
     mentions: Vec<Vec<TextRange>>,
-    /// Each node's record port names and their lines (`Edge::rows`), once it is lowered.
+    /// Each node's port names and the record field or table row of each (`Edge::rows`), once it
+    /// is lowered.
     record_ports: Vec<HashMap<String, usize>>,
+    /// The nodes whose ports are rows of an HTML table.
+    tables: HashSet<usize>,
     edges: Vec<PendingEdge>,
     edge_copy_bytes: usize,
     edge_limit_reached: bool,
@@ -362,7 +427,7 @@ struct Lowerer {
     label_limit_reached: bool,
     /// The root graph's `compound`, which lets `lhead` and `ltail` end edges at clusters.
     compound: bool,
-    /// Whether `rankdir` is LR or RL, where record ports are drawn.
+    /// Whether `rankdir` is LR or RL, where a table's ports are drawn.
     horizontal: bool,
     /// Names already warned about, so each is reported once per file.
     warned: HashSet<String>,
@@ -489,29 +554,37 @@ fn text_and_html(id: &SyntaxNode) -> (String, bool) {
 /// A `$$...$$` formula (a sirene extension, LEMB-1) is kept as written: no escape in it is read,
 /// so `\frac` and `\neq` are TeX, not a break or a dropped backslash.
 fn escape(text: &str, names: &Names) -> String {
+    escape_lines(text, names).0
+}
+
+/// [`escape`], and how each line is aligned: `\l` ends a line on the left, `\r` one on the right,
+/// and `\n`, a line break, or the end of the label a centered one.
+fn escape_lines(text: &str, names: &Names) -> (String, Vec<Align>) {
+    let mut align = Vec::new();
     let mut out = if has_formula(text) {
         let mut out = String::new();
         for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
                 out.push('\n');
+                align.push(Align::Center);
             }
             let mut from = 0;
             for r in Delim::DollarRaw.ranges(line) {
-                out.push_str(&escape_text(&line[from..r.start], names));
+                out.push_str(&escape_text(&line[from..r.start], names, &mut align));
                 out.push_str(&line[r.clone()]);
                 from = r.end;
             }
-            out.push_str(&escape_text(&line[from..], names));
+            out.push_str(&escape_text(&line[from..], names, &mut align));
         }
         out
     } else {
-        escape_text(text, names)
+        escape_text(text, names, &mut align)
     };
     // A final `\l` or `\n` ends the last line rather than starting another.
     if out.ends_with('\n') {
         out.pop();
     }
-    out
+    (out, align)
 }
 
 /// Whether `text` has a `$$...$$` formula.
@@ -520,8 +593,9 @@ fn has_formula(text: &str) -> bool {
         .any(|l| !Delim::DollarRaw.ranges(l).is_empty())
 }
 
-/// [`escape`] for text outside a formula, without its last-line rule.
-fn escape_text(text: &str, names: &Names) -> String {
+/// [`escape_lines`] for text outside a formula, without its last-line rule: pushes how the line
+/// before each line break is aligned to `align`.
+fn escape_text(text: &str, names: &Names, align: &mut Vec<Align>) -> String {
     let mut named = String::new();
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -547,11 +621,21 @@ fn escape_text(text: &str, names: &Names) -> String {
     let mut chars = named.chars();
     while let Some(c) = chars.next() {
         if c != '\\' {
+            if c == '\n' {
+                align.push(Align::Center);
+            }
             out.push(c);
             continue;
         }
         match chars.next() {
-            Some('n' | 'l' | 'r') => out.push('\n'),
+            Some(e @ ('n' | 'l' | 'r')) => {
+                align.push(match e {
+                    'l' => Align::Left,
+                    'r' => Align::Right,
+                    _ => Align::Center,
+                });
+                out.push('\n');
+            }
             Some(c) => out.push(c),
             None => out.push('\\'),
         }
@@ -760,15 +844,75 @@ fn record_fields(s: &str) -> Vec<Field> {
         push(&mut fields, &mut text, &mut port, &mut nested);
         fields
     }
-    let mut fields = group(&mut s.chars(), 0);
-    // `{a|b|c}` stacks its fields, as compartments do.
-    if let [Field::Group(g)] = fields.as_slice() {
-        fields = g.clone();
+    group(&mut s.chars(), 0)
+}
+
+/// Where the text of a record label's first field is in the label, without the space around it.
+pub(crate) fn first_field(s: &str) -> std::ops::Range<usize> {
+    let mut at = 0;
+    let mut depth = 0;
+    loop {
+        at += s[at..].len() - s[at..].trim_start().len();
+        let rest = &s[at..];
+        if rest.starts_with('{') && depth < MAX_RECORD_DEPTH {
+            depth += 1;
+            at += 1;
+        } else if rest.starts_with('<') {
+            at += rest.find('>').map_or(rest.len(), |i| i + 1);
+        } else {
+            break;
+        }
     }
+    let mut end = s.len();
+    let mut chars = s[at..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '|' | '<' | '{' => {
+                end = at + i;
+                break;
+            }
+            '}' if depth > 0 => {
+                end = at + i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    at..at + s[at..end].trim_end().len()
+}
+
+/// The fields as a record node draws them, their escapes read; `ports` names each text field a
+/// port names, counted by `count`.
+fn drawn_fields(
+    fields: &[Field],
+    names: &Names,
+    ports: &mut HashMap<String, usize>,
+    count: &mut usize,
+) -> Vec<RecordField> {
     fields
+        .iter()
+        .map(|f| match f {
+            Field::Text(t, port) => {
+                if let Some(p) = port {
+                    ports.entry(p.clone()).or_insert(*count);
+                }
+                *count += 1;
+                let (text, align) = escape_lines(t, names);
+                RecordField::Text {
+                    label: label_of(text),
+                    align,
+                }
+            }
+            Field::Group(g) => RecordField::Group(drawn_fields(g, names, ports, count)),
+        })
+        .collect()
 }
 
 /// The texts in a field and their port names, in order.
+#[cfg(test)]
 fn leaves(field: &Field, out: &mut Vec<(String, Option<String>)>) {
     match field {
         Field::Text(t, port) => out.push((t.clone(), port.clone())),
@@ -866,8 +1010,8 @@ pub(crate) fn shape(name: &str) -> Option<Shape> {
             Shape::Hexagon
         }
         "parallelogram" => Shape::LeanRight,
-        "trapezium" | "trapezoid" => Shape::TrapezoidBottom,
-        "invtrapezium" | "invtrapezoid" => Shape::TrapezoidTop,
+        "trapezium" | "trapezoid" | "house" => Shape::TrapezoidBottom,
+        "invtrapezium" | "invtrapezoid" | "invhouse" => Shape::TrapezoidTop,
         "triangle" => Shape::Triangle,
         "invtriangle" => Shape::FlippedTriangle,
         "note" => Shape::Note,
@@ -876,7 +1020,32 @@ pub(crate) fn shape(name: &str) -> Option<Shape> {
         "component" => Shape::LinedRect,
         "cds" => Shape::Flag,
         "star" => Shape::Bang,
+        "polygon" => Shape::Rect,
         _ => return None,
+    })
+}
+
+/// The shape of a `polygon` with a `sides` attribute.
+fn polygon(sides: &str) -> Shape {
+    match sides.trim().parse::<u32>() {
+        Ok(0..=2) => Shape::Ellipse,
+        Ok(3) => Shape::Triangle,
+        Ok(5..) => Shape::Hexagon,
+        _ => Shape::Rect,
+    }
+}
+
+/// The line width of `penwidth`, else of the older `style="setlinewidth(N)"`.
+fn pen_width(attrs: &[Attr]) -> Option<f32> {
+    let number = |s: &str| {
+        let n = s.trim().parse::<f32>().ok()?;
+        (n.is_finite() && n >= 0.0).then_some(n)
+    };
+    get_text(attrs, "penwidth").and_then(number).or_else(|| {
+        get_text(attrs, "style")?.split(',').rev().find_map(|w| {
+            let arg = w.trim().strip_prefix("setlinewidth(")?.strip_suffix(')')?;
+            number(arg)
+        })
     })
 }
 
@@ -1014,6 +1183,9 @@ impl Lowerer {
             }
             return;
         }
+        if is_quiet(&attr.key, target) {
+            return;
+        }
         let what = match target {
             Target::Graph => "graph",
             Target::Node => "node",
@@ -1136,7 +1308,7 @@ impl Lowerer {
         (self.node(&name, id.text_range(), scope), port)
     }
 
-    /// The record line and compass point of `port` on `node`: `x` is a record port of the
+    /// The record field (or table row) and compass point of `port` on `node`: `x` is a record port of the
     /// node, else a compass point; `p:x` a record port and a compass point. An unknown
     /// record port is a warning and joins the node.
     fn port(&mut self, node: usize, port: &Port) -> (Option<usize>, Option<Compass>) {
@@ -1696,7 +1868,7 @@ impl Lowerer {
         };
         let range = a.range;
         for w in words {
-            if !known.contains(&w.as_str()) {
+            if !known.contains(&w.as_str()) && w != "setlinewidth" {
                 self.warn_once(
                     &format!("style:{w}"),
                     range,
@@ -1725,6 +1897,11 @@ impl Lowerer {
                 }
             },
         };
+        if shape_name.as_deref() == Some("polygon")
+            && let Some(sides) = get_text(&attrs, "sides")
+        {
+            shape = polygon(sides);
+        }
         let record = matches!(shape_name.as_deref(), Some("record" | "mrecord"));
         let raw = get(&attrs, "label")
             .map(|a| a.value.clone())
@@ -1741,55 +1918,54 @@ impl Lowerer {
             self.charge_label(label_bound(&raw, graph.len(), id.len()), at)
         };
         let mut sections = Vec::new();
+        let mut node_record = None;
         let label = if !drawn {
             String::new()
         } else if record && !raw.html {
-            let fields = record_fields(&raw.text);
-            let texts = |f: &Field| {
-                let mut out = Vec::new();
-                leaves(f, &mut out);
-                out.into_iter()
-                    .map(|(t, port)| (self.label_text(&t, false, graph, &id), port))
-                    .collect::<Vec<_>>()
+            let names = Names {
+                graph,
+                node: &id,
+                tail: "",
+                head: "",
+                directed: self.directed,
             };
-            // Each port's line: the title's lines, then the sections' rows (Edge::rows).
             let mut ports = HashMap::new();
-            let mut row = 0;
-            let mut name = |port: Option<String>, row: usize| {
-                if let Some(p) = port {
-                    ports.entry(p).or_insert(row);
-                }
+            let mut count = 0;
+            let fields = drawn_fields(&record_fields(&raw.text), &names, &mut ports, &mut count);
+            let found = Record {
+                fields,
+                across: !self.horizontal,
             };
-            let title = fields.first().map(texts).unwrap_or_default();
-            for (t, port) in &title {
-                name(port.clone(), row);
-                row += t.split('\n').count();
+            let texts = found.texts();
+            let title = texts
+                .first()
+                .map(|(l, _)| l.text.clone())
+                .unwrap_or_default();
+            // One centered field is an ordinary label.
+            let aligned = texts
+                .iter()
+                .any(|(_, a)| a.iter().any(|a| *a != Align::Center));
+            if texts.len() > 1 || aligned {
+                node_record = Some(found);
+                self.record_ports[i] = ports;
+            } else {
+                self.record_ports[i] = ports.into_keys().map(|p| (p, 0)).collect();
             }
-            for f in fields.iter().skip(1) {
-                let mut rows = Vec::new();
-                for (t, port) in texts(f) {
-                    name(port, row);
-                    let lines: Vec<Row> = t.split('\n').map(Row::plain).collect();
-                    row += lines.len();
-                    rows.extend(lines);
-                }
-                sections.push(rows);
-            }
-            self.record_ports[i] = ports;
             title
-                .into_iter()
-                .map(|(t, _)| t)
-                .collect::<Vec<_>>()
-                .join("\n")
         } else if raw.html
             && let Some(mut table) = html_table(&raw.text)
         {
-            // The first row is the title, its cells a space apart; the other rows are
-            // compartment rows, one cell per column (LANGS-3).
+            // The first row is the title, its cells a space apart, unless it is empty; the
+            // other rows are compartment rows, one cell per column (LANGS-3).
             if shape == Shape::Text {
                 shape = Shape::Rect;
             }
-            let first = table[0].remove(0);
+            let blank = table[0][0].iter().all(|(t, _)| t.is_empty());
+            let first = if blank {
+                Vec::new()
+            } else {
+                table[0].remove(0)
+            };
             let mut ports = HashMap::new();
             let title = first
                 .iter()
@@ -1802,7 +1978,7 @@ impl Lowerer {
                     ports.entry(p).or_insert(0);
                 }
             }
-            let mut row = title.split('\n').count();
+            let mut row = if blank { 0 } else { title.split('\n').count() };
             for rows in table.into_iter().filter(|rows| !rows.is_empty()) {
                 let mut lines = Vec::new();
                 for cells in rows {
@@ -1823,7 +1999,29 @@ impl Lowerer {
                 sections.push(lines);
             }
             self.record_ports[i] = ports;
+            self.tables.insert(i);
             title
+        } else if !raw.html && matches!(shape, Shape::Rect | Shape::Rounded) {
+            // A box whose lines end in `\l` or `\r` is a record of one field, to keep them on
+            // that side.
+            let names = Names {
+                graph,
+                node: &id,
+                tail: "",
+                head: "",
+                directed: self.directed,
+            };
+            let (text, align) = escape_lines(&raw.text, &names);
+            if align.iter().any(|a| *a != Align::Center) {
+                node_record = Some(Record {
+                    fields: vec![RecordField::Text {
+                        label: label_of(text.clone()),
+                        align,
+                    }],
+                    across: true,
+                });
+            }
+            text
         } else {
             self.label_text(&raw.text, raw.html, graph, &id)
         };
@@ -1842,8 +2040,14 @@ impl Lowerer {
         let styles = self.shape_styles(&attrs, &words, false);
         if let Some(at) = get(&attrs, "label").map(|a| a.range) {
             let cells = sections.iter().flatten().flat_map(|r| &r.cells);
+            // A record's first field is the node's label too.
+            let fields = node_record
+                .iter()
+                .flat_map(|r| r.texts().into_iter().skip(1));
             self.queue_formulas(
-                std::iter::once(label.as_str()).chain(cells.map(String::as_str)),
+                std::iter::once(label.as_str())
+                    .chain(cells.map(String::as_str))
+                    .chain(fields.map(|(l, _)| l.text.as_str())),
                 at,
             );
         }
@@ -1852,6 +2056,7 @@ impl Lowerer {
             label: label_of(label),
             shape,
             sections,
+            record: node_record,
             classes: Vec::new(),
             styles,
             click: None,
@@ -1883,8 +2088,7 @@ impl Lowerer {
         if let Some(c) = color_at("fontcolor") {
             out.push(style("color", hex(c)));
         }
-        let width = get_text(attrs, "penwidth").and_then(|w| w.trim().parse::<f32>().ok());
-        if let Some(w) = width.filter(|w| w.is_finite() && *w >= 0.0) {
+        if let Some(w) = pen_width(attrs) {
             out.push(style("stroke-width", format!("{w}px")));
         } else if has("bold") {
             out.push(style("stroke-width", "2px"));
@@ -2006,18 +2210,19 @@ impl Lowerer {
                 (rows[k], ports[k]) = self.port(node, &port);
             }
         }
-        // An end clipped to a cluster joins its border, not a record line.
+        // An end clipped to a cluster joins its border, not a record field.
         if from.is_some() {
             rows[0] = None;
         }
         if to.is_some() {
             rows[1] = None;
         }
-        if rows.iter().any(Option::is_some) && !self.horizontal {
+        let table = |k: usize, node| rows[k].is_some() && self.tables.contains(&node);
+        if !self.horizontal && (table(0, e.from) || table(1, e.to)) {
             self.warn_once(
                 "<rows>",
                 e.range,
-                "record ports are drawn only when `rankdir` is LR or RL; the edge joins the node",
+                "table ports are drawn only when `rankdir` is LR or RL; the edge joins the node",
             );
         }
         let dir = match get(attrs, "dir") {
@@ -2093,8 +2298,7 @@ impl Lowerer {
         {
             styles.push(style("color", hex(c)));
         }
-        let width = get_text(attrs, "penwidth").and_then(|w| w.trim().parse::<f32>().ok());
-        if let Some(w) = width.filter(|w| w.is_finite() && *w >= 0.0) {
+        if let Some(w) = pen_width(attrs) {
             styles.push(style("stroke-width", format!("{w}px")));
         }
         let length = get_text(attrs, "minlen")
@@ -2521,7 +2725,8 @@ mod tests {
         let t = |s: &str| Field::Text(s.into(), None);
         let p = |s: &str, port: &str| Field::Text(s.into(), Some(port.into()));
         assert_eq!(record_fields("a|b|c"), [t("a"), t("b"), t("c")]);
-        assert_eq!(record_fields("{a|b}"), [t("a"), t("b")]);
+        // Braces around the whole label are a group, which turns the fields.
+        assert_eq!(record_fields("{a|b}"), [Field::Group(vec![t("a"), t("b")])]);
         assert_eq!(
             record_fields("<f0> left|{<f1> mid\\|dle|x}|right"),
             [

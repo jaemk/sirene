@@ -102,6 +102,7 @@ impl Flowchart {
                 },
                 shape: Shape::Collapsed,
                 sections: Vec::new(),
+                record: None,
                 classes: s.classes.clone(),
                 styles: s.styles.clone(),
                 click: None,

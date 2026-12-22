@@ -713,6 +713,7 @@ pub(super) fn dot_attribute(name: &str) -> Option<&'static str> {
     Some(match name {
         "label" => "The text drawn: `label=\"text\"`, or an HTML label `label=<...>`",
         "shape" => "A node's shape: `box`, `ellipse`, `circle`, `diamond`, `record`, ...",
+        "sides" => "How many sides a `polygon` node has",
         "style" => {
             "Comma-separated styles: `filled`, `rounded`, `dashed`, `dotted`, `bold`, `invis`"
         }
@@ -787,6 +788,9 @@ pub(super) fn dot_values(name: &str) -> &'static [&'static str] {
             "msquare",
             "mcircle",
             "mdiamond",
+            "house",
+            "invhouse",
+            "polygon",
         ],
         "rankdir" => &["TB", "LR", "BT", "RL"],
         "style" => &[

@@ -29,15 +29,15 @@ drawn.
 | `node [...]`, `edge [...]` | defaults for later statements in the same braces |
 | `subgraph cluster_x { ... }` | a cluster titled by its `label`, filled by `bgcolor`; other subgraphs only scope defaults |
 | `rankdir`, `label`, `bgcolor` | the direction, the title, and the background |
-| `shape` | the nearest sirene shape; `record` and `Mrecord` as compartments |
+| `shape` | the nearest sirene shape; `record` and `Mrecord` divided into fields, turned by `{...}` |
 | `style` | `filled`, `rounded` (nodes only; clusters stay square, with a warning), `dashed`, `dotted`, `bold`, `invis` |
 | `color`, `fillcolor`, `fontcolor`, `penwidth` | border, fill, text color, line width |
-| `label`, `headlabel`, `taillabel` | labels, with `\n`, `\l`, `\N`, `\G`, `\E`, `\T`, `\H` |
+| `label`, `headlabel`, `taillabel` | labels, with `\n`, `\N`, `\G`, `\E`, `\T`, `\H`; `\l` and `\r` align lines in boxes and records |
 | `arrowhead`, `arrowtail`, `dir`, `minlen` | end markers, which ends have them, and rank span |
 | `rank=same`, `min`, `max`, `source`, `sink` | nodes sharing a rank, or in the first or last |
 | `constraint=false`, `group`, `ordering` | edges that do not rank, straight edges in a group, source order |
 | `compound=true` with `lhead`, `ltail` | edges ending at a cluster's border |
-| `a:e`, `a:p`, `tailport`, `headport` | compass ports; record ports with `rankdir=LR` or `RL` |
+| `a:e`, `a:p`, `tailport`, `headport` | compass ports; record fields; table cells with `rankdir=LR` or `RL` |
 | HTML `<TABLE>` node labels | compartments, with `<HR/>` sections and `PORT` cells |
 
 Colors are X11 names, `#rrggbb`, `#rrggbbaa`, or `H,S,V` fractions. See
@@ -55,7 +55,8 @@ out and later labels are drawn empty, with one warning for each limit.
 
 ## Not drawn
 
-The layout is sirene's, not Graphviz's. Record ports in top-down graphs (the edge joins the
-node), images, node sizes, fonts, and other engines' layout attributes (`pos`, `overlap`,
-`splines`) are warned about and ignored. HTML labels other than node tables are drawn as their
-text.
+The layout is sirene's, not Graphviz's. Table ports in top-down graphs (the edge joins the
+node), images, node sizes, fonts, and layout attributes such as `splines` and `nodesep` are
+warned about and ignored. Links, tooltips, page setup, and the positions a layout run writes
+(`pos`, `bb`) are ignored without a warning. HTML labels other than node tables are drawn as
+their text.

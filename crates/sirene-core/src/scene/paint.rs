@@ -8,9 +8,10 @@ use super::style::{self, Resolved};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
 };
+use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Arrow, Edge, Flowchart, Label, Measure, Node, Origin, Row, Shape, Span, Stroke as Line,
-    Subgraph, formula,
+    Align, Arrow, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
+    Stroke as Line, Subgraph, formula,
 };
 use crate::layout::{self, Config, Layout, Rect, Size, Spacing};
 
@@ -219,6 +220,12 @@ impl<M: TextMetrics> Px<'_, M> {
 
 impl<M: TextMetrics> Measure for Px<'_, M> {
     fn node(&self, node: &Node) -> Size {
+        if let Some(record) = &node.record {
+            let (w, h) = record_fields(record, self.metrics, self.theme, &self.formulas)
+                .0
+                .size();
+            return Size::new(cells(w), cells(h));
+        }
         if !node.sections.is_empty() {
             let c = Compartments::of(node, self.metrics, self.theme, &self.formulas);
             return Size::new(cells(c.width), cells(c.height));
@@ -273,6 +280,25 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
 
     fn rows(&self, node: &Node) -> Option<Vec<i32>> {
         Some(self.row_middles(node))
+    }
+
+    fn fields(&self, node: &Node) -> Vec<(i32, i32)> {
+        let Some(record) = &node.record else {
+            return Vec::new();
+        };
+        let fields = record_fields(record, self.metrics, self.theme, &self.formulas).0;
+        let (w, h) = fields.size();
+        let area = Area {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        };
+        let middle = |a: &Area| {
+            let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+            (x.round() as i32, y.round() as i32)
+        };
+        fields.place(area).0.iter().map(middle).collect()
     }
 }
 
@@ -349,6 +375,27 @@ impl<M: TextMetrics> Px<'_, M> {
         }
         out
     }
+}
+
+/// Space beside, and above and below, the text of a record's field.
+const FIELD_PAD: (f32, f32) = (8.0, 6.0);
+
+/// The fields of `record` with their sizes, and the lines of each text field.
+fn record_fields(
+    record: &Record,
+    metrics: &(impl TextMetrics + ?Sized),
+    theme: &Theme,
+    formulas: &Formulas,
+) -> (Fields, Vec<Vec<Vec<Span>>>) {
+    let lines: Vec<Vec<Vec<Span>>> = record.texts().iter().map(|(l, _)| l.runs()).collect();
+    let sizes: Vec<(f32, f32)> = lines
+        .iter()
+        .map(|l| {
+            let (w, h) = mathtext::block_size(metrics, formulas, theme, l);
+            (w + 2.0 * FIELD_PAD.0, h + 2.0 * FIELD_PAD.1)
+        })
+        .collect();
+    (Fields::new(record, &sizes, 0.0), lines)
 }
 
 /// The size of a note's folded corner.
@@ -1169,11 +1216,58 @@ impl Painter<'_> {
         {
             self.path(owner, slash, None, Some(line));
         }
-        if !node.sections.is_empty() {
+        if let Some(record) = &node.record {
+            self.record(owner, record, s, b);
+        } else if !node.sections.is_empty() {
             self.compartments(owner, node, lines, s, b);
         } else if shapes::has_label(node.shape) {
             let center = shapes::text_box(node.shape, b).center();
             self.lines(owner, lines, center, text_color(s, theme));
+        }
+    }
+
+    /// The fields of a DOT record and the rules between them (DOT-3).
+    fn record(&mut self, owner: Owner, record: &Record, s: &Resolved, b: BoxF) {
+        let theme = self.theme;
+        let (fields, texts) = record_fields(record, self.metrics, theme, &self.formulas);
+        let color = text_color(s, theme);
+        let rule = stroke(s, theme.node_stroke, 1.0, None);
+        let (areas, rules) = fields.place(Area {
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+        });
+        for r in rules {
+            let (Rule::Across(r) | Rule::Down(r)) = r;
+            let line = vec![
+                Segment::Move(Pt::new(r.x, r.y)),
+                Segment::Line(Pt::new(r.x + r.w, r.y + r.h)),
+            ];
+            self.path(owner, line, None, Some(rule));
+        }
+        for ((a, lines), (_, align)) in areas.iter().zip(&texts).zip(record.texts()) {
+            let size = |lines: &[Vec<Span>]| {
+                mathtext::block_size(self.metrics, &self.formulas, theme, lines)
+            };
+            let mut y = a.y + (a.h - size(lines).1) / 2.0;
+            let placed: Vec<(Pt, &[Vec<Span>])> = lines
+                .chunks(1)
+                .enumerate()
+                .map(|(k, line)| {
+                    let (w, h) = size(line);
+                    let x = match align.get(k).copied().unwrap_or_default() {
+                        Align::Center => a.x + a.w / 2.0,
+                        Align::Left => a.x + FIELD_PAD.0 + w / 2.0,
+                        Align::Right => a.x + a.w - FIELD_PAD.0 - w / 2.0,
+                    };
+                    y += h;
+                    (Pt::new(x, y - h / 2.0), line)
+                })
+                .collect();
+            for (center, line) in placed {
+                self.lines(owner, line, center, color);
+            }
         }
     }
 

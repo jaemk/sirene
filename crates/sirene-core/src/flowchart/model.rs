@@ -2,6 +2,8 @@
 
 use rowan::TextRange;
 
+use super::record::Record;
+
 pub use super::shape::Shape;
 
 /// Layout direction of a diagram or subgraph (FLOWMO-3).
@@ -467,6 +469,9 @@ pub struct Node {
     /// Compartments under the label, each a list of rows, separated by rules (LANGS-3); empty
     /// for an ordinary node.
     pub sections: Vec<Vec<Row>>,
+    /// The fields of a DOT record, drawn in place of the label, which is the first field's text
+    /// (DOT-3).
+    pub record: Option<Record>,
     pub classes: Vec<String>,
     pub styles: Vec<Style>,
     pub click: Option<Click>,
@@ -529,7 +534,7 @@ pub struct Edge {
     /// Where on the source and target nodes the edge attaches (DOT's compass ports).
     pub ports: [Option<Compass>; 2],
     /// The line of the source and target nodes each end joins (DOT's record ports): the
-    /// label's lines, then each section's rows in order.
+    /// label's lines, then each section's rows in order, or the text fields of a record.
     pub rows: [Option<usize>; 2],
     pub label: Option<Label>,
     /// Labels beside the source and target ends, such as multiplicities (LANGS-3).
@@ -554,6 +559,7 @@ impl Node {
             label,
             shape,
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,

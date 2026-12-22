@@ -20,10 +20,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `class a, b x, y` takes spaces and several classes in state, requirement, and block diagrams.
 - Mindmap shapes whose text runs over several lines, and architecture diagrams with `title` on the header line and escaped quotes in labels.
 - Frontmatter indented as a whole is read.
+- DOT record nodes are drawn as Graphviz lays them out: fields across in top-down graphs and stacked in left-right ones, turned by `{...}`, with edges to a port joining its field in every direction.
+- DOT `\l` and `\r` align label lines in boxes and records; `shape=polygon` with `sides`, `house`, `invhouse`, and `style="setlinewidth(N)"` are read.
 - Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
 
 ### Fixed
 
+- DOT attributes that change nothing here (`URL`, `tooltip`, `size`, `dpi`, and the `pos` and `bb` Graphviz writes into its output) no longer warn.
+- Edges with ports are ordered by where the ports are, so a node's edges cross less.
+- Ports of a DOT table with an empty first row join the right rows.
+- Renaming a DOT record node in the editor no longer drops its other fields.
 - Font Awesome icons in labels (`fa:fa-car Car`) are left out with a warning instead of printed as text; a label with nothing else shows the icon's name.
 - Edges between shapes a few pixels out of line are drawn straight instead of with a small bend.
 - Railroad rule names no longer touch the drawing's left edge, and a packet field's word that is a little too long for its bits is drawn smaller instead of broken.

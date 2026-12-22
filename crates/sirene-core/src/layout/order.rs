@@ -1,21 +1,44 @@
 //! Ordering items within ranks to reduce crossings (LAYOUT-5).
 
 const SWEEPS: usize = 12;
+/// How many places along an element's side a segment's end is told apart by.
+pub(super) const PORTS: usize = 32;
+
+/// A segment as one of its elements sees it: the element at the other end, and the places of
+/// both ends.
+#[derive(Debug, Clone, Copy)]
+struct Link {
+    to: usize,
+    here: usize,
+    there: usize,
+}
 
 /// Reorders `layers` (element ids per layer) in place. `segments` connect an element to one in
-/// the next layer, as `(upper, lower)`; `elements` is the number of element ids. The elements
-/// of each `fixed` group, all in one layer, stay in the group's order.
+/// the next layer, as `(upper, lower)`, and `ports` are where each one's ends sit on their
+/// elements, below [`PORTS`]; no `ports` puts them all in one place. `elements` is the number of
+/// element ids. The elements of each `fixed` group, all in one layer, stay in the group's order.
 pub(super) fn order(
     layers: &mut [Vec<usize>],
     segments: &[(usize, usize)],
+    ports: &[(usize, usize)],
     elements: usize,
     fixed: &[Vec<usize>],
 ) {
+    let scale = if ports.is_empty() { 1 } else { PORTS };
     let mut up = vec![Vec::new(); elements];
     let mut down = vec![Vec::new(); elements];
-    for &(u, v) in segments {
-        down[u].push(v);
-        up[v].push(u);
+    for (i, &(u, v)) in segments.iter().enumerate() {
+        let (upper, lower) = ports.get(i).copied().unwrap_or_default();
+        down[u].push(Link {
+            to: v,
+            here: upper,
+            there: lower,
+        });
+        up[v].push(Link {
+            to: u,
+            here: lower,
+            there: upper,
+        });
     }
     let mut pos = vec![0usize; elements];
     index(layers, &mut pos);
@@ -33,23 +56,23 @@ pub(super) fn order(
         keep(layer, groups, &mut pos);
     }
     let mut best = layers.to_vec();
-    let mut best_crossings = crossings(layers, &down, &pos);
+    let mut best_crossings = crossings(layers, &down, &pos, scale);
     for sweep in 0..SWEEPS {
         if best_crossings == 0 {
             break;
         }
         if sweep % 2 == 0 {
             for (layer, groups) in layers.iter_mut().zip(&groups).skip(1) {
-                reorder(layer, &up, &mut pos);
+                reorder(layer, &up, &mut pos, scale);
                 keep(layer, groups, &mut pos);
             }
         } else {
             for (layer, groups) in layers.iter_mut().zip(&groups).rev().skip(1) {
-                reorder(layer, &down, &mut pos);
+                reorder(layer, &down, &mut pos, scale);
                 keep(layer, groups, &mut pos);
             }
         }
-        let c = crossings(layers, &down, &pos);
+        let c = crossings(layers, &down, &pos, scale);
         if c < best_crossings {
             best_crossings = c;
             best = layers.to_vec();
@@ -80,13 +103,13 @@ fn keep(layer: &mut [usize], groups: &[&[usize]], pos: &mut [usize]) {
 
 /// Sorts a layer by the mean position of each element's neighbors. Elements without neighbors
 /// keep their slot.
-fn reorder(layer: &mut [usize], adj: &[Vec<usize>], pos: &mut [usize]) {
+fn reorder(layer: &mut [usize], adj: &[Vec<Link>], pos: &mut [usize], scale: usize) {
     let mut movable: Vec<(f64, usize, usize)> = layer
         .iter()
         .enumerate()
         .filter(|(_, e)| !adj[**e].is_empty())
         .map(|(i, &e)| {
-            let sum: usize = adj[e].iter().map(|&n| pos[n]).sum();
+            let sum: usize = adj[e].iter().map(|l| pos[l.to] * scale + l.there).sum();
             (sum as f64 / adj[e].len() as f64, i, e)
         })
         .collect();
@@ -106,13 +129,13 @@ fn reorder(layer: &mut [usize], adj: &[Vec<usize>], pos: &mut [usize]) {
 
 /// Number of segment crossings between consecutive layers: pairs of segments whose upper ends
 /// and lower ends are in opposite orders, counted with a Fenwick tree over lower positions.
-fn crossings(layers: &[Vec<usize>], down: &[Vec<usize>], pos: &[usize]) -> usize {
+fn crossings(layers: &[Vec<usize>], down: &[Vec<Link>], pos: &[usize], scale: usize) -> usize {
     let mut total = 0;
     for layer in layers {
         let mut pairs: Vec<(usize, usize)> = layer
             .iter()
-            .flat_map(|&u| down[u].iter().map(move |&v| (u, v)))
-            .map(|(u, v)| (pos[u], pos[v]))
+            .flat_map(|&u| down[u].iter().map(move |l| (u, l)))
+            .map(|(u, l)| (pos[u] * scale + l.here, pos[l.to] * scale + l.there))
             .collect();
         pairs.sort_unstable();
         let size = pairs.iter().map(|p| p.1 + 1).max().unwrap_or(0);
@@ -155,7 +178,7 @@ mod tests {
     fn untangles_a_cross() {
         // 0 1 / 2 3 with 0->3 and 1->2.
         let mut layers = vec![vec![0, 1], vec![2, 3]];
-        order(&mut layers, &[(0, 3), (1, 2)], 4, &[]);
+        order(&mut layers, &[(0, 3), (1, 2)], &[], 4, &[]);
         assert_eq!(layers, [vec![0, 1], vec![3, 2]]);
     }
 
@@ -163,18 +186,18 @@ mod tests {
     fn fixed_groups_keep_their_order() {
         // As above, but 2 must stay left of 3, so the top layer turns instead.
         let mut layers = vec![vec![0, 1], vec![2, 3]];
-        order(&mut layers, &[(0, 3), (1, 2)], 4, &[vec![2, 3]]);
+        order(&mut layers, &[(0, 3), (1, 2)], &[], 4, &[vec![2, 3]]);
         assert_eq!(layers, [vec![1, 0], vec![2, 3]]);
         // A group out of order to begin with is put in order.
         let mut layers = vec![vec![0, 1, 2], vec![3, 4, 5]];
-        order(&mut layers, &[], 6, &[vec![5, 3]]);
+        order(&mut layers, &[], &[], 6, &[vec![5, 3]]);
         assert_eq!(layers, [vec![0, 1, 2], vec![5, 4, 3]]);
     }
 
     #[test]
     fn keeps_order_without_crossings() {
         let mut layers = vec![vec![0, 1], vec![2, 3]];
-        order(&mut layers, &[(0, 2), (1, 3)], 4, &[]);
+        order(&mut layers, &[(0, 2), (1, 3)], &[], 4, &[]);
         assert_eq!(layers, [vec![0, 1], vec![2, 3]]);
     }
 
@@ -182,7 +205,7 @@ mod tests {
     fn unconnected_elements_keep_their_slot() {
         // 4 has no neighbors and stays in the middle.
         let mut layers = vec![vec![0, 1], vec![2, 4, 3]];
-        order(&mut layers, &[(0, 3), (1, 2)], 5, &[]);
+        order(&mut layers, &[(0, 3), (1, 2)], &[], 5, &[]);
         assert_eq!(layers[1][1], 4);
         assert_eq!(layers, [vec![0, 1], vec![3, 4, 2]]);
     }
@@ -213,24 +236,39 @@ mod tests {
             let mut segments = Vec::new();
             for _ in 0..count {
                 let (u, v) = (next(top as u64), next(bottom as u64));
-                down[u].push(top + v);
+                down[u].push(Link {
+                    to: top + v,
+                    here: 0,
+                    there: 0,
+                });
                 segments.push((u, v));
             }
             let pos: Vec<usize> = (0..top).chain(0..bottom).collect();
             let layers = [(0..top).collect(), (top..top + bottom).collect()];
             assert_eq!(
-                crossings(&layers, &down, &pos),
+                crossings(&layers, &down, &pos, 1),
                 slow(&segments),
                 "{segments:?}"
             );
         }
     }
 
+    /// Two segments of one element cross when their ends on it are in the other order.
+    #[test]
+    fn ends_on_one_element_can_cross() {
+        let mut layers = vec![vec![0], vec![1, 2]];
+        let segments = [(0, 1), (0, 2)];
+        order(&mut layers, &segments, &[(31, 16), (0, 16)], 3, &[]);
+        assert_eq!(layers, [vec![0], vec![2, 1]]);
+        order(&mut layers, &segments, &[(0, 16), (31, 16)], 3, &[]);
+        assert_eq!(layers, [vec![0], vec![1, 2]]);
+    }
+
     #[test]
     fn upward_sweep_reorders_top_layer() {
         // Reordering the lower layer cannot remove the crossing; reordering the top one can.
         let mut layers = vec![vec![0, 1, 2], vec![3, 4]];
-        order(&mut layers, &[(0, 4), (1, 3), (2, 4)], 5, &[]);
+        order(&mut layers, &[(0, 4), (1, 3), (2, 4)], &[], 5, &[]);
         assert_eq!(layers, [vec![1, 0, 2], vec![3, 4]]);
     }
 }

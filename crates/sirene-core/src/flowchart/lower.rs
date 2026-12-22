@@ -520,6 +520,7 @@ impl Lowerer {
                 Shape::Rect
             },
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,

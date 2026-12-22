@@ -89,9 +89,11 @@ An edge leaves the downstream side of its upper item and enters the upstream sid
 item. The ports on one side of a node are spread evenly across it, inset from the corners, and
 ordered by the position of the other end; an end with a compass point toward one end of the
 side (west or east across a top-down rank, north or south across a left-right one) is placed
-before or after the ends without one. An end anchored to a line of a node (a record port)
-joins that line's middle when the node's container runs left-right or right-left, kept on the
-side; the anchor is ignored across a top-down rank. A node grows along the rank when its ports
+before or after the ends without one. An end anchored to a part of a node (a record field, a
+table row) joins that part's middle, kept on the side: its height in a left-right or right-left
+container, its distance along the side in a top-down one. A table row anchors only the first.
+The order of a rank (LAYOUT-5) counts where on a node such ends and compass points are, so
+edges of one node do not cross for having ports. A node grows along the rank when its ports
 would not fit. An edge reaching a node inside a cluster, or the cluster itself, crosses the
 cluster border at its own port on the corresponding side. A narrow cluster side reduces the
 requested port inset to make room for its ports.

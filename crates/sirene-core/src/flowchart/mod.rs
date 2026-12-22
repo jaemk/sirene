@@ -10,6 +10,7 @@ mod graph;
 pub(crate) mod lower;
 mod model;
 mod parser;
+pub(crate) mod record;
 pub(crate) mod scan;
 mod shape;
 pub(crate) mod text;
@@ -25,6 +26,8 @@ pub use model::{
     Arrow, ClassDef, Click, Compass, Delim, Direction, Edge, EdgeOrder, Flowchart, Label, Metadata,
     Node, Note, NoteSide, RankEnd, Row, Shape, Span, Stroke, Style, Subgraph,
 };
+
+pub use record::{Align, Field, Record};
 
 use crate::diagnostic::Diagnostic;
 use crate::syntax::SyntaxNode;
