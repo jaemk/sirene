@@ -635,8 +635,11 @@ impl<'a> Parser<'a> {
                     && let Some(c) = r[len..].chars().next()
                 {
                     let [open, close] = around;
-                    let message =
-                        format!("text with `{c}` in it needs quotes: `{open}\"...\"{close}`");
+                    let quoted = format!("needs quotes: `{open}\"...\"{close}`");
+                    let message = match c {
+                        '"' => format!("text with `\"` in it {quoted}, and `#quot;` for the `\"`"),
+                        _ => format!("text with `{c}` in it {quoted}"),
+                    };
                     let at = self.pos + len;
                     len = whole;
                     self.error(at, at + c.len_utf8(), message);

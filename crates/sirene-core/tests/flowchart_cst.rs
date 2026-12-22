@@ -143,7 +143,10 @@ fn common_mistakes() {
     flow("A[f(x)] --> B", &quotes('(', "[\"...\"]"));
     flow("A(f(x)) --> B", &quotes('(', "(\"...\")"));
     flow("A{a[1]?} --> B", &quotes('[', "{\"...\"}"));
-    flow("A[say \"hi\"] --> B", &quotes('"', "[\"...\"]"));
+    flow(
+        "A[say \"hi\"] --> B",
+        &(quotes('"', "[\"...\"]") + ", and `#quot;` for the `\"`"),
+    );
     flow("A -->|f(x)| B", &quotes('(', "|\"...\"|"));
     // The text is read whole, and what follows it.
     let lowered = sirene_core::diagram::lower("flowchart LR\n  A[O(n) time] --> B\n");
