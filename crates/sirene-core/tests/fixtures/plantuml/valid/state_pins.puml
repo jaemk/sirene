@@ -1,0 +1,12 @@
+@startuml
+state Job {
+  state in1 <<inputPin>>
+  state ex <<expansionInput>>
+  state out1 <<outputPin>>
+  in1 --> Work
+  ex --> Work
+  Work --> out1
+}
+[*] --> in1
+out1 --> [*]
+@enduml

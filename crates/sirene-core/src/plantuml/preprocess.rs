@@ -45,11 +45,20 @@ const ENVIRONMENT: [&str; 7] = [
 ];
 
 /// The builtins sirene evaluates.
-const BUILTINS: [&str; 12] = [
+const BUILTINS: [&str; 21] = [
     "true",
     "false",
     "newline",
+    "n",
+    "breakline",
     "strlen",
+    "strpos",
+    "chr",
+    "ord",
+    "mod",
+    "dec2hex",
+    "hex2dec",
+    "boolval",
     "upper",
     "lower",
     "string",
@@ -1519,10 +1528,56 @@ impl Pre<'_> {
         Ok(Some(match word {
             "true" => Value::Int(1),
             "false" => Value::Int(0),
-            "newline" => Value::str("\n"),
+            // A break inside the text, not between statements: PlantUML's `\n`.
+            "newline" | "n" | "breakline" => Value::str("\\n"),
             "strlen" => {
                 need(1)?;
                 Value::Int(i64::try_from(text(0).chars().count()).unwrap_or(i64::MAX))
+            }
+            "strpos" => {
+                need(2)?;
+                let (whole, part) = (text(0), text(1));
+                let at = whole
+                    .find(part.as_ref())
+                    .and_then(|b| i64::try_from(whole[..b].chars().count()).ok());
+                Value::Int(at.unwrap_or(-1))
+            }
+            "chr" => {
+                need(1)?;
+                // A control character would end the statement or not draw.
+                let c = u32::try_from(number(0)?)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .filter(|c| !c.is_control())
+                    .ok_or_else(|| format!("`{}` is not a character's code", text(0)))?;
+                Value::str(c.to_string())
+            }
+            "ord" => {
+                need(1)?;
+                Value::Int(
+                    text(0)
+                        .chars()
+                        .next()
+                        .map_or(0, |c| i64::from(u32::from(c))),
+                )
+            }
+            "mod" => {
+                need(2)?;
+                let m = number(0)?.checked_rem(number(1)?);
+                Value::Int(m.ok_or("division by zero")?)
+            }
+            "dec2hex" => {
+                need(1)?;
+                Value::str(format!("{:x}", number(0)?))
+            }
+            "hex2dec" => {
+                need(1)?;
+                // PlantUML gives 0 for text that is not a number.
+                Value::Int(i64::from_str_radix(text(0).trim(), 16).unwrap_or(0))
+            }
+            "boolval" => {
+                need(1)?;
+                Value::flag(args[0].truthy())
             }
             "upper" => {
                 need(1)?;
@@ -2049,7 +2104,26 @@ mod tests {
         let src = "%strlen(\"abc\") %upper(\"a\") %lower(\"A\") %substr(\"hello\", 1, 3) \
                    %string(5) %intval(\"7\") %not(0) %true() %false()\n!$x = 1\n";
         assert_eq!(lines(src), ["3 A a ell 5 7 1 1 0"]);
-        assert_eq!(lines("!$x = 1\na%newline()b\n"), ["a", "b"]);
+        // A line break stays inside its statement.
+        assert_eq!(
+            lines("!$x = \"c\" + %newline() + \"d\"\na%newline()b%n()c%breakline()d $x\n"),
+            ["a\\nb\\nc\\nd c\\nd"]
+        );
+        assert_eq!(
+            lines(
+                "!$x = 1\n%strpos(\"h\u{e9}llo\", \"l\") %strpos(\"a\", \"z\") %chr(65) %ord(\"A\") %mod(7, 4) \
+                 %dec2hex(255) %hex2dec(\"fF\") %hex2dec(\"zz\") %boolval(3) %boolval(0)\n"
+            ),
+            ["2 -1 A 65 3 ff 255 0 1 0"]
+        );
+        assert_eq!(errors("%mod(1, 0)\n"), ["division by zero"]);
+        assert_eq!(
+            errors("%chr(10)\n%chr(-1)\n"),
+            [
+                "`10` is not a character's code",
+                "`-1` is not a character's code"
+            ]
+        );
         assert_eq!(
             lines("!$x = 1\n!if %variable_exists(\"$x\")\nyes\n!endif\n"),
             ["yes"]
@@ -2313,8 +2387,8 @@ mod tests {
 
     #[test]
     fn unknown_builtins_in_text_are_warnings() {
-        let e = expand("!$x = 1\nA -> B : %chr($nope) %chr(1)\n").unwrap();
-        assert_eq!(e.text, "A -> B : %chr($nope) %chr(1)\n");
+        let e = expand("!$x = 1\nA -> B : %splitstr($nope) %splitstr(1)\n").unwrap();
+        assert_eq!(e.text, "A -> B : %splitstr($nope) %splitstr(1)\n");
         // Reported once, and its arguments are not evaluated.
         assert_eq!(e.diagnostics.len(), 1, "{:?}", e.diagnostics);
         assert_eq!(
@@ -2323,13 +2397,16 @@ mod tests {
         );
         assert_eq!(
             e.diagnostics[0].message,
-            "`%chr` is not supported and is kept as written"
+            "`%splitstr` is not supported and is kept as written"
         );
         assert_eq!(
             errors("!$x = 1\nbuilt %date()\n"),
             ["`%date` reads the environment and is not supported"]
         );
-        assert_eq!(errors("!$v = %chr($nope)\n"), ["`%chr` is not supported"]);
+        assert_eq!(
+            errors("!$v = %splitstr($nope)\n"),
+            ["`%splitstr` is not supported"]
+        );
     }
 
     #[test]

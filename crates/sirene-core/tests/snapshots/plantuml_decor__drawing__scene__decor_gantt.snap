@@ -25,9 +25,9 @@ text "2026-01-12" (721.0, 147.0) #333333
 path 2 points (811.0, 88.0)-(811.0, 136.0) stroke
 text "2026-01-13" (811.0, 147.0) #333333
 path 9 points (91.0, 90.0)-(361.0, 110.0) fill stroke
-text "Design" (226.0, 100.0) #ffffff
+text "Design" (226.0, 100.0) #222222
 path 9 points (361.0, 114.0)-(811.0, 134.0) fill stroke
-text "Code" (586.0, 124.0) #ffffff
+text "Code" (586.0, 124.0) #222222
 path 4 points (713.1, 182.0)-(846.7, 218.0) fill stroke
 text "Bars are tasks" (779.9, 200.0) #333333
 text "Schedule" (431.4, 244.0) #333333

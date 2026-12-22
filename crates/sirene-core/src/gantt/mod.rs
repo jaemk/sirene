@@ -5,7 +5,7 @@ mod lower;
 mod parser;
 pub mod time;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use rowan::GreenNode;
 
@@ -37,6 +37,8 @@ pub struct Task {
     pub end: Time,
     /// Where the bar ends: before `end` when excluded days pushed the end later (MGANTT-3).
     pub drawn_end: Time,
+    /// The bar's fill and outline as CSS colors, over its tags' (PlantUML, PGANTT-2).
+    pub colors: Option<(String, Option<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -88,6 +90,8 @@ pub struct Gantt {
     pub closed_days: HashSet<i64>,
     /// Days opened one by one, as day numbers; ahead of everything else.
     pub open_days: HashSet<i64>,
+    /// The CSS colors of single days, by day number (PlantUML, PGANTT-4).
+    pub day_colors: BTreeMap<i64, String>,
     pub inclusive_end_dates: bool,
     pub today_marker: TodayMarker,
     /// The time the chart was read, for the today marker.
@@ -115,6 +119,7 @@ impl Default for Gantt {
             includes: Vec::new(),
             closed_days: HashSet::new(),
             open_days: HashSet::new(),
+            day_colors: BTreeMap::new(),
             inclusive_end_dates: false,
             today_marker: TodayMarker::Default,
             now: 0,
@@ -384,6 +389,7 @@ mod tests {
                     start: 0,
                     end: days.saturating_mul(time::DAY),
                     drawn_end: 0,
+                    colors: None,
                 }],
             }],
             ..Gantt::default()

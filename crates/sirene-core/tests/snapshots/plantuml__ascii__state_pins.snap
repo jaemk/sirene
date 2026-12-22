@@ -1,0 +1,31 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nstate Job {\n  state in1 <<inputPin>>\n  state ex <<expansionInput>>\n  state out1 <<outputPin>>\n  in1 --> Work\n  ex --> Work\n  Work --> out1\n}\n[*] --> in1\nout1 --> [*]\n@enduml\n"
+---
+     *
+     |
+     |
++----+--- Job -----+
+|    v             |
+| +-----+   +----+ |
+| | in1 |   | ex | |
+| +--+--+   +--+-+ |
+|    |         |   |
+|    +-+     +-+   |
+|      |     |     |
+|      |     |     |
+|      ++  +-+     |
+|       v  v       |
+|     .------.     |
+|     | Work |     |
+|     '---+--'     |
+|         |        |
+|         v        |
+|     +------+     |
+|     | out1 |     |
+|     +---+--+     |
+|         |        |
++---------+--------+
+          |
+          v
+          @

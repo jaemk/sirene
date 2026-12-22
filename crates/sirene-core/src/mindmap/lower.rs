@@ -163,6 +163,7 @@ pub(crate) fn node(stmt: &SyntaxNode) -> Node {
         children: Vec::new(),
         depth: 0,
         section: None,
+        color: None,
     }
 }
 

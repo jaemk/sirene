@@ -107,6 +107,7 @@ pub(crate) fn lower_statements(
                 start,
                 end,
                 drawn_end,
+                colors: None,
             });
         }
     }

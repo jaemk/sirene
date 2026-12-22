@@ -31,9 +31,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
 - `sirene lsp` renames nodes, clusters, participants, and git branches, and highlights a name's mentions. A rename that would change the diagram is refused. `sirene_core::ide::rename` and `renamable` do the same.
 - `@jaemk/sirene` and the `sirene-wasm` tarball include TypeScript types.
+- PlantUML Gantt colors of tasks (`[A] is colored in Lavender/LightBlue`) and days (`2026-01-05 to 2026-01-09 are colored in red`, `then 5 days are ...`, `saturday are ...`), and mindmap node colors and `#` lines.
+- PlantUML `<<inputPin>>`, `<<outputPin>>`, `<<expansionInput>>`, and `<<expansionOutput>>` states, and the builtins `%strpos`, `%chr`, `%ord`, `%mod`, `%dec2hex`, `%hex2dec`, `%boolval`, `%n`, and `%breakline`.
+- PlantUML `@startfiles` reads indented names and the output of `tree` (Unix and Windows), with `:::highlight`, `icon(name)`, and `## text` after a name, and `endbox` closes a `box`.
 
 ### Fixed
 
+- PlantUML `%newline()` breaks the line inside its message, label, or note instead of cutting the statement in two.
+- Text on pie slices, timeline and mindmap sections, git branches, and Gantt bars is dark where white has a contrast under 3:1.
 - PlantUML `!pragma`, `skinparam shadowing false`, `allowmixing`, and `set separator none`, which change nothing here, no longer warn, and `//` comments in nwdiag are read.
 - DOT attributes that change nothing here (`URL`, `tooltip`, `size`, `dpi`, and the `pos` and `bb` Graphviz writes into its output) no longer warn.
 - PlantUML `sprite` definitions are skipped with a warning instead of read as statements, and icons and sprites in text (`<&key>`, `<$name>`) are left out with a warning instead of printed.

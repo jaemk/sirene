@@ -6,6 +6,7 @@ use super::Theme;
 use super::git::{ink, scale_color};
 use super::paint::{Painter, Px};
 use super::shapes::{self, BoxF};
+use super::style::parse_color;
 use super::{Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle};
 use crate::flowchart::Span;
 use crate::mindmap::{Mindmap, Shape};
@@ -298,7 +299,8 @@ pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> 
     for (i, n) in nodes.iter().enumerate() {
         let owner = Owner::Node(i);
         let b = boxes[i];
-        let color = fill(theme, n.section);
+        let color =
+            (n.color.as_deref().and_then(parse_color)).unwrap_or_else(|| fill(theme, n.section));
         p.path(owner, outline(n.shape, b), Some(color), None);
         if n.shape == Shape::Default {
             // A darker line along the bottom.

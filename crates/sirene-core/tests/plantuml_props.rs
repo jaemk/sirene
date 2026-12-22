@@ -340,7 +340,7 @@ fn description_statement() -> impl Strategy<Value = String> {
 fn tree_line() -> impl Strategy<Value = String> {
     (
         2..6usize,
-        prop::sample::select(vec!["*", "+", "-"]),
+        prop::sample::select(vec!["*", "+", "-", "#"]),
         prop::sample::select(vec!["", "_", "[#pink]", "[#pink]_"]),
         prop::sample::select(vec!["a", "long text", ":multi\nline;", "x <<style>>"]),
     )
@@ -359,6 +359,7 @@ fn gantt_statement() -> impl Strategy<Value = String> {
         "starts D+2",
         "is 50% complete",
         "is 100% completed",
+        "is colored in Lavender/LightBlue",
     ]);
     prop_oneof![
         (task(), clause.clone()).prop_map(|(t, c)| format!("[{t}] {c}")),
@@ -369,6 +370,8 @@ fn gantt_statement() -> impl Strategy<Value = String> {
         Just("saturday are closed".to_owned()),
         Just("2026-01-08 to 2026-01-09 are closed".to_owned()),
         Just("printscale weekly".to_owned()),
+        Just("2026-01-07 to 2026-01-12 are colored in pink".to_owned()),
+        Just("sunday are colored in #abc".to_owned()),
     ]
 }
 
@@ -518,7 +521,7 @@ proptest! {
         let mut depth = 1;
         let mut body = vec!["* root".to_owned()];
         for line in lines {
-            let stars = line.chars().take_while(|c| matches!(c, '*' | '+' | '-')).count();
+            let stars = line.chars().take_while(|c| matches!(c, '*' | '+' | '-' | '#')).count();
             let cut = stars.min(depth + 1);
             depth = cut;
             let c = &line[..1];
@@ -529,12 +532,7 @@ proptest! {
         let parse = plantuml::parse(&src);
         prop_assert_eq!(parse.syntax().to_string(), src.clone());
         let (diagram, diagnostics) = parse.lower();
-        // Mindmaps warn that colors are not drawn; nothing else is reported.
-        let others: Vec<_> = diagnostics
-            .iter()
-            .filter(|d| !d.message.starts_with("node colors are not drawn"))
-            .collect();
-        prop_assert!(others.is_empty(), "{:?}\n{}", others, src);
+        prop_assert!(diagnostics.is_empty(), "{:?}\n{}", diagnostics, src);
         check(&diagram)?;
     }
 

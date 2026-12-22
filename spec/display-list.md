@@ -56,7 +56,9 @@ larger than any drawing. A
 `stroke-dasharray` whose dash and gap together are under 1 unit draws a solid line, so a source
 cannot make an edge into millions of dashes. A node or subgraph with a `fill` and no `color`
 keeps the theme's text color where it reads on the fill (contrast at least 3:1) and otherwise
-takes the light or dark theme's text color, whichever contrasts more.
+takes the light or dark theme's text color, whichever contrasts more. Text over a palette color
+(pie slices, timeline and mindmap sections, git branches, Gantt bars) is white at 3:1 or more and
+near-black otherwise.
 
 ## DISPLA-7 Shapes
 

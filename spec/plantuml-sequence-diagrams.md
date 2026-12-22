@@ -36,7 +36,7 @@ not supported yet").
   ordered ones before them, as PlantUML does). A `#color` fills the header, with its label in a
   color that reads on it; a `<<stereotype>>` is a line `«stereotype»` above the label, without
   its `(S,#color)` spot.
-- `box "Title" #color` ... `end box` groups participants (MSEQ-1's `box`).
+- `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`).
 - `create A` before a message, or `**` after its target, draws `A`'s header at that message
   (MSEQ-2 creations); `destroy A`, or `!!` after the target, ends its lifeline there.
 - `hide footbox` drops the headers at the bottom.

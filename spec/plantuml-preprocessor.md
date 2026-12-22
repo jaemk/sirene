@@ -9,8 +9,10 @@ Evaluated: `!define NAME value` and `!define NAME(args) body`, `!definelong` ...
 `$variable = value`, `!if`, `!ifdef`, `!ifndef`, `!elseif`, `!else`, `!endif`, `!function` and
 `!procedure` with `!return` and `!endfunction` (and the one-line `!function $f($a) !return ...`),
 `!while` ... `!endwhile`, and `%` builtins that need no environment (`%strlen`, `%substr`,
-`%upper`, `%lower`, `%string`, `%intval`, `%not`, `%true`, `%false`, `%newline`,
-`%variable_exists`, `%function_exists`). Not evaluated, and still an error naming the directive:
+`%strpos`, `%upper`, `%lower`, `%string`, `%intval`, `%boolval`, `%not`, `%true`, `%false`,
+`%chr`, `%ord`, `%mod`, `%dec2hex`, `%hex2dec`, `%newline`, `%n`, `%breakline`,
+`%variable_exists`, `%function_exists`). `%newline()`, `%n()`, and `%breakline()` are a line
+break inside the text around them (a written `\n`), never the end of a statement. Not evaluated, and still an error naming the directive:
 `!include` forms that read a file, the network, or a standard library (`<C4/C4_Container>`),
 `!import`, `!exec`, and `%getenv`, `%load_json`, `%date`, `%now`, and the other builtins that
 read the environment or the clock. Another `%name(...)` is an error in an expression, and in

@@ -61,12 +61,13 @@ pub(super) fn pie_color(theme: &Theme, k: usize) -> Color {
         .map_or_else(|| branch_color(theme, k), |s| s[k % s.len()])
 }
 
-/// Black or white, whichever reads better on `fill`.
+/// White, or near-black where white is hard to read on `fill` (DISPLA-6).
 pub(super) fn ink(fill: Color) -> Color {
-    if luminance(fill) > 0.6 {
-        Color::rgb(0x222222)
+    let white = Color::rgb(0xffffff);
+    if super::paint::contrast(white, fill) >= 3.0 {
+        white
     } else {
-        Color::rgb(0xffffff)
+        Color::rgb(0x222222)
     }
 }
 
@@ -494,6 +495,9 @@ mod tests {
         );
         assert_eq!(ink(Color::rgb(0xffffff)), Color::rgb(0x222222));
         assert_eq!(ink(Color::rgb(0x000000)), Color::rgb(0xffffff));
+        // Coral: white has a contrast of 2.5.
+        assert_eq!(ink(Color::rgb(0xff7f50)), Color::rgb(0x222222));
+        assert_eq!(ink(Color::rgb(0x4682b4)), Color::rgb(0xffffff));
         assert_ne!(
             branch_color(&Theme::LIGHT, 0),
             branch_color(&Theme::DARK, 0)

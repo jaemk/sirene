@@ -16,7 +16,7 @@ pub(crate) const STATEMENT: &str =
 
 /// The most days a duration, `D+N`, or offset counts.
 const MAX_DAYS: i64 = 100_000;
-/// The most days `... is closed` and `... is open` lines mark, together.
+/// The most days `... is closed`, `... is open`, and `... is colored in` lines mark, together.
 const MAX_MARKED_DAYS: usize = 10_000;
 /// The most days placing every task may step through to skip closed days.
 const STEP_BUDGET: i64 = 2_000_000;
@@ -45,6 +45,7 @@ struct Task {
     duration: Option<i64>,
     tags: Tags,
     deleted: bool,
+    colors: Option<(String, Option<String>)>,
     range: TextRange,
     /// Where `start` and `end` were written.
     start_range: TextRange,
@@ -61,11 +62,16 @@ struct Lower {
     deleted: HashSet<String>,
     project: Option<Time>,
     today: Option<When>,
+    today_color: Option<String>,
+    /// Weekdays' colors, 0 for Sunday.
+    weekday_colors: [Option<String>; 7],
+    /// The day before a `then N days are colored in ...` line's.
+    last_colored: Option<i64>,
     /// The section new tasks go in.
     section: usize,
     /// Closed weekdays, 0 for Sunday.
     weekdays: [bool; 7],
-    /// Days marked by `... is closed` and `... is open` so far.
+    /// Days marked by `... is closed`, `... is open`, and `... is colored in` so far.
     marked: usize,
     /// Days left to step through when skipping closed days.
     budget: Cell<i64>,
@@ -135,6 +141,13 @@ fn days(s: &str) -> Option<(i64, &str)> {
     Some(((n * per).min(MAX_DAYS), rest[unit.len()..].trim_start()))
 }
 
+/// The text after `is colored in` or `are colored in` at the start of `s`.
+fn colored_in(s: &str) -> Option<&str> {
+    let r = keyword(s, "is").or_else(|| keyword(s, "are"))?;
+    let r = keyword(r, "colored").or_else(|| keyword(r, "coloured"))?;
+    keyword(r, "in")
+}
+
 /// Digits as a count of days, no more than [`MAX_DAYS`].
 fn count(s: &str) -> Option<i64> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -199,6 +212,9 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Gantt, Vec<Diagnostic>) {
         deleted: HashSet::new(),
         project: None,
         today: None,
+        today_color: None,
+        weekday_colors: Default::default(),
+        last_colored: None,
         section: 0,
         weekdays: [false; 7],
         marked: 0,
@@ -271,6 +287,14 @@ impl Lower {
             }
             return self.task_line(line, t, None);
         }
+        if [" is colo", " are colo"]
+            .iter()
+            .any(|w| line.squeezed().contains(w))
+            && keyword(t, "today").is_none()
+            && keyword(t, "then").is_none_or(|r| !r.starts_with('['))
+        {
+            return self.color_days(line);
+        }
         if let Some(rest) = keyword(t, "then") {
             let previous = self.tasks.len().checked_sub(1);
             return self.task_line(line, rest, previous);
@@ -283,7 +307,13 @@ impl Lower {
             };
         }
         if let Some(rest) = keyword(t, "today").and_then(|r| keyword(r, "is")) {
-            let rest = rest.trim();
+            let mut rest = rest.trim();
+            if let Some((at, color)) = lines::keyword_split(rest, "and")
+                && let Some(color) = colored_in(color)
+            {
+                self.today_color = self.color(line, color);
+                rest = at;
+            }
             let today = match days(rest) {
                 Some((n, r)) if lines::squeeze(r) == "after start" => Some(When::Day(n)),
                 _ => when(rest),
@@ -392,6 +422,90 @@ impl Lower {
         self.weekdays = weekdays;
     }
 
+    /// The color `s` starts with; a warning when it names none.
+    fn color(&mut self, line: &Line, s: &str) -> Option<String> {
+        let spec = s.split_whitespace().next().unwrap_or(s);
+        let color = lines::color(spec);
+        if color.is_none() {
+            self.warn(
+                line.range_of(spec),
+                format!("unknown color `{spec}`; drawing the default"),
+            );
+        }
+        color
+    }
+
+    /// `2026-01-05 is colored in red`, `2026-01-05 to 2026-01-09 are ...`, `2026-01-05 and
+    /// 4 days are ...`, `then 5 days are ...`, and `saturday are ...` (PGANTT-4).
+    fn color_days(&mut self, line: &Line) {
+        let t = line.text.as_str();
+        let split = ["is", "are"].iter().find_map(|w| {
+            let (head, tail) = lines::keyword_split(t, w)?;
+            let at = head.len() + t[head.len()..].find(|c: char| !c.is_whitespace())?;
+            Some((head, tail, colored_in(&t[at..])?))
+        });
+        let Some((head, _, tail)) = split else {
+            return self.error(line.range, STATEMENT);
+        };
+        if lines::squeeze(tail).contains(" named ") {
+            self.warn(
+                line.range,
+                "named days are not drawn yet; ignoring the name",
+            );
+        }
+        let Some(color) = self.color(line, tail) else {
+            return;
+        };
+        let number = |t: Time| t.div_euclid(time::DAY);
+        let (from, to) = if let Some((from, rest)) = date(head) {
+            let to = if rest.is_empty() {
+                Some(number(from))
+            } else if let Some(r) = keyword(rest, "to") {
+                date(r)
+                    .filter(|(_, r)| r.is_empty())
+                    .map(|(t, _)| number(t))
+            } else {
+                (keyword(rest, "and").and_then(days))
+                    .filter(|(_, r)| r.is_empty())
+                    .map(|(n, _)| number(from) + n)
+            };
+            let Some(to) = to else {
+                return self.error(line.range, STATEMENT);
+            };
+            (number(from), to)
+        } else if let Some((n, "")) = keyword(head, "then").and_then(days) {
+            let Some(last) = self.last_colored else {
+                return self.error(line.range, "no line before this one colors days");
+            };
+            (last + 1, last + n)
+        } else {
+            let head = lines::squeeze(head);
+            let mut colors = self.weekday_colors.clone();
+            for day in head
+                .split([',', ' '])
+                .filter(|s| !s.is_empty() && *s != "and")
+            {
+                let Some(w) = time::weekday_of(day.strip_suffix('s').unwrap_or(day)) else {
+                    return self.error(line.range, STATEMENT);
+                };
+                colors[w as usize] = Some(color.clone());
+            }
+            self.weekday_colors = colors;
+            return;
+        };
+        self.last_colored = Some(to);
+        for n in from..=to {
+            if self.marked >= MAX_MARKED_DAYS {
+                return self.warn(
+                    line.range,
+                    format!("more than {MAX_MARKED_DAYS} days are colored; ignoring the rest"),
+                );
+            }
+            self.marked += 1;
+            self.g.day_colors.insert(n, color.clone());
+        }
+    }
+
     /// `[A] -> [B] -> [C]`: each task starts at the end of the one before it.
     fn arrows(&mut self, line: &Line) {
         let mut previous: Option<usize> = None;
@@ -483,11 +597,16 @@ impl Lower {
                     tags.active = (1..100).contains(&pct);
                 } else if r == "deleted" {
                     self.tasks[i].deleted = true;
-                } else if r.starts_with("colored") || r.starts_with("colour") {
-                    self.warn(
-                        line.range_of(c),
-                        "task colors are not drawn yet; ignoring it",
-                    );
+                } else if let Some(color) = colored_in(c) {
+                    // `fill/outline`.
+                    let (fill, outline) = match color.split_once('/') {
+                        Some((fill, outline)) => (fill, Some(outline)),
+                        None => (color, None),
+                    };
+                    if let Some(fill) = self.color(line, fill) {
+                        let outline = outline.and_then(|o| self.color(line, o));
+                        self.tasks[i].colors = Some((fill, outline));
+                    }
                 } else {
                     bad(self);
                 }
@@ -870,6 +989,7 @@ impl Lower {
                 start,
                 end,
                 drawn_end: end,
+                colors: task.colors.clone(),
             });
         }
         // Day numbers need a tick per day at least: the automatic ticks of a short chart are
@@ -894,6 +1014,21 @@ impl Lower {
         {
             self.g.now = t;
             self.g.today_marker = TodayMarker::Default;
+            if let Some(color) = self.today_color.take() {
+                self.g.day_colors.insert(t.div_euclid(time::DAY), color);
+            }
+        }
+        if self.weekday_colors.iter().any(Option::is_some)
+            && let Some((start, end)) = self.g.range()
+        {
+            let last = (end - 1).div_euclid(time::DAY);
+            for n in (start.div_euclid(time::DAY)..=last).take(MAX_MARKED_DAYS) {
+                let weekday = time::weekday(n * time::DAY) as usize;
+                if let Some(color) = &self.weekday_colors[weekday] {
+                    let day = self.g.day_colors.entry(n);
+                    day.or_insert_with(|| color.clone());
+                }
+            }
         }
         let texts = std::mem::take(&mut self.texts);
         self.d.extend(super::creole::check_texts(&self.root, texts));
@@ -1042,7 +1177,6 @@ mod tests {
                 "`[C]` depends on itself and cannot be placed",
                 "`[D]` depends on itself and cannot be placed",
                 STATEMENT,
-                "task colors are not drawn yet; ignoring it",
                 "expected a date such as `2026-01-05`",
             ]
         );
@@ -1103,6 +1237,70 @@ mod tests {
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(spans(&g), [s("A", "2026-01-09", "2026-01-11")]);
         assert!(!g.is_excluded(day("2026-01-11")));
+    }
+
+    #[test]
+    fn colors() {
+        let (g, d) = lower_src(
+            "Project starts 2026-01-05\n[A] lasts 10 days\n[A] is colored in Lavender/LightBlue\n\
+             then [B] lasts 2 days and is coloured in #f00\n2026-01-05 is colored in red\n\
+             2026/01/06 to 2026/01/07 are colored in lime\n2026-01-08 and 1 day are colored in blue\n\
+             then 1 day is colored in #abc\nsaturdays and sunday are colored in gold\n\
+             today is 7 days after start and is colored in #AAF",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let bars: Vec<_> = g.tasks().map(|t| t.colors.clone()).collect();
+        let c = |s: &str| s.to_owned();
+        assert_eq!(
+            bars,
+            [
+                Some((c("#e6e6fa"), Some(c("#add8e6")))),
+                Some((c("#ff0000"), None))
+            ]
+        );
+        let first = day("2026-01-05") / time::DAY;
+        let days: Vec<_> = (g.day_colors.iter())
+            .map(|(n, c)| (n - first, c.as_str()))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                (0, "#ff0000"),
+                (1, "#00ff00"),
+                (2, "#00ff00"),
+                (3, "#0000ff"),
+                (4, "#0000ff"),
+                // Saturday the 10th was colored on its own first; Sunday was not.
+                (5, "#aabbcc"),
+                (6, "#ffd700"),
+                (7, "#aaaaff"),
+            ]
+        );
+        let scene = Diagram::Gantt(g).scene(&crate::scene::Approx, &crate::scene::Theme::LIGHT);
+        let svg = crate::scene::svg::write(&scene.unwrap());
+        // A bar in its own color, and days in half of theirs over white.
+        assert!(svg.contains("#e6e6fa") && svg.contains("#add8e6"), "{svg}");
+        assert!(svg.contains("#ff7f7f"), "{svg}");
+
+        let (g, d) = lower_src(
+            "then 3 days are colored in red\n[A] is colored in nope\n2026-01-05 is colored in nope\n\
+             2026-01-05 or so is colored in red\nblursday is colored in red\n\
+             2026-01-05 and 9 days are colored in red and are named [Sprint]\n\
+             1990-01-01 to 2090-01-01 are colored in red",
+        );
+        assert_eq!(
+            d,
+            [
+                "no line before this one colors days",
+                "unknown color `nope`; drawing the default",
+                "unknown color `nope`; drawing the default",
+                STATEMENT,
+                STATEMENT,
+                "named days are not drawn yet; ignoring the name",
+                "more than 10000 days are colored; ignoring the rest",
+            ]
+        );
+        assert_eq!(g.day_colors.len(), MAX_MARKED_DAYS);
     }
 
     #[test]
