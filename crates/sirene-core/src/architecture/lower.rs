@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::{Align, Architecture, Item, Port, Side};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::lower::label_of;
-use crate::flowchart::{Arrow, Edge, Label, Node, Shape, Stroke, Subgraph, text};
+use crate::flowchart::{Arrow, Edge, Label, Node, Shape, Stroke, Subgraph, formula, text};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
@@ -49,6 +49,11 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Architecture, Vec<Diagnostic>) {
             RELATION_STMT => l.edge(&stmt),
             SETTING_STMT => l.align(&stmt),
             _ => {}
+        }
+    }
+    for n in root.descendants() {
+        if matches!(n.kind(), LABEL | EDGE_LABEL) {
+            l.diagnostics.extend(formula::icons_under(&n));
         }
     }
     (l.arch, l.diagnostics)

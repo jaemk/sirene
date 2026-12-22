@@ -60,8 +60,16 @@ impl Out {
         ));
     }
 
-    fn error(&mut self, e: &Error) {
-        self.diagnostic(None, None, "error", &e.report());
+    /// An input that was not read: `error: MESSAGE` as text, where the message names it.
+    fn error(&mut self, path: &Path, message: &str) {
+        let stdin = path.as_os_str() == "-";
+        let name = if stdin {
+            "<stdin>".into()
+        } else {
+            path.display().to_string()
+        };
+        let file = self.json.is_some().then_some(name.as_str());
+        self.diagnostic(file, None, "error", message);
     }
 
     /// Writes the JSON array to stdout, when collecting one.
@@ -230,21 +238,19 @@ pub fn check(out: &mut Out, path: &Path, as_markdown: bool) -> bool {
     }
     if path.is_dir() {
         if let Err(e) = std::fs::read_dir(path) {
-            out.error(&Error::with_source(
-                format!("cannot read {}", path.display()),
-                e,
-            ));
+            let e = Error::with_source(format!("cannot read {}", path.display()), e);
+            out.error(path, &e.report());
             return false;
         }
         let scanned = crate::scan(path, path, "mmd");
         for error in &scanned.errors {
-            out.error(error);
+            out.error(path, &error.report());
         }
         if scanned.found.is_empty() {
             if scanned.errors.is_empty() {
                 let message = crate::no_diagrams(path);
                 let message = message.strip_prefix("error: ").unwrap_or(&message);
-                out.diagnostic(None, None, "error", message);
+                out.error(path, message);
             }
             return false;
         }
@@ -266,7 +272,7 @@ fn check_markdown(out: &mut Out, path: &Path) -> bool {
     let (name, src) = match crate::read(Some(path.to_path_buf())) {
         Ok(read) => read,
         Err(e) => {
-            out.error(&e);
+            out.error(path, &e.report());
             return false;
         }
     };
@@ -296,7 +302,7 @@ fn check_source(out: &mut Out, path: Option<&Path>) -> bool {
             !report_source_to(out, &name, &src, &lowered)
         }
         Err(e) => {
-            out.error(&e);
+            out.error(path.unwrap_or(Path::new("-")), &e.report());
             false
         }
     }

@@ -77,6 +77,11 @@ fn name(t: &SyntaxToken) -> String {
     }
 }
 
+/// A name token's text as it is drawn: without its icons.
+fn shown(t: &SyntaxToken) -> String {
+    text::drop_icons(&name(t)).into_owned()
+}
+
 /// The marker of a cardinality symbol, read the same from either side (`|o` and `o|`).
 fn marker(symbol: &str) -> Arrow {
     match symbol {
@@ -174,7 +179,11 @@ impl Lowerer {
         }
         // The title is the text in brackets, else the name.
         let title = names.get(1).or(names.first());
-        let label = Label::plain(title.map(|t| name(t).trim().to_owned()).unwrap_or_default());
+        let label = Label::plain(
+            title
+                .map(|t| shown(t).trim().to_owned())
+                .unwrap_or_default(),
+        );
         if let Some(t) = title {
             self.check(t, &label);
         }
@@ -257,7 +266,8 @@ impl Lowerer {
         let names: Vec<SyntaxToken> = tokens(r)
             .filter(|t| matches!(t.kind(), IDENT | STRING))
             .collect();
-        let id = name(names.first()?);
+        let first = names.first()?;
+        let id = name(first);
         let colons = token(r, TRIPLE_COLON).map(|t| t.text_range().start());
         for t in names.iter().filter(|t| t.kind() == STRING) {
             if colons.is_none_or(|at| t.text_range().start() < at) {
@@ -270,7 +280,7 @@ impl Lowerer {
                 let i = self.chart.nodes.len();
                 self.chart.nodes.push(Node {
                     id: id.clone(),
-                    label: Label::plain(&id),
+                    label: Label::plain(shown(first)),
                     shape: Shape::Rect,
                     sections: Vec::new(),
                     record: None,
@@ -294,7 +304,7 @@ impl Lowerer {
                     Styling::Class(t.text().to_owned()),
                     r.text_range(),
                 )),
-                _ => self.chart.nodes[i].label = Label::plain(name(t)),
+                _ => self.chart.nodes[i].label = Label::plain(shown(t)),
             }
         }
         Some(i)
@@ -325,7 +335,7 @@ impl Lowerer {
                 .unwrap_or_default();
             let comment = token(&a, STRING)
                 .map(|s| {
-                    let c = text::unquote(s.text()).to_owned();
+                    let c = shown(&s);
                     self.check(&s, &Label::plain(&c));
                     c
                 })

@@ -279,6 +279,24 @@ fn document_symbols() {
     );
 }
 
+/// Ids that are not in the source are not shown or completed.
+#[test]
+fn made_up_names_are_shown_as_written() {
+    let names = |src: &str| -> Vec<String> {
+        for c in complete(src, src.len(), None) {
+            assert!(!c.label.contains([':', '*']), "{}", c.label);
+        }
+        symbols(src, None).into_iter().map(|s| s.name).collect()
+    };
+    assert_eq!(names("stateDiagram-v2\n  [*] --> A\n  "), ["[*]", "A"]);
+    assert_eq!(
+        names("classDiagram\n  class A\n  note \"Look here\"\n  "),
+        ["A", "Look here"]
+    );
+    let steps = names("@startuml\nstart\n:Read it;\nstop\n@enduml\n");
+    assert!(steps.contains(&"Read it".to_owned()), "{steps:?}");
+}
+
 #[test]
 fn offsets_inside_characters_are_safe() {
     let src = "flowchart LR\n  é --> ü";

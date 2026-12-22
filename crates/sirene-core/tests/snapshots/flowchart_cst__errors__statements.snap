@@ -1,6 +1,5 @@
 ---
 source: crates/sirene-core/tests/flowchart_cst.rs
-assertion_line: 54
 expression: out
 ---
 ROOT@0..375
@@ -162,8 +161,8 @@ ROOT@0..375
     ERROR_TOKEN@366..374 "[orphan]"
   NEWLINE@374..375 "\n"
 --- diagnostics ---
-25..32: expected newline or `;`
-45..82: expected newline or `;`
+25..32: expected an edge such as `-->`, `&`, a new line, or `;`
+45..82: expected an edge such as `-->`, `&`, a new line, or `;`
 91..91: expected a class name after `:::`
 97..99: unclosed `@{`: expected `}`
 124..124: expected a class name

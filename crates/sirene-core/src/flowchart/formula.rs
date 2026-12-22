@@ -11,7 +11,8 @@ use rowan::{TextRange, TextSize};
 use super::model::math_line;
 use super::{Delim, Span};
 use crate::diagnostic::Diagnostic;
-use crate::syntax::SyntaxToken;
+use crate::syntax::SyntaxKind::{MD_STRING, STRING, TEXT};
+use crate::syntax::{SyntaxNode, SyntaxToken};
 
 /// Whether `line` holds a formula in `delim`.
 pub fn has(line: &str, delim: Delim) -> bool {
@@ -275,6 +276,16 @@ pub(crate) fn check_label(
     out
 }
 
+/// A warning for each icon in the labels (`TEXT`, `STRING`, and `MD_STRING` tokens) under `root`,
+/// for the kinds that do not check their labels one by one.
+pub(crate) fn icons_under(root: &SyntaxNode) -> Vec<Diagnostic> {
+    root.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| matches!(t.kind(), TEXT | STRING | MD_STRING))
+        .flat_map(|t| icon_warnings(&t))
+        .collect()
+}
+
 /// A warning for each icon in a label, which the label leaves out.
 fn icon_warnings(token: &SyntaxToken) -> Vec<Diagnostic> {
     let raw = token.text();
@@ -328,6 +339,47 @@ mod tests {
             ]
         );
         assert!(!lowered.has_errors());
+    }
+
+    #[test]
+    fn icons_in_every_kind() {
+        for (src, drawn) in [
+            ("flowchart LR\n  A[fa:fa-car Go] --> B\n", false),
+            ("stateDiagram-v2\n  s1: fa:fa-car Go\n", false),
+            ("classDiagram\n  class A {\n    +fa:fa-car Go\n  }\n", false),
+            ("classDiagram\n  class A[\"fa:fa-car Go\"]\n", false),
+            ("classDiagram\n  A \"fa:fa-car Go\" --> \"1\" B\n", false),
+            (
+                "erDiagram\n  A[\"fa:fa-car Go\"] {\n    int id\n  }\n",
+                false,
+            ),
+            (
+                "erDiagram\n  A {\n    int id \"fa:fa-car Go\"\n  }\n",
+                false,
+            ),
+            (
+                "requirementDiagram\n  requirement r {\n    id: 1\n    text: \"fa:fa-car Go\"\n  }\n",
+                false,
+            ),
+            ("mindmap\n  root(fa:fa-car Go)\n", false),
+            ("kanban\n  todo[Todo]\n    a[fa:fa-car Go]\n", false),
+            (
+                "architecture-beta\n  service a(server)[\"fa:fa-car Go\"]\n",
+                false,
+            ),
+            ("C4Context\n  Person(a, \"fa:fa-car Go\")\n", true),
+            ("sequenceDiagram\n  A->>B: fa:fa-car Go\n", true),
+        ] {
+            let lowered = crate::diagram::lower(src);
+            assert!(!lowered.has_errors(), "{src}: {:?}", lowered.diagnostics);
+            let text = lowered.ascii(&crate::ascii::Options::default()).unwrap();
+            assert!(text.contains("Go"), "{src}\n{text}");
+            assert_eq!(text.contains("fa:fa-car"), drawn, "{src}\n{text}");
+            let warned = (lowered.diagnostics.iter())
+                .filter(|d| d.message.starts_with("icons are not drawn"))
+                .count();
+            assert_eq!(warned, usize::from(!drawn), "{src}");
+        }
     }
 
     #[test]

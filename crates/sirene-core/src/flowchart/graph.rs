@@ -55,6 +55,7 @@ impl Flowchart {
     }
     /// Each note whose target is a node or a subgraph, with that item, in the order of the
     /// layout graph's notes.
+    #[doc(hidden)]
     pub fn placed_notes(&self) -> impl Iterator<Item = (Item, &Note)> {
         // Indexed only when there are notes; the first node or subgraph with an id wins.
         let mut nodes = HashMap::new();
@@ -80,6 +81,7 @@ impl Flowchart {
     /// edge `i` is `edges[i]`, and note `i` is the `i`th note whose target is a node.
     ///
     /// Returns an error if an edge endpoint is neither a node nor a subgraph.
+    #[doc(hidden)]
     pub fn layout_graph(&self, measure: &impl Measure) -> crate::Result<Graph> {
         let nodes: HashMap<&str, usize> = self
             .nodes

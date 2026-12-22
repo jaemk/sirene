@@ -1242,7 +1242,7 @@ mod tests {
         assert!(d.chart.nodes.is_empty());
         assert_eq!(
             d.status(),
-            "1:1: error: expected `flowchart` or `graph` header"
+            "1:1: error: there is no diagram; one starts with its type, such as `flowchart LR`"
         );
         assert_eq!(d.problems[0].range, 0..0);
     }

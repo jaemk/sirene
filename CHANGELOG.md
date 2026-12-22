@@ -11,8 +11,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sirene-core`: the `flowchart` model, the `scene` display list and `Theme`, and the `ascii` and `png` options are `#[non_exhaustive]`, so later fields and variants are not breaking. Match them with a `_` arm or `..`, and build them with the new `Scene::new`, `Element::new`, `Primitive::path`, `Primitive::text`, `scene::Stroke::new`, `Label::markdown`, `ascii::Options::new`, and `png::Options::with_scale`.
 - `markdown::mermaid_blocks` is now `markdown::diagram_blocks`, as it also finds DOT and PlantUML blocks; the old name is deprecated.
 - The `sequence` model's structs and `Event` are `#[non_exhaustive]` and gain colors; `Event::Start` and `Event::Divider` hold a `Block` and a `Divider`, and `Event::Activate` the bar's color.
-- `flowchart::Parse::syntax`, `flowchart::formula`, `flowchart::clean`, `flowchart::Measure`, `diagram::DRAWN`, and `diagram::NO_TEXT_FORM` are hidden from the docs and not covered by semver.
+- `flowchart::Parse::syntax`, `flowchart::formula`, `flowchart::clean`, `flowchart::Measure`, `Flowchart::layout_graph`, `Flowchart::placed_notes`, `diagram::DRAWN`, and `diagram::NO_TEXT_FORM` are hidden from the docs and not covered by semver.
 - JavaScript library: `render` draws in the `light` theme by default, as `renderAll` and the CLI do; it was `dark`.
+- `check --json` gives the name of a file it cannot read, or a directory without diagrams, as `file`; it was `null`.
+- `--watch` on stdin and `ascii` or `text` on a directory exit 2, as other usage errors do, and `--link` with an input that is not Markdown is a usage error instead of being ignored.
+- JavaScript library: a `fontSize` outside 4 to 200 throws; it was ignored.
+- Clearer errors for common mistakes: a misspelled diagram type or `@start...` line (which names the one it is like), a missing `@startuml`, a Markdown fence, `A -> B` in a flowchart, and unquoted text with brackets (`A[f(x)]`), whose text and edges are now read.
 
 ### Added
 
@@ -31,6 +35,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
 - `sirene lsp` renames nodes, clusters, participants, and git branches, and highlights a name's mentions. A rename that would change the diagram is refused. `sirene_core::ide::rename` and `renamable` do the same.
 - `@jaemk/sirene` and the `sirene-wasm` tarball include TypeScript types.
+- JavaScript library: `renderAll` takes `font` and `fontSize`, and `load` takes any `Response`-like object or a `Blob`.
 - PlantUML Gantt colors of tasks (`[A] is colored in Lavender/LightBlue`) and days (`2026-01-05 to 2026-01-09 are colored in red`, `then 5 days are ...`, `saturday are ...`), and mindmap node colors and `#` lines.
 - PlantUML `<<inputPin>>`, `<<outputPin>>`, `<<expansionInput>>`, and `<<expansionOutput>>` states, and the builtins `%strpos`, `%chr`, `%ord`, `%mod`, `%dec2hex`, `%hex2dec`, `%boolval`, `%n`, and `%breakline`.
 - PlantUML `@startfiles` reads indented names and the output of `tree` (Unix and Windows), with `:::highlight`, `icon(name)`, and `## text` after a name, and `endbox` closes a `box`.
@@ -38,10 +43,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - PlantUML `%newline()` breaks the line inside its message, label, or note instead of cutting the statement in two.
-- Text on pie slices, timeline and mindmap sections, git branches, and Gantt bars is dark where white has a contrast under 3:1.
+- Text on pie slices, timeline and mindmap sections, git branches, treemap boxes, and Gantt bars is dark where white has a contrast under 3:1, and a venn label is in the text color where its set's color has.
 - PlantUML `!pragma`, `skinparam shadowing false`, `allowmixing`, and `set separator none`, which change nothing here, no longer warn, and `//` comments in nwdiag are read.
 - DOT attributes that change nothing here (`URL`, `tooltip`, `size`, `dpi`, and the `pos` and `bb` Graphviz writes into its output) no longer warn.
 - PlantUML `sprite` definitions are skipped with a warning instead of read as statements, and icons and sprites in text (`<&key>`, `<$name>`) are left out with a warning instead of printed.
+- A PlantUML `box` inside another `box` is a warning and its participants stay in the outer one; it was an error that split the outer box.
 - `**` and `//` with no closing marker stay text in PlantUML labels (`2 ** 3`).
 - Every CSS color name (`lightcyan`, `orchid`, `skyblue`, ...), `hsl()`, and `rgb()` with spaces or percentages are read; only 37 names were. In PlantUML, `green`, `gray`, `maroon`, and `purple` are the CSS colors, not X11's.
 - Nested `rect` blocks in a sequence diagram: the outer one no longer covers the inner one.
@@ -52,6 +58,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Font Awesome icons in labels (`fa:fa-car Car`) are left out with a warning instead of printed as text; a label with nothing else shows the icon's name.
 - Edges between shapes a few pixels out of line are drawn straight instead of with a small bend.
 - Railroad rule names no longer touch the drawing's left edge, and a packet field's word that is a little too long for its bits is drawn smaller instead of broken.
+- `sirene lsp` lists `[*]` states, notes, and activity steps by their text instead of made-up ids such as `note:0`.
 - With `--font`, a character the font lacks no longer changes the font of the text beside it in a PNG.
 - A gantt task whose end cannot be read is drawn with no duration and a warning, as in Mermaid, and a repeated task id is a warning; both tasks were left out before. A `%%` comment after a task's data is not part of its end.
 - An `autonumber` badge no longer covers the head of a two-headed arrow, and fits numbers of four or more digits.

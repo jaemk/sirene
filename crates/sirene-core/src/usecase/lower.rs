@@ -31,6 +31,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
     }
     let (chart, mut diagnostics) = l.finish();
     diagnostics.extend(formula_diagnostics(&chart, root));
+    diagnostics.extend(formula::icons_under(root));
     (chart, diagnostics)
 }
 

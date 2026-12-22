@@ -1018,7 +1018,7 @@ fn directories() {
         .arg("ascii")
         .arg(&dir)
         .assert()
-        .failure()
+        .code(2)
         .stderr(format!(
             "error: {} is a directory; ascii and text read one file\n",
             dir.display()
@@ -1162,7 +1162,7 @@ fn watch_needs_a_path() {
             .args([cmd, "--watch", "-"])
             .write_stdin("flowchart\nA\n")
             .assert()
-            .failure()
+            .code(2)
             .stderr("error: --watch needs a FILE or directory, not stdin\n");
     }
 }
@@ -1540,7 +1540,7 @@ fn check_json() {
     );
     assert!(
         lines[3].starts_with(&format!(
-            r#"  {{"file":null,"line":null,"column":null,"severity":"error","message":"cannot read {}"#,
+            r#"  {{"file":"{0}","line":null,"column":null,"severity":"error","message":"cannot read {0}"#,
             json_path(&missing)
         )),
         "{stdout}"
@@ -1554,6 +1554,41 @@ fn check_json() {
         .success()
         .stdout("[]\n")
         .stderr("");
+
+    // A directory without diagrams is named too.
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let out = sirene()
+        .args(["check", "--json"])
+        .arg(&empty)
+        .assert()
+        .code(1);
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let start = format!("[\n  {{\"file\":\"{}\",\"line\":null,", json_path(&empty));
+    assert!(stdout.starts_with(&start), "{stdout}");
+}
+
+/// `--link` is refused where there is no Markdown file to change.
+#[test]
+fn link_needs_a_markdown_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a.mmd");
+    std::fs::write(&file, "flowchart LR\n  A --> B\n").unwrap();
+    for command in ["svg", "png"] {
+        for input in [&file, tmp.path()] as [&std::path::Path; 2] {
+            sirene()
+                .args([command, "--link"])
+                .arg(input)
+                .assert()
+                .code(2)
+                .stdout("")
+                .stderr(format!(
+                    "error: --link adds links to a Markdown file; {} is not one\n",
+                    input.display()
+                ));
+        }
+    }
+    assert!(!tmp.path().join("a.png").exists());
 }
 
 #[test]
@@ -1595,7 +1630,7 @@ fn markdown_stdin() {
     sirene()
         .args(["ascii", "--markdown", "--watch"])
         .assert()
-        .failure()
+        .code(2)
         .stderr("error: --watch needs a FILE or directory, not stdin\n");
 }
 

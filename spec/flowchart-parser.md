@@ -34,8 +34,17 @@ The first statement is `flowchart`, `graph`, `flowchart-elk`, `swimlane-beta` (M
 `agentflow-beta` (MAGF-1),
 optionally followed by
 whitespace and a direction: `TB`, `TD`, `BT`, `RL`, `LR`, or the aliases `>` (LR), `<` (RL),
-`^` (BT), `v` (TB). The header ends at a newline or `;`. Any other first statement is an error
-(`expected flowchart or graph header`), except another Mermaid diagram type (FLOWCH-16).
+`^` (BT), `v` (TB). The header ends at a newline or `;`. Any other first statement is an error,
+except another Mermaid diagram type (FLOWCH-16):
+
+- A word that is a header but for case, up to two edits (one under five letters), or its missing
+  or extra end (`sequence`, `pieChart`) names the header it is like. Its line is skipped when that is a flowchart's, and
+  the whole source when it is another type's. A word with an edge after it is a node.
+- A Markdown fence, or PlantUML's `@end...` without its `@start...`, says so, and the source is
+  skipped. A source with nothing in it says so.
+- Otherwise the message asks for a diagram type, and the statements are read as a flowchart's.
+
+Tests: `common_mistakes`.
 
 ## FLOWCH-5 Statements
 
@@ -54,7 +63,8 @@ Keywords are recognized only as whole words at the start of a statement, so `cla
 ## FLOWCH-6 Vertex statements
 
 A vertex statement is a chain: `group (edge group)*`, where a group is one or more nodes joined
-by `&`, e.g. `A & B --> C & D -- text --> E`.
+by `&`, e.g. `A & B --> C & D -- text --> E`. A `->`, `=>`, `-`, or `<-` after a node is an error
+that names the edge to write. Tests: `common_mistakes`.
 
 ## FLOWCH-7 Nodes
 
@@ -98,6 +108,10 @@ Entity codes (`#quot;`, `#9829;`) are kept verbatim in the tree and decoded by t
 An unclosed shape whose closing delimiter does not appear before end of input ends at the end
 of its line, with a diagnostic. This keeps a half-typed label from swallowing the rest of the
 document.
+
+Unquoted text with brackets or quotes in it, such as `A[f(x)]`, is an error that shows the quotes
+to add, as Mermaid does not read it. It is read whole when its brackets pair up and the shape
+closes on the same line, within 200 bytes. Tests: `common_mistakes`.
 
 ## FLOWCH-9 Edges
 

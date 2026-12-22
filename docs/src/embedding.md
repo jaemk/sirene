@@ -215,7 +215,7 @@ bytes.
 | `font` | A font family to name in the SVG's text, e.g. `"Fira Code"`; the browser draws it from installed fonts (default: sirene's) |
 | `fontSize` | The SVG's text size in pixels, 4 to 200 (default: the theme's) |
 
-An unknown value for `format`, `lang`, or `theme` throws.
+An unknown value for `format`, `lang`, or `theme`, or a `fontSize` out of range, throws.
 
 | Result | |
 | --- | --- |
@@ -237,8 +237,8 @@ before `offset`) completes it. `kind` is `header`, `keyword`, `name`, `shape`, `
 the item, or `null`. The docs' editors use it; see [Editor integration](language-server.md) for
 other editors.
 
-`renderAll(scope, options)` draws the blocks under `scope` (default `document`); `options.theme`
-defaults to `light`.
+`renderAll(scope, options)` draws the blocks under `scope` (default `document`), with
+`theme`, `font`, and `fontSize` as for `render`.
 
 A source that crashes the module returns `ok: false` and the next call starts a fresh instance.
 `format: "png"` exists only in a module built with the `png` feature (`cargo build -p sirene-wasm

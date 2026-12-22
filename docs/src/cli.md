@@ -192,7 +192,8 @@ named `math`, `latex`, or `tex`, a `$$...$$` block, and an inline `$...$` (GitHu
 opening `$` is not followed by a space, the closing one is not preceded by one or followed by a
 digit, `\$` is a dollar sign, and it stays on its line). Fenced and `$$` formulas are set in
 display style, `$...$` in text style. Code blocks, code spans, and diagram blocks are not read for
-formulas. `--link` links diagram blocks only. In a build without the `math` feature, formulas are
+formulas. `--link` links diagram blocks only, and is a usage error for
+anything but a Markdown file. In a build without the `math` feature, formulas are
 skipped with one warning per file.
 
 ## LaTeX formulas
@@ -229,6 +230,11 @@ $ sirene check --json guide.md
   {"file":"guide.md","line":15,"column":8,"severity":"error","message":"expected a node after the edge"}
 ]
 ```
+
+`line` and `column` are `null` for a problem with no place in the text: a file that cannot be
+read, a Visio drawing, or a Markdown file without diagrams.
+
+A directory's Markdown files are not checked; name them, as above.
 
 `--markdown` reads stdin and files of any name as Markdown.
 
@@ -291,7 +297,8 @@ characters quoted from the source (escape sequences, bidirectional overrides) pr
 `\u{1b}`. The exit status is 1 when there is an error (in the diagram, or reading or writing a
 file), 2 for a usage error (an unknown command or option, a bad option value such as
 `--scale 0`, a `--font` that cannot be loaded, `-o -` with a directory or Markdown file, `--page`
-with a Markdown file, or a bad `SIRENE_LOG`), and 0 otherwise. Input is read
+with a Markdown file, `--link` without one, `--watch` on stdin, `ascii` or `text` on a directory,
+or a bad `SIRENE_LOG`), and 0 otherwise. Input is read
 as UTF-8; UTF-16 or other text is an error that says so (exit 1). Each input file or stdin stream
 is limited to 64 MiB (67,108,864 bytes); larger inputs are refused with exit status 1. For a
 Markdown input, the limit applies to the whole file, not each diagram block.

@@ -26,6 +26,13 @@ pub(crate) fn label(raw: &str, markdown: bool) -> Label {
     decode_lines(&drop_icons(&text), markdown || emphasis)
 }
 
+/// Like [`label`] of a label that is not markdown, but icons stay as text: the kinds where
+/// Mermaid does not read them.
+pub(crate) fn label_with_icons(raw: &str) -> Label {
+    let (text, emphasis) = replace_html(raw, true);
+    decode_lines(&text, emphasis)
+}
+
 /// The Font Awesome icons in `s` as Mermaid finds them (`fa:fa-car`, `fab:fa-github`), each with
 /// where it is and the name after `fa-`.
 pub(crate) fn icons(s: &str) -> Vec<(Range<usize>, &str)> {
@@ -55,7 +62,7 @@ pub(crate) fn icons(s: &str) -> Vec<(Range<usize>, &str)> {
 
 /// `text` without its icons, which are not drawn. A line of icons only is dropped, and a label of
 /// icons only is their names.
-fn drop_icons(text: &str) -> Cow<'_, str> {
+pub(crate) fn drop_icons(text: &str) -> Cow<'_, str> {
     if icons(text).is_empty() {
         return Cow::Borrowed(text);
     }
@@ -691,6 +698,10 @@ mod tests {
         assert_eq!(of("fa:fa-camera-retro"), "camera retro");
         assert_eq!(of("fa:fa-car fas:fa-user"), "car user");
         assert_eq!(label("fa:fa-ban **no**", true).text, "**no**");
+        assert_eq!(
+            label_with_icons("fa:fa-car <b>Car</b>").text,
+            "fa:fa-car **Car**"
+        );
         for text in ["sofa:fa-x", "x:fa-car", "fa:fa-", "fa:car", ":fa-car"] {
             assert_eq!(of(text), text);
         }

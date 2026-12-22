@@ -425,6 +425,6 @@ fn syntax_errors() {
     assert_eq!(errors("flowchart\n").len(), 0);
     assert_eq!(
         errors("classDiagramX\n").first().map(String::as_str),
-        Some("expected `flowchart` or `graph` header")
+        Some("unknown diagram type `classDiagramX`; did you mean `classDiagram`?")
     );
 }

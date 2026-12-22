@@ -315,7 +315,7 @@ impl Parser<'_> {
             self.token(L_BRACE, 1);
             self.body();
         } else {
-            self.end();
+            self.end_or("expected `{` or a new line");
         }
         self.finish();
     }
@@ -414,7 +414,7 @@ impl Parser<'_> {
             self.finish();
         } else {
             self.builder.start_node_at(checkpoint, CLASS_DECL.into());
-            self.end();
+            self.end_or("expected a relation such as `<|--`, `:` and a member, or a new line");
             self.finish();
         }
     }

@@ -115,6 +115,8 @@ pub mod wardley;
 #[doc(hidden)]
 pub mod wire;
 #[doc(hidden)]
+pub mod words;
+#[doc(hidden)]
 pub mod xychart;
 #[doc(hidden)]
 pub mod zenuml;

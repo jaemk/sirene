@@ -842,8 +842,14 @@ impl Lower {
             "box" => {
                 if self.stack.iter().any(|o| matches!(o, Open::Block(..))) {
                     self.error(range, "a `box` cannot be inside a frame");
-                } else if self.current_group().is_some() {
-                    self.error(range, "a `box` cannot be inside another `box`");
+                } else if let Some(outer) = self.current_group() {
+                    self.warning(
+                        range,
+                        "a `box` inside another `box` is not drawn; its participants are in the \
+                         outer one",
+                    );
+                    self.stack.push(Open::Box(range, outer));
+                    return;
                 }
                 let (g, bad) = group(&label);
                 if let Some(t) = &g.title {
@@ -1219,6 +1225,21 @@ mod tests {
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].severity, crate::diagnostic::Severity::Warning);
         assert!(d[0].message.contains("`end box`"), "{}", d[0].message);
+    }
+
+    #[test]
+    fn nested_box_is_part_of_the_outer_one() {
+        let (seq, d) = lowered(
+            "@startuml\nbox \"Out\" #red\nparticipant A\nbox \"In\"\nparticipant B\nend box\n\
+             participant C\nend box\nparticipant D\n@enduml\n",
+        );
+        assert!(errors(&d).is_empty(), "{d:?}");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].message.contains("not drawn"), "{}", d[0].message);
+        assert_eq!(seq.groups.len(), 1);
+        assert_eq!(seq.groups[0].title.as_deref(), Some("Out"));
+        let groups: Vec<_> = seq.participants.iter().map(|p| p.group).collect();
+        assert_eq!(groups, [Some(0), Some(0), Some(0), None]);
     }
 
     #[test]

@@ -16,4 +16,4 @@ ROOT@0..8
         IDENT@6..7 "B"
   NEWLINE@7..8 "\n"
 --- diagnostics ---
-0..7: expected `flowchart` or `graph` header
+0..7: expected a diagram type first, such as `flowchart LR` or `sequenceDiagram`
