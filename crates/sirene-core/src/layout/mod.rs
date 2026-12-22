@@ -129,8 +129,9 @@ pub struct EdgeSpec {
     /// Where on a node end the edge attaches (LAYOUT-7): a compass point's part along the
     /// rank puts its port before or after the others on that side.
     pub ports: [Option<Compass>; 2],
-    /// Where on a node end the edge attaches, in cells from the top of the node, when its
-    /// container runs left-right or right-left (LAYOUT-7); this wins over `ports`.
+    /// Where on a node end the edge attaches, in cells from the start of the side it joins: the
+    /// node's top when its container runs left-right or right-left, else its left edge
+    /// (LAYOUT-7); this wins over `ports`.
     pub anchors: [Option<i32>; 2],
 }
 
@@ -1446,6 +1447,61 @@ impl<'a, 'b> Placer<'a, 'b> {
         ends
     }
 
+    /// Which end of `edge` the node `e` is.
+    fn end_of(&self, e: usize, edge: usize) -> Option<usize> {
+        let Kind::Item(item @ Item::Node(_)) = self.elems[e].kind else {
+            return None;
+        };
+        let spec = &self.b.graph.edges[edge];
+        [spec.from, spec.to].iter().position(|&end| end == item)
+    }
+
+    /// The part along the rank of the compass port of `edge` on `e`: 0 first, 1 none, 2 last.
+    fn bias(&self, e: usize, edge: usize) -> u8 {
+        let port = (self.end_of(e, edge)).and_then(|end| self.b.graph.edges[edge].ports[end]);
+        port.map_or(1, |p| {
+            let (west_east, north_south) = p.parts();
+            let part = if horizontal(self.dir) {
+                north_south
+            } else {
+                west_east
+            };
+            (part + 1) as u8
+        })
+    }
+
+    /// The fixed port of `edge` on `e`, in cells from the start of the side, kept on the side.
+    fn anchor(&self, e: usize, edge: usize) -> Option<i32> {
+        let end = self.end_of(e, edge)?;
+        let at = self.b.graph.edges[edge].anchors[end]?;
+        Some(at.clamp(0, (self.elems[e].cross - 1).max(0)))
+    }
+
+    /// Where each segment's ends sit on their elements, as [`order::order`] takes them: none
+    /// when no edge has a port.
+    fn port_places(&self, segments: &[(usize, usize, usize)]) -> Vec<(usize, usize)> {
+        let edges = &self.b.graph.edges;
+        let fixed = |edge: usize| {
+            let e = &edges[edge];
+            e.ports.iter().any(Option::is_some) || e.anchors.iter().any(Option::is_some)
+        };
+        if !segments.iter().any(|&(_, _, c)| fixed(self.chains[c].edge)) {
+            return Vec::new();
+        }
+        let last = order::PORTS - 1;
+        let place = |e: usize, edge: usize| match self.anchor(e, edge) {
+            Some(at) => (at as usize * last) / (self.elems[e].cross - 1).max(1) as usize,
+            None => usize::from(self.bias(e, edge)) * last / 2,
+        };
+        segments
+            .iter()
+            .map(|&(u, v, c)| {
+                let edge = self.chains[c].edge;
+                (place(u, edge), place(v, edge))
+            })
+            .collect()
+    }
+
     /// Port offsets from the anchor for each segment's upper and lower end, and for each flat
     /// edge's source and target end. A flat edge leaves a bottom on the side toward its other
     /// end.
@@ -1463,7 +1519,6 @@ impl<'a, 'b> Placer<'a, 'b> {
         let pos = self.positions();
         let mut offsets = vec![(0, 0); segments.len()];
         let mut flat_offsets = vec![(0, 0); self.flats.len()];
-        let graph = &self.b.graph;
         for (e, el) in self.elems.iter().enumerate() {
             let ports = match el.kind {
                 Kind::Item(Item::Node(_)) => None,
@@ -1481,47 +1536,8 @@ impl<'a, 'b> Placer<'a, 'b> {
                 Direction::BottomTop => Some(Side::Bottom),
                 _ => None,
             };
-            // A compass port's part along the rank: 0 first, 1 none, 2 last.
-            let bias = |edge: usize| -> u8 {
-                let Kind::Item(item @ Item::Node(_)) = el.kind else {
-                    return 1;
-                };
-                let spec = &graph.edges[edge];
-                let port = if spec.from == item {
-                    spec.ports[0]
-                } else if spec.to == item {
-                    spec.ports[1]
-                } else {
-                    None
-                };
-                port.map_or(1, |p| {
-                    let (west_east, north_south) = p.parts();
-                    let part = if horizontal(self.dir) {
-                        north_south
-                    } else {
-                        west_east
-                    };
-                    (part + 1) as u8
-                })
-            };
-            // A fixed port, in cells from the start of the side, kept on the side.
-            let anchor = |edge: usize| -> Option<i32> {
-                let Kind::Item(item @ Item::Node(_)) = el.kind else {
-                    return None;
-                };
-                if !horizontal(self.dir) {
-                    return None;
-                }
-                let spec = &graph.edges[edge];
-                let at = if spec.from == item {
-                    spec.anchors[0]
-                } else if spec.to == item {
-                    spec.anchors[1]
-                } else {
-                    None
-                }?;
-                Some(at.clamp(0, (el.cross - 1).max(0)) - el.cross / 2)
-            };
+            let bias = |edge: usize| self.bias(e, edge);
+            let anchor = |edge: usize| self.anchor(e, edge).map(|at| at - el.cross / 2);
             for (downward, side) in [(true, Side::Bottom), (false, Side::Top)] {
                 let segs = if downward { &inc.down[e] } else { &inc.up[e] };
                 let mut list: Vec<((u8, u8, usize, usize), End)> = segs
@@ -1599,7 +1615,8 @@ impl<'a, 'b> Placer<'a, 'b> {
         let phase = Phase::start("layout.order");
         let pairs: Vec<(usize, usize)> = segments.iter().map(|&(u, v, _)| (u, v)).collect();
         let fixed = self.ordered(&segments);
-        order::order(&mut self.layers, &pairs, self.elems.len(), &fixed);
+        let ports = self.port_places(&segments);
+        order::order(&mut self.layers, &pairs, &ports, self.elems.len(), &fixed);
         drop(phase);
         let keys = if self.has_lanes() {
             let keys = self.lane_keys();

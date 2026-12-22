@@ -10,15 +10,15 @@ expression: "digraph G {\n  label=\"Graph $$\\foo$$\"\n  node [shape=box]\n  a [
 6:69: error: Undefined control sequence: \foo [\foo]
 8:22: error: Undefined control sequence: \foo [\foo]
 
-                     Graph $$\foo$$
+                       Graph $$\foo$$
 
-                                   ┌─ Cluster $$\foo$$ ─┐
-                    ┌──────────┐   │                    │
-┌───────────────┐   │ $$\foo$$ │   │        ┌───┐       │
-│ Node $$\foo$$ │   ├──────────┤   │        │ c │       │
-└───────┬───────┘   │ z        │   │        └───┘       │
-        │$$\foo$$   └──────────┘   │                    │
-        │                          └────────────────────┘
+                                       ┌─ Cluster $$\foo$$ ─┐
+                                       │                    │
+┌───────────────┐   ┌──────────┬───┐   │        ┌───┐       │
+│ Node $$\foo$$ │   │ $$\foo$$ │ z │   │        │ c │       │
+└───────┬───────┘   └──────────┴───┘   │        └───┘       │
+        │$$\foo$$                      │                    │
+        │                              └────────────────────┘
         │
   Edge $$\foo$$
         ▼$$\foo$$

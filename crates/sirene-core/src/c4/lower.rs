@@ -327,6 +327,7 @@ impl Lowerer {
             label: label(&c.get(params, "label").unwrap_or_else(|| alias.clone())),
             shape,
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,

@@ -282,6 +282,7 @@ impl Lowerer {
                     label: m.label.unwrap_or_else(|| Label::plain(m.id.clone())),
                     shape: m.shape.unwrap_or(Shape::Rect),
                     sections: Vec::new(),
+                    record: None,
                     classes: Vec::new(),
                     styles: Vec::new(),
                     click: None,

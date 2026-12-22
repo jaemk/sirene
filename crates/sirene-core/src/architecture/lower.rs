@@ -194,6 +194,7 @@ impl Lowerer {
                 label: if junction { Label::default() } else { label },
                 shape: if junction { Shape::Text } else { Shape::Rect },
                 sections: Vec::new(),
+                record: None,
                 classes: Vec::new(),
                 styles: Vec::new(),
                 click: None,

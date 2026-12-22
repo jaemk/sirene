@@ -26,6 +26,11 @@ pub trait Measure {
         let _ = node;
         None
     }
+    /// The middle of each text field of a record, in cells from the node's top left corner.
+    fn fields(&self, node: &Node) -> Vec<(i32, i32)> {
+        let _ = node;
+        Vec::new()
+    }
 }
 
 impl Flowchart {
@@ -127,10 +132,23 @@ impl Flowchart {
         // Each anchored node's row middles, found on its first anchor (a table can anchor an
         // edge on each of its rows).
         let mut middles: HashMap<usize, Option<Vec<i32>>> = HashMap::new();
+        let mut fields: HashMap<usize, Vec<(i32, i32)>> = HashMap::new();
         let mut anchor = |end: Item, row: Option<usize>| match end {
             Item::Node(n) => {
                 let row = row?;
                 let node = self.nodes.get(n)?;
+                let level = matches!(
+                    direction_of(node_parent[n]),
+                    Direction::LeftRight | Direction::RightLeft
+                );
+                if node.record.is_some() {
+                    let all = fields.entry(n).or_insert_with(|| measure.fields(node));
+                    return all.get(row).map(|&(x, y)| if level { y } else { x });
+                }
+                // Rows are stacked, so they have no place of their own along a top or bottom.
+                if !level {
+                    return None;
+                }
                 match middles.entry(n).or_insert_with(|| measure.rows(node)) {
                     Some(all) => all.get(row).copied(),
                     None => measure.row(node, row),

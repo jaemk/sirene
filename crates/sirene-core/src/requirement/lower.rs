@@ -155,6 +155,7 @@ impl Lowerer {
                     label: Label::plain(id),
                     shape: Shape::Rect,
                     sections: Vec::new(),
+                    record: None,
                     classes: Vec::new(),
                     styles: Vec::new(),
                     click: None,

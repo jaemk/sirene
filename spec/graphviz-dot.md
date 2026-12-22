@@ -34,10 +34,11 @@ overflows the stack. An unclosed block is one error, however many blocks are ope
   case) moves the end toward that end of the node side it joins (LAYOUT-7); the side itself
   does not change, so `a:n` in a top-down graph still leaves `a` from the bottom. `c` and `_`
   are none, and another name is a warning. A record port (`a:p`, `a:p:sw`, named `<p>` in the
-  record's label; `a:x` names a port before a compass point) joins its field's first line when
-  `rankdir` is LR or RL, where the fields stack as compartments; in a top-down graph it is a
-  warning and joins the node, as is a name the record lacks. An end clipped to a cluster
-  (`lhead`, `ltail`) drops its record port. A port on a node statement is ignored.
+  record's label; `a:x` names a port before a compass point) joins the middle of its field, on
+  the side of the record the edge comes to (LAYOUT-7). A table's port (`PORT`) joins its row
+  when `rankdir` is LR or RL; in a top-down graph it is a warning and joins the node, as is a
+  name the record or table lacks. An end clipped to a cluster (`lhead`, `ltail`) drops its
+  record port. A port on a node statement is ignored.
 - A subgraph whose name starts with `cluster` (any case) is a cluster titled by its `label`,
   nested as in the source; a node is a member of the innermost cluster it is mentioned in, and of
   the first of two clusters that do not nest. Other subgraphs only scope defaults. A cluster named
@@ -79,12 +80,19 @@ overflows the stack. An unclosed block is one error, however many blocks are ope
   `rect`, `rectangle`, `square`, `Msquare` a box; `ellipse`, `oval`, `egg` an ellipse (the
   default); `circle`, `Mcircle`, `doublecircle`; `point` a dot without a label; `diamond`,
   `Mdiamond`; `plaintext`, `plain`, `none`, `underline` text alone; `cylinder`; `hexagon` (also
-  `pentagon`, `septagon`, and the octagons); `parallelogram`; `trapezium`, `invtrapezium`;
-  `triangle`, `invtriangle`; `note`; `tab` and `folder` a folder; `box3d` stacked boxes;
-  `component` a lined box; `cds` a flag; `star` a bang. `record` and `Mrecord` are compartments
-  (LANGS-3): the first field is the title, and each other field a section with a row per nested
-  field; `<port>` names a field for edges (DOT-2), and braces nest 16 deep (a deeper one is
-  text).
+  `pentagon`, `septagon`, and the octagons); `parallelogram`; `trapezium`, `invtrapezium`,
+  also for `house` and `invhouse`; `triangle`, `invtriangle`; `note`; `tab` and `folder` a
+  folder; `box3d` stacked boxes; `component` a lined box; `cds` a flag; `star` a bang;
+  `polygon` by its `sides` (4 when not given): an ellipse below 3, a triangle, a box, or a
+  hexagon for 5 and more. `style="setlinewidth(N)"` is `penwidth` when that is not given.
+- `record` and `Mrecord` nodes are divided into fields at `|`. Fields lie across in a graph
+  drawn TB or BT and are stacked in one drawn LR or RL, and each `{...}` turns its own fields
+  the other way; `<port>` names a field for edges (DOT-2), and braces nest 16 deep (a deeper
+  one is text). A field's lines ended by `\l` are at its left and those ended by `\r` at its
+  right, as in a box-shaped node (`box`, `rect`, `rectangle`, `square`, `Msquare`); other
+  labels center every line. A record of one centered field is an ordinary box. In text, field
+  borders are drawn as rules between the cells. Tests: `flowchart/record.rs`, and `records`,
+  `record_ports`, and `aligned_lines` in `tests/dot.rs`.
 - Edge: `label`, `headlabel`, `taillabel` (end labels), `style` (`dashed` and `dotted` dashed,
   `bold` thick, `invis`), `color`, `fontcolor`, `penwidth` (drawn up to 32px, DISPLA-6), `dir`,
   `minlen` (rounded, 0 to 10), `constraint` (`true`, `yes`, `false`, `no` in any case, or an
@@ -104,7 +112,7 @@ overflows the stack. An unclosed block is one error, however many blocks are ope
   line, a row's cells are a space apart, and entities are decoded as in other labels (DOT-2).
   `&nbsp;` padding is kept; source indentation is not. A node label that is one table, with
   only tags around it, is compartments instead (LANGS-3), without a warning: the first row is
-  the title (its cells a space apart), each other `<TR>` a row whose `<TD>`s are columns, and
+  the title (its cells a space apart; a row without text is not a title), each other `<TR>` a row whose `<TD>`s are columns, and
   `<HR/>` between rows starts a section. A cell's content is drawn as text, a nested table
   too, and its `PORT` is a record port (DOT-2). A `plaintext`, `plain`, `none`, or `underline`
   node with a table is a box. Table, cell, and font attributes other than `PORT` are ignored.
@@ -120,14 +128,17 @@ overflows the stack. An unclosed block is one error, however many blocks are ope
   warning), so it takes none.
 
 Any other attribute is a warning, once per name and kind per file (LANGS-6); layout attributes
-from other engines (`pos`, `overlap`, `splines`), font attributes, and `width` and `height` are
-among them. So is an unknown shape (drawn as an ellipse), arrow (drawn as `normal`), or style
+sirene does not read (`overlap`, `splines`, `nodesep`), font attributes, and `width` and `height`
+are among them. Attributes that would change nothing here are ignored without one: links, names,
+and tooltips (`URL`, `href`, `id`, `class`, `comment`, `tooltip`, ...), output pages and scale
+(`size`, `ratio`, `page`, `dpi`, a graph's `margin`, ...), and the results of a layout run
+(`pos`, `bb`, `lp`, `rects`, `_draw_`, ...). Also a warning is an unknown shape (drawn as an ellipse), arrow (drawn as `normal`), or style
 word.
 
 ## DOT-4 Not drawn
 
-These are parsed and warned about, then ignored: record ports in top-down graphs (the edge
-joins the node, since sirene stacks record fields where Graphviz lays them across), HTML labels
+These are parsed and warned about, then ignored: table ports in top-down graphs (the edge
+joins the node, since sirene draws a table's rows as compartments), HTML labels
 other than node tables (drawn as their text), HTML table and font styles, and images (`image`,
 `<IMG>`), since the core reads no files.
 

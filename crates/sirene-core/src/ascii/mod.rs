@@ -53,8 +53,10 @@ pub use self::{
 
 use unicode_width::UnicodeWidthChar;
 
+use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Arrow, Edge, Flowchart, Label, Measure, Node, Row, Shape, Stroke, Subgraph, clean,
+    Align, Arrow, Edge, Flowchart, Label, Measure, Node, Record, Row, Shape, Stroke, Subgraph,
+    clean,
 };
 use crate::layout::{self, Config, Point, Rect, Size, Spacing};
 use canvas::{Canvas, DOWN, Glyph, LEFT, Line, RIGHT, UP, glyph};
@@ -166,7 +168,11 @@ fn guillemets_to_ascii(chart: &Flowchart) -> Option<Flowchart> {
         .iter()
         .flat_map(|n| n.sections.iter().flatten())
         .flat_map(|r| &r.cells);
+    let fields = (chart.nodes.iter())
+        .filter_map(|n| n.record.as_ref())
+        .flat_map(|r| r.texts());
     let any = labels
+        .chain(fields.map(|(l, _)| l))
         .map(|l| l.text.as_str())
         .chain(rows.map(String::as_str));
     if !any.into_iter().any(has) && !chart.title.as_deref().is_some_and(has) {
@@ -185,6 +191,9 @@ fn guillemets_to_ascii(chart: &Flowchart) -> Option<Flowchart> {
         fix(&mut n.label.text);
         for cell in n.sections.iter_mut().flatten().flat_map(|r| &mut r.cells) {
             fix(cell);
+        }
+        for l in n.record.iter_mut().flat_map(|r| r.labels_mut()) {
+            fix(&mut l.text);
         }
     }
     for s in &mut chart.subgraphs {
@@ -339,6 +348,10 @@ struct CellsIn<'a>(&'a Rows);
 
 impl Measure for CellsIn<'_> {
     fn node(&self, node: &Node) -> Size {
+        if let Some(record) = &node.record {
+            let (w, h) = record_fields(record, self.0).0.size();
+            return Size::new(w as i32 + 2, h as i32 + 2);
+        }
         let lines = title_lines(node, self.0);
         let w = lines.iter().map(|l| width(l)).max().unwrap_or(0);
         let h = lines.len() as i32;
@@ -452,6 +465,44 @@ impl Measure for CellsIn<'_> {
         }
         Some(out)
     }
+
+    fn fields(&self, node: &Node) -> Vec<(i32, i32)> {
+        let Some(record) = &node.record else {
+            return Vec::new();
+        };
+        let size = self.node(node);
+        let fields = record_fields(record, self.0).0;
+        let areas = fields.place(inside(Rect::new(0, 0, size.w, size.h))).0;
+        areas
+            .iter()
+            .map(|a| ((a.x + a.w / 2.0) as i32, (a.y + a.h / 2.0) as i32))
+            .collect()
+    }
+}
+
+/// The cells inside the border of `r`.
+fn inside(r: Rect) -> Area {
+    Area {
+        x: r.x as f32 + 1.0,
+        y: r.y as f32 + 1.0,
+        w: r.w as f32 - 2.0,
+        h: r.h as f32 - 2.0,
+    }
+}
+
+/// The fields of `record` with their sizes in cells, a space on each side of the text, and the
+/// lines of each text field.
+fn record_fields(record: &Record, rows: &Rows) -> (Fields, Vec<Vec<String>>) {
+    let texts = record.texts();
+    let lines: Vec<Vec<String>> = texts.iter().map(|(l, _)| lines_in(rows, l)).collect();
+    let sizes: Vec<(f32, f32)> = lines
+        .iter()
+        .map(|l| {
+            let w = l.iter().map(|l| width(l)).max().unwrap_or(0);
+            (w as f32 + 2.0, l.len() as f32)
+        })
+        .collect();
+    (Fields::new(record, &sizes, 1.0), lines)
 }
 
 /// The columns a drawing takes in a terminal: its widest line, measured as it was drawn.
@@ -750,6 +801,22 @@ fn draw_node_frame(canvas: &mut Canvas, node: &Node, r: Rect, rows: &Rows) {
         }
         _ => {}
     }
+    if let Some(record) = &node.record {
+        for rule in record_fields(record, rows).0.place(inside(r)).1 {
+            // A rule joins the border or the rules at its ends.
+            match rule {
+                Rule::Down(a) => {
+                    let (x, y) = (a.x as i32, a.y as i32);
+                    canvas.vline(x, y - 1, y + a.h as i32, Line::Light);
+                }
+                Rule::Across(a) => {
+                    let (x, y) = (a.x as i32, a.y as i32);
+                    canvas.hline(x - 1, x + a.w as i32, y, Line::Light);
+                }
+            }
+        }
+        return;
+    }
     // A rule above each compartment, joining the sides.
     // An untitled node's first section starts at the top border.
     let mut y = if node.untitled() {
@@ -781,6 +848,26 @@ fn title_lines(node: &Node, rows: &Rows) -> Vec<String> {
 }
 
 fn draw_node_text_in(canvas: &mut Canvas, node: &Node, r: Rect, rows: &Rows) {
+    if let Some(record) = &node.record {
+        let (fields, texts) = record_fields(record, rows);
+        let areas = fields.place(inside(r)).0;
+        for ((a, lines), (label, align)) in areas.iter().zip(&texts).zip(record.texts()) {
+            let (x, w) = (a.x as i32, a.w as i32);
+            let y = a.y as i32 + (a.h as i32 - lines.len() as i32) / 2;
+            // A formula's rows are one centered block.
+            let formula = label.has_formula();
+            for (k, l) in lines.iter().enumerate() {
+                let align = align.get(k).copied().filter(|_| !formula);
+                let at = match align.unwrap_or_default() {
+                    Align::Center => x + (w - width(l)) / 2,
+                    Align::Left => x + 1,
+                    Align::Right => x + w - 1 - width(l),
+                };
+                canvas.text(at, y + k as i32, l);
+            }
+        }
+        return;
+    }
     let lines = title_lines(node, rows);
     if !node.sections.is_empty() {
         draw_lines(canvas, &lines, r.x + 1, r.w - 2, r.y + 1);
