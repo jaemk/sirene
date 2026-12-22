@@ -69,11 +69,14 @@ by PSEQ.
 
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` read
 other files or the network and are not followed: each is an error naming it. `!define`,
-`!function`, variables, conditionals, and the other preprocessor lines are a warning naming the
-directive (`` `!define` is not supported; ignoring the line ``) and are skipped. `skinparam` and
-`<style>` settings are read as `plantuml-skinparam.md` says (PSKIN-1); the others, and `!theme`,
-are a warning. Tests:
-`common_preprocessor_lines` in `crates/sirene-core/src/plantuml/lines.rs`.
+`!function`, variables, and conditionals are evaluated (PPRE-1). `!pragma`, `!option`, `!log`,
+`!startsub`, and `!endsub` change nothing that is drawn and are skipped; another directive is
+skipped with a warning naming it (`` `!foo` is not supported; ignoring the line ``). `skinparam`
+and `<style>` settings are read as `plantuml-skinparam.md` says (PSKIN-1); the others, and
+`!theme`, are a warning. `allowmixing`, `set separator none`, and `hide footbox` outside sequence
+diagrams ask for what is drawn anyway and are not reported. Tests: `common_preprocessor_lines` in
+`crates/sirene-core/src/plantuml/lines.rs` and `settings_without_effect_are_quiet` in
+`crates/sirene-core/tests/plantuml.rs`.
 
 ## PCOM-1 Header, footer, caption, legend
 
@@ -97,7 +100,8 @@ own drawing. A diagram with none is not wrapped. Of each kind the last statement
   `**`) and numbered (`#`, `##`) lists, `----` (`====`, `____`, `....`) rules, `|a|b|` tables
   (`|= x` is a bold heading cell), and formulas (LEMB-2). A marker with no closing marker later
   in the line, or followed by a space, is text (`A --> B`). Monospace is read but drawn in the
-  normal font (a scene text has no font family), and images, `<font>`, `~~wave~~`, and
+  normal font (a scene text has no font family), icons and images are left out (PCREO-4), and
+  `<font>`, `~~wave~~`, and
   `<#color>` table cells are text.
 - From the top: header, a top legend, the diagram, a bottom legend, caption, footer; each is
   set apart by 8 px (a blank row in text). The scene draws underline and strike as lines, a
@@ -144,7 +148,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Preprocessor | `plantuml-preprocessor.md` | done | medium | Stdlib `!include`s still fail. |
 | Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
 | Salt | `plantuml-salt.md` | partial | large | Widgets, grids, group boxes, tabs, menu bars, trees, and scroll bars are drawn; menu drop-downs and tree line styles are not. |
-| Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; Creole in node and edge labels needs a rich text run model in the display list. |
+| Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; labels draw bold, italic, colors, and lists (PCREO-4). |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |
 | Ditaa | `plantuml-ditaa.md` | partial | medium | Rectangles, lines, arrowheads, text, and color tags are drawn; `{x}` shapes draw as rectangles. |
 | Wire, board | `plantuml-wire-and-board.md` | done | small | Beta in PlantUML, grammar only in its sources; both are drawn. |

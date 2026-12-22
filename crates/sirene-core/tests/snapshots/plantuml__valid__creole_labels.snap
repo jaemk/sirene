@@ -1,0 +1,20 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nclass \"**Order**\" as Order {\n  <b>id</b> : UUID\n  //total()// : <color:red>Money</color>\n}\nclass Item\nOrder \"1\" *-- \"**many**\" Item : //contains//\nnote right of Order\n  = Rules\n  * at least one **item**\n  * one currency\n  ** set by the //shop//\n  ----\n  |= state |= next |\n  | open | paid |\nend note\n@enduml\n"
+---
+
+                     ┌─────────────────────╮
+┌─────────────────┐  │ Rules               │
+│      Order      │  │ • at least one item │
+├─────────────────┤  │ • one currency      │
+│ id : UUID       │┄┄│   • set by the shop │
+├─────────────────┤  │ ----                │
+│ total() : Money │  │ state | next        │
+└─────────────────┘  │ open | paid         │
+         ◆1          └─────────────────────┘
+         │
+     contains
+         │many
+     ┌───┴──┐
+     │ Item │
+     └──────┘

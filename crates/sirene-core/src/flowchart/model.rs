@@ -110,6 +110,23 @@ impl Delim {
         }
     }
 
+    /// Whether `line` is drawn as other than its text: it holds a formula, or PlantUML markup.
+    pub(crate) fn styled(self, line: &str) -> bool {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => !self.ranges(line).is_empty(),
+            Delim::Latex => crate::plantuml::creole::styles(line),
+        }
+    }
+
+    /// `line` as the runs it is drawn as: text and formulas, and for PlantUML in the styles its
+    /// markup gives.
+    pub(crate) fn runs(self, line: &str) -> Vec<Span> {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => super::formula::runs(line, self),
+            Delim::Latex => crate::plantuml::creole::label_spans(line),
+        }
+    }
+
     /// The text of a formula run between its delimiters.
     fn body(self, text: &str) -> Option<&str> {
         let (open, close) = self.lens(text);
@@ -164,17 +181,17 @@ impl Label {
     /// `_italic_` become styles (FLOWMO-6); markers without a partner stay as text. Plain labels
     /// are one unstyled span per line.
     pub fn spans(&self) -> Vec<Vec<Span>> {
-        // PlantUML text (`Delim::Latex`) is Creole: `**bold**` and `//italic//`, and the tags
-        // `<b>` and `<i>`. A label with a formula keeps its source for the fallback text.
-        let creole = self.delim == Delim::Latex && !self.markdown && !self.has_formula();
+        // PlantUML text (`Delim::Latex`) is Creole: `**bold**`, `//italic//`, lists, and tags
+        // such as `<b>`. A label with a formula keeps its source for the fallback text.
+        if self.delim == Delim::Latex && !self.markdown && !self.has_formula() {
+            return crate::plantuml::creole::block(self.text.split('\n').map(clean));
+        }
         self.text
             .split('\n')
             .map(|line| {
                 let line = clean(line);
                 if self.markdown {
                     markdown_spans(&line)
-                } else if creole {
-                    crate::plantuml::creole::label_spans(&line)
                 } else {
                     vec![Span::plain(line)]
                 }
@@ -190,10 +207,28 @@ impl Label {
         if !self.has_formula() {
             return self.spans();
         }
+        if self.delim == Delim::Latex {
+            return crate::plantuml::creole::block(self.text.split('\n').map(clean));
+        }
         self.text
             .split('\n')
             .map(|line| math_line(&clean(line), self.delim))
             .collect()
+    }
+
+    /// Whether [`runs`](Label::runs) differs from the text: some line holds a formula, or
+    /// PlantUML markup.
+    pub(crate) fn styled(&self) -> bool {
+        self.text
+            .split('\n')
+            .any(|line| self.delim.styled(&clean(line)))
+    }
+
+    /// Whether the lines are aligned at their left: PlantUML text with a list in it.
+    pub(crate) fn listed(&self) -> bool {
+        self.delim == Delim::Latex
+            && !self.markdown
+            && self.text.split('\n').any(crate::plantuml::creole::listed)
     }
 
     /// Whether some line holds a formula in the label's delimiters.
@@ -217,6 +252,8 @@ pub struct Span {
     pub math: bool,
     /// Whether a formula span keeps `\\` as written ([`Delim::DollarRaw`]).
     pub raw: bool,
+    /// The text's own color (PlantUML's `<color:red>`); `None` for the label's.
+    pub color: Option<crate::scene::Color>,
 }
 
 impl Span {
@@ -406,8 +443,7 @@ fn markdown_spans(line: &str) -> Vec<Span> {
                 text: text.to_owned(),
                 bold,
                 italic,
-                math: false,
-                raw: false,
+                ..Span::default()
             }),
         }
     }
@@ -656,6 +692,8 @@ pub struct Note {
     pub target: String,
     pub side: NoteSide,
     pub label: Label,
+    /// `fill`, `stroke`, and `color`, where the source gives the note its own.
+    pub styles: Vec<Style>,
     pub range: TextRange,
 }
 

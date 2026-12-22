@@ -10,7 +10,7 @@ use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lowered};
 use sirene_core::scene::{Approx, Owner, Primitive, Pt, Scene, Theme};
 use sirene_core::sequence::{
-    self, BlockKind, Event, Head, LineStyle, NoteSide, ParticipantKind, Sequence,
+    self, Block, BlockKind, Divider, Event, Head, LineStyle, NoteSide, ParticipantKind, Sequence,
 };
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
@@ -200,7 +200,7 @@ fn activations() {
     let m: Vec<_> = s.messages().collect();
     assert!(m[0].activate && !m[0].deactivate);
     assert!(m[1].deactivate && !m[1].activate);
-    assert!(s.events.contains(&Event::Activate(0)));
+    assert!(s.events.contains(&Event::Activate(0, None)));
     assert!(s.events.contains(&Event::Deactivate(0)));
     assert_eq!(
         errors("sequenceDiagram\n  B-->>-A: b\n  deactivate A\n  activate C\n"),
@@ -254,9 +254,9 @@ fn blocks() {
             .filter(|e| !matches!(e, Event::Message(_)))
             .collect::<Vec<_>>(),
         [
-            &Event::Start(BlockKind::Alt, "yes".to_owned()),
-            &Event::Divider("no".to_owned()),
-            &Event::Start(BlockKind::Loop, String::new()),
+            &Event::Start(Block::new(BlockKind::Alt, "yes")),
+            &Event::Divider(Divider::new("no")),
+            &Event::Start(Block::new(BlockKind::Loop, "")),
             &Event::End,
             &Event::End,
         ]
@@ -515,7 +515,7 @@ fn with_plantuml_events() -> Sequence {
         Event::Delay(None),
         Event::Space(None),
         Event::Space(Some(45)),
-        Event::Start(BlockKind::Group, "retry [3 times]".to_owned()),
+        Event::Start(Block::new(BlockKind::Group, "retry [3 times]")),
         Event::Ref {
             participants: vec![0, 1],
             text: vec!["init".to_owned()],

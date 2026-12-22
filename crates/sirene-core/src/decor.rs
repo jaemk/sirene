@@ -170,7 +170,7 @@ pub fn lines(lines: &[String]) -> Vec<Line> {
 }
 
 /// The rule `line` is: four or more of `-`, `=`, `_`, or `.`.
-fn rule(line: &str) -> Option<Rule> {
+pub(crate) fn rule(line: &str) -> Option<Rule> {
     let c = line.chars().next()?;
     if line.chars().count() < 4 || !line.chars().all(|d| d == c) {
         return None;
@@ -185,7 +185,7 @@ fn rule(line: &str) -> Option<Rule> {
 }
 
 /// The cells of `|a|b|`, each a heading when it starts `=`.
-fn table_row(line: &str) -> Option<Vec<Vec<Run>>> {
+pub(crate) fn table_row(line: &str) -> Option<Vec<Vec<Run>>> {
     let inner = line.strip_prefix('|')?;
     let inner = inner.strip_suffix('|').unwrap_or(inner);
     // A `|` inside a formula (`|x|`) is the formula's.
@@ -219,7 +219,7 @@ fn table_row(line: &str) -> Option<Vec<Vec<Run>>> {
 
 /// The list marker at the start of `line` and the rest. `numbers` counts each open numbered
 /// level, and is cleared by a line that is not a list item.
-fn marker<'a>(line: &'a str, numbers: &mut Vec<usize>) -> (Marker, &'a str) {
+pub(crate) fn marker<'a>(line: &'a str, numbers: &mut Vec<usize>) -> (Marker, &'a str) {
     let first = line.chars().next();
     if let Some(c @ ('*' | '#')) = first {
         let level = line.chars().take_while(|&d| d == c).count();
@@ -239,7 +239,7 @@ fn marker<'a>(line: &'a str, numbers: &mut Vec<usize>) -> (Marker, &'a str) {
 }
 
 /// `= text`, `== text ==`, ... as its text, and whether it was a heading.
-fn heading(line: &str) -> (&str, bool) {
+pub(crate) fn heading(line: &str) -> (&str, bool) {
     let eq = line.chars().take_while(|&c| c == '=').count();
     match line[eq..].strip_prefix(' ') {
         Some(rest) if eq >= 1 => (rest.trim_end().trim_end_matches('=').trim_end(), true),

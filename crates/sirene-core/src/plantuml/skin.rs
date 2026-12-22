@@ -616,10 +616,18 @@ pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
                 Some(v) => skin.elements.push((keyword.to_owned(), css, v)),
                 None => skin.bad_value(p),
             },
+            // Shadows are never drawn.
+            None if prop == "shadowing" && off(&p.value) => {}
             None => skin.unsupported(p),
         }
     }
     skin
+}
+
+/// Whether a setting's value turns it off.
+fn off(value: &str) -> bool {
+    let v = value.trim().trim_end_matches(';').trim_end();
+    v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") || v.parse() == Ok(0.0)
 }
 
 enum Target {
@@ -800,6 +808,9 @@ impl Skin {
                 // Ahead of the element's own `#color`, which wins.
                 n.styles.splice(0..0, styles(&k));
             }
+        }
+        for n in &mut chart.notes {
+            n.styles.splice(0..0, styles("note"));
         }
         for s in &mut chart.subgraphs {
             let keyword = match kind {

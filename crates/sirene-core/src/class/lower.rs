@@ -572,6 +572,7 @@ impl Lowerer {
             target,
             side: NoteSide::After,
             label: text::label(&body, false),
+            styles: Vec::new(),
             range: stmt.text_range(),
         });
     }

@@ -234,11 +234,12 @@ struct Branch {
 /// Expands the preprocessor lines of `src`; `None` when it has none, or when its only `%name(...)`
 /// calls in text leave every line as written with nothing to report.
 pub(crate) fn expand(src: &str) -> Option<Expansion> {
-    let lines = split(src);
+    let (lines, sprite) = without_sprites(split(src));
     let directives = lines
         .iter()
         .any(|l| !l.comment && starts_preprocessing(l.text.trim()));
-    if !directives && !lines.iter().any(|l| !l.comment && builtin_call(&l.text)) {
+    if !directives && sprite.is_none() && !lines.iter().any(|l| !l.comment && builtin_call(&l.text))
+    {
         return None;
     }
     let mut pre = Pre {
@@ -262,11 +263,19 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
         stopped: false,
         unclosed_if: false,
     };
+    if let Some(at) = &sprite {
+        pre.diagnostics
+            .push(Diagnostic::warning(range(at), "sprites are not drawn"));
+    }
     let (main, had_blocks) = pre.take_blocks(lines);
     let only_definitions = had_blocks && main.iter().all(|l| l.text.trim().is_empty());
     pre.exec(&main, None);
     pre.close_after_stop(&main);
-    if !directives && pre.diagnostics.is_empty() && pre.segments.iter().all(|s| s.verbatim) {
+    if !directives
+        && sprite.is_none()
+        && pre.diagnostics.is_empty()
+        && pre.segments.iter().all(|s| s.verbatim)
+    {
         return None;
     }
     Some(Expansion {
@@ -275,6 +284,52 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
         only_definitions,
         segments: pre.segments,
     })
+}
+
+/// `lines` without the ones that define sprites, and where the first definition starts.
+fn without_sprites(lines: Vec<Line>) -> (Vec<Line>, Option<Range<usize>>) {
+    let mut first = None;
+    let mut closer: Option<&str> = None;
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let t = line.text.trim();
+        if let Some(end) = closer {
+            if (end == "}" && t == end) || (end != "}" && t.contains(end)) {
+                closer = None;
+            }
+            continue;
+        }
+        let Some(data) = (!line.comment).then(|| sprite(t)).flatten() else {
+            out.push(line);
+            continue;
+        };
+        first.get_or_insert(line.trimmed.clone());
+        if data.starts_with("<svg") && !data.contains("</svg>") {
+            closer = Some("</svg>");
+        } else if data.ends_with('{') {
+            closer = Some("}");
+        }
+    }
+    (out, first)
+}
+
+/// What a `sprite $name DATA` line defines the sprite as: `[48x48/16] {`, `<svg ...>`, or a path.
+fn sprite(t: &str) -> Option<&str> {
+    let (word, rest) = t.split_once(char::is_whitespace)?;
+    if !word.eq_ignore_ascii_case("sprite") {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let name = rest.strip_prefix('$').unwrap_or(rest);
+    let n = name
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .unwrap_or(name.len());
+    let data = name[n..].trim_start();
+    let defines = data.starts_with(['[', '<', '#'])
+        || data.starts_with(|c: char| c == ':' && data[1..].contains(':'))
+        || data.ends_with('{')
+        || (data.contains(['/', '.']) && !data.contains(char::is_whitespace));
+    (n > 0 && name[..n].starts_with(char::is_alphanumeric) && defines).then_some(data)
 }
 
 /// Whether a line starts preprocessing: a directive or a `$variable` assignment.

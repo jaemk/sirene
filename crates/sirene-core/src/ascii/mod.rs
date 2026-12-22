@@ -55,8 +55,8 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Align, Arrow, Edge, Flowchart, Label, Measure, Node, Record, Row, Shape, Stroke, Subgraph,
-    clean,
+    Align, Arrow, Delim, Edge, Flowchart, Label, Measure, Node, Record, Row, Shape, Stroke,
+    Subgraph, clean,
 };
 use crate::layout::{self, Config, Point, Rect, Size, Spacing};
 use canvas::{Canvas, DOWN, Glyph, LEFT, Line, RIGHT, UP, glyph};
@@ -261,7 +261,7 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
         }
         draw_box(&mut canvas, r, Line::Light);
         canvas.glyph(r.right(), r.y, glyph('╮', '.'));
-        let note_lines = lines_in(rows, &note.label);
+        let note_lines = note_lines_in(rows, &note.label);
         draw_lines(&mut canvas, &note_lines, r.x + 1, r.w - 2, r.y + 1);
     }
     for (n, r) in chart.nodes.iter().zip(&layout.nodes) {
@@ -569,7 +569,20 @@ pub(crate) fn sanitize(drawing: String) -> String {
 /// Display lines of a label, with markdown emphasis markers dropped (ASCIIR-3). A line with a
 /// `$$...$$` formula is as many rows as the formula has (LEMB-4), set in `rows` (once each).
 fn lines_in(rows: &Rows, label: &Label) -> Vec<String> {
-    mathtext::rows(rows, label).unwrap_or_else(|| label.lines())
+    let lines = mathtext::rows(rows, label).unwrap_or_else(|| label.lines());
+    if label.listed() {
+        return mathtext::left(mathtext::bullets(lines, rows.charset()));
+    }
+    lines
+}
+
+/// The rows of a note: PlantUML aligns them at their left.
+fn note_lines_in(rows: &Rows, label: &Label) -> Vec<String> {
+    let lines = lines_in(rows, label);
+    if label.delim == Delim::Latex {
+        return mathtext::left(lines);
+    }
+    lines
 }
 
 fn title(s: &Subgraph) -> String {
@@ -597,7 +610,10 @@ fn section_blocks(cache: &Rows, node: &Node, rows: &[Row]) -> Vec<Vec<String>> {
     if let Some(blocks) = mathtext::section_rows(cache, rows, node.label.delim) {
         return blocks;
     }
-    text_lines(rows).into_iter().map(|l| vec![l]).collect()
+    text_lines(rows, node.label.delim)
+        .into_iter()
+        .map(|l| vec![l])
+        .collect()
 }
 
 /// The lines of a compartment of `node`.
@@ -609,7 +625,12 @@ fn section_lines(cache: &Rows, node: &Node, rows: &[Row]) -> Vec<String> {
 }
 
 /// A compartment's rows with their cells padded into columns (LANGS-3).
-fn text_lines(rows: &[Row]) -> Vec<String> {
+fn text_lines(rows: &[Row], delim: Delim) -> Vec<String> {
+    // A cell without its PlantUML markup.
+    let clean = |c: &str| -> String {
+        let runs = delim.runs(&clean(c));
+        runs.into_iter().map(|s| s.text).collect()
+    };
     let mut cols: Vec<i32> = Vec::new();
     for row in rows {
         for (k, c) in row.cells.iter().enumerate() {

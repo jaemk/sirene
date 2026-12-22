@@ -28,12 +28,18 @@ struct Stmt<'a> {
     range: TextRange,
 }
 
-/// Splits `line` at `;`, after `{`, and around `}`, outside quotes and `[...]`.
+/// Splits `line` at `;`, after `{`, and around `}`, outside quotes and `[...]`, up to a `//`
+/// comment.
 fn split(line: &Line) -> Vec<Stmt<'_>> {
     let t = line.text.as_str();
     let mut spans = Vec::new();
     let (mut quoted, mut bracket, mut start) = (false, 0usize, 0);
+    let mut end = t.len();
     for (i, c) in t.char_indices() {
+        if !quoted && t[i..].starts_with("//") {
+            end = i;
+            break;
+        }
         match c {
             '"' => quoted = !quoted,
             '[' if !quoted => bracket += 1,
@@ -54,7 +60,7 @@ fn split(line: &Line) -> Vec<Stmt<'_>> {
             _ => {}
         }
     }
-    spans.push(start..t.len());
+    spans.push(start..end);
     spans
         .into_iter()
         .map(|r| t[r].trim())

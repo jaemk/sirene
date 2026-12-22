@@ -36,7 +36,7 @@ fn check_sequence(s: &Sequence) -> Result<(), TestCaseError> {
             Event::Message(m) => vec![m.from, m.to],
             Event::Note(note) => note.participants.clone(),
             Event::Ref { participants, .. } => participants.clone(),
-            Event::Activate(p) | Event::Deactivate(p) | Event::Create(p) | Event::Destroy(p) => {
+            Event::Activate(p, _) | Event::Deactivate(p) | Event::Create(p) | Event::Destroy(p) => {
                 vec![*p]
             }
             _ => vec![],
@@ -56,7 +56,7 @@ fn puml_ish() -> impl Strategy<Value = String> {
         "@startuml", "@enduml", "@startmindmap", "\n", "\r\n", " ", " ", "\t", "'", "/'", "'/",
         "participant ", "actor ", "database ", "queue ", "as ", "order ", "1", "-5", "\"", "\"x\"",
         "A", "B", "C", "[", "]", "?", "->", "-->", "<-", "<->", "->>", "->x", "x->", "o->", "->o",
-        "-[#red]>", "-\\", "//", "++", "--", "**", "!!", ":", " : text", "note ", "hnote ",
+        "-[#red]>", "-[bold,dotted]>", "& ", "#pink ", "<<s>>", "-\\", "//", "++", "--", "**", "!!", ":", " : text", "note ", "hnote ",
         "left ", "right ", "over ", "of ", "across", "end note", "ref ", "end ref", "alt",
         "else", "opt", "loop", "group ", "[x]", "end", "box ", "end box", "==", "...", "|||",
         "||40||", "||99999999999||", "return", "activate ", "deactivate ", "create ",

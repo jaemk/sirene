@@ -2,6 +2,7 @@
 //! Units are the renderer's: pixels for the scene, cells for text.
 
 use super::{Event, NoteSide, Sequence};
+use crate::scene::Color;
 
 /// Spacing, in the renderer's units.
 pub(crate) struct Spacing {
@@ -82,6 +83,7 @@ pub(crate) struct Bar {
     pub x: f32,
     pub y0: f32,
     pub y1: f32,
+    pub color: Option<Color>,
 }
 
 /// A block's frame; `event` is its `Start`.
@@ -138,8 +140,8 @@ struct OpenFrame {
 struct Rows<'a> {
     s: &'a Spacing,
     x: Vec<f32>,
-    /// The open activation bars on each participant, by their top.
-    stacks: Vec<Vec<f32>>,
+    /// The open activation bars on each participant: their tops and colors.
+    stacks: Vec<Vec<(f32, Option<Color>)>>,
     bars: Vec<Bar>,
     open: Vec<OpenFrame>,
     frames: Vec<Frame>,
@@ -161,18 +163,19 @@ impl Rows<'_> {
         self.bar_x(p, depth) + if right { half } else { -half }
     }
 
-    fn activate(&mut self, p: usize, y: f32) {
-        self.stacks[p].push(y);
+    fn activate(&mut self, p: usize, y: f32, color: Option<Color>) {
+        self.stacks[p].push((y, color));
     }
 
     fn deactivate(&mut self, p: usize, y: f32) {
         let depth = self.stacks[p].len();
-        if let Some(y0) = self.stacks[p].pop() {
+        if let Some((y0, color)) = self.stacks[p].pop() {
             self.bars.push(Bar {
                 participant: p,
                 x: self.bar_x(p, depth),
                 y0,
                 y1: y,
+                color,
             });
         }
     }
@@ -327,16 +330,35 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     let mut y = top + header_h + s.row_gap;
     // The arrow of the event just before, where an `activate` after it begins.
     let mut last_arrow: Option<f32> = None;
+    // The top of the latest row of a message or note, and its arrow, for one that shares it.
+    let mut row: Option<(f32, Option<f32>)> = None;
     // The widest separator or delay label, which the diagram must fit.
     let mut band_w: f32 = 0.0;
     for (k, e) in seq.events.iter().enumerate() {
         let (w, h) = sizes.events[k];
         let mut arrow = None;
         let mut place = Placed::None;
+        let shares = match e {
+            Event::Message(m) => m.parallel,
+            Event::Note(n) => n.parallel,
+            // These draw nothing between the rows.
+            Event::Activate(..) | Event::Deactivate(_) | Event::Destroy(_) => false,
+            _ => {
+                row = None;
+                false
+            }
+        };
+        let shared = row.filter(|_| shares);
+        // The bottom of the row being shared.
+        let bottom = shared.map(|(top, _)| std::mem::replace(&mut y, top));
         match e {
             Event::Message(m) => {
-                let label_y = y;
-                let ay = y + h + if h > 0.0 { s.label_gap } else { 0.0 };
+                let above = h + if h > 0.0 { s.label_gap } else { 0.0 };
+                // Arrows in one row are level where the labels let them.
+                let ay = (shared.and_then(|(_, arrow)| arrow))
+                    .map_or(y + above, |arrow| arrow.max(y + above));
+                let label_y = ay - above;
+                row = Some((y, Some(ay)));
                 let from_depth = rows.stacks[m.from].len();
                 if m.from == m.to {
                     let x0 = rows.edge(m.from, from_depth, true);
@@ -376,7 +398,7 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                     rows.deactivate(m.from, at);
                 }
                 if m.activate {
-                    rows.activate(m.to, at);
+                    rows.activate(m.to, at, m.bar);
                 }
             }
             Event::Note(note) => {
@@ -397,6 +419,7 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 };
                 rows.extend(nx, nx + nw);
                 place = Placed::Note { x: nx, y, w: nw, h };
+                row = Some((y, shared.and_then(|(_, arrow)| arrow)));
                 y += h + s.row_gap;
             }
             Event::Ref { participants, .. } => {
@@ -426,8 +449,8 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 place = Placed::Band { y, h };
                 y += h;
             }
-            Event::Activate(p) => {
-                rows.activate(*p, last_arrow.unwrap_or(y));
+            Event::Activate(p, color) => {
+                rows.activate(*p, last_arrow.unwrap_or(y), *color);
                 placed.push(place);
                 continue;
             }
@@ -465,6 +488,9 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 y += header_h + s.row_gap;
             }
             Event::Destroy(p) => doomed[*p] = true,
+        }
+        if let Some(bottom) = bottom {
+            y = y.max(bottom);
         }
         last_arrow = arrow;
         placed.push(place);
@@ -668,6 +694,42 @@ mod tests {
         let f = &l.frames[0];
         assert!(f.y0 < y1 && f.y1 > y2);
         assert!(f.x0 < l.x[0] && f.x1 > l.x[1]);
+    }
+
+    /// A message that shares a row has its arrow level with the one before it, and the next
+    /// row clears both.
+    #[test]
+    fn parallel_messages_share_a_row() {
+        let src = "sequenceDiagram\n  A->>B: x\n  C->>D: y\n  A->>B: z\n";
+        let (mut seq, apart) = place(src);
+        let Event::Message(m) = &mut seq.events[1] else {
+            panic!()
+        };
+        m.parallel = true;
+        let sizes = Sizes {
+            headers: vec![(5.0, 3.0); 4],
+            events: vec![(1.0, 1.0), (1.0, 3.0), (1.0, 1.0)],
+            title_h: 0.0,
+            group_title_h: 0.0,
+            groups: Vec::new(),
+        };
+        let l = layout(&seq, &sizes, &SPACING);
+        let y = |l: &Layout, k: usize| match l.events[k] {
+            Placed::Message { y, label_y, .. } => (label_y, y),
+            _ => panic!(),
+        };
+        assert_eq!(y(&l, 0), y(&apart, 0));
+        // The taller label starts at the row's top.
+        assert_eq!(y(&l, 1).0, y(&l, 0).0);
+        assert!(y(&l, 2).0 > y(&l, 1).1);
+        // A shorter label is lowered to the arrow before it.
+        let sizes = Sizes {
+            events: vec![(1.0, 3.0), (1.0, 1.0), (1.0, 1.0)],
+            ..sizes
+        };
+        let l = layout(&seq, &sizes, &SPACING);
+        assert_eq!(y(&l, 1).1, y(&l, 0).1);
+        assert_eq!(y(&l, 1).0, y(&l, 1).1 - 1.0);
     }
 
     #[test]

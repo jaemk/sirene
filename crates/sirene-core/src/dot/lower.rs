@@ -926,10 +926,14 @@ pub(crate) fn color(value: &str) -> Option<Color> {
     let first = value.split(':').next().unwrap_or("");
     let first = first.split(';').next().unwrap_or("").trim();
     let v = first.to_ascii_lowercase();
+    // SVG's `green`, `gray`, `maroon`, and `purple` are not X11's.
+    if let Some(name) = v.strip_prefix("/svg/") {
+        return parse_color(name).filter(|_| name.bytes().all(|b| b.is_ascii_lowercase()));
+    }
     let v = match v.strip_prefix('/') {
         Some(scheme) => {
             let (scheme, name) = scheme.split_once('/')?;
-            if !matches!(scheme, "" | "x11" | "svg") {
+            if !matches!(scheme, "" | "x11") {
                 return None;
             }
             name.to_owned()
@@ -2745,6 +2749,8 @@ mod tests {
         assert_eq!(color("LightGrey"), Some(Color::rgb(0xd3d3d3)));
         assert_eq!(color("gray50"), Some(Color::rgb(0x7f7f7f)));
         assert_eq!(color("/x11/navy"), Some(Color::rgb(0x000080)));
+        assert_eq!(color("green"), Some(Color::rgb(0x00ff00)));
+        assert_eq!(color("/svg/green"), Some(Color::rgb(0x008000)));
         assert_eq!(
             color("#ff000080"),
             Some(Color::rgb(0xff0000).with_alpha(0x80))

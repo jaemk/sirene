@@ -78,7 +78,8 @@ stereotypes; `show` turns each back on. `hide circle` is accepted (spots are not
 `note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`;
 without `of`, it attaches to the last class declared. `note "text" as N` (or `note as N` and a
 block) is a note of its own that links can name. `note on link` adds its text to the last link's
-label. A note on a package is a warning.
+label. A `#color` before the `:`, or after `as N`, fills the note (`Note::styles`), over
+`skinparam noteBackgroundColor`. A note on a package is a warning.
 
 ## PCLS-9 Diagnostics
 

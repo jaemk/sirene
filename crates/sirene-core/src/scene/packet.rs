@@ -99,6 +99,7 @@ fn char_span(like: &Span, ch: char) -> Span {
         italic: like.italic,
         math: false,
         raw: like.raw,
+        color: like.color,
     }
 }
 

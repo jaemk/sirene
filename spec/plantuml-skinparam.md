@@ -20,7 +20,8 @@ theme's node colors; the global settings are theme variables (`background`, `nod
 element's `RoundCorner` (0 to 32) becomes a `border-radius` style, the corner radius in pixels
 of a node drawn as a rectangle (square when 0, at most half its shorter side). `actorStyle`
 (`awesome`, `hollow`, `default`, `stickman`) is read in use case diagrams (PDSC-2); another
-value there is a warning. Not read, and a warning naming the setting: `FontName`, `shadowing`,
+value there is a warning. `shadowing` turned off (`false`, `no`, `0`) is what is drawn. Not read,
+and a warning naming the setting: `FontName`, `shadowing` with another value,
 `monochrome`, `linetype` (edges keep their routing), `actorStyle` outside use case diagrams,
 `BorderThickness`, `LineStyle`, and `RoundCorner` with no element or in a sequence diagram, and
 any element a kind does not draw. Class diagrams style each node by its declaration keyword

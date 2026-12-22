@@ -1,7 +1,7 @@
 //! Sequence diagrams as text (MSEQ-4).
 
 use super::canvas::{Canvas, DOWN, Glyph, Line, UP, glyph};
-use super::{Options, draw_box, draw_lines, mathtext, width};
+use super::{Charset, Options, draw_box, draw_lines, mathtext, width};
 use crate::flowchart::Delim;
 use crate::layout::Rect;
 use crate::sequence::layout::{self, Placed, Sizes, Spacing};
@@ -163,7 +163,16 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
         }
         _ => vec![text.to_owned()],
     };
-    let names: Vec<Vec<String>> = seq.participants.iter().map(|p| rows(&p.label)).collect();
+    // A stereotype (`«service»`) is written `<<service>>` in plain ASCII.
+    let plain = |l: &String| match options.charset {
+        Charset::Ascii => l.replace('«', "<<").replace('»', ">>"),
+        _ => l.clone(),
+    };
+    let names: Vec<Vec<String>> = seq
+        .participants
+        .iter()
+        .map(|p| rows(&p.label.iter().map(plain).collect::<Vec<_>>()))
+        .collect();
     let headers: Vec<(i32, i32)> = seq
         .participants
         .iter()
@@ -175,9 +184,12 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
         .iter()
         .map(|e| match e {
             Event::Message(m) => rows(&label(m)),
+            Event::Note(n) if seq.math == Some(Delim::Latex) => {
+                mathtext::note_rows(&n.text, options.charset)
+            }
             Event::Note(n) => rows(&n.text),
-            Event::Start(kind, l) => rows(&[tab(*kind, l)]),
-            Event::Divider(l) => rows(&[divider(l)]),
+            Event::Start(b) => rows(&[tab(b.kind, &b.label)]),
+            Event::Divider(d) => rows(&[divider(&d.label)]),
             Event::Ref { text, .. } => rows(text),
             Event::Separator(t) if !t.is_empty() => one(&format!(" {t} ")),
             Event::Delay(Some(t)) if !t.is_empty() => one(&format!(" {t} ")),
@@ -346,10 +358,10 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
 
     // Frames, inner ones last so their tabs show.
     for f in l.frames.iter().rev() {
-        let Event::Start(kind, _) = &seq.events[f.event] else {
+        let Event::Start(block) = &seq.events[f.event] else {
             continue;
         };
-        let line = if *kind == BlockKind::Rect {
+        let line = if block.kind == BlockKind::Rect {
             Line::Dotted
         } else {
             Line::Light
@@ -431,11 +443,7 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
                 draw_lines(&mut canvas, &labels[k], r.x + 1, r.w - 2, r.y + 1);
             }
             (Placed::Note { y, h, .. }, Event::Ref { participants, .. }) => {
-                let over = Note {
-                    side: NoteSide::Over,
-                    participants: participants.clone(),
-                    text: Vec::new(),
-                };
+                let over = Note::new(NoteSide::Over, participants.clone(), Vec::new());
                 let r = note_rect(&over, &cols, sizes.events[k].0 as i32, c(y), h as i32);
                 canvas.clear(r.x, r.y, r.right(), r.bottom());
                 draw_box(&mut canvas, r, Line::Light);
@@ -510,14 +518,13 @@ mod tests {
     fn labels() {
         let three = Some(crate::sequence::Number::whole(3));
         let m = |text: &[&str], number| Message {
-            from: 0,
-            to: 1,
-            arrow: crate::sequence::Arrow::parse("->>").unwrap(),
-            text: text.iter().map(|s| (*s).to_owned()).collect(),
-            activate: false,
-            deactivate: false,
-            circles: [false; 2],
             number,
+            ..Message::new(
+                0,
+                1,
+                crate::sequence::Arrow::parse("->>").unwrap(),
+                text.iter().map(|s| (*s).to_owned()).collect(),
+            )
         };
         assert_eq!(label(&m(&["hi"], three)), ["3. hi"]);
         assert_eq!(label(&m(&[], three)), ["3."]);

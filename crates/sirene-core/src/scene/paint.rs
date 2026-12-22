@@ -90,7 +90,9 @@ const SQUARE_WRAP: f32 = 120.0;
 /// matches.
 fn push_span(line: &mut Vec<Span>, text: &str, like: &Span) {
     match line.last_mut() {
-        Some(s) if !s.math && s.bold == like.bold && s.italic == like.italic => {
+        Some(s)
+            if !s.math && (s.bold, s.italic, s.color) == (like.bold, like.italic, like.color) =>
+        {
             s.text.push_str(text);
         }
         // The style alone: cloning `like` would copy its text, the whole line when wrapping.
@@ -100,6 +102,7 @@ fn push_span(line: &mut Vec<Span>, text: &str, like: &Span) {
             italic: like.italic,
             math: like.math,
             raw: like.raw,
+            color: like.color,
         }),
     }
 }
@@ -412,16 +415,16 @@ fn row_style(r: &Row) -> TextStyle {
     }
 }
 
-/// The runs of a compartment cell with a formula (`<latex>` and `<math>` tags in PlantUML
-/// nodes), text in the row's style; `None` for a cell that is text.
+/// The runs of a compartment cell with a formula or PlantUML markup, text in the row's style;
+/// `None` for a cell that is text.
 fn cell_runs(node: &Node, row: &Row, cell: &str) -> Option<Vec<Span>> {
     let delim = node.label.delim;
-    if !formula::has(cell, delim) {
+    if !delim.styled(cell) {
         return None;
     }
-    let mut line = formula::runs(cell, delim);
+    let mut line = delim.runs(cell);
     for s in line.iter_mut().filter(|s| !s.math) {
-        s.italic = row.italic;
+        s.italic |= row.italic;
     }
     Some(line)
 }
@@ -540,10 +543,10 @@ fn plantuml_runs(label: &Label) -> Vec<Vec<Span>> {
     label.runs()
 }
 
-/// A subgraph's title as one line of runs, its lines joined by spaces, when it has a formula;
-/// `None` for a title that is text (`subgraph_title`).
+/// A subgraph's title as one line of runs, its lines joined by spaces, when it has a formula
+/// or markup; `None` for a title that is text (`subgraph_title`).
 fn title_runs(s: &Subgraph) -> Option<Vec<Span>> {
-    if !s.title.has_formula() {
+    if !s.title.styled() {
         return None;
     }
     let mut line = Vec::new();
@@ -627,10 +630,7 @@ pub(super) fn draw_with(
     let title_line = title
         .as_deref()
         .zip(chart.title_formulas())
-        .and_then(|(t, delim)| {
-            let line = crate::flowchart::formula::runs(t, delim);
-            line.iter().any(|s| s.math).then_some(line)
-        });
+        .and_then(|(t, delim)| delim.styled(t).then(|| delim.runs(t)));
     let title_size = title_line
         .as_ref()
         .map(|l| mathtext::block_size(metrics, &formulas, &big, std::slice::from_ref(l)));
@@ -868,11 +868,17 @@ pub(super) fn draw_with(
                 dash: Some((3.0, 3.0)),
             }),
         );
+        let s = style::resolve(&[], &[], &note.styles, &defs);
+        let ink = match (s.color, s.fill) {
+            (Some(c), _) => c,
+            (None, Some(fill)) => text_on(fill, theme),
+            (None, None) => theme.text,
+        };
         let (right, bottom) = (b.right(), b.bottom());
         let line = Stroke {
-            width: 1.0,
-            color: theme.cluster_stroke,
-            dash: None,
+            width: s.stroke_width.unwrap_or(1.0),
+            color: s.stroke.unwrap_or(theme.cluster_stroke),
+            dash: s.dash.flatten(),
         };
         p.path(
             owner,
@@ -883,7 +889,7 @@ pub(super) fn draw_with(
                 (right, bottom),
                 (b.x, bottom),
             ]),
-            Some(theme.cluster_fill),
+            Some(s.fill.unwrap_or(theme.cluster_fill)),
             Some(line),
         );
         p.path(
@@ -897,12 +903,13 @@ pub(super) fn draw_with(
             Some(line),
         );
         let text = BoxF { w: b.w - FOLD, ..b };
-        p.lines(
-            owner,
-            &px.label_lines(&note.label, None),
-            text.center(),
-            theme.text,
-        );
+        let lines = px.label_lines(&note.label, None);
+        if note.label.delim == crate::flowchart::Delim::Latex {
+            // PlantUML aligns a note's lines at their left.
+            p.lines_left(owner, &lines, text.center(), ink);
+        } else {
+            p.lines(owner, &lines, text.center(), ink);
+        }
     }
 
     for (i, (e, route)) in chart.edges.iter().zip(&layout.edges).enumerate() {
@@ -1002,9 +1009,11 @@ fn text_color(r: &Resolved, theme: &Theme) -> Color {
     if let Some(c) = r.color {
         return c;
     }
-    let Some(fill) = r.fill else {
-        return theme.text;
-    };
+    r.fill.map_or(theme.text, |fill| text_on(fill, theme))
+}
+
+/// The theme's text color, or else one that reads on `fill`.
+pub(super) fn text_on(fill: Color, theme: &Theme) -> Color {
     let fill = fill.over(theme.background);
     if contrast(theme.text, fill) >= 3.0 {
         return theme.text;
@@ -1127,13 +1136,23 @@ impl Painter<'_> {
                     let lead = &span.text[..span.text.len() - span.text.trim_start().len()];
                     let left = x + width(lead, style);
                     let mid = left + width(trimmed, style) / 2.0;
-                    runs.push((trimmed.to_owned(), Pt::new(mid, y), style));
+                    let color = span.color.unwrap_or(color);
+                    runs.push((trimmed.to_owned(), Pt::new(mid, y), style, color));
                 }
                 x += width(&span.text, style);
             }
         }
-        for (text, at, style) in runs {
+        for (text, at, style, color) in runs {
             self.text(owner, text, at, size, color, style);
+        }
+    }
+
+    /// [`lines`](Self::lines) with their left edges on one line.
+    fn lines_left(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
+        let (m, f) = (self.metrics, &self.formulas);
+        let out = mathtext::draw_lines_left(m, f, self.theme, lines, center, color);
+        for primitive in out {
+            self.push(owner, primitive);
         }
     }
 
@@ -1222,7 +1241,14 @@ impl Painter<'_> {
             self.compartments(owner, node, lines, s, b);
         } else if shapes::has_label(node.shape) {
             let center = shapes::text_box(node.shape, b).center();
-            self.lines(owner, lines, center, text_color(s, theme));
+            let color = text_color(s, theme);
+            if node.label.listed()
+                || (node.shape == Shape::Note && node.label.delim == crate::flowchart::Delim::Latex)
+            {
+                self.lines_left(owner, lines, center, color);
+            } else {
+                self.lines(owner, lines, center, color);
+            }
         }
     }
 

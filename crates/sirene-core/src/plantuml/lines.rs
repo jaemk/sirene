@@ -4,7 +4,7 @@
 use rowan::{TextRange, TextSize};
 
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{Direction, Flowchart, Label, NoteSide};
+use crate::flowchart::{Direction, Flowchart, Label, NoteSide, Style};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
 /// One statement line, trimmed, with its range in the source.
@@ -156,7 +156,15 @@ pub(crate) fn color(s: &str) -> Option<String> {
     if matches!(s.len(), 3 | 6 | 8) && s.chars().all(|c| c.is_ascii_hexdigit()) {
         return crate::dot::lower::color(&format!("#{s}")).map(crate::dot::lower::hex);
     }
-    crate::dot::lower::color(s).map(crate::dot::lower::hex)
+    // The CSS names win over X11's: `green` is dark.
+    crate::scene::parse_color(s)
+        .or_else(|| crate::dot::lower::color(s))
+        .map(crate::dot::lower::hex)
+}
+
+/// [`color`] as a scene's color.
+pub(crate) fn color_of(s: &str) -> Option<crate::scene::Color> {
+    crate::scene::parse_color(&color(s)?)
 }
 
 /// `\n` in PlantUML text breaks the line, except inside a `<latex>` or `<math>` formula; other escapes are
@@ -335,6 +343,7 @@ pub(crate) enum NoteStmt {
     Free {
         id: Option<String>,
         text: String,
+        styles: Vec<Style>,
         range: TextRange,
     },
     /// `note on link : text`: more label for the last link.
@@ -345,8 +354,38 @@ pub(crate) enum NoteStmt {
         side: NoteSide,
         target: Option<String>,
         text: String,
+        styles: Vec<Style>,
         range: TextRange,
     },
+}
+
+/// The `#color` at the start of `s` as a fill, and what follows it.
+pub(crate) fn leading_color<'a>(
+    line: &Line,
+    s: &'a str,
+    d: &mut Vec<Diagnostic>,
+) -> (Vec<Style>, &'a str) {
+    if !s.starts_with('#') {
+        return (Vec::new(), s);
+    }
+    let end = s.find([' ', '\t', ':']).unwrap_or(s.len());
+    let fill = fill(&s[..end], line.range_of(&s[..end]), d);
+    (fill.into_iter().collect(), s[end..].trim_start())
+}
+
+/// `color` as a fill; `None`, with a warning at `at`, for one that is not known.
+pub(crate) fn fill(value: &str, at: TextRange, d: &mut Vec<Diagnostic>) -> Option<Style> {
+    let Some(c) = color(value) else {
+        d.push(Diagnostic::warning(
+            at,
+            format!("unknown color `{value}`; drawing the default"),
+        ));
+        return None;
+    };
+    Some(Style {
+        property: "fill".into(),
+        value: c,
+    })
 }
 
 /// The end of a note's target at the start of `s`: a bracketed `(x)`, `[x]`, `:x:`, a quoted
@@ -387,12 +426,8 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
         _ => (None, r),
     };
     let r = link_rest.unwrap_or(r);
-    // A `#color` is not drawn.
-    let r = match r.strip_prefix('#') {
-        Some(c) => c[c.find([' ', ':']).unwrap_or(c.len())..].trim_start(),
-        None => r,
-    };
-    let mut block = || {
+    let (mut styles, r) = leading_color(line, r, d);
+    let block = |cursor: &mut Cursor, d: &mut Vec<Diagnostic>| {
         let (body, end) = cursor.until(&["end note", "endnote"]);
         let Some(end) = end else {
             d.push(Diagnostic::new(
@@ -412,19 +447,32 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
         } else {
             (None, keyword(r, "as"))
         };
+        // `as N #color`
+        let alias = alias.map(|a| match a.find('#') {
+            Some(i) => {
+                styles.extend(leading_color(line, &a[i..], d).0);
+                &a[..i]
+            }
+            None => a,
+        });
         let (text, range) = match inline {
             Some(t) => (t, line.range),
-            None => block()?,
+            None => block(cursor, d)?,
         };
         let id = alias
             .map(str::trim)
             .filter(|a| !a.is_empty())
             .map(str::to_owned);
-        return Some(NoteStmt::Free { id, text, range });
+        return Some(NoteStmt::Free {
+            id,
+            text,
+            styles,
+            range,
+        });
     }
     let (text, range) = match r.strip_prefix(':') {
         Some(t) => (text(t.trim()), line.range),
-        None => block()?,
+        None => block(cursor, d)?,
     };
     if on_link {
         return Some(NoteStmt::OnLink { text });
@@ -433,6 +481,7 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
         side: side.unwrap_or(NoteSide::After),
         target,
         text,
+        styles,
         range,
     })
 }
@@ -461,6 +510,23 @@ pub(crate) enum Common {
     Direction(Direction),
 }
 
+/// Whether `!name` changes nothing that is drawn: PlantUML's own engine settings, a message to
+/// its log, and the parts of a file that others can include.
+pub(crate) fn silent(name: &str) -> bool {
+    ["pragma", "option", "log", "startsub", "endsub"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Whether the setting `line` asks for what is drawn without it: a sequence diagram's footer
+/// boxes hidden in another kind, dots in names that open no packages, elements of several kinds.
+fn no_effect(line: &Line) -> bool {
+    matches!(
+        line.squeezed().as_str(),
+        "hide footbox" | "set separator none" | "allowmixing" | "allow_mixing"
+    )
+}
+
 /// Reads a statement every kind accepts (PSEQ-6, PUML-4): `title`, the settings that are not
 /// drawn (`header`, `footer`, `caption`, `legend`, `skinparam`, `scale`, ...), preprocessor
 /// directives, and `left to right direction` / `top to bottom direction`.
@@ -484,7 +550,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                 r,
                 format!("`!{name}` reads other files and is not supported"),
             ));
-        } else {
+        } else if !silent(&name) {
             // `!$a = 1` is named by its whole first token, not an empty directive.
             let shown = t.split_whitespace().next().unwrap_or(t);
             d.push(Diagnostic::warning(
@@ -595,7 +661,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                 }
             }
             // `skinparam` settings are reported one by one (PSKIN-1).
-            if w != "skinparam" {
+            if w != "skinparam" && !no_effect(line) {
                 d.push(Diagnostic::warning(
                     line.range_of(word(t)),
                     format!("`{w}` is not drawn yet; ignoring it"),

@@ -613,6 +613,7 @@ impl Lowerer {
             target: target.text().to_owned(),
             side: NoteSide::After,
             label: label_of(&label),
+            styles: Vec::new(),
             range: target.text_range(),
         });
     }
