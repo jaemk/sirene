@@ -123,6 +123,9 @@ pub struct EdgeSpec {
     /// `MAX_MIN_LEN`.
     pub min_len: u32,
     pub label: Option<Size>,
+    /// The room a label beside each end takes, with its distance from the line and the end;
+    /// empty for none (LAYOUT-7, LAYOUT-8).
+    pub ends: [Size; 2],
     /// Whether the edge ranks its ends (LAYOUT-4); when false they are ranked as if it were
     /// absent, and it may run up or along a rank.
     pub constraint: bool,
@@ -838,6 +841,35 @@ fn spread(inset: i32, width: i32, k: i32, n: i32) -> i32 {
     inset + i32::try_from(at).unwrap_or(i32::MAX) - width / 2
 }
 
+/// The parts of a gap that the cross-axis runs of its routes cover.
+struct Crossed {
+    /// Each run's start, in order, with the furthest end of the runs up to it.
+    runs: Vec<(i32, i32)>,
+}
+
+impl Crossed {
+    fn new(jogs: &[Jog]) -> Self {
+        let mut runs: Vec<(i32, i32)> = jogs
+            .iter()
+            .filter(|j| j.flat || j.top != j.bottom)
+            .map(|j| (j.top.min(j.bottom), j.top.max(j.bottom)))
+            .collect();
+        runs.sort_unstable();
+        let mut end = i32::MIN;
+        for r in &mut runs {
+            end = end.max(r.1);
+            r.1 = end;
+        }
+        Crossed { runs }
+    }
+
+    /// Whether a run goes into the span, more than touching its ends.
+    fn by(&self, (from, to): (i32, i32)) -> bool {
+        let n = self.runs.partition_point(|r| r.0 < to);
+        n > 0 && self.runs[n - 1].1 > from
+    }
+}
+
 /// For each edge, whether it joins two nodes of one group (LAYOUT-6); empty without groups.
 fn grouped_edges(graph: &Graph) -> Vec<bool> {
     if graph.groups.is_empty() {
@@ -1456,6 +1488,23 @@ impl<'a, 'b> Placer<'a, 'b> {
         [spec.from, spec.to].iter().position(|&end| end == item)
     }
 
+    /// The room the label beside the end of `edge` at `e` takes: along the rank and along the
+    /// flow. Empty when the edge only passes through `e`.
+    fn end_label(&self, e: usize, edge: usize) -> Size {
+        let Kind::Item(item) = self.elems[e].kind else {
+            return Size::default();
+        };
+        let spec = &self.b.graph.edges[edge];
+        let end = [spec.from, spec.to].iter().position(|&end| end == item);
+        end.map_or(Size::default(), |end| swap_if(self.dir, spec.ends[end]))
+    }
+
+    /// Whether labels beside ends on the bottom of an element (or else its top) are after their
+    /// line along the rank. They are on the left of a line that goes down from its node.
+    fn label_after(&self, bottom: bool) -> bool {
+        matches!(self.dir, Direction::BottomTop | Direction::LeftRight) == bottom
+    }
+
     /// The part along the rank of the compass port of `edge` on `e`: 0 first, 1 none, 2 last.
     fn bias(&self, e: usize, edge: usize) -> u8 {
         let port = (self.end_of(e, edge)).and_then(|end| self.b.graph.edges[edge].ports[end]);
@@ -1562,16 +1611,25 @@ impl<'a, 'b> Placer<'a, 'b> {
                 }
                 list.sort_by_key(|&(key, _)| key);
                 let n = list.len() as i32;
+                let edge_of = |end: End| match end {
+                    End::Segment(i) => self.chains[segments[i].2].edge,
+                    End::Flat(i, _) => self.flats[i].edge,
+                };
+                let labels: Vec<i32> = list
+                    .iter()
+                    .map(|&(_, end)| self.end_label(e, edge_of(end)).w)
+                    .collect();
+                let apart = self.spread_labels(el.cross, &labels, self.label_after(downward));
                 for (k, &(_, end)) in list.iter().enumerate() {
-                    let edge = match end {
-                        End::Segment(i) => self.chains[segments[i].2].edge,
-                        End::Flat(i, _) => self.flats[i].edge,
-                    };
+                    let edge = edge_of(end);
                     let off = ports
                         .and_then(|p| p.get(&(edge, side)).copied())
                         .or_else(|| anchor(edge))
                         .unwrap_or_else(|| {
-                            let off = self.spread(el.cross, k as i32, n);
+                            let off = match &apart {
+                                Some(offs) => offs[k],
+                                None => self.spread(el.cross, k as i32, n),
+                            };
                             match title.filter(|_| Some(side) == top_side) {
                                 Some(t) => clear_of_title(off, el.cross, t),
                                 None => off,
@@ -1589,14 +1647,109 @@ impl<'a, 'b> Placer<'a, 'b> {
         Ok((offsets, flat_offsets))
     }
 
-    /// Grows nodes along the cross axis until the ports on each side fit inside the corners
-    /// (LAYOUT-7).
-    fn fit_ports(&mut self, inc: &Incident, flat_ends: &[Vec<(usize, bool)>]) {
-        for (e, el) in self.elems.iter_mut().enumerate() {
-            if let Kind::Item(Item::Node(_)) = el.kind {
-                let ports = (inc.down[e].len() + flat_ends[e].len()).max(inc.up[e].len());
-                let need = ports.max(1) as i32 + 2 * self.sp.port_inset;
-                el.cross = el.cross.max(need);
+    /// Grows nodes along the cross axis until the ports on each side, and the end labels between
+    /// them, fit inside the corners (LAYOUT-7).
+    fn fit_ports(
+        &mut self,
+        segments: &[(usize, usize, usize)],
+        inc: &Incident,
+        flat_ends: &[Vec<(usize, bool)>],
+    ) {
+        for (e, flats) in flat_ends.iter().enumerate() {
+            if let Kind::Item(Item::Node(_)) = self.elems[e].kind {
+                let label = |edge: usize| self.end_label(e, edge).w;
+                let segs = |i: &usize| label(self.chains[segments[*i].2].edge);
+                let flats = flats.iter().map(|&(i, _)| label(self.flats[i].edge));
+                let down: Vec<i32> = inc.down[e].iter().map(segs).chain(flats).collect();
+                let up: Vec<i32> = inc.up[e].iter().map(segs).collect();
+                let need = [down, up].iter().map(|labels| self.port_room(labels)).max();
+                let el = &mut self.elems[e];
+                el.cross = el.cross.max(need.unwrap_or(0));
+            }
+        }
+    }
+
+    /// The width a port takes with its end label `w` wide, the port's own cell included.
+    fn slot(&self, w: i32) -> i32 {
+        w.max(self.sp.edge_gap) + 1
+    }
+
+    /// The least width of a side whose ports have end labels `labels` wide, 0 for none.
+    fn port_room(&self, labels: &[i32]) -> i32 {
+        let ports = if labels.iter().any(|&w| w > 0) {
+            // The outermost label may reach past the corner.
+            let outer = labels.iter().copied().min().unwrap_or(0);
+            labels.iter().map(|&w| self.slot(w)).sum::<i32>() - self.slot(outer) + self.slot(0)
+        } else {
+            0
+        };
+        ports.max(labels.len() as i32).max(1) + 2 * self.sp.port_inset
+    }
+
+    /// Offsets from the anchor of the ports of a side `width` wide whose end labels, each
+    /// before its port or `after` it, are `labels` wide; `None` when an even spread leaves room
+    /// for them.
+    fn spread_labels(&self, width: i32, labels: &[i32], after: bool) -> Option<Vec<i32>> {
+        let n = labels.len() as i32;
+        if n < 2 || labels.iter().all(|&w| w == 0) {
+            return None;
+        }
+        // The outermost label may reach past the corner.
+        let outer = if after { labels.len() - 1 } else { 0 };
+        let slots: Vec<i32> = (labels.iter().enumerate())
+            .map(|(k, &w)| self.slot(if k == outer { 0 } else { w }))
+            .collect();
+        let widest = slots.iter().copied().max().unwrap_or(0);
+        let inset = self.sp.port_inset.min((width - n).max(0) / 2);
+        let usable = width - 2 * inset;
+        let slack = usable - slots.iter().sum::<i32>();
+        // A cluster is not grown for its ports, so its labels may not fit.
+        if widest <= usable / n || slack < 0 {
+            return None;
+        }
+        let mut at = inset - width / 2;
+        Some(
+            (slots.iter().zip(0..))
+                .map(|(&slot, k)| {
+                    let port = if after { 0 } else { slot - 1 };
+                    let slack = (i64::from(2 * k + 1) * i64::from(slack)) / i64::from(2 * n);
+                    let off = at + port + i32::try_from(slack).unwrap_or(0);
+                    at += slot;
+                    off
+                })
+                .collect(),
+        )
+    }
+
+    /// Makes room beside each element for the end labels that reach past it.
+    fn fit_end_labels(
+        &mut self,
+        segments: &[(usize, usize, usize)],
+        offsets: &[PortPair],
+        flat_offsets: &[PortPair],
+    ) {
+        let mut ends = Vec::new();
+        for (&(u, v, c), &(uo, vo)) in segments.iter().zip(offsets) {
+            let edge = self.chains[c].edge;
+            ends.extend([(u, edge, uo, true), (v, edge, vo, false)]);
+        }
+        for (f, &(uo, vo)) in self.flats.iter().zip(flat_offsets) {
+            if !f.straight {
+                ends.extend([(f.u, f.edge, uo, true), (f.v, f.edge, vo, true)]);
+            }
+        }
+        for (e, edge, off, bottom) in ends {
+            let w = self.end_label(e, edge).w;
+            if w == 0 {
+                continue;
+            }
+            let after = self.label_after(bottom);
+            let el = &mut self.elems[e];
+            let at = off + el.cross / 2;
+            if after {
+                el.after = el.after.max(w - (el.cross - 1 - at) - el.extra);
+            } else {
+                el.before = el.before.max(w - at);
             }
         }
     }
@@ -1635,13 +1788,16 @@ impl<'a, 'b> Placer<'a, 'b> {
         for f in self.flats.clone() {
             if f.straight {
                 let left = if pos[f.u] < pos[f.v] { f.u } else { f.v };
+                let labels = self.end_label(f.u, f.edge).w + self.end_label(f.v, f.edge).w;
+                let room = room.max(labels - self.sp.node_gap);
                 self.elems[left].after = self.elems[left].after.max(room);
             }
         }
         let inc = self.incident(&segments);
         let flat_ends = self.flat_ends();
-        self.fit_ports(&inc, &flat_ends);
+        self.fit_ports(&segments, &inc, &flat_ends);
         let (offsets, flat_offsets) = self.ports(&segments, &inc, &flat_ends)?;
+        self.fit_end_labels(&segments, &offsets, &flat_offsets);
         drop(phase);
         let spans: Vec<Span> = (0..self.elems.len())
             .map(|e| {
@@ -1782,6 +1938,8 @@ impl<'a, 'b> Placer<'a, 'b> {
             .iter()
             .any(|&i| self.elems[self.flats[i].u].layer + 1 == layers);
         let mut gaps = vec![0; layers.saturating_sub(1) + usize::from(below_last)];
+        // How far below its layer each gap's tracks start, past the end labels they would cross.
+        let mut track_start = vec![0; gaps.len()];
         let mut by_gap = vec![(Vec::new(), Vec::new()); gaps.len()];
         for (i, &(u, _, _)) in segments.iter().enumerate() {
             if let Some(g) = by_gap.get_mut(self.elems[u].layer) {
@@ -1825,7 +1983,41 @@ impl<'a, 'b> Placer<'a, 'b> {
             } else {
                 0
             };
-            *gap = min.max(needed);
+            // The end labels under the layer above and over the layer below.
+            let ends = segs.iter().flat_map(|&i| {
+                let (u, v, c) = segments[i];
+                let edge = self.chains[c].edge;
+                [
+                    (u, edge, port(i, true), true),
+                    (v, edge, port(i, false), false),
+                ]
+            });
+            let flat_ends = flats.iter().flat_map(|&i| {
+                let f = self.flats[i];
+                let (u, v) = (flat_port(i, true), flat_port(i, false));
+                [(f.u, f.edge, u, true), (f.v, f.edge, v, true)]
+            });
+            let labels = ends.chain(flat_ends).filter_map(|(e, edge, at, bottom)| {
+                let size = self.end_label(e, edge);
+                let span = if self.label_after(bottom) {
+                    (at, at + size.w)
+                } else {
+                    (at - size.w, at)
+                };
+                (size.h > 0).then_some((bottom, size.h, span))
+            });
+            let crossed = Crossed::new(&jogs);
+            // Without and with the tracks kept clear of the labels.
+            let (mut room, mut clear) = ([0, 0], [0, 0]);
+            for (bottom, h, span) in labels {
+                let side = usize::from(!bottom);
+                room[side] = room[side].max(h);
+                if crossed.by(span) {
+                    clear[side] = clear[side].max(h);
+                }
+            }
+            track_start[g] = clear[0];
+            *gap = min.max(room[0] + room[1]).max(clear[0] + needed + clear[1]);
         }
         let total = heights.iter().sum::<i32>() + gaps.iter().sum::<i32>();
         if total < min_main && !gaps.is_empty() {
@@ -1918,7 +2110,8 @@ impl<'a, 'b> Placer<'a, 'b> {
             points.push(real(Point::new(xu, rows[u].1)));
             if let Some(t) = track_of[i] {
                 let l = self.elems[u].layer;
-                let row = tops[l] + heights[l] + self.sp.track_gap * (t as i32 + 1);
+                let row =
+                    tops[l] + heights[l] + track_start[l] + self.sp.track_gap * (t as i32 + 1);
                 points.push(real(Point::new(xu, row)));
                 points.push(real(Point::new(xv, row)));
             }
@@ -1942,7 +2135,10 @@ impl<'a, 'b> Placer<'a, 'b> {
                 }
             } else {
                 let (xu, xv) = (flat_port(i, true), flat_port(i, false));
-                let row = tops[l] + heights[l] + self.sp.track_gap * (flat_track[i] as i32 + 1);
+                let row = tops[l]
+                    + heights[l]
+                    + track_start[l]
+                    + self.sp.track_gap * (flat_track[i] as i32 + 1);
                 vec![
                     Point::new(xu, rows[f.u].1),
                     Point::new(xu, row),

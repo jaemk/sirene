@@ -667,6 +667,81 @@ fn end_labels_stay_inside() {
     }
 }
 
+/// Labels at the ends of edges, such as multiplicities, are clear of every other text, of the
+/// nodes, and of the lines (LAYOUT-7, LAYOUT-8).
+#[test]
+fn end_labels_are_clear() {
+    let hub = "Order \"1\" --> \"0..*\" Line\nOrder \"1\" *-- \"one or more\" Customer\n\
+         Order --> Address\nOrder \"0..1\" --> \"many\" Coupon : uses\n\
+         Line \"0..*\" --> \"1\" Product : of\nCustomer \"1\" o-- \"0..*\" Address : has\n";
+    let pair = "A \"1\" --> \"1..*\" B : buys many\nA \"at least one\" <|-- \"x\" C\n";
+    let nested =
+        "namespace N {\nclass A\nclass B\n}\nA \"1\" --> \"*\" B : has\nB \"1\" --> \"0..*\" C\n";
+    let overlap =
+        |a: (Pt, Pt), b: (Pt, Pt)| a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y;
+    for body in [hub, pair, nested] {
+        for dir in ["TB", "LR", "BT", "RL"] {
+            let src = format!("classDiagram\ndirection {dir}\n{body}");
+            let chart = crate::diagram::lower(&src).diagram.into_graph();
+            let s = flowchart(&chart, &Approx, &Theme::LIGHT).unwrap();
+            let mut texts = Vec::new();
+            for e in &s.elements {
+                if let Primitive::Text { text, center, .. } = &e.primitive {
+                    let half = Pt::new(Approx.width(text, Theme::LIGHT.font_size) / 2.0, 7.0);
+                    let at =
+                        |sign: f32| Pt::new(center.x + sign * half.x, center.y + sign * half.y);
+                    texts.push((text, (at(-1.0), at(1.0))));
+                }
+            }
+            for (i, (a, box_a)) in texts.iter().enumerate() {
+                for (b, box_b) in &texts[i + 1..] {
+                    assert!(!overlap(*box_a, *box_b), "{src}: `{a}` is over `{b}`");
+                }
+            }
+            let ends: Vec<&String> = (chart.edges.iter())
+                .flat_map(|e| [&e.start_label, &e.end_label])
+                .flatten()
+                .map(|l| &l.text)
+                .collect();
+            for (text, area) in texts.iter().filter(|(t, _)| ends.contains(t)) {
+                for e in &s.elements {
+                    let Primitive::Path {
+                        segments,
+                        fill,
+                        stroke,
+                        ..
+                    } = &e.primitive
+                    else {
+                        continue;
+                    };
+                    let points = shapes::flatten(segments);
+                    for w in points.windows(2) {
+                        let (lo, hi) = (
+                            Pt::new(w[0].x.min(w[1].x), w[0].y.min(w[1].y)),
+                            Pt::new(w[0].x.max(w[1].x), w[0].y.max(w[1].y)),
+                        );
+                        // Edges run along the axes but for their corners.
+                        let line = matches!(e.owner, Owner::Edge(_)) && stroke.is_some();
+                        assert!(
+                            !(line && overlap(*area, (lo, hi))),
+                            "{src}: a line is over `{text}`"
+                        );
+                    }
+                    if fill.is_some() && !matches!(e.owner, Owner::Cluster(_)) {
+                        let at = |f: fn(f32, f32) -> f32, from: f32| {
+                            points.iter().fold(Pt::new(from, from), |m, p| {
+                                Pt::new(f(m.x, p.x), f(m.y, p.y))
+                            })
+                        };
+                        let bounds = (at(f32::min, f32::MAX), at(f32::max, f32::MIN));
+                        assert!(!overlap(*area, bounds), "{src}: `{text}` is covered");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A line wider than the margin, with the markers that scale with it, stays inside
 /// (DISPLA-1), and no line is wider than 32px (DISPLA-6).
 #[test]

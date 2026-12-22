@@ -9,7 +9,7 @@ use sirene_core::Severity;
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::decor::{Banner, Decorations, HAlign, Legend, VAlign};
 use sirene_core::diagram::{self, Diagram};
-use sirene_core::scene::{Approx, Primitive, Scene, Theme};
+use sirene_core::scene::{Approx, Primitive, Scene, Segment, TextMetrics as _, Theme};
 
 fn fixture(dir: &str, name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -422,7 +422,7 @@ mod drawing {
     #[test]
     fn creole_sets_style_color_and_lists() {
         let s = scene(
-            "@startuml\nlegend\n**b** //i// <color:red>r</color> plain\n* one\n** two\n# n\nend legend\nA -> B : msg\n@enduml\n",
+            "@startuml\nlegend\n**b** //i// <color:red>r</color> plain\n* one\n** two\n# n\n* **strong** item\nend legend\nA -> B : msg\n@enduml\n",
         );
         let style = |text: &str| {
             s.elements
@@ -446,6 +446,53 @@ mod drawing {
         assert!(shown.contains(&"\u{2022} one"), "{shown:?}");
         assert!(shown.contains(&"\u{2022} two"), "{shown:?}");
         assert!(shown.contains(&"1. n"), "{shown:?}");
+        // The bullet is not in the style of the text after it.
+        assert!(!style("\u{2022}").0.bold && style("strong").0.bold);
+    }
+
+    /// A timing message's label is beside its arrow, whichever way that goes.
+    #[test]
+    fn timing_message_labels_are_clear_of_the_arrow() {
+        for (label, down) in [("sent", true), ("back", false)] {
+            let (from, to) = if down { ("A", "B") } else { ("B", "A") };
+            let s = scene(&format!(
+                "@startuml\nrobust A\nrobust B\n@0\nA is On\nB is On\n@100\nA is Off\n\
+                 B is Off\n{from}@20 -> {to}@80 : {label}\n@enduml\n"
+            ));
+            // The arrow is the one slanted line that is not part of a head.
+            let slanted = |segments: &[Segment]| match segments {
+                [Segment::Move(a), Segment::Line(b)] => {
+                    ((a.x - b.x).abs() > 1.0 && (a.y - b.y).abs() > 1.0).then_some((*a, *b))
+                }
+                _ => None,
+            };
+            let (a, b) = s
+                .elements
+                .iter()
+                .find_map(|e| match &e.primitive {
+                    Primitive::Path { segments, .. } => slanted(segments),
+                    _ => None,
+                })
+                .expect("the arrow is drawn");
+            assert_eq!(b.y > a.y, down);
+            let (center, size) = s
+                .elements
+                .iter()
+                .find_map(|e| match &e.primitive {
+                    Primitive::Text {
+                        text, center, size, ..
+                    } if text == label => Some((*center, *size)),
+                    _ => None,
+                })
+                .expect("the label is drawn");
+            let left = center.x - Approx.width(label, size) / 2.0;
+            let line = a.y + (b.y - a.y) * (left - a.x) / (b.x - a.x);
+            assert_eq!(
+                center.y < line,
+                down,
+                "`{label}` at {center:?} on {a:?} {b:?}"
+            );
+        }
     }
 
     #[test]

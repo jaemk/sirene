@@ -624,7 +624,8 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
             let mx = (a.x + b.x) / 2.0;
             let my = (a.y + b.y) / 2.0;
             // A formula is centered in the gap between the two signals, which was grown to
-            // hold it; plain text hangs above the arrow's middle.
+            // hold it, right of the arrow there; plain text starts at the arrow's middle, on
+            // the side the arrow does not go to.
             let in_gap = index
                 .get(m.from.as_str())
                 .zip(index.get(m.to.as_str()))
@@ -633,11 +634,15 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
                     let (a, b) = (f.min(t), f.max(t));
                     (rows[a].y + rows[a].h + rows[b].y) / 2.0
                 });
-            let ly = match in_gap {
-                Some(gap) if p.math_h(&m.label, small).is_some() => gap,
-                _ => p.trail(&m.label, my - lh / 2.0, small),
+            let (lx, ly) = match (in_gap, p.math_h(&m.label, small)) {
+                (Some(gap), Some(h)) => {
+                    let at = |y: f32| a.x + dir.0 * ((y - a.y) / dir.1).clamp(0.0, 1.0);
+                    (at(gap - h / 2.0).max(at(gap + h / 2.0)), gap)
+                }
+                _ if dir.0 * dir.1 < 0.0 => (mx, my + lh / 2.0),
+                _ => (mx, p.trail(&m.label, my - lh / 2.0, small)),
             };
-            p.text_at(&m.label, mx + 4.0, ly, small, theme.text);
+            p.text_at(&m.label, lx + 4.0, ly, small, theme.text);
         }
     }
 

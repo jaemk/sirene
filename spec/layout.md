@@ -98,11 +98,18 @@ would not fit. An edge reaching a node inside a cluster, or the cluster itself, 
 cluster border at its own port on the corresponding side. A narrow cluster side reduces the
 requested port inset to make room for its ports.
 
+A label at an edge's end (`EdgeSpec::ends`, a multiplicity) is beside its port, on the left of a
+line that leaves its node downward and turned with the direction otherwise. The ports of a side
+with such labels are far enough apart for them, the node grows when they do not fit, and the
+outermost label may reach past the corner, where the node keeps its neighbors away. A cluster does
+not grow for them. Test: `end_labels_are_clear` in `scene/tests.rs`.
+
 ## LAYOUT-8 Routes
 
 Routes are orthogonal. Between two ranks a route runs along the main axis and turns at most once
 onto a cross-axis track in the gap; gaps grow to fit their tracks. Tracks are ordered so a route
-does not run along another route's segment. In a gap of up to 1,000 turning routes a route also
+does not run along another route's segment. A gap is at least as tall as the end labels in it, and
+its tracks start past those a route's cross-axis part would run over. In a gap of up to 1,000 turning routes a route also
 turns before crossing another's cross-axis part where it can; past that, only shared columns
 order the tracks. A route takes the lowest free track that order allows, or a new track once 64
 tracks it tried are taken, so a large gap costs time near linear in its routes (LANGS-8). A route starts on its source's border, ends on its

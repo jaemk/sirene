@@ -41,6 +41,10 @@ pub const CONFIG: Config = Config {
     },
 };
 
+/// The room beside an end label's text: its distance from the line and the node, and a little
+/// space on its far side.
+const END_ROOM: Pt = Pt::new(16.0, 12.0);
+
 /// Space around the drawing.
 const MARGIN: f32 = 16.0;
 /// Length of a pointed arrowhead.
@@ -254,6 +258,19 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
     fn edge_label(&self, label: &Label) -> Option<Size> {
         let (tw, th) = self.text_size(&self.label_lines(label, None));
         (tw > 0.0).then(|| Size::new(cells(tw + 8.0), cells(th + 4.0)))
+    }
+
+    fn end_label(&self, label: &Label) -> Size {
+        let (w, h) = end_label_size(
+            self.metrics,
+            &self.formulas,
+            self.theme,
+            &plantuml_runs(label),
+        );
+        if w == 0.0 {
+            return Size::default();
+        }
+        Size::new(cells(w + END_ROOM.x), cells(h + END_ROOM.y))
     }
 
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
@@ -535,6 +552,21 @@ impl Compartments {
 
 fn subgraph_title(s: &Subgraph) -> String {
     s.title.lines().join(" ").trim().to_owned()
+}
+
+/// The size of the lines of a label beside an edge's end.
+fn end_label_size(
+    metrics: &(impl TextMetrics + ?Sized),
+    formulas: &Formulas,
+    theme: &Theme,
+    lines: &[Vec<Span>],
+) -> (f32, f32) {
+    let (w, h) = mathtext::block_size(metrics, formulas, theme, lines);
+    if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+        (w, h)
+    } else {
+        (w, lines.len() as f32 * theme.line_height)
+    }
 }
 
 /// The lines of a label of a compartment node's title or an end of an edge: its runs, whose
@@ -1456,25 +1488,20 @@ impl Painter<'_> {
         for (label, tip, toward) in ends {
             if let Some(l) = label {
                 let d = unit(tip, toward);
-                // Back from the end, past any marker, and off to one side of the line.
-                let at = Pt::new(
-                    tip.x + d.x * 22.0 - d.y * 12.0,
-                    tip.y + d.y * 22.0 + d.x * 12.0,
-                );
                 let spans = plantuml_runs(l);
-                let (w, th) =
-                    mathtext::block_size(self.metrics, &self.formulas, self.theme, &spans);
-                // Clear of the line on the side it leans to.
-                let shift = if d.y.abs() > d.x.abs() {
-                    Pt::new(-d.y.signum() * w / 2.0, 0.0)
+                let (w, h) = end_label_size(self.metrics, &self.formulas, self.theme, &spans);
+                // Back from the end and off to one side of the line, past any marker, in the
+                // room `Measure::end_label` asks for.
+                let center = if d.y.abs() > d.x.abs() {
+                    Pt::new(
+                        tip.x + d.x * 22.0 - d.y.signum() * (12.0 + w / 2.0),
+                        tip.y + d.y.signum() * (10.0 + h / 2.0),
+                    )
                 } else {
-                    Pt::new(0.0, d.x.signum() * self.theme.line_height / 2.0)
-                };
-                let center = Pt::new(at.x + shift.x, at.y + shift.y);
-                let h = if spans.iter().any(|l| l.iter().any(|s| s.math)) {
-                    th
-                } else {
-                    spans.len() as f32 * self.theme.line_height
+                    Pt::new(
+                        tip.x + d.x.signum() * (8.0 + w / 2.0),
+                        tip.y + d.y * 22.0 + d.x.signum() * (6.0 + h / 2.0),
+                    )
                 };
                 reach.add(center, w / 2.0 + Reach::PAD, h / 2.0 + Reach::PAD);
                 self.lines(owner, &spans, center, self.theme.text);

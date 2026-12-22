@@ -30,6 +30,7 @@ fn edge(from: usize, to: usize) -> EdgeSpec {
         to: Item::Node(to),
         min_len: 1,
         label: None,
+        ends: Default::default(),
         constraint: true,
         ports: [None; 2],
         anchors: [None; 2],

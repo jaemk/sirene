@@ -80,7 +80,8 @@ the state shapes, which reuse the flowchart shapes `sm-circ`, `fr-circ`, `fork`,
 diamond are one character. Compartments (`Node::sections`, rows of cells aligned in columns),
 end markers (`Arrow::Triangle`, `Diamond`, `HollowDiamond`, and the crow's feet `ZeroOne`, `One`,
 `ZeroMany`, `OneMany`), and end labels (`Edge::start_label`, `Edge::end_label`) came with class
-diagrams. End labels take no room in the layout. In ASCII the crow's feet are `?` (zero or one),
+diagrams. The layout keeps room for end labels (LAYOUT-7, LAYOUT-8), except in ASCII, where they
+are written beside the line. In ASCII the crow's feet are `?` (zero or one),
 `1`, `*` (zero or more), and `+` (one or more).
 
 `diagram::Kind::of` is a PlantUML kind for a source with an `@start...` line, `Kind::Dot` for one
