@@ -13,7 +13,8 @@ sirene update                 replace sirene with the latest release
 ```
 
 `svg`, `png`, `ascii`, `text`, `check`, `lsp`, and `completions` never open a window, and work in a build without the GUI.
-With `-`, they read stdin; `svg`, `png`, `ascii`, and `text` also read stdin with no FILE.
+`svg`, `png`, `ascii`, `text`, and `check` read stdin with `-`; all but `check` also read it with
+no FILE.
 
 ## Languages
 
@@ -196,7 +197,7 @@ skipped with one warning per file.
 
 ## LaTeX formulas
 
-`sirene svg|png|ascii|check FILE.tex` reads one formula: a bare formula, or one wrapped in
+`sirene svg|png|ascii|text|check FILE.tex` reads one formula: a bare formula, or one wrapped in
 `$$...$$`, `$...$`, `\[...\]`, `\(...\)`, or a `displaymath` or `math` environment. `equation`,
 `align`, `gather`, and the other math environments are passed through. `%` starts a comment. A
 file with `\documentclass` or `\begin{document}` is refused with `full LaTeX documents are not

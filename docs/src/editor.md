@@ -43,6 +43,26 @@ spacing, and statement order are kept, and secondary-z undoes it.
 New nodes get the first unused id of `A` to `Z`, then `n1`, `n2`, ..., and are appended at the
 end of the document (or of the subgraph they were added in).
 
+## Diagrams other than flowcharts
+
+Flowcharts take every edit on this page. These take some of them:
+
+| Diagram | Edits on the drawing |
+|---|---|
+| [Sequence](sequence.md) | add, rename, move, and delete participants and messages; set message arrows |
+| [State](state.md) | add, rename, connect, and delete states and transitions; drag a state into a composite state |
+| [Class](class.md) | add, rename, connect, and delete classes and relations; set relation kinds; add and remove members |
+| [ER](er.md) | add, rename, connect, and delete entities and relationships; set cardinalities |
+| [Requirement](requirement.md) | add, rename, connect, and delete requirements, elements, and relationships; set relationship types |
+| [Mindmap](mindmap.md) | add, rename, and delete nodes |
+| [Timeline](timeline.md) | add, rename, and delete time periods and events |
+| [Pie](pie.md), [quadrant](quadrant.md), [journey](journey.md), [gantt](gantt.md), [kanban](kanban.md), [packet](packet.md) | add, rename, and delete slices, points, tasks, cards and columns, or fields |
+| [DOT](dot.md) | add, rename, connect, and delete nodes and edges |
+| [PlantUML](plantuml.md) use case, component, and deployment | add, rename, connect, and delete elements and links |
+
+The others are edited in the source pane, with the drawing following. An edit a diagram does not
+take is disabled in the menus, with the reason.
+
 ## The right-click menu
 
 Right-click the drawing for a menu of what applies to the selection, or to what is under the
