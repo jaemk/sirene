@@ -667,6 +667,43 @@ fn end_labels_stay_inside() {
     }
 }
 
+/// Edges below an actor stop at its name instead of running through it (MUSE-8).
+#[test]
+fn edges_are_clear_of_actor_names() {
+    for src in [
+        "@startuml\nactor User\nrectangle Web\nUser --> Web\n@enduml",
+        "@startuml\nactor User\nrectangle Web\nUser <-- Web\n@enduml",
+        "usecase-beta\ndirection TB\nactor User\nWeb(Browse)\nUser --> Web\n",
+        "usecase-beta\ndirection BT\nactor User\nWeb(Browse)\nWeb --> User\n",
+    ] {
+        let chart = crate::diagram::lower(src).diagram.into_graph();
+        let s = flowchart(&chart, &Approx, &Theme::LIGHT).unwrap();
+        let name = (s.elements.iter())
+            .find_map(|e| match &e.primitive {
+                Primitive::Text { text, center, .. } if text == "User" => Some(*center),
+                _ => None,
+            })
+            .expect(src);
+        let mut lines = 0;
+        for e in &s.elements {
+            let Primitive::Path { segments, .. } = &e.primitive else {
+                continue;
+            };
+            for w in shapes::flatten(segments).windows(2) {
+                lines += 1;
+                let (top, bottom) = (w[0].y.min(w[1].y), w[0].y.max(w[1].y));
+                let (left, right) = (w[0].x.min(w[1].x), w[0].x.max(w[1].x));
+                let over = left < name.x + 5.0
+                    && right > name.x - 5.0
+                    && top < name.y + 5.0
+                    && bottom > name.y - 5.0;
+                assert!(!over, "{src}: {w:?} crosses the name at {name:?}");
+            }
+        }
+        assert!(lines > 0, "{src}");
+    }
+}
+
 /// Labels at the ends of edges, such as multiplicities, are clear of every other text, of the
 /// nodes, and of the lines (LAYOUT-7, LAYOUT-8).
 #[test]

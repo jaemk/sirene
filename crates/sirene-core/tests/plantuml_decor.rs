@@ -486,12 +486,25 @@ mod drawing {
                 })
                 .expect("the label is drawn");
             let left = center.x - Approx.width(label, size) / 2.0;
-            let line = a.y + (b.y - a.y) * (left - a.x) / (b.x - a.x);
-            assert_eq!(
-                center.y < line,
-                down,
+            let right_of = |y: f32| left > a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+            assert!(
+                right_of(center.y - size / 2.0) && right_of(center.y + size / 2.0),
                 "`{label}` at {center:?} on {a:?} {b:?}"
             );
+            // No line along the axis, such as a signal's level or the rule, crosses it.
+            for e in &s.elements {
+                let Primitive::Path { segments, .. } = &e.primitive else {
+                    continue;
+                };
+                for w in segments.windows(2) {
+                    let [Segment::Move(p) | Segment::Line(p), Segment::Line(q)] = w else {
+                        continue;
+                    };
+                    if p.y == q.y && p.x.min(q.x) < center.x && p.x.max(q.x) > center.x {
+                        assert!((p.y - center.y).abs() > size / 2.0, "{p:?} {q:?}");
+                    }
+                }
+            }
         }
     }
 
