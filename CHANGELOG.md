@@ -47,6 +47,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Labels at the ends of an edge (multiplicities such as `"1" --> "0..*"`, DOT `headlabel`) no longer run under the edge's label, into each other, or across lines: the layout keeps room for them.
+- A quadrant chart's point names no longer cover each other, other points, or the labels: a name moves above or beside its point.
 - An edge below an actor stops at the actor's name instead of running through it.
 - The label of a PlantUML timing message is beside its arrow in a lane of its own, clear of the signals' lines, and the bullet of a list item in a legend is not in the style of the bold or underlined text after it.
 - PlantUML `%newline()` breaks the line inside its message, label, or note instead of cutting the statement in two.
