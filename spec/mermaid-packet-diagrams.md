@@ -40,7 +40,8 @@ limit applies to parsed diagrams; callers constructing `Packet` directly control
 
 Each row is `bits_per_row` bits of at least 32 pixels wide and 32 pixels high, 5 pixels apart.
 Bit cells widen when a glyph would not fit, and rows grow to fit wrapped labels. Each field's
-part in a row is a box in the node colors across its bits, with its label wrapped inside. With `show_bits`, the
+part in a row is a box in the node colors across its bits, with its label wrapped inside, in the
+size of the bit numbers when a word would otherwise break, as are fields as narrow (`a_word_that_only_fits_small_is_drawn_small`). With `show_bits`, the
 first and last bit numbers sit over their bits above the box. The title is centered above. A
 field's boxes, labels, and bit numbers are owned by `Owner::Node` of its index (WYSIWY-28); the
 title by the diagram. Tests: `drawing`.

@@ -1280,7 +1280,12 @@ impl Painter<'_> {
         reach: &mut Reach,
     ) {
         points.dedup();
-        straighten(&mut points);
+        // An end on a field or a compass point stays on it.
+        let outlines: [&[Pt]; 2] = [0, 1].map(|end| {
+            let fixed = e.rows[end].is_some() || e.ports[end].is_some();
+            if fixed { &[] } else { [from, to][end] }
+        });
+        straighten(&mut points, outlines);
         if points.len() < 2 {
             return;
         }
@@ -1406,17 +1411,30 @@ enum Mark {
     Hollow,
 }
 
-/// Removes a jog shorter than `NUDGE` between parallel runs at either end of a route, by moving
-/// the end run onto the line of the run before it, so near-aligned nodes connect straight.
-fn straighten(points: &mut Vec<Pt>) {
-    let jog = |p: &[Pt], a: usize, b: usize, c: usize, d: usize| {
+/// Removes a short jog between parallel runs at either end of a route, by moving the end run onto
+/// the line of the run before it, so near-aligned nodes connect straight. `from` and `to` are the
+/// outlines of the shapes at the ends: the wider one is across the run, the longer the jog may be.
+/// An empty outline allows the least.
+fn straighten(points: &mut Vec<Pt>, [from, to]: [&[Pt]; 2]) {
+    let jog = |p: &[Pt], [a, b, c, d]: [usize; 4], outline: &[Pt]| {
         let shift = Pt::new(p[b].x - p[c].x, p[b].y - p[c].y);
         let parallel = unit(p[a], p[b]) == unit(p[c], p[d]);
-        (parallel && shift.x.hypot(shift.y) < NUDGE).then_some(shift)
+        let across = |of: fn(&Pt) -> f32| {
+            let (lo, hi) = (outline.iter().map(of))
+                .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            (hi - lo).max(0.0)
+        };
+        let size = if shift.x.abs() > shift.y.abs() {
+            across(|p| p.x)
+        } else {
+            across(|p| p.y)
+        };
+        let limit = (size * NUDGE_SHARE).clamp(NUDGE, MAX_NUDGE);
+        (parallel && shift.x.hypot(shift.y) < limit).then_some(shift)
     };
     let n = points.len();
     if n >= 4
-        && let Some(s) = jog(points, n - 4, n - 3, n - 2, n - 1)
+        && let Some(s) = jog(points, [n - 4, n - 3, n - 2, n - 1], to)
     {
         for p in &mut points[n - 2..] {
             *p = Pt::new(p.x + s.x, p.y + s.y);
@@ -1425,7 +1443,7 @@ fn straighten(points: &mut Vec<Pt>) {
     }
     let n = points.len();
     if n >= 4
-        && let Some(s) = jog(points, 3, 2, 1, 0)
+        && let Some(s) = jog(points, [3, 2, 1, 0], from)
     {
         for p in &mut points[..2] {
             *p = Pt::new(p.x + s.x, p.y + s.y);
@@ -1507,8 +1525,11 @@ const DIAMOND: f32 = 16.0;
 /// How far back from the end a crow's-foot marker reaches.
 const CROW: f32 = 22.0;
 
-/// The longest jog `straighten` removes.
+/// The longest jog `straighten` removes: this share of the shape's size across the run, from
+/// `NUDGE` to `MAX_NUDGE`.
+const NUDGE_SHARE: f32 = 0.1;
 const NUDGE: f32 = 2.0;
+const MAX_NUDGE: f32 = 6.0;
 
 /// Moves the end `end` of the segment from `prev` along its direction onto `boundary`.
 fn clip(prev: Pt, end: Pt, boundary: &[Pt]) -> Pt {

@@ -26,6 +26,12 @@ fn label_lines(px: &Px<'_, impl TextMetrics>, label: &str, max: f32) -> Vec<Vec<
     wrap_words(px, &Label::plain(label).spans(), max)
 }
 
+/// The lines of a field's block, and whether they are in the small size of the bit numbers.
+struct Block {
+    lines: Vec<Vec<Span>>,
+    small: bool,
+}
+
 /// `lines` broken at spaces to fit `max` as [`Px::wrap`] breaks them, then each word still
 /// wider than `max` broken between characters. A formula is never broken. Each character is
 /// measured once, so a long word costs linear time. Shared by the kinds that draw text in
@@ -172,13 +178,37 @@ pub fn packet(packet: &Packet, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         .fold(BIT_W, f32::max);
     let row_w = packet.bits_per_row.max(1) as f32 * bit_w;
     let numbers_h = if packet.show_bits { NUMBERS_H } else { 0.0 };
-    let wrapped: Vec<Vec<Vec<Vec<Span>>>> = rows
+    let small_theme = theme.with_font_size(small);
+    let small_px = Px::new(metrics, &small_theme);
+    let fits = |label: &str, size: f32, max: f32| {
+        let width = |w: &str| metrics.styled_width(w, size, TextStyle::default());
+        label.split_whitespace().all(|w| width(w) <= max)
+    };
+    let max_width = |bits: u32| bits as f32 * bit_w - 4.0;
+    // A word that only fits its bits in the small size is not broken, and neither it nor another
+    // field as narrow stands out: they are all small.
+    let small_bits = (rows.iter().flatten())
+        .map(|b| (b.end - b.start + 1, b))
+        .filter(|(bits, b)| {
+            let max = max_width(*bits);
+            !fits(&b.label, fs, max) && fits(&b.label, small, max)
+        })
+        .map(|(bits, _)| bits)
+        .max()
+        .unwrap_or(0);
+    let wrapped: Vec<Vec<Block>> = rows
         .iter()
         .map(|row| {
             row.iter()
                 .map(|b| {
                     let bits = b.end - b.start + 1;
-                    label_lines(&px, &b.label, bits as f32 * bit_w - 4.0)
+                    let max = max_width(bits);
+                    let small = bits <= small_bits;
+                    let px = if small { &small_px } else { &px };
+                    Block {
+                        lines: label_lines(px, &b.label, max),
+                        small,
+                    }
                 })
                 .collect()
         })
@@ -187,7 +217,10 @@ pub fn packet(packet: &Packet, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         .iter()
         .map(|row| {
             row.iter()
-                .map(|lines| lines.len() as f32 * lh + 4.0)
+                .map(|b| {
+                    let lh = if b.small { small_theme.line_height } else { lh };
+                    b.lines.len() as f32 * lh + 4.0
+                })
                 .fold(ROW_H, f32::max)
         })
         .collect();
@@ -225,7 +258,7 @@ pub fn packet(packet: &Packet, metrics: &impl TextMetrics, theme: &Theme) -> Sce
     let mut row_top = top;
     for ((row, lines), &row_height) in rows.iter().zip(&wrapped).zip(&heights) {
         let y = row_top + numbers_h;
-        for (b, lines) in row.iter().zip(lines) {
+        for (b, block) in row.iter().zip(lines) {
             // A field's blocks are owned by `Owner::Node` of its index (WYSIWY-28).
             let field = (packet.fields).partition_point(|f| f.end < b.start);
             let owner = Owner::Node(field);
@@ -238,7 +271,13 @@ pub fn packet(packet: &Packet, metrics: &impl TextMetrics, theme: &Theme) -> Sce
                 h: row_height,
             };
             p.path(owner, rect(bx), Some(theme.node_fill), stroke);
-            p.lines(owner, lines, bx.center(), theme.text);
+            if block.small {
+                let mut small = Painter::new(&small_theme, metrics);
+                small.lines(owner, &block.lines, bx.center(), theme.text);
+                p.elements.append(&mut small.elements);
+            } else {
+                p.lines(owner, &block.lines, bx.center(), theme.text);
+            }
             if packet.show_bits {
                 // The first bit's number over its cell, and the last's over its own.
                 let ny = y - NUMBERS_H / 2.0;
@@ -327,6 +366,31 @@ mod tests {
             assert!(center.x + width / 2.0 <= MARGIN + BIT_W);
             assert!(center.y >= MARGIN && center.y <= scene.height - MARGIN);
         }
+    }
+
+    #[test]
+    fn a_word_that_only_fits_small_is_drawn_small() {
+        let field = |start, end, label: &str| Field {
+            start,
+            end,
+            label: label.into(),
+        };
+        let packet = Packet {
+            fields: vec![field(0, 0, "URG"), field(1, 1, "A"), field(2, 9, "Port")],
+            ..Packet::default()
+        };
+        // A letter is 0.6 of the size: at 14 `URG` takes 25.2 of the 28 in a cell, at 17 30.6.
+        let at = |size: f32| {
+            let scene = super::packet(&packet, &Approx, &Theme::LIGHT.with_font_size(size));
+            ["URG", "A", "Port"].map(|label| {
+                (scene.elements.iter()).find_map(|e| match &e.primitive {
+                    Primitive::Text { text, size, .. } if text == label => Some(*size),
+                    _ => None,
+                })
+            })
+        };
+        assert_eq!(at(14.0), [Some(14.0); 3]);
+        assert_eq!(at(17.0), [Some(13.0), Some(13.0), Some(17.0)]);
     }
 
     #[test]

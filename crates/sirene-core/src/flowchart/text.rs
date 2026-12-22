@@ -1,5 +1,8 @@
 //! Text decoding helpers for lowering: labels, styles, metadata, and click arguments.
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use super::model::{Label, Style};
 use crate::theme::strip_yaml_comment;
 
@@ -20,7 +23,63 @@ pub(crate) fn unquote(token: &str) -> &str {
 /// italic (making the label markdown), and other HTML tags are dropped.
 pub(crate) fn label(raw: &str, markdown: bool) -> Label {
     let (text, emphasis) = replace_html(raw, !markdown);
-    decode_lines(&text, markdown || emphasis)
+    decode_lines(&drop_icons(&text), markdown || emphasis)
+}
+
+/// The Font Awesome icons in `s` as Mermaid finds them (`fa:fa-car`, `fab:fa-github`), each with
+/// where it is and the name after `fa-`.
+pub(crate) fn icons(s: &str) -> Vec<(Range<usize>, &str)> {
+    let mut out: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = s[from..].find(":fa-") {
+        let colon = from + i;
+        from = colon + ":fa-".len();
+        let head = &s[..colon];
+        let start = head
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric())
+            .len();
+        let len = s[from..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+            .unwrap_or(s.len() - from);
+        let prefix = matches!(
+            &s[start..colon],
+            "fa" | "fab" | "fak" | "fal" | "far" | "fas"
+        );
+        if prefix && len > 0 {
+            out.push((start..from + len, &s[from..from + len]));
+        }
+        from += len;
+    }
+    out
+}
+
+/// `text` without its icons, which are not drawn. A line of icons only is dropped, and a label of
+/// icons only is their names.
+fn drop_icons(text: &str) -> Cow<'_, str> {
+    if icons(text).is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let found = icons(line);
+        let mut out = String::new();
+        let mut from = 0;
+        for (r, _) in &found {
+            out.push_str(&line[from..r.start]);
+            // The icon goes with the space after it.
+            let rest = &line[r.end..];
+            from = r.end + (rest.len() - rest.trim_start_matches(' ').len());
+        }
+        out.push_str(&line[from..]);
+        if found.is_empty() || !out.trim().is_empty() {
+            lines.push(out);
+        }
+    }
+    if lines.iter().all(|l| l.trim().is_empty()) {
+        let names = icons(text).into_iter().map(|(_, n)| n.replace('-', " "));
+        return Cow::Owned(names.collect::<Vec<_>>().join(" "));
+    }
+    Cow::Owned(lines.join("\n"))
 }
 
 /// Like [`label`], but `<br>` is the only tag read: the label's text as written.
@@ -618,6 +677,23 @@ mod tests {
         assert_eq!(label("<bx>", false).text, "<bx>");
         assert!(label("x", true).markdown);
         assert!(!label("x", false).markdown);
+    }
+
+    #[test]
+    fn leaves_out_icons() {
+        let of = |raw: &str| label(raw, false).text;
+        assert_eq!(of("fa:fa-car Car"), "Car");
+        assert_eq!(of("A fa:fa-camera-retro perhaps?"), "A perhaps?");
+        assert_eq!(of("1051 AAA fab:fa-check"), "1051 AAA");
+        assert_eq!(of("fa:fa-car<br>Car"), "Car");
+        assert_eq!(of("Car<br><br>Go"), "Car\n\nGo");
+        // Nothing else to show: the icon's name.
+        assert_eq!(of("fa:fa-camera-retro"), "camera retro");
+        assert_eq!(of("fa:fa-car fas:fa-user"), "car user");
+        assert_eq!(label("fa:fa-ban **no**", true).text, "**no**");
+        for text in ["sofa:fa-x", "x:fa-car", "fa:fa-", "fa:car", ":fa-car"] {
+            assert_eq!(of(text), text);
+        }
     }
 
     #[test]

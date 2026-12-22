@@ -75,7 +75,11 @@ A label is text plus a markdown flag.
 - In a label that is not markdown, a `<b>` or `<strong>` with a closing tag after it is bold and
   `<i>` or `<em>` italic (the label becomes markdown, with `**` and `*` around the text), and
   `<a>`, `<span>`, `<u>`, and the other presentational tags listed in `DROPPED_TAGS` (text.rs) are
-  dropped. Other `<...>` text is kept. `fa:` icons are text. Tests: `reads_html_tags`.
+  dropped. Other `<...>` text is kept. Tests: `reads_html_tags`.
+- Font Awesome icons (`fa:`, `fab:`, `fak:`, `fal:`, `far:`, or `fas:`, then `fa-name`) are dropped
+  with the spaces after them, and a line of icons only with its break. A label of icons only is
+  their names, with spaces for `-`. Each is a warning in the kinds whose labels have formulas
+  (LEMB-1). Tests: `leaves_out_icons`, `icons_are_warnings`.
 - Entity codes are decoded: the HTML 4 names (`#copy;`, `#hearts;`, ...) and `apos`, and decimal
   `#NNN;`, and the same as HTML entities (`&nbsp;`, `&rarr;`, `&#9829;`, `&#x2665;`). Unknown
   codes are kept verbatim. Tests: `decodes_entities`, `has_the_html4_set`.
