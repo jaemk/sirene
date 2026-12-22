@@ -27,7 +27,7 @@ mod draw;
 mod error;
 mod expander;
 #[cfg(feature = "math")]
-mod fonts;
+pub(crate) mod fonts;
 #[cfg(feature = "math")]
 mod formula;
 mod functions;
@@ -45,7 +45,7 @@ mod limits;
 mod macros_data;
 mod metrics;
 #[rustfmt::skip]
-mod metrics_data;
+pub(crate) mod metrics_data;
 mod options;
 mod parser;
 mod style;

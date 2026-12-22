@@ -10,6 +10,8 @@ mod equation;
 mod eventmodel;
 mod expanded;
 #[cfg(feature = "png")]
+mod fallback;
+#[cfg(feature = "png")]
 pub mod font;
 mod gantt;
 mod git;

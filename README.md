@@ -27,7 +27,8 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
 * Three outputs: SVG and PNG for documents, text for terminals, READMEs, and code comments
   (plain ASCII, or box-drawing characters with `sirene text`).
 * One binary: no browser, Node, or network needed to render. PNG text uses embedded fonts, so
-  images are the same on every machine.
+  images are the same on every machine; installed fonts are used only for characters those lack,
+  such as Chinese and emoji.
 * Scripts and CI: `sirene check` exits 1 on errors, `svg` and `png` render the diagram blocks in
   Markdown files, and `--watch` renders again on each change.
 * Editor integration: `sirene lsp` is a Language Server for any editor, with completion, hover,

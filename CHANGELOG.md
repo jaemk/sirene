@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML text reads Creole everywhere: bold, italic, and `<color:red>` in sequence text and class members, colors in other labels, and headings, lists, and table rows in labels and notes, whose lines are aligned at their left. `<U+2713>` and `<:1f600:>` are characters.
 - PlantUML sequence diagrams: colors of participants, arrows, activation bars, notes, and frames, `bold`, `dashed`, and `dotted` arrows, participant stereotypes, and `&` before a message or note to draw it in the row of the one before it.
 - Colors of PlantUML notes in class, state, component, and activity diagrams (`note right of A #red`, `skinparam noteBackgroundColor`), and of activity tests, loops, partitions, and swimlanes (`#pink:if (a)`, `partition #cyan P`).
+- PNGs draw characters the embedded font lacks: arrows, relations, and check marks in the embedded formula fonts, and Chinese, Japanese, Korean, Hebrew, emoji, and others in an installed font. They were empty boxes. `sirene png`, the app, and the JavaScript library warn about characters no font has, and `scene::png::missing_glyphs` lists them.
 - Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
 - `sirene lsp` renames nodes, clusters, participants, and git branches, and highlights a name's mentions. A rename that would change the diagram is refused. `sirene_core::ide::rename` and `renamable` do the same.
 
@@ -44,6 +45,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Font Awesome icons in labels (`fa:fa-car Car`) are left out with a warning instead of printed as text; a label with nothing else shows the icon's name.
 - Edges between shapes a few pixels out of line are drawn straight instead of with a small bend.
 - Railroad rule names no longer touch the drawing's left edge, and a packet field's word that is a little too long for its bits is drawn smaller instead of broken.
+- With `--font`, a character the font lacks no longer changes the font of the text beside it in a PNG.
 - A gantt task whose end cannot be read is drawn with no duration and a warning, as in Mermaid, and a repeated task id is a warning; both tasks were left out before. A `%%` comment after a task's data is not part of its end.
 - An `autonumber` badge no longer covers the head of a two-headed arrow, and fits numbers of four or more digits.
 - Parsing no longer slows down with many distinct names that start alike (`n1`, `n2`, ...): a pie chart of 1,000,000 slices is read a third faster, in linear time.

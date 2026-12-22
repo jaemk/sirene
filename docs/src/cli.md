@@ -117,7 +117,10 @@ An SVG only names the family, so its viewer needs it installed.
 ## `sirene png`
 
 Writes a PNG, with text drawn in the embedded Noto Sans faces so images are the same on every
-machine, or in the font `--font` names.
+machine, or in the font `--font` names. Characters the embedded fonts lack (Chinese, Japanese,
+Korean, Hebrew, emoji, and others) are drawn in an installed font that has them; when none does,
+they are empty boxes and a warning names them. A minimal container image may need a font package,
+e.g. `fonts-noto-cjk`.
 
 | Option | Meaning |
 |---|---|

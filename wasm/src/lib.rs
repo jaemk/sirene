@@ -384,7 +384,8 @@ pub fn draw_styled(
     } else {
         diagram::lower_as(src, lang)
     };
-    let diagnostics = diagnostics_json(src, &lowered);
+    #[cfg_attr(not(feature = "png"), allow(unused_mut))]
+    let mut diagnostics = diagnostics_json(src, &lowered);
     let pages = lowered.page_count();
     let Some(lowered) = lowered.with_page(page) else {
         let message = format!("page {page} is out of range; the drawing has {pages} pages");
@@ -398,7 +399,24 @@ pub fn draw_styled(
         FORMAT_ASCII => lowered.ascii(&Options::ASCII).map(String::into_bytes),
         FORMAT_TEXT => lowered.ascii(&Options::UNICODE).map(String::into_bytes),
         #[cfg(feature = "png")]
-        FORMAT_PNG => lowered.png(&theme, sirene_core::scene::png::Quality::Draft, None),
+        FORMAT_PNG => {
+            use sirene_core::scene::png;
+
+            // The module has the embedded font only: say what it leaves out.
+            if let Ok(scene) = lowered.scene(&png::FontMetrics, &theme)
+                && let missing = png::missing_glyphs(&scene, None)
+                && !missing.is_empty()
+            {
+                let mut lowered = lowered.clone();
+                let chars: String = missing.iter().take(16).collect();
+                lowered.diagnostics.push(sirene_core::Diagnostic::warning(
+                    sirene_core::TextRange::default(),
+                    format!("the embedded font has no glyph for some characters, such as {chars}"),
+                ));
+                diagnostics = diagnostics_json(src, &lowered);
+            }
+            lowered.png(&theme, png::Quality::Draft, None)
+        }
         _ => {
             return (
                 Err(format!("unknown format code {format}")),

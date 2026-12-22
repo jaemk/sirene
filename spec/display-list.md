@@ -102,11 +102,21 @@ bounding box of an owner's paths, each cut to its clip rectangle. Tests: unit te
 With the `png` feature, `scene::png::write(scene, options)` draws a scene's SVG (DISPLA-9) into an
 RGBA PNG of `ceil(width * scale)` by `ceil(height * scale)` pixels, with all text
 in the embedded Noto Sans Regular, Bold, Italic, and Bold Italic (`crates/sirene-core/fonts`,
-SIL OFL 1.1). No system fonts are read, so the output is the same on every machine; characters
-Noto Sans lacks are not drawn. `png::FontMetrics` measures text with the face of each run's
-style (DISPLA-4), using `Approx` for characters it
-lacks. A scale that is not finite and positive, an image over 16384 pixels on a side, or a scene
-with no area is an error. Tests: `crates/sirene-core/tests/png.rs`.
+SIL OFL 1.1). A character Noto Sans lacks is drawn in the first of these that has it, and the text
+beside it stays in Noto Sans:
+
+1. KaTeX Main and AMS, with the `math` feature: arrows, relations, check marks.
+2. The installed font that has the most of the drawing's remaining characters, preferring an
+   upright, regular, sans-serif face, and for Han characters the Japanese or Korean face when the
+   drawing has kana or Hangul: CJK, Hebrew, emoji, and the rest. A wasm module has none.
+
+Text the embedded fonts cover reads no installed font, so its image is the same on every machine.
+`png::missing_glyphs(scene, font)` lists the characters no font has, which are drawn as empty
+boxes; `sirene png` and the wasm module warn about them. `png::FontMetrics` measures text with the
+face of each run's style (DISPLA-4), then KaTeX Main and AMS, using `Approx` for characters they
+lack. A scale that is not finite and positive, an image over 16384 pixels on a side, or a scene
+with no area is an error. Tests: `crates/sirene-core/tests/png.rs`,
+`scene/fallback.rs`, and `png_names_characters_no_font_has` in `crates/sirene/tests/cli.rs`.
 
 ## DISPLA-12 PNG quality
 
@@ -126,5 +136,5 @@ unknown family are errors. `font::families()` lists the installed families. A `F
 `TextMetrics`: it measures each character with the family's face nearest the style, using `Approx`
 for characters the family lacks. `svg::write_with_font` puts the quoted family before the default
 fonts in the root `font-family`; the file does not embed it. `png::write_with_font` draws with the
-family's faces, and with the embedded fonts for characters it lacks. `Theme::with_font_size` sets
+family's faces, and with the fonts of DISPLA-11 for characters it lacks. `Theme::with_font_size` sets
 the text size and scales the line height with it. Tests: `crates/sirene-core/tests/font.rs`.

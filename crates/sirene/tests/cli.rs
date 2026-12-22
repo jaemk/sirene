@@ -2651,3 +2651,18 @@ fn svg_and_png_take_a_font_and_size() {
         .code(2)
         .stderr(predicate::str::contains("from 4 to 200"));
 }
+
+#[test]
+fn png_names_characters_no_font_has() {
+    let png = |label: &str| {
+        sirene()
+            .args(["png", "--quality", "draft", "-"])
+            .write_stdin(format!("flowchart LR\n  A[\"{label}\"]\n"))
+            .assert()
+            .success()
+    };
+    png("a \u{10fffd} b").stderr(predicate::str::contains(
+        "warning: no installed font has '\u{10fffd}' (U+10FFFD)",
+    ));
+    png("caf\u{e9} \u{2192} \u{2264}").stderr(predicate::str::is_empty());
+}

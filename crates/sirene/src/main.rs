@@ -672,9 +672,18 @@ fn run(cli: Cli) -> ExitCode {
                 }
             };
             let quality = quality.quality();
-            let render = |l: &Lowered| match &font {
-                Some(font) => l.png_with_font(&theme, quality, scale, font),
-                None => l.png(&theme, quality, scale),
+            let render = |l: &Lowered| {
+                let scene = match &font {
+                    Some(font) => l.scene(font, &theme)?,
+                    None => l.scene(&png::FontMetrics, &theme)?,
+                };
+                warn_missing(&png::missing_glyphs(&scene, font.as_ref()));
+                let scale = scale.unwrap_or_else(|| png::fit(&scene, quality.scale()));
+                let options = png::Options::new(quality).with_scale(scale);
+                match &font {
+                    Some(font) => png::write_with_font(&scene, options, font),
+                    None => png::write(&scene, options),
+                }
             };
             let to_stdout = output.as_deref() == Some(Path::new("-"));
             let output = match stdout_dash(&file, output) {
@@ -736,6 +745,26 @@ fn stdout_dash(file: &Option<PathBuf>, output: Option<PathBuf>) -> Result<Option
         ));
     }
     Ok(None)
+}
+
+/// How many characters without a font a warning names before it stops with `...`.
+const MAX_NAMED: usize = 16;
+
+/// Warns about the characters a PNG shows as empty boxes.
+fn warn_missing(chars: &[char]) {
+    if chars.is_empty() {
+        return;
+    }
+    let mut named: Vec<String> = (chars.iter().take(MAX_NAMED))
+        .map(|c| format!("'{c}' (U+{:04X})", u32::from(*c)))
+        .collect();
+    if chars.len() > MAX_NAMED {
+        named.push("...".to_owned());
+    }
+    diagnostic!(
+        "warning: no installed font has {}; install one, or name a font file with --font",
+        named.join(", ")
+    );
 }
 
 /// An error for `--page` with a Markdown `file`, whose blocks each have one page.

@@ -78,7 +78,8 @@ cannot be loaded, or a size out of range, exits 2.
 ## CLI-6 `sirene png`
 
 `sirene png [FILE]` reads a diagram as `sirene ascii` does and writes it as a PNG
-(DISPLA-11), with text measured by the embedded font, without opening a window. `--theme` is as
+(DISPLA-11), with text measured by the embedded font, without opening a window. Characters no font
+has are a warning that names up to 16 of them; the exit status stays 0. `--theme` is as
 for `sirene svg`; `--quality draft|normal|fine` (default `fine`) picks the detail (DISPLA-12),
 drawn at that quality's scale, shrunk to fit when the image would be too large; `--scale N` sets
 pixels per diagram unit instead, and a scale too large is an error. A `--scale` that is not a
