@@ -423,11 +423,8 @@ impl<M: TextMetrics> Painter<'_, M> {
                 } else {
                     HEAD_HALF
                 };
-                let tri = shapes::polygon(&[
-                    (base.x, base.y + half),
-                    (tip.x, tip.y),
-                    (base.x, base.y),
-                ]);
+                let tri =
+                    shapes::polygon(&[(base.x, base.y + half), (tip.x, tip.y), (base.x, base.y)]);
                 self.path(tri, Some(color), None);
                 base
             }

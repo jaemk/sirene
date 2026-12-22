@@ -221,6 +221,10 @@ impl Parser<'_> {
             self.token(IDENT, n);
         }
         self.ws();
+        // A composite state's `{` may be on a line of its own.
+        if crate::lines::newline_len(self.rest()) > 0 && self.rest().trim_start().starts_with('{') {
+            self.trivia();
+        }
         let r = self.rest();
         let close = if r.starts_with("<<") {
             Some(">>")

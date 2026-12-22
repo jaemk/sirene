@@ -158,8 +158,7 @@ impl Lowerer {
             return;
         };
         let index = self.subgraph_index.get(&id).copied();
-        let in_itself =
-            index.is_some_and(|i| self.open.iter().any(|(g, _)| *g == Some(i)));
+        let in_itself = index.is_some_and(|i| self.open.iter().any(|(g, _)| *g == Some(i)));
         if self.open.len() >= MAX_DEPTH {
             if !std::mem::replace(&mut self.deep, true) {
                 self.diagnostics
@@ -203,7 +202,11 @@ impl Lowerer {
     fn inside(&self, inner: &str, outer: &str) -> bool {
         // Each step goes one subgraph out, and no subgraph is placed in its own descendant.
         let mut at = inner;
-        while let Some(owner) = self.owners.get(at).and_then(|&g| self.chart.subgraphs.get(g)) {
+        while let Some(owner) = self
+            .owners
+            .get(at)
+            .and_then(|&g| self.chart.subgraphs.get(g))
+        {
             if owner.id == outer {
                 return true;
             }
@@ -238,7 +241,10 @@ impl Lowerer {
             };
             if !self.inside(&group, &owner) {
                 if self.told.insert((id.to_owned(), g)) {
-                    self.warning(range, format!("`{id}` already belongs to subgraph `{owner}`"));
+                    self.warning(
+                        range,
+                        format!("`{id}` already belongs to subgraph `{owner}`"),
+                    );
                 }
                 return;
             }

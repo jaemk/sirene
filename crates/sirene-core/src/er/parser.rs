@@ -299,6 +299,7 @@ impl Parser<'_> {
         self.ws_before(":::");
         if self.rest().starts_with(":::") {
             self.token(TRIPLE_COLON, 3);
+            self.ws();
             self.ids(id_len);
         }
         self.finish();

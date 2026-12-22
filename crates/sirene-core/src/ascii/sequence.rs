@@ -416,9 +416,7 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
                             canvas.arrow(x, row, CIRCLE);
                         }
                     }
-                    if at_start
-                        && let Some(g) = head_glyph(m.arrow.head, !rightward)
-                    {
+                    if at_start && let Some(g) = head_glyph(m.arrow.head, !rightward) {
                         canvas.arrow(x0 + step, row, g);
                     }
                     let left = x0.min(x1);

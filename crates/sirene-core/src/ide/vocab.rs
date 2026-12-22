@@ -170,6 +170,11 @@ const ER: &[Word] = &[
     ),
     ("class", "Gives entities a class: `class A,B name`"),
     ("style", "Styles one entity: `style A fill:#f9f`"),
+    (
+        "subgraph",
+        "A group of entities up to `end`: `subgraph id [title]`",
+    ),
+    ("end", "Ends a `subgraph`"),
     ACC[0],
     ACC[1],
 ];

@@ -437,7 +437,10 @@ mod tests {
         use crate::diagnostic::Severity;
         for (src, lang) in [
             ("flowchart\nA[\"$$\\text{\u{4e2d}x\u{6587}}$$\"]\n", None),
-            ("sequenceDiagram\nA->>B: $$\\text{\u{4e2d}x\u{6587}}$$\n", None),
+            (
+                "sequenceDiagram\nA->>B: $$\\text{\u{4e2d}x\u{6587}}$$\n",
+                None,
+            ),
             (
                 "@startuml\nA -> B : <latex>\\text{\u{4e2d}x\u{6587}}</latex>\n@enduml\n",
                 None,

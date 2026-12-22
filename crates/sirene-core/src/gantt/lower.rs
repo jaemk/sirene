@@ -265,7 +265,9 @@ fn task(
     let name = text_of(stmt, TASK_NAME)?;
     let data = text_of(stmt, TASK_DATA).unwrap_or_default();
     // A comment after the data.
-    let data = data.split_once(" %%").map_or(data.as_str(), |(d, _)| d.trim_end());
+    let data = data
+        .split_once(" %%")
+        .map_or(data.as_str(), |(d, _)| d.trim_end());
     let range = stmt.text_range();
     let mut fields: Vec<&str> = data.split(',').map(str::trim).collect();
     let mut tags = Tags::default();

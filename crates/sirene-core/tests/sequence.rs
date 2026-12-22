@@ -388,7 +388,11 @@ fn half_arrows_and_central_connections() {
             })
             .expect("a half head");
         let line = tri.iter().map(|p| p.y).fold(f32::MIN, f32::max);
-        assert_eq!(tri.iter().filter(|p| p.y == line).count(), 2, "{n}: {tri:?}");
+        assert_eq!(
+            tri.iter().filter(|p| p.y == line).count(),
+            2,
+            "{n}: {tri:?}"
+        );
     }
 }
 

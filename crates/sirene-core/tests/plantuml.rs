@@ -279,7 +279,10 @@ fn autonumber() {
          autonumber resume\nA -> B\n@enduml\n",
     );
     assert!(d.is_empty(), "{d:?}");
-    let numbers: Vec<Option<u32>> = s.messages().map(|m| m.number.map(|n| (n.0 / 100) as u32)).collect();
+    let numbers: Vec<Option<u32>> = s
+        .messages()
+        .map(|m| m.number.map(|n| (n.0 / 100) as u32))
+        .collect();
     assert_eq!(numbers, [Some(10), Some(15), None, Some(20)]);
 }
 

@@ -348,7 +348,12 @@ mod tests {
         )
         .lower();
         assert_eq!(a.chart.title.as_deref(), Some("T"));
-        let labels: Vec<&str> = a.chart.nodes.iter().map(|n| n.label.text.as_str()).collect();
+        let labels: Vec<&str> = a
+            .chart
+            .nodes
+            .iter()
+            .map(|n| n.label.text.as_str())
+            .collect();
         assert_eq!(labels, ["The \"Main\" API", "It's"]);
         let edge = a.chart.edges[0].label.as_ref().map(|l| l.text.as_str());
         assert_eq!(edge, Some("uses it"));

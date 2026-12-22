@@ -192,8 +192,10 @@ impl Parser<'_> {
             self.ws();
         } else if quoted.starts_with('"') {
             self.token(WHITESPACE, ws);
-            let closed =
-                |s: &str| s.trim_start_matches([' ', '\t']).starts_with([')', ']', '}', '(']);
+            let closed = |s: &str| {
+                s.trim_start_matches([' ', '\t'])
+                    .starts_with([')', ']', '}', '('])
+            };
             match self.long_string_len(closed) {
                 Some(n) => self.token(STRING, n),
                 None => {

@@ -55,9 +55,9 @@ const KEYWORDS: &[&str] = &[
 
 /// The message arrows, longest first where one starts another.
 pub(crate) const ARROWS: &[&str] = &[
-    "<<-->>", "<<->>", "-->>", "->>", "-->", "->", "--x", "-x", "--)", "-)", "--|\\", "-|\\", "--|/",
-    "-|/", "--\\\\", "-\\\\", "--//", "-//", "/|--", "/|-", "\\|--", "\\|-", "//--", "//-", "\\\\--",
-    "\\\\-",
+    "<<-->>", "<<->>", "-->>", "->>", "-->", "->", "--x", "-x", "--)", "-)", "--|\\", "-|\\",
+    "--|/", "-|/", "--\\\\", "-\\\\", "--//", "-//", "/|--", "/|-", "\\|--", "\\|-", "//--", "//-",
+    "\\\\--", "\\\\-",
 ];
 
 struct Parser<'a>(Base<'a>);
@@ -179,6 +179,11 @@ impl Parser<'_> {
 
     fn statement(&mut self, _depth: usize) {
         let r = self.rest();
+        if r.starts_with('#') {
+            // Mermaid's older comment.
+            self.token(COMMENT, crate::lines::line_len(r));
+            return;
+        }
         if r.starts_with("accTitle") || r.starts_with("accDescr") {
             let n = word_len(r);
             if n == "accTitle".len() {
@@ -440,6 +445,14 @@ mod tests {
         assert_eq!(t.matches("ACTIVATION").count(), 2);
         assert!(t.contains("\"Alice Smith\""));
         assert!(t.contains("\"hi: there\""));
+    }
+
+    #[test]
+    fn hash_comments() {
+        let (t, d) = tree("sequenceDiagram\n  # one; two\n  A->>B: x; # three\n  A->>B: #35;1\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("COMMENT@").count(), 2, "{t}");
+        assert!(t.contains("\"#35;1\""), "{t}");
     }
 
     #[test]

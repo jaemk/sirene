@@ -313,7 +313,10 @@ fn subgraphs() {
     assert!(c.subgraphs[0].direction.is_some() && c.subgraphs[1].direction.is_none());
     // The subgraph is an end of the relationship, not an entity, and `end` is an entity's name
     // when no subgraph is open.
-    assert_eq!((c.edges[1].from.as_str(), c.edges[1].to.as_str()), ("b c", "Z"));
+    assert_eq!(
+        (c.edges[1].from.as_str(), c.edges[1].to.as_str()),
+        ("b c", "Z")
+    );
     let ids: Vec<&str> = c.nodes.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["X", "Y", "Z", "end"]);
     l.svg(&Theme::LIGHT).unwrap();
@@ -321,7 +324,9 @@ fn subgraphs() {
     // Nested past the limit, and one placed in its own descendant.
     let deep = format!(
         "erDiagram\n{}X\n{}",
-        (0..200).map(|i| format!("subgraph s{i}\n")).collect::<String>(),
+        (0..200)
+            .map(|i| format!("subgraph s{i}\n"))
+            .collect::<String>(),
         "end\n".repeat(200)
     );
     let l = diagram::lower(&deep);

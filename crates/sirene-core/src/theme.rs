@@ -1161,7 +1161,10 @@ mod tests {
         // A deeper `---` is content; the closing one is indented as the opening one is.
         let src = "---\ntitle: |\n  a\n  ---\n---\npie\n";
         assert_eq!(crate::lines::frontmatter_len(src), Some((26, true)));
-        assert_eq!(crate::lines::frontmatter_len(" ---\n---\n"), Some((4, false)));
+        assert_eq!(
+            crate::lines::frontmatter_len(" ---\n---\n"),
+            Some((4, false))
+        );
     }
 
     #[test]

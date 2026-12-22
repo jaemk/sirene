@@ -12,6 +12,7 @@ use crate::flowchart::{
     Style, Subgraph,
 };
 use crate::flowchart::{Delim, formula, text};
+use crate::lines::with_article;
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -287,9 +288,9 @@ impl Lowerer {
                 self.warning(
                     range,
                     format!(
-                        "`{id}` is already a {}; it cannot also be a {}",
-                        k.name(),
-                        kind.name()
+                        "`{id}` is already {}; it cannot also be {}",
+                        with_article(k.name()),
+                        with_article(kind.name())
                     ),
                 );
                 false
@@ -921,9 +922,9 @@ impl Lowerer {
                 Some(Kind::Actor | Kind::UseCase) => self.chart.notes.push(note),
                 Some(k) => {
                     let m = format!(
-                        "ignoring note for `{}`: a note is for an actor or use case, not a {}",
+                        "ignoring note for `{}`: a note is for an actor or use case, not {}",
                         note.target,
-                        k.name()
+                        with_article(k.name())
                     );
                     self.warning(note.range, m);
                 }

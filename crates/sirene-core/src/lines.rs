@@ -344,6 +344,17 @@ impl MetaClose {
 /// stack.
 pub(crate) const MAX_DEPTH: usize = 64;
 
+/// `noun` with its article, for messages: `an actor`, `a use case`.
+pub(crate) fn with_article(noun: &str) -> String {
+    // No noun in the messages starts with a sounded `u`.
+    let article = if noun.starts_with(['a', 'e', 'i', 'o']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {noun}")
+}
+
 /// The error for a block nested deeper than `limit`; `what` is a plural noun.
 pub(crate) fn too_deep(what: &str, limit: usize) -> String {
     format!("{what} nested more than {limit} deep")

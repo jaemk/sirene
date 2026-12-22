@@ -138,7 +138,10 @@ impl Parser<'_> {
     fn entry(&mut self, word: &str, values: bool) -> bool {
         let n = id_len(self.rest());
         if n == 0 {
-            self.fail(&format!("expected an {word} id such as `a`"));
+            self.fail(&format!(
+                "expected {} id such as `a`",
+                crate::lines::with_article(word)
+            ));
             return false;
         }
         self.start(ENTRY);

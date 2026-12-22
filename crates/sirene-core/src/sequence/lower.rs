@@ -3,8 +3,8 @@
 use rowan::TextRange;
 
 use super::{
-    Arrow, BlockKind, Event, Group, Message, Note, NoteSide, Participant, ParticipantKind,
-    Number, Sequence, Text,
+    Arrow, BlockKind, Event, Group, Message, Note, NoteSide, Number, Participant, ParticipantKind,
+    Sequence, Text,
 };
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Delim, formula, text};
@@ -142,8 +142,7 @@ fn group(s: &str) -> Group {
     }
 }
 
-const NUMBERS: &str =
-    "expected `off`, or a start number and a step of at most two decimals";
+const NUMBERS: &str = "expected `off`, or a start number and a step of at most two decimals";
 
 impl Lower {
     fn error(&mut self, range: TextRange, message: impl Into<String>) {
