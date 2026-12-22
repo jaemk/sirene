@@ -48,7 +48,11 @@ impl Format {
             return match self {
                 Format::Png => {
                     let scale = png::fit(&scene, quality.scale());
-                    png::write_with_font(&scene, png::Options { scale, quality }, &font)
+                    png::write_with_font(
+                        &scene,
+                        png::Options::new(quality).with_scale(scale),
+                        &font,
+                    )
                 }
                 Format::Svg => Ok(scene::svg::write_with_font(&scene, font.family()).into_bytes()),
             };
@@ -57,7 +61,7 @@ impl Format {
             Format::Png => {
                 let scene = doc.scene(&FontMetrics, theme)?;
                 let scale = png::fit(&scene, quality.scale());
-                png::write(&scene, png::Options { scale, quality })
+                png::write(&scene, png::Options::new(quality).with_scale(scale))
             }
             Format::Svg => {
                 let scene = doc.scene(&Approx, theme)?;

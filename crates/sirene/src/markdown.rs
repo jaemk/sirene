@@ -499,7 +499,7 @@ pub fn print_ascii(md: &Path, charset: Charset, width: Option<usize>) -> crate::
         if i > 0 {
             out.push('\n');
         }
-        match lowered.ascii(&Options { charset }) {
+        match lowered.ascii(&Options::new(charset)) {
             Ok(drawing) => {
                 let block_name = format!("{name} block {n}");
                 ok &= !crate::too_wide(&block_name, &drawing, width);
@@ -757,10 +757,10 @@ mod tests {
             ),
         ] {
             let link = Some("![diagram 1](a-1.svg)".to_owned());
-            let blocks = markdown::mermaid_blocks(src);
+            let blocks = markdown::diagram_blocks(src);
             let once = with_links(src, &[(blocks[0].clone(), link.clone())]);
             assert_eq!(once, expected);
-            let blocks = markdown::mermaid_blocks(&once);
+            let blocks = markdown::diagram_blocks(&once);
             assert_eq!(with_links(&once, &[(blocks[0].clone(), link)]), once);
         }
     }
@@ -769,7 +769,7 @@ mod tests {
     fn links_renumber_and_indent() {
         // A block that moved from 1 to 2 gets its link replaced, not a second one.
         let src = "```mermaid\npie\n```\n```mermaid\ngraph TD\n```\n![diagram 1](a-1.svg)\nb\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![
             (blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned())),
             (blocks[1].clone(), Some("![diagram 2](a-2.svg)".to_owned())),
@@ -780,14 +780,14 @@ mod tests {
         );
         // A fence in a list item keeps the link inside it.
         let src = "- item\n\n  ```mermaid\n  pie\n  ```\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned()))];
         let once = with_links(src, &lines);
         assert_eq!(once, format!("{src}  ![diagram 1](a-1.svg)\n"));
         assert_eq!(with_links(&once, &lines), once);
         // A fence in a blockquote's list item keeps the link in both.
         let src = "> 1. x\n>    ```mermaid\n>    pie\n>    ```\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned()))];
         let once = with_links(src, &lines);
         assert_eq!(once, format!("{src}>    ![diagram 1](a-1.svg)\n"));
@@ -797,7 +797,7 @@ mod tests {
     #[test]
     fn links_follow_blocks_once() {
         let src = "a\n```mermaid\ngraph TD\n```\nb\n```mermaid\npie\n```\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![
             (blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned())),
             (blocks[1].clone(), None),
@@ -808,24 +808,24 @@ mod tests {
             "a\n```mermaid\ngraph TD\n```\n![diagram 1](a-1.svg)\nb\n```mermaid\npie\n```\n"
         );
         // Again: already linked.
-        let blocks = markdown::mermaid_blocks(&once);
+        let blocks = markdown::diagram_blocks(&once);
         let lines = vec![(blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned()))];
         assert_eq!(with_links(&once, &lines), once);
         // A block closed at the very end without a newline, and an unclosed one.
         let src = "```mermaid\ngraph TD\n```";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![d](x.svg)".to_owned()))];
         assert_eq!(
             with_links(src, &lines),
             "```mermaid\ngraph TD\n```\n![d](x.svg)\n"
         );
         let src = "```mermaid\ngraph TD\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![d](x.svg)".to_owned()))];
         assert_eq!(with_links(src, &lines), src);
         // CRLF lines stay CRLF.
         let src = "```mermaid\r\ngraph TD\r\n```\r\nb\r\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![d](x.svg)".to_owned()))];
         assert_eq!(
             with_links(src, &lines),

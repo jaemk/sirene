@@ -1,4 +1,4 @@
-//! The entry point for every Mermaid diagram type sirene draws (LANGS-2).
+//! The entry point for every diagram sirene draws (LANGS-2).
 
 use std::borrow::Cow;
 
@@ -41,7 +41,8 @@ use crate::xychart::{self, XyChart};
 use crate::{class, dot, er, plantuml, requirement, state, usecase, zenuml};
 use rowan::TextRange;
 
-/// A Mermaid diagram type sirene draws, picked by the header keyword (LANGS-1).
+/// The type of diagram a source is. Mermaid's header keyword picks it (LANGS-1); a DOT or PlantUML
+/// source is the type its drawing uses.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
@@ -375,10 +376,12 @@ impl Kind {
 }
 
 /// The Mermaid types sirene draws, for messages about the others (LANGS-4).
+#[doc(hidden)]
 pub const DRAWN: &str = "flowchart, sequence, state, class, ER, git graph, timeline, pie, gantt, \
      mindmap, journey, quadrant, XY, requirement, kanban, packet, radar, sankey, treemap, block, architecture, C4, ZenUML, info, ishikawa, venn, Wardley, tree view, use case, railroad, swimlane, Cynefin, event modeling, and agentflow diagrams";
 
 /// Why a Visio drawing is not drawn as text (VISIO-12).
+#[doc(hidden)]
 pub const NO_TEXT_FORM: &str = "a Visio drawing has no text form";
 
 /// A lowered diagram of any type (LANGS-2).

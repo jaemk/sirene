@@ -71,7 +71,7 @@ fn docs_blocks_have_no_errors() {
     let mut failures = Vec::new();
     for path in &paths {
         let src = std::fs::read_to_string(path).unwrap();
-        for block in markdown::mermaid_blocks(&src) {
+        for block in markdown::diagram_blocks(&src) {
             // `{{#include ...}}` pulls in a file from `examples/`, checked above.
             if block.code.trim_start().starts_with("{{#include") {
                 continue;

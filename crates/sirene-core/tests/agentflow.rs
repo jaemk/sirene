@@ -67,7 +67,7 @@ fn snapshots() {
             for charset in [Charset::Unicode, Charset::Ascii] {
                 let mut out = diagnostics(&src, &lowered);
                 out.push('\n');
-                out.push_str(&lowered.diagram.ascii(&Options { charset }).unwrap());
+                out.push_str(&lowered.diagram.ascii(&Options::new(charset)).unwrap());
                 let kind = match charset {
                     Charset::Ascii => "ascii",
                     _ => dir,

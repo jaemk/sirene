@@ -225,10 +225,10 @@ fn a_diagram_fence_is_never_read_for_math() {
         assert!(matches!(parts[0], Part::Diagram(_)));
     }
     // `latex` and `tex` fences are formulas, not diagram blocks.
-    assert_eq!(markdown::mermaid_blocks("```latex\nx\n```\n").len(), 0);
-    assert_eq!(markdown::mermaid_blocks("```math\nx\n```\n").len(), 0);
-    // `mermaid_blocks` does not see the inline formulas either.
-    assert_eq!(markdown::mermaid_blocks("$x$ and $$y$$\n").len(), 0);
+    assert_eq!(markdown::diagram_blocks("```latex\nx\n```\n").len(), 0);
+    assert_eq!(markdown::diagram_blocks("```math\nx\n```\n").len(), 0);
+    // `diagram_blocks` does not see the inline formulas either.
+    assert_eq!(markdown::diagram_blocks("$x$ and $$y$$\n").len(), 0);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn diagrams_and_formulas_are_in_source_order() {
         ]
     );
     assert_well_formed(&src);
-    // Diagram blocks are the same as `mermaid_blocks` finds.
+    // Diagram blocks are the same as `diagram_blocks` finds.
     let diagrams: Vec<_> = parts
         .iter()
         .filter_map(|p| match p {
@@ -347,7 +347,7 @@ fn diagrams_and_formulas_are_in_source_order() {
             Part::Math(_) => None,
         })
         .collect();
-    assert_eq!(diagrams, markdown::mermaid_blocks(&src));
+    assert_eq!(diagrams, markdown::diagram_blocks(&src));
 }
 
 #[test]

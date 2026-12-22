@@ -6,7 +6,7 @@ Diagram code blocks and formulas in Markdown files, for `sirene check` (CLI-11),
 
 ## MARKDO-1 Diagram blocks
 
-`sirene_core::markdown::mermaid_blocks` finds the fenced code blocks whose info string names a
+`sirene_core::markdown::diagram_blocks` finds the fenced code blocks whose info string names a
 diagram language (`info_lang`, then `Lang::of_info`): `mermaid`, `dot` or `graphviz` (DOT-1),
 or `plantuml` or `puml` (PSEQ-7), in any case. The name is the info string's first word, up to
 any `{` (`mermaid{caption=x}`), or for an info string in braces, its first class or else its
@@ -65,7 +65,7 @@ the block of a Markdown file with none with it, and Save As to a Markdown file w
 `sirene_core::markdown::parts` returns the diagram blocks (MARKDO-1) and the formulas of a
 Markdown text as `Part::Diagram(Block)` and `Part::Math(MathBlock)`, in source order, with byte
 ranges (`Part::range`) that are in bounds, on character boundaries, ordered, and not
-overlapping. `mermaid_blocks` still returns the diagram blocks alone. A `MathBlock` has its
+overlapping. `diagram_blocks` still returns the diagram blocks alone. A `MathBlock` has its
 `kind`, its `source`, the line of its first source line, and `position`, which maps a line and
 column of `source` back to the Markdown, as `Block::position` does. `MathBlock::lower` lowers it
 to an equation (LEMB-3):
@@ -84,7 +84,7 @@ blocks are CommonMark's: a comment `<!-- ... -->`, `<script>`, `<pre>`, `<style>
 a line opening with a block tag (`<div>`, `<details>`, `</p>`, ...) or holding only a complete tag
 runs to a blank line. Inline HTML within a paragraph line is text. A backslash escapes
 the ASCII punctuation after it, so `\$` is not a delimiter. `Lang::of_info("latex")` stays
-`None`, so `mermaid_blocks` never returns these fences.
+`None`, so `diagram_blocks` never returns these fences.
 
 Numbering: a file's diagram blocks and formulas form one list in source order, and the CLI
 numbers it from 1 for output names (`STEM-N.svg`), `ascii` block names, and `--link` lines

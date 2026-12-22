@@ -116,6 +116,7 @@ mod math {
                 fill: f,
                 stroke,
                 clip,
+                ..
             } = &e.primitive
             else {
                 continue;
@@ -238,6 +239,7 @@ mod math {
                         fill,
                         stroke,
                         clip,
+                        ..
                     } if *fill == Some(Theme::LIGHT.text) && stroke.is_none() => {
                         bounds(segments, *clip)
                     }
@@ -553,12 +555,7 @@ mod math {
     }
 
     fn ascii(seq: &Sequence) -> String {
-        sirene_core::ascii::sequence(
-            seq,
-            &Options {
-                charset: Charset::Unicode,
-            },
-        )
+        sirene_core::ascii::sequence(seq, &Options::new(Charset::Unicode))
     }
 
     #[test]

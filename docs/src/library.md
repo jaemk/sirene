@@ -6,7 +6,7 @@ reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
 
 ```toml
 [dependencies]
-sirene-core = { version = "0.11", features = ["png"] }  # `png` only for PNG output
+sirene-core = { version = "0.12", features = ["png"] }  # `png` only for PNG output
 ```
 
 Features: `math` (default) typesets formulas with embedded KaTeX fonts (without it a formula is
@@ -38,7 +38,7 @@ fn main() -> sirene_core::Result<()> {
 
     // Each diagram block of a Markdown file.
     let md = "# Notes\n\n```dot\ndigraph { a -> b }\n```\n";
-    for block in sirene_core::markdown::mermaid_blocks(md) {
+    for block in sirene_core::markdown::diagram_blocks(md) {
         let svg = diagram::lower_as(&block.code, Some(block.lang)).svg(&Theme::DARK)?;
     }
     Ok(())
@@ -58,11 +58,14 @@ fn main() -> sirene_core::Result<()> {
   `scene::TextMetrics`.
 - `scene::png` (feature `png`) draws text with embedded Noto Sans faces, so images are the same
   on every machine.
-- `flowchart::parse` and `flowchart::edit` give the flowchart syntax tree and turn changes to the
-  diagram into minimal source edits; the editor uses them.
+- `flowchart::parse(src).lower()` gives a flowchart's model with the source range of each part, and
+  `flowchart::edit` turns changes to the diagram into minimal source edits; the editor uses them.
 - `ide` answers an editor's questions about a source: `complete`, `hover`, `definition`,
   `references`, and `symbols`, with byte offsets; `ide::markdown` does the same for the diagram
   blocks and formulas of a Markdown text. `sirene lsp` and the GUI's source pane use them.
+- Types that grow with new syntax are `#[non_exhaustive]`: match them with a `_` arm or `..`, and
+  build them with their constructors (`Scene::new`, `Primitive::text`, `Options::new`) or from a
+  value such as `Theme::LIGHT` with fields set.
 - Errors are `sirene_core::Error`; `error.report()` formats the full chain of causes.
 - `sirene-core` builds for `wasm32-unknown-unknown`. For web pages, use the prebuilt module
   instead: see [JavaScript library](embedding.md).

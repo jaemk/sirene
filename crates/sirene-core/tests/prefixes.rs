@@ -40,7 +40,7 @@ fn examples_and_guide() -> Vec<(String, String, Option<Lang>)> {
     pages.sort();
     for path in pages {
         let src = std::fs::read_to_string(&path).unwrap();
-        for block in markdown::mermaid_blocks(&src) {
+        for block in markdown::diagram_blocks(&src) {
             if !block.code.trim_start().starts_with("{{#include") {
                 let name = format!("{}:{}", path.display(), block.line);
                 out.push((name, block.code, Some(block.lang)));
@@ -118,9 +118,7 @@ fn fixture_prefixes_draw() {
         // guillemets, dots) are used except those in the source's own text.
         let text = diagram::lower_as(&src, lang)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         let drawing = |c: char| matches!(c, '\u{2190}'..='\u{21ff}' | '\u{2500}'..='\u{25ff}' | '«' | '»' | '·' | '…');
         let stray: String = text

@@ -71,12 +71,12 @@ fn cases() -> Vec<Case> {
 
 fn scene_for(formula: &Formula) -> (Scene, Pt) {
     let origin = Pt::new(PAD, PAD + formula.ascent * SIZE);
-    let mut scene = Scene {
-        width: formula.width * SIZE + 2.0 * PAD,
-        height: (formula.ascent + formula.descent) * SIZE + 2.0 * PAD,
-        background: Color::rgb(0xffffff),
-        elements: vec![],
-    };
+    let mut scene = Scene::new(
+        formula.width * SIZE + 2.0 * PAD,
+        (formula.ascent + formula.descent) * SIZE + 2.0 * PAD,
+        Color::rgb(0xffffff),
+        vec![],
+    );
     formula.draw_into(&mut scene, Owner::Diagram, origin, SIZE, Color::rgb(0));
     (scene, origin)
 }

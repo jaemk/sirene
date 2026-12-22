@@ -64,9 +64,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -82,13 +80,7 @@ fn snapshots() {
 fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let chart = diagram::lower(&src).diagram.into_graph();
-        let out = ascii::render(
-            &chart,
-            &Options {
-                charset: Charset::Ascii,
-            },
-        )
-        .unwrap();
+        let out = ascii::render(&chart, &Options::new(Charset::Ascii)).unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
 }
@@ -361,9 +353,10 @@ fn html_tables() {
     let t = &c.nodes[0];
     assert_eq!(t.shape, Shape::Rect);
     assert_eq!(t.label.text, "users");
-    let row = |cells: &[&str]| Row {
-        cells: cells.iter().map(|c| (*c).to_owned()).collect(),
-        ..Row::default()
+    let row = |cells: &[&str]| {
+        let mut row = Row::default();
+        row.cells = cells.iter().map(|c| (*c).to_owned()).collect();
+        row
     };
     assert_eq!(
         t.sections,
@@ -662,7 +655,7 @@ fn record_ports() {
             .filter(|e| e.owner == Owner::Edge(edge))
             .flat_map(|e| match &e.primitive {
                 Primitive::Path { segments, .. } => segments.clone(),
-                Primitive::Text { .. } => Vec::new(),
+                _ => Vec::new(),
             })
             .filter_map(|seg| match seg {
                 Segment::Move(p) | Segment::Line(p) => Some(p),

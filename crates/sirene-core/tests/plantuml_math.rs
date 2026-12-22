@@ -197,6 +197,7 @@ mod math {
                 fill: f,
                 stroke,
                 clip,
+                ..
             } = &e.primitive
             else {
                 continue;
@@ -422,9 +423,7 @@ mod math {
     fn math_rows_are_aligned_in_text() {
         let out = diagram::lower(&valid("math_inline_message"))
             .diagram
-            .ascii(&Options {
-                charset: Charset::UnicodeMath,
-            })
+            .ascii(&Options::new(Charset::UnicodeMath))
             .unwrap();
         assert!(out.contains("ax\u{b2} + bx + c = 0"), "{out}");
         assert!(
@@ -629,6 +628,7 @@ mod math {
                     fill: Some(f),
                     stroke: None,
                     clip,
+                    ..
                 } if *f == Theme::LIGHT.text => bounds(segments, *clip),
                 _ => None,
             })
@@ -1103,9 +1103,7 @@ mod math {
     fn ascii_rows(src: &str) -> Vec<Vec<char>> {
         let out = diagram::lower(src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::UnicodeMath,
-            })
+            .ascii(&Options::new(Charset::UnicodeMath))
             .unwrap();
         out.lines().map(|r| r.chars().collect()).collect()
     }

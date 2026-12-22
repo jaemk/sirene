@@ -168,7 +168,7 @@ fn paints_every_segment_kind(cx: &mut TestAppContext) {
     let segments = || {
         scene.elements.iter().flat_map(|e| match &e.primitive {
             Primitive::Path { segments, .. } => segments.as_slice(),
-            Primitive::Text { .. } => &[],
+            _ => &[],
         })
     };
     assert!(segments().any(|s| matches!(s, Segment::Arc { .. })));

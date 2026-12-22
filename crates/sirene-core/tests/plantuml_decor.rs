@@ -44,7 +44,7 @@ fn scene(src: &str) -> Scene {
 fn ascii(src: &str, charset: Charset) -> String {
     diagram::lower(src)
         .diagram
-        .ascii(&Options { charset })
+        .ascii(&Options::new(charset))
         .unwrap()
 }
 
@@ -583,6 +583,7 @@ mod drawing {
                         if stroke.is_some() { " stroke" } else { "" }
                     );
                 }
+                _ => {}
             }
         }
         out

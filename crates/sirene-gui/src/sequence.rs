@@ -206,7 +206,7 @@ impl Viewer {
         match owner {
             Owner::Node(i) => seq.participants.get(i).map(|p| Item::Node(p.id.clone())),
             Owner::Edge(n) => (n < seq.messages().count()).then_some(Item::Edge(n)),
-            Owner::Cluster(_) | Owner::Diagram => None,
+            _ => None,
         }
     }
 

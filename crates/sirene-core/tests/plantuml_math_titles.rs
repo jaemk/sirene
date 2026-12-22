@@ -80,9 +80,7 @@ mod math {
     fn ascii(src: &str) -> String {
         diagram::lower(src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Unicode,
-            })
+            .ascii(&Options::new(Charset::Unicode))
             .unwrap()
     }
 

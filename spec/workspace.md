@@ -138,7 +138,7 @@ and the editor read files and stdin through it. `diagram::lower_as` reads a sour
 `Lang::of_path` picking DOT or PlantUML from a file extension. `Lowered::ascii`, `Lowered::svg`,
 and `Lowered::png` (feature `png`) apply the diagram's own theme settings over the given theme
 and return what `sirene text`, `sirene svg`, and `sirene png` write for the same file and
-options; the CLI calls them. `markdown::mermaid_blocks` finds a Markdown file's diagram blocks,
+options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
 each lowered with `lower_as(&block.code, Some(block.lang))`. Choosing output paths and
 Markdown image links stay in the CLI.
 
@@ -204,7 +204,15 @@ The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `sce
 per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
 tests, and outside the semver check. docs.rs builds the reference with all features
 (`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
-names the `math` and `png` features. `Kind`, `Lang`,
+names the `math` and `png` features. Items of the documented modules that only sirene's other
+crates use, or whose types come from a crate before 1.0 (`flowchart::Parse::syntax`), are hidden
+the same way.
+
+Types that grow with new syntax or options are `#[non_exhaustive]`: `Kind`, `Lang`,
 `Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown::Block`,
-`theme::ThemeConfig`, and `ide`'s `Completion`, `Hover`, and `Symbol` are `#[non_exhaustive]`.
+`theme::ThemeConfig`, `ide`'s `Completion`, `Hover`, and `Symbol`, the types of the `flowchart`
+model, `scene`'s display list and `Theme`, and the `ascii` and `scene::png` options. Those a
+caller builds have a constructor or a value to start from. `Segment`, `Direction`, `Compass`,
+`Style`, and the geometry types are closed: a renderer cannot leave out a segment it does not
+know.
 Tests: `crates/sirene-core/tests/root_api.rs`.

@@ -52,7 +52,7 @@ pub fn texts(viewer: &Entity<Viewer>, cx: &mut VisualTestContext) -> Vec<String>
         .iter()
         .filter_map(|e| match &e.primitive {
             Primitive::Text { text, .. } => Some(text.clone()),
-            Primitive::Path { .. } => None,
+            _ => None,
         })
         .collect()
 }

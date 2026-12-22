@@ -105,7 +105,7 @@ impl Viewer {
                 .get(i)
                 .map(|n| Item::Node(n.id.clone())),
             Owner::Edge(i) => (i < self.doc.chart.edges.len()).then_some(Item::Edge(i)),
-            Owner::Cluster(_) | Owner::Diagram => None,
+            _ => None,
         }
     }
 
