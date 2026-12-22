@@ -49,8 +49,8 @@ model's unit tests.
 Mermaid's railroad layout: rules stacked top to bottom, each a name, a start marker, the track,
 and an end marker. Terminals are rounded boxes in the cluster colors, non-terminals boxes in the
 node colors, and specials dashed boxes. A sequence runs left to right; a choice centers its
-branches; an optional bypasses over the top; a repeat loops back below. An empty diagram is 200
-by 100. Tests: `drawing` and the scene's unit tests.
+branches; an optional bypasses over the top; a repeat loops back below. The names start 10 pixels
+in, where Mermaid's touch the edge. An empty diagram is 200 by 100. Tests: `drawing` and the scene's unit tests.
 
 ## MRAIL-4 ASCII
 

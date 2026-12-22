@@ -384,7 +384,7 @@ pub fn railroad(chart: &Railroad, metrics: &impl TextMetrics, theme: &Theme) -> 
             italic: false,
         };
         let w = metrics.styled_width(&label, FONT, bold);
-        let name_w = if label.is_empty() { PADDING } else { w + 20.0 };
+        let name_w = PADDING + if label.is_empty() { MARKER_R } else { w + 20.0 };
         let def_x = name_w + 20.0;
         let dim = d.measure(&rule.definition);
         let baseline = y + dim.up.max(20.0);
@@ -394,7 +394,7 @@ pub fn railroad(chart: &Railroad, metrics: &impl TextMetrics, theme: &Theme) -> 
         if !label.is_empty() {
             names.push(el(Primitive::Text {
                 text: label,
-                center: Pt::new(w / 2.0, baseline - FONT * 0.35),
+                center: Pt::new(PADDING + w / 2.0, baseline - FONT * 0.35),
                 size: FONT,
                 color: theme.text,
                 style: bold,
@@ -418,7 +418,7 @@ pub fn railroad(chart: &Railroad, metrics: &impl TextMetrics, theme: &Theme) -> 
     let (width, height) = if chart.rules.is_empty() {
         (200.0, 100.0)
     } else {
-        (max_w + PADDING * 2.0, y + PADDING)
+        (max_w + PADDING, y + PADDING)
     };
     let mut elements = d.lines;
     elements.append(&mut d.boxes);
@@ -573,6 +573,8 @@ mod tests {
             })
             .fold(f32::MAX, f32::min);
         assert!(right < leftmost, "{right} {leftmost}");
+        let left = center.x - (right - center.x);
+        assert!((left - PADDING).abs() < 0.01, "{left}");
     }
 
     #[test]

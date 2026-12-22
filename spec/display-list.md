@@ -68,8 +68,9 @@ visible border; braces and hourglasses clip to their box.
 
 Clusters paint first, outer before inner, with their titles; then edges; then nodes; then edge
 labels on an opaque background. Edges are orthogonal paths with rounded corners; a short jog
-between two parallel runs is drawn as one S-curve, and a jog under 2px at either end of an edge
-is dropped so near-aligned nodes connect straight. A jog near an arrowhead moves back (or merges
+between two parallel runs is drawn as one S-curve, and a jog at either end of an edge that is
+under a tenth of the shape's size across it (at least 2px, at most 6px, and 2px at a record field
+or compass point) is dropped so near-aligned nodes connect straight. A jog near an arrowhead moves back (or merges
 with the jog before it) so the head sits on a straight run. Arrowheads are filled triangles, filled
 circles, or crosses, scaled with the stroke width. Normal edges are 1.5px, thick 3.5px, dotted
 2px dashed; invisible edges and their labels are not drawn. A diagram title is centered above

@@ -267,11 +267,28 @@ pub(crate) fn check_label(
     label: &super::Label,
     fallback: TextRange,
 ) -> Vec<Diagnostic> {
-    if !label.has_formula() {
-        return Vec::new();
+    let mut out = token.map(icon_warnings).unwrap_or_default();
+    if label.has_formula() {
+        let lines: Vec<String> = label.text.split('\n').map(super::model::clean).collect();
+        out.extend(check_text(token, &lines, fallback, label.delim));
     }
-    let lines: Vec<String> = label.text.split('\n').map(super::model::clean).collect();
-    check_text(token, &lines, fallback, label.delim)
+    out
+}
+
+/// A warning for each icon in a label, which the label leaves out.
+fn icon_warnings(token: &SyntaxToken) -> Vec<Diagnostic> {
+    let raw = token.text();
+    let start = token.text_range().start();
+    let at = |o: usize| start + TextSize::new(o as u32);
+    super::text::icons(raw)
+        .into_iter()
+        .map(|(r, _)| {
+            Diagnostic::warning(
+                TextRange::new(at(r.start), at(r.end)),
+                format!("icons are not drawn; ignoring `{}`", &raw[r]),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -288,6 +305,29 @@ mod tests {
 
     fn whole(raw: &str) -> TextRange {
         TextRange::new(0.into(), TextSize::new(raw.len() as u32))
+    }
+
+    #[test]
+    fn icons_are_warnings() {
+        let src = "flowchart LR\n  A[fa:fa-car Car] -->|fab:fa-git x| B\n";
+        let lowered = crate::diagram::lower(src);
+        let seen: Vec<_> = (lowered.diagnostics.iter())
+            .map(|d| (at(src, d), d.message.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "fa:fa-car".to_owned(),
+                    "icons are not drawn; ignoring `fa:fa-car`"
+                ),
+                (
+                    "fab:fa-git".to_owned(),
+                    "icons are not drawn; ignoring `fab:fa-git`"
+                ),
+            ]
+        );
+        assert!(!lowered.has_errors());
     }
 
     #[test]

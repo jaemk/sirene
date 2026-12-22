@@ -37,7 +37,7 @@ F:::important
 - `` "`...`" `` labels are markdown: `**bold**`, `__bold__`, `*italic*`, and `_italic_`.
 - `<br>` is a line break. In a label that is not markdown, `<b>`/`<strong>` and `<i>`/`<em>`
   pairs are bold and italic, and other HTML tags (`<span>`, `<u>`, ...) are dropped. Font Awesome
-  icons (`fa:fa-car`) are not drawn: they stay as text.
+  icons (`fa:fa-car`) are left out with a warning; a label with nothing else shows the icon's name.
 - `$$...$$` in a node or edge label is a LaTeX formula, set in display style on the text's
   baseline (`A["Area $$\pi r^2$$"]`). A formula does not span lines, `$$` has no escape, and an
   unclosed `$$` is text. A formula that does not typeset is drawn as its source with a
