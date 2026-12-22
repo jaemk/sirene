@@ -85,11 +85,12 @@ fn summary(scene: &Scene) -> String {
                 }
                 out.push('\n');
             }
-            Primitive::Text { text, center, size, color, style } => out.push_str(&format!(
+            Primitive::Text { text, center, size, color, style, .. } => out.push_str(&format!(
                 "text {text:?} at {:.1},{:.1} size={:.2} color=#{:02x}{:02x}{:02x} bold={} italic={}\n",
                 center.x, center.y, size, color.r, color.g, color.b, style.bold, style.italic
             )),
-        }
+        _ => {}
+}
     }
     out
 }
@@ -640,6 +641,7 @@ fn texts(s: &Scene) -> Vec<(String, f32, f32, f32, Color, bool, bool)> {
                 size,
                 color,
                 style,
+                ..
             } => Some((
                 text.clone(),
                 center.x,

@@ -32,6 +32,7 @@ impl Direction {
 }
 
 /// Label text with its markup flavor (FLOWMO-6).
+#[non_exhaustive]
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Label {
     /// Decoded text; lines are separated by `\n`.
@@ -56,6 +57,7 @@ impl std::fmt::Debug for Label {
 }
 
 /// The delimiters of a formula in label text (LEMB-1, LEMB-2): each source language has its own.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Delim {
     /// Mermaid's `$$...$$`, typeset in display style.
@@ -139,6 +141,14 @@ impl Label {
         }
     }
 
+    /// A markdown label: `**bold**` and `*italic*` are styles.
+    pub fn markdown(text: impl Into<String>) -> Self {
+        Self {
+            markdown: true,
+            ..Self::plain(text)
+        }
+    }
+
     /// Display lines: markdown emphasis markers dropped and control characters replaced with
     /// spaces.
     pub fn lines(&self) -> Vec<String> {
@@ -193,6 +203,7 @@ impl Label {
 }
 
 /// A run of label text in one style, or a formula.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Span {
     /// The text. For a formula, its source as written, `$$` delimiters included: what is drawn
@@ -422,6 +433,7 @@ pub struct Style {
 pub type Metadata = Vec<(String, String)>;
 
 /// A `click` action (FLOWMO-14).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Click {
     Callback { name: String, args: Vec<String> },
@@ -429,6 +441,7 @@ pub enum Click {
 }
 
 /// One row of a compartment: cells aligned in columns across the section (LANGS-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Row {
     pub cells: Vec<String>,
@@ -445,6 +458,7 @@ impl Row {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub id: String,
@@ -463,6 +477,7 @@ pub struct Node {
 }
 
 /// Line style of an edge (FLOWMO-8).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stroke {
     Normal,
@@ -473,6 +488,7 @@ pub enum Stroke {
 
 /// Arrowhead at one end of an edge (FLOWMO-8), and the markers of class and ER diagrams
 /// (LANGS-3), which flowcharts never use.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrow {
     Point,
@@ -494,6 +510,7 @@ pub enum Arrow {
     OneMany,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     /// User-defined id from `id@-->`.
@@ -581,6 +598,7 @@ impl Edge {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subgraph {
     pub id: String,
@@ -615,6 +633,7 @@ impl Subgraph {
 }
 
 /// Which side of its target a note sits on (LANGS-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteSide {
     /// Left of the target in a vertical layout, above it in a horizontal one.
@@ -624,6 +643,7 @@ pub enum NoteSide {
 }
 
 /// A note beside a node, joined to it by a dashed line (LANGS-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     /// The node the note is about.
@@ -633,6 +653,7 @@ pub struct Note {
     pub range: TextRange,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassDef {
     pub name: String,
@@ -640,6 +661,7 @@ pub struct ClassDef {
 }
 
 /// A lowered flowchart.
+#[non_exhaustive]
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Flowchart {
     pub direction: Direction,
@@ -728,6 +750,7 @@ impl Compass {
 }
 
 /// Which of a node's edges keep their source order along the rank (LAYOUT-5).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EdgeOrder {
     /// The edges leaving the node.
@@ -737,6 +760,7 @@ pub enum EdgeOrder {
 }
 
 /// Where a group of nodes is ranked (LAYOUT-4).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RankEnd {
     /// In the first rank, which other nodes may share.

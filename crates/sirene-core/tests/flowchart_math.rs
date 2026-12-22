@@ -37,10 +37,10 @@ fn texts(scene: &Scene) -> Vec<&str> {
 #[test]
 fn a_label_without_a_formula_has_the_same_runs_as_spans() {
     for text in ["plain", "a $ b $ c", "$$a", "two\nlines", "", "**bold** x"] {
-        let l = Label {
-            text: text.to_owned(),
-            markdown: text.contains("**"),
-            ..Label::default()
+        let l = if text.contains("**") {
+            Label::markdown(text)
+        } else {
+            Label::plain(text)
         };
         assert_eq!(l.runs(), l.spans(), "{text:?}");
         assert!(!l.has_formula(), "{text:?}");
@@ -191,11 +191,7 @@ mod math {
 
     #[test]
     fn a_label_with_a_formula_is_not_markdown() {
-        let l = Label {
-            text: "**b** $$x$$".to_owned(),
-            markdown: true,
-            ..Label::default()
-        };
+        let l = Label::markdown("**b** $$x$$".to_owned());
         let line = &l.runs()[0];
         assert_eq!(line[0].text, "**b** ");
         assert!(!line[0].bold);
@@ -288,6 +284,7 @@ mod math {
                 fill,
                 stroke,
                 clip,
+                ..
             } = &e.primitive
             else {
                 continue;
@@ -412,13 +409,7 @@ mod math {
         let chart = flowchart::parse("flowchart TD\n  A[\"a $$\\frac{1}{2}$$ b\"]\n")
             .lower()
             .flowchart;
-        let out = ascii::render(
-            &chart,
-            &Options {
-                charset: Charset::Unicode,
-            },
-        )
-        .unwrap();
+        let out = ascii::render(&chart, &Options::new(Charset::Unicode)).unwrap();
         let rows: Vec<&str> = out.lines().collect();
         // A box of five rows: border, numerator, rule line with the text, denominator, border.
         assert_eq!(rows.len(), 5, "{out}");
@@ -442,23 +433,11 @@ mod math {
             "math_fail",
         ] {
             let chart = lower(name).flowchart;
-            let out = ascii::render(
-                &chart,
-                &Options {
-                    charset: Charset::Ascii,
-                },
-            )
-            .unwrap();
+            let out = ascii::render(&chart, &Options::new(Charset::Ascii)).unwrap();
             assert!(!out.is_empty(), "{name}");
         }
         let chart = lower("math_fail").flowchart;
-        let out = ascii::render(
-            &chart,
-            &Options {
-                charset: Charset::Unicode,
-            },
-        )
-        .unwrap();
+        let out = ascii::render(&chart, &Options::new(Charset::Unicode)).unwrap();
         assert!(out.contains(r"$$\foo$$"), "{out}");
     }
 
@@ -497,11 +476,9 @@ mod no_math {
         // The formula is a run of its own, read as no markdown, and drawn as its source.
         let label = &l.flowchart.node("A").unwrap().label;
         let spans: Vec<Span> = label.runs().concat();
-        let formula = Span {
-            text: r"$$\foo$$".to_owned(),
-            math: true,
-            ..Span::default()
-        };
+        let mut formula = Span::default();
+        formula.text = r"$$\foo$$".to_owned();
+        formula.math = true;
         assert_eq!(spans, [formula]);
         assert!(texts(&draw(&l.flowchart)).contains(&r"$$\foo$$"));
     }

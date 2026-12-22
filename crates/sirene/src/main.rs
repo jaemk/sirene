@@ -453,7 +453,7 @@ fn print_text(args: TextArgs, default: CharsetArg) -> ExitCode {
         .filter(|f| f.as_os_str() != "-")
         .map_or_else(|| "<stdin>".to_owned(), |f| f.display().to_string());
     let code = convert(file, None, None, watch, |l| {
-        let drawing = l.ascii(&Options { charset })?;
+        let drawing = l.ascii(&Options::new(charset))?;
         if too_wide(&name, &drawing, width) {
             wide.set(true);
         }

@@ -104,13 +104,7 @@ fn empty_collapsed_subgraph_is_a_node_titled_by_its_id() {
 
 #[test]
 fn text_drawing() {
-    let text = ascii::render(
-        &chart(SRC),
-        &Options {
-            charset: Charset::Unicode,
-        },
-    )
-    .unwrap();
+    let text = ascii::render(&chart(SRC), &Options::new(Charset::Unicode)).unwrap();
     let expected = "             ╭────────╮    ┌─ Report ───────────┐
 ┌───────┐    │ Ingest │    │  ┌────┐    ┌────┐  │    ┌──────┐
 │ start ├───►│┄┄┄┄┄┄┄┄├────┼─►│ b1 ├───►│ b2 ├──┼───►│ done │

@@ -21,9 +21,7 @@ fn scene(src: &str) -> Scene {
 fn ascii(src: &str) -> String {
     lower(src)
         .diagram
-        .ascii(&Options {
-            charset: Charset::Unicode,
-        })
+        .ascii(&Options::new(Charset::Unicode))
         .unwrap()
 }
 

@@ -62,9 +62,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -82,9 +80,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -253,11 +249,7 @@ fn hidden_ids_and_cherry_pick_lines() {
         .collect();
     for hidden in [&g.commits[3].id, &g.commits[5].id] {
         assert!(!texts.contains(&hidden.as_str()), "{texts:?}");
-        let ascii = d
-            .ascii(&Options {
-                charset: Charset::Unicode,
-            })
-            .unwrap();
+        let ascii = d.ascii(&Options::new(Charset::Unicode)).unwrap();
         assert!(!ascii.contains(hidden.as_str()), "{ascii}");
     }
     assert!(texts.contains(&"named"));

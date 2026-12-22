@@ -187,6 +187,7 @@ impl Color {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
     pub width: f32,
@@ -195,9 +196,22 @@ pub struct Stroke {
     pub dash: Option<(f32, f32)>,
 }
 
+impl Stroke {
+    /// A solid line.
+    pub const fn new(width: f32, color: Color) -> Stroke {
+        Stroke {
+            width,
+            color,
+            dash: None,
+        }
+    }
+}
+
 /// What a scene element draws (DISPLA-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Primitive {
+    #[non_exhaustive]
     Path {
         segments: Vec<Segment>,
         fill: Option<Color>,
@@ -206,6 +220,7 @@ pub enum Primitive {
         clip: Option<Rect>,
     },
     /// A run of text on one line, centered on `center` both ways.
+    #[non_exhaustive]
     Text {
         text: String,
         center: Pt,
@@ -216,6 +231,27 @@ pub enum Primitive {
 }
 
 impl Primitive {
+    /// A path, not clipped.
+    pub fn path(segments: Vec<Segment>, fill: Option<Color>, stroke: Option<Stroke>) -> Primitive {
+        Primitive::Path {
+            segments,
+            fill,
+            stroke,
+            clip: None,
+        }
+    }
+
+    /// A run of text in the regular style, centered on `center`.
+    pub fn text(text: impl Into<String>, center: Pt, size: f32, color: Color) -> Primitive {
+        Primitive::Text {
+            text: text.into(),
+            center,
+            size,
+            color,
+            style: TextStyle::default(),
+        }
+    }
+
     /// Moves the primitive by `d`, with the rectangle it is clipped to.
     pub(crate) fn translate(&mut self, d: Pt) {
         let shift = |p: &mut Pt| {
@@ -247,13 +283,26 @@ impl Primitive {
 }
 
 /// Font weight and slant of a text run.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TextStyle {
     pub bold: bool,
     pub italic: bool,
 }
 
+impl TextStyle {
+    pub const BOLD: TextStyle = TextStyle {
+        bold: true,
+        italic: false,
+    };
+    pub const ITALIC: TextStyle = TextStyle {
+        bold: false,
+        italic: true,
+    };
+}
+
 /// The diagram element a primitive belongs to (DISPLA-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Owner {
     /// The diagram itself, e.g. its title.
@@ -263,19 +312,38 @@ pub enum Owner {
     Cluster(usize),
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Element {
     pub owner: Owner,
     pub primitive: Primitive,
 }
 
+impl Element {
+    pub fn new(owner: Owner, primitive: Primitive) -> Element {
+        Element { owner, primitive }
+    }
+}
+
 /// A drawing: primitives in paint order on a background (DISPLA-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub width: f32,
     pub height: f32,
     pub background: Color,
     pub elements: Vec<Element>,
+}
+
+impl Scene {
+    pub fn new(width: f32, height: f32, background: Color, elements: Vec<Element>) -> Scene {
+        Scene {
+            width,
+            height,
+            background,
+            elements,
+        }
+    }
 }
 
 /// Text measurement supplied by the backend that will draw the scene (DISPLA-4).
@@ -315,6 +383,7 @@ impl TextMetrics for Approx {
 }
 
 /// Colors and type sizes (DISPLA-5).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     pub font_size: f32,

@@ -62,9 +62,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -78,13 +76,7 @@ fn snapshots() {
 fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let chart = diagram::lower(&src).diagram.into_graph();
-        let out = ascii::render(
-            &chart,
-            &Options {
-                charset: Charset::Ascii,
-            },
-        )
-        .unwrap();
+        let out = ascii::render(&chart, &Options::new(Charset::Ascii)).unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
 }

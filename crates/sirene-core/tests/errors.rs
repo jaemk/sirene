@@ -108,12 +108,7 @@ fn boxed_causes_remain_inspectable() {
 #[cfg(feature = "png")]
 #[test]
 fn png_parser_error_keeps_its_original_cause() {
-    let scene = scene::Scene {
-        width: 0.0,
-        height: 10.0,
-        background: Theme::LIGHT.background,
-        elements: Vec::new(),
-    };
+    let scene = scene::Scene::new(0.0, 10.0, Theme::LIGHT.background, Vec::new());
     let error = scene::png::write(&scene, Default::default()).unwrap_err();
     assert!(error.source().unwrap().is::<resvg::usvg::Error>());
     assert!(error.report().starts_with("cannot draw the diagram: "));

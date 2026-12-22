@@ -41,7 +41,7 @@ assert!(svg.starts_with("<svg"));
 
 // Each diagram block of a Markdown file.
 let md = "# Notes\n\n```dot\ndigraph { a -> b }\n```\n";
-for block in sirene_core::markdown::mermaid_blocks(md) {
+for block in sirene_core::markdown::diagram_blocks(md) {
     let lowered = diagram::lower_as(&block.code, Some(block.lang));
     assert!(lowered.svg(&Theme::DARK)?.contains("<svg"));
 }
@@ -57,8 +57,8 @@ for block in sirene_core::markdown::mermaid_blocks(md) {
   `scene::TextMetrics`.
 - `scene::png` (feature `png`) writes PNGs with embedded Noto Sans faces, so images are the same
   on every machine.
-- `flowchart::parse` and `flowchart::edit` give the flowchart syntax tree and turn changes to
-  the diagram into minimal source edits.
+- `flowchart::parse(src).lower()` gives a flowchart's model with the source range of each part, and
+  `flowchart::edit` turns changes to the diagram into minimal source edits.
 - Rendering returns `sirene_core::Result`. Errors retain typed causes through
   `std::error::Error::source()`; use `error.report()` to display the full causal chain.
 
@@ -73,8 +73,11 @@ The documented API is the crate root and the `ascii`, `diagnostic`, `diagram`, `
 `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules. Modules
 hidden from these docs (each diagram type's parser and model, layout, math typesetting), and
 `ascii`'s per-diagram renderers and `scene`'s per-diagram painters, are shared with sirene's
-editor and tests and are not covered by semver. `Kind`, `Lang`, `Diagram`,
-`Severity`, and `highlight::Class` are `#[non_exhaustive]`, so new diagram types and variants
-are not breaking changes.
+editor and tests and are not covered by semver. Types that grow with new syntax are
+`#[non_exhaustive]`, so new diagram types, variants, and fields are not breaking changes:
+`Kind`, `Lang`, `Diagram`, `Severity`, `highlight::Class`, the `flowchart` model, the `scene`
+display list and `Theme`, and the `ascii` and `png` options. Match them with a `_` arm or `..`,
+and build them with their constructors (`Scene::new`, `Element::new`, `Primitive::path`,
+`Primitive::text`, `Options::new`) or from a value such as `Theme::LIGHT` with fields set.
 
 The behavior is specified in the repository's `spec/` directory.

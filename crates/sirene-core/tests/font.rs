@@ -22,10 +22,7 @@ fn measures_in_the_chosen_font() {
     assert!((width("iiii") - width("WWWW")).abs() < 1e-3);
     assert!(width("iiii") > FontMetrics.width("iiii", 10.0));
     // No bold face in the file: its regular one is used.
-    let bold = TextStyle {
-        bold: true,
-        ..TextStyle::default()
-    };
+    let bold = TextStyle::BOLD;
     assert_eq!(font.styled_width("ab", 10.0, bold), width("ab"));
     // A character the font lacks is measured too, as a fallback font draws it.
     assert!(width("\u{4e2d}") > 0.0);

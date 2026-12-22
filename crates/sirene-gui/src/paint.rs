@@ -187,6 +187,7 @@ fn extent(primitive: &Primitive) -> Option<(Pt, Pt)> {
             let size = size.abs();
             add(*center, text.chars().count() as f32 * size, size);
         }
+        _ => {}
     }
     (lo.x <= hi.x && lo.y <= hi.y).then_some((lo, hi))
 }
@@ -224,6 +225,7 @@ pub fn paint(
                 fill,
                 stroke,
                 clip,
+                ..
             } => {
                 let mask = clip.map(|r| {
                     let (a, b) = (
@@ -257,6 +259,7 @@ pub fn paint(
                 size,
                 color: c,
                 style,
+                ..
             } => {
                 let size = px(size * at.zoom);
                 let shaped = window.text_system().shape_line(
@@ -270,6 +273,7 @@ pub fn paint(
                 let origin = point(mid.x - shaped.width / 2.0, mid.y - line_height / 2.0);
                 let _ = shaped.paint(origin, line_height, TextAlign::Left, None, window, cx);
             }
+            _ => {}
         }
     }
 }
@@ -277,31 +281,17 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use gpui::{Bounds, point, px, size};
-    use sirene_core::scene::{Color, Primitive, Pt, Segment, Stroke, TextStyle};
+    use sirene_core::scene::{Color, Primitive, Pt, Segment, Stroke};
 
     use super::{Placement, extent, shows};
 
     fn path(segments: Vec<Segment>, width: f32) -> Primitive {
-        Primitive::Path {
-            segments,
-            fill: None,
-            stroke: Some(Stroke {
-                width,
-                color: Color::rgb(0),
-                dash: None,
-            }),
-            clip: None,
-        }
+        let stroke = Stroke::new(width, Color::rgb(0));
+        Primitive::path(segments, None, Some(stroke))
     }
 
     fn text(s: &str, center: Pt, size: f32) -> Primitive {
-        Primitive::Text {
-            text: s.to_owned(),
-            center,
-            size,
-            color: Color::rgb(0),
-            style: TextStyle::default(),
-        }
+        Primitive::text(s, center, size, Color::rgb(0))
     }
 
     #[test]

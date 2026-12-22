@@ -4,6 +4,7 @@ macro_rules! shapes {
     ($($variant:ident => $name:literal $([$($alias:literal),*])?,)*) => {
         /// A node shape. Every variant except `Ellipse` and the use case shapes has a mermaid
         /// `@{ shape }` name.
+        #[non_exhaustive]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Shape {
             $($variant,)*

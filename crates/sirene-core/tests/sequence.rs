@@ -64,9 +64,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -81,7 +79,7 @@ fn snapshots() {
                     Owner::Node(i) => i < seq.participants.len(),
                     Owner::Edge(n) => n < seq.messages().count(),
                     Owner::Diagram => true,
-                    Owner::Cluster(_) => false,
+                    _ => false,
                 }));
                 assert!(s.width > 0.0 && s.height > 0.0);
             }
@@ -94,9 +92,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -558,7 +554,7 @@ fn plantuml_events() {
     for charset in [Charset::Unicode, Charset::Ascii] {
         insta::assert_snapshot!(
             format!("plantuml_events_{charset:?}"),
-            d.ascii(&Options { charset }).unwrap()
+            d.ascii(&Options::new(charset)).unwrap()
         );
     }
     let s = d.scene(&Approx, &Theme::LIGHT).unwrap();
@@ -613,9 +609,7 @@ fn plantuml_events() {
 fn ascii_drawing() {
     let out = diagram::lower("sequenceDiagram\n  A->>B: hi\n  B-->>A: yo\n")
         .diagram
-        .ascii(&Options {
-            charset: Charset::Unicode,
-        })
+        .ascii(&Options::new(Charset::Unicode))
         .unwrap();
     assert_eq!(
         out,

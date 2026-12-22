@@ -76,17 +76,13 @@ fn drawing() {
     assert!(s.width >= 400.0);
     for charset in [Charset::Unicode, Charset::Ascii] {
         assert_eq!(
-            d.ascii(&Options { charset }).unwrap(),
+            d.ascii(&Options::new(charset)).unwrap(),
             format!("T\n\n{version}\n")
         );
     }
     let plain = diagram::lower("info\n").diagram;
     assert_eq!(
-        plain
-            .ascii(&Options {
-                charset: Charset::Ascii
-            })
-            .unwrap(),
+        plain.ascii(&Options::new(Charset::Ascii)).unwrap(),
         format!("{version}\n")
     );
 }

@@ -92,6 +92,7 @@ impl TextMetrics for FontMetrics {
 }
 
 /// How finely an image is drawn.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Quality {
     /// 1 pixel per unit, without anti-aliasing.
@@ -132,6 +133,7 @@ impl Quality {
 }
 
 /// How `write` draws: pixels per scene unit, and anti-aliasing from the quality.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     pub scale: f32,
@@ -145,6 +147,11 @@ impl Options {
             scale: quality.scale(),
             quality,
         }
+    }
+
+    /// These options at `scale` pixels per scene unit.
+    pub fn with_scale(self, scale: f32) -> Options {
+        Options { scale, ..self }
     }
 }
 

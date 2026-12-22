@@ -12,13 +12,7 @@ fn scene_of(src: &str, theme: &Theme) -> Scene {
 
 /// Draws at `scale` with normal quality.
 fn write(s: &Scene, scale: f32) -> sirene_core::Result<Vec<u8>> {
-    png::write(
-        s,
-        Options {
-            scale,
-            quality: Quality::Normal,
-        },
-    )
+    png::write(s, Options::new(Quality::Normal).with_scale(scale))
 }
 
 /// The number of distinct pixel colors.
@@ -41,7 +35,8 @@ fn qualities() {
 
     let s = scene_of("flowchart LR\nA[Hello] --> B((World))\n", &Theme::LIGHT);
     let draw = |quality, scale| {
-        Pixmap::decode_png(&png::write(&s, Options { scale, quality }).unwrap()).unwrap()
+        Pixmap::decode_png(&png::write(&s, Options::new(quality).with_scale(scale)).unwrap())
+            .unwrap()
     };
     for q in [Quality::Draft, Quality::Normal, Quality::Fine] {
         let p = Pixmap::decode_png(&png::write(&s, Options::new(q)).unwrap()).unwrap();
@@ -149,17 +144,7 @@ fn deterministic() {
 
 #[test]
 fn empty_scene_is_an_error() {
-    let s = Scene {
-        width: 0.0,
-        height: 0.0,
-        background: Color {
-            r: 1,
-            g: 2,
-            b: 3,
-            a: 255,
-        },
-        elements: Vec::new(),
-    };
+    let s = Scene::new(0.0, 0.0, Color::rgb(0x010203), Vec::new());
     let e = write(&s, 1.0).unwrap_err();
     assert!(e.report().starts_with("cannot draw the diagram: "), "{e}");
 }

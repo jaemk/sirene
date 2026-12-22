@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `sirene-core`: the `flowchart` model, the `scene` display list and `Theme`, and the `ascii` and `png` options are `#[non_exhaustive]`, so later fields and variants are not breaking. Match them with a `_` arm or `..`, and build them with the new `Scene::new`, `Element::new`, `Primitive::path`, `Primitive::text`, `scene::Stroke::new`, `Label::markdown`, `ascii::Options::new`, and `png::Options::with_scale`.
+- `markdown::mermaid_blocks` is now `markdown::diagram_blocks`, as it also finds DOT and PlantUML blocks; the old name is deprecated.
+- `flowchart::Parse::syntax`, `flowchart::formula`, `flowchart::clean`, `flowchart::Measure`, `diagram::DRAWN`, and `diagram::NO_TEXT_FORM` are hidden from the docs and not covered by semver.
+
 ### Added
 
 - Mermaid sequence half arrows (`-|\`, `-|/`, `-\\`, `-//`, dotted with `--`), the reversed ones (`/|-` and the like), central connections (`A->>()B`), and decimal `autonumber` starts and steps. PlantUML's half heads and `o` ends draw the same way instead of as open and filled heads.

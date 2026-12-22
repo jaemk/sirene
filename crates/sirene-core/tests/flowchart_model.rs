@@ -12,11 +12,7 @@ use sirene_core::flowchart::{
 /// Markdown labels split into styled spans; plain labels are one span per line.
 #[test]
 fn label_spans() {
-    let md = |t: &str| Label {
-        text: t.into(),
-        markdown: true,
-        ..Label::default()
-    };
+    let md = |t: &str| Label::markdown(t);
     let show = |l: &Label| -> Vec<String> {
         l.spans()
             .iter()
@@ -236,14 +232,7 @@ e[]
 ",
     );
     assert_eq!(c.node("a").unwrap().label, plain("quoted \"x\""));
-    assert_eq!(
-        c.node("b").unwrap().label,
-        Label {
-            text: "**md**".into(),
-            markdown: true,
-            ..Label::default()
-        }
-    );
+    assert_eq!(c.node("b").unwrap().label, Label::markdown("**md**"));
     assert_eq!(c.node("c").unwrap().label, plain("line one\nline two"));
     assert_eq!(c.node("d").unwrap().label, plain("I \u{2665} you"));
     assert_eq!(c.node("e").unwrap().label, plain(""));
@@ -295,14 +284,7 @@ D@{
     );
     let a = c.node("A").unwrap();
     assert_eq!(a.shape, Shape::Cylinder);
-    assert_eq!(
-        a.label,
-        Label {
-            text: "Store".into(),
-            markdown: true,
-            ..Label::default()
-        }
-    );
+    assert_eq!(a.label, Label::markdown("Store"));
     assert_eq!(
         a.metadata,
         [

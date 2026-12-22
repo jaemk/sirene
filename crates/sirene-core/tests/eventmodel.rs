@@ -42,7 +42,7 @@ fn snapshots() {
             lowered.diagnostics
         );
         for charset in [Charset::Unicode, Charset::Ascii] {
-            let out = lowered.diagram.ascii(&Options { charset }).unwrap();
+            let out = lowered.diagram.ascii(&Options::new(charset)).unwrap();
             let kind = match charset {
                 Charset::Ascii => "ascii",
                 _ => "valid",

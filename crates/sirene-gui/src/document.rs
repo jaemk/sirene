@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use sirene_core::diagram::{self, Diagram, Kind, Lang};
 use sirene_core::flowchart::Flowchart;
 use sirene_core::items::Items;
-use sirene_core::markdown::{Block, append_block, is_markdown, mermaid_blocks};
+use sirene_core::markdown::{Block, append_block, diagram_blocks, is_markdown};
 use sirene_core::mindmap::Mindmap;
 use sirene_core::scene::{Scene, TextMetrics, Theme};
 use sirene_core::sequence::Sequence;
@@ -221,7 +221,7 @@ impl Document {
             .as_deref()
             .filter(|p| is_markdown(p))
             .map(|_| Markdown {
-                blocks: mermaid_blocks(&source),
+                blocks: diagram_blocks(&source),
                 text: source.clone(),
                 block: 0,
                 appended: None,
@@ -574,7 +574,7 @@ impl Document {
                     text
                 }
             };
-            md.blocks = mermaid_blocks(&md.text);
+            md.blocks = diagram_blocks(&md.text);
             md.block = md.block.min(md.blocks.len().saturating_sub(1));
         }
         // Parsed after the block is placed, so a changed info string changes the language.
@@ -808,7 +808,7 @@ impl Document {
                 let info = fence_info(&self.source, self.lang());
                 let text = append_block("", info, &self.source);
                 Some(Markdown {
-                    blocks: mermaid_blocks(&text),
+                    blocks: diagram_blocks(&text),
                     text,
                     block: 0,
                     appended: None,
@@ -1109,24 +1109,13 @@ fn write_in_place(path: &Path, text: &[u8]) -> std::io::Result<()> {
 
 /// A visible failure placeholder used only at the viewer's reporting boundary.
 pub(crate) fn error_scene(error: &Error, theme: &Theme) -> Scene {
-    use sirene_core::scene::{Element, Owner, Primitive, Pt, TextStyle};
+    use sirene_core::scene::{Element, Owner, Primitive, Pt};
     let text = error.report();
     let width = (text.chars().count() as f32 * theme.font_size).max(240.0);
-    Scene {
-        width,
-        height: theme.line_height * 3.0,
-        background: theme.background,
-        elements: vec![Element {
-            owner: Owner::Diagram,
-            primitive: Primitive::Text {
-                text,
-                center: Pt::new(width / 2.0, theme.line_height * 1.5),
-                size: theme.font_size,
-                color: theme.text,
-                style: TextStyle::default(),
-            },
-        }],
-    }
+    let center = Pt::new(width / 2.0, theme.line_height * 1.5);
+    let text = Primitive::text(text, center, theme.font_size, theme.text);
+    let elements = vec![Element::new(Owner::Diagram, text)];
+    Scene::new(width, theme.line_height * 3.0, theme.background, elements)
 }
 
 /// The test-only `.vsdx` package writer, shared with `sirene-core`'s tests.

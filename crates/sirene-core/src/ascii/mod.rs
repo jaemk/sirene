@@ -76,6 +76,7 @@ pub enum Charset {
 }
 
 /// Text rendering options. The default draws printable ASCII, as `sirene ascii` does.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Options {
     pub charset: Charset,
@@ -90,6 +91,10 @@ impl Options {
     pub const UNICODE: Options = Options {
         charset: Charset::Unicode,
     };
+
+    pub const fn new(charset: Charset) -> Options {
+        Options { charset }
+    }
 }
 
 /// Spacing in cells (ASCIIR-8). A `layout::Config`, for the benches and tests; not part of the

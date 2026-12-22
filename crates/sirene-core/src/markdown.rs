@@ -434,9 +434,15 @@ fn closes(line: &str, c: char, len: usize) -> bool {
     run >= len && rest[run..].trim().is_empty()
 }
 
-/// The diagram blocks in `src` (see [`Block`]), in order, despite the name. Other fenced blocks
-/// are skipped whole, so a diagram fence inside one is not a block.
+/// The former name of [`diagram_blocks`].
+#[deprecated(since = "0.12.0", note = "use `diagram_blocks`")]
 pub fn mermaid_blocks(src: &str) -> Vec<Block> {
+    diagram_blocks(src)
+}
+
+/// The diagram blocks in `src` (see [`Block`]), in order. Other fenced blocks are skipped whole,
+/// so a diagram fence inside one is not a block.
+pub fn diagram_blocks(src: &str) -> Vec<Block> {
     let lines = lines(src);
     let offset = |i: usize| lines.get(i).map_or(src.len(), |(at, _)| *at);
     fenced(src)
@@ -485,9 +491,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_mermaid_blocks() {
+    fn finds_diagram_blocks() {
         let src = "# Doc\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\ntext\n\n```rust\n```mermaid\n```\n\n  ~~~~ mermaid title\n  graph TD\n    X\n  ~~~~\nafter\n```mermaid\nflowchart TD\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 3);
         assert_eq!(blocks[0].code, "flowchart LR\n  A --> B\n");
         assert_eq!(blocks[0].line, 4);
@@ -506,7 +512,7 @@ mod tests {
     #[test]
     fn replacing_code() {
         let src = "# Doc\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\ntext\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(&src[block.body.clone()], "flowchart LR\n  A --> B\n");
         let out = block.replace_code(src, "flowchart TD\n  X --> Y\n  Y --> Z\n");
         assert_eq!(
@@ -516,13 +522,13 @@ mod tests {
         // Round trip, and the block is found again with the new code.
         assert_eq!(block.replace_code(src, &block.code), src);
         assert_eq!(
-            mermaid_blocks(&out)[0].code,
+            diagram_blocks(&out)[0].code,
             "flowchart TD\n  X --> Y\n  Y --> Z\n"
         );
 
         // An indented fence indents the code (not blank lines); CRLF stays CRLF.
         let src = "- item\n\n  ```mermaid\r\n  graph TD\r\n    A\r\n  ```\r\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "graph TD\n  A\n");
         assert_eq!(
             block.replace_code(src, "graph TD\n\n  B\n"),
@@ -530,18 +536,18 @@ mod tests {
         );
         // An empty block, an unclosed one, and one whose fence ends the text.
         let src = "```mermaid\n```\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.body, 11..11);
         assert_eq!(
             block.replace_code(src, "graph TD"),
             "```mermaid\ngraph TD\n```\n"
         );
         let src = "```mermaid\ngraph TD";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.replace_code(src, "graph LR"), "```mermaid\ngraph LR");
         assert_eq!(block.replace_code(src, ""), "```mermaid\n");
         let src = "```mermaid";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(
             block.replace_code(src, "graph LR\n"),
             "```mermaid\ngraph LR\n"
@@ -551,7 +557,7 @@ mod tests {
     #[test]
     fn positions_in_lines_indented_less_than_the_fence() {
         let src = "   ```mermaid\n   graph TD\n A --> B\n```\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "graph TD\nA --> B\n");
         assert_eq!(block.strips, [3, 1]);
         assert_eq!(block.position(1, 1), (2, 4));
@@ -561,32 +567,32 @@ mod tests {
     #[test]
     fn code_with_a_fence_lengthens_the_fences() {
         let src = "a\n```mermaid\ngraph TD\n```\nb\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         let code = "graph TD\n```\n  A\n";
         let out = block.replace_code(src, code);
         assert_eq!(out, "a\n````mermaid\ngraph TD\n```\n  A\n````\nb\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, code);
+        assert_eq!(diagram_blocks(&out)[0].code, code);
         // Again with a longer run, from the longer fences; a fence that is not closed by the
         // code is kept as it is.
-        let block = &mermaid_blocks(&out)[0];
+        let block = &diagram_blocks(&out)[0];
         let out = block.replace_code(&out, "graph TD\n`````\n");
         assert_eq!(out, "a\n``````mermaid\ngraph TD\n`````\n``````\nb\n");
-        let block = &mermaid_blocks(&out)[0];
+        let block = &diagram_blocks(&out)[0];
         assert_eq!(
             block.replace_code(&out, "graph TD\n"),
             "a\n``````mermaid\ngraph TD\n``````\nb\n"
         );
         // Indented tildes, CRLF, and an unclosed block.
         let src = "  ~~~ dot\r\n  digraph {}\r\n  ~~~\r\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         let out = block.replace_code(src, "digraph {}\n~~~\n");
         assert_eq!(out, "  ~~~~ dot\r\n  digraph {}\r\n  ~~~\r\n  ~~~~\r\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, "digraph {}\n~~~\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "digraph {}\n~~~\n");
         let src = "```mermaid\ngraph TD\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         let out = block.replace_code(src, "graph TD\n```\n");
         assert_eq!(out, "````mermaid\ngraph TD\n```\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph TD\n```\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph TD\n```\n");
     }
 
     #[test]
@@ -605,11 +611,11 @@ mod tests {
             out,
             "# Doc\n\n````python\nx = 1\n````\n\n```mermaid\ngraph TD\n```\n"
         );
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph TD\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph TD\n");
         // Code with a fence, and CRLF.
         let out = append_block("a\r\n", "mermaid", "graph TD\n```\n");
         assert_eq!(out, "a\r\n\r\n````mermaid\r\ngraph TD\r\n```\r\n````\r\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph TD\n```\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph TD\n```\n");
     }
 
     #[test]
@@ -629,7 +635,7 @@ mod tests {
     fn blocks_in_blockquotes() {
         let src =
             "> text\n>\n> ```mermaid\n> graph TD\n>   A\n>\n> ```\n\n> > ~~~dot\n> > digraph {}\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].code, "graph TD\n  A\n\n");
         assert_eq!(blocks[0].quote, "> ");
@@ -646,11 +652,11 @@ mod tests {
             out,
             "> text\n>\n> ````mermaid\n> graph LR\n>\n> ```\n> ````\n\n> > ~~~dot\n> > digraph {}\n"
         );
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph LR\n\n```\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph LR\n\n```\n");
         assert_eq!(blocks[0].replace_code(src, &blocks[0].code), src);
         // A block ends with its blockquote; the line after is read again.
         let src = "> ```mermaid\n> graph TD\n```mermaid\npie\n```\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].code, "graph TD\n");
         assert!(!blocks[0].closed);
@@ -662,14 +668,14 @@ mod tests {
         assert_eq!(blocks[1].code, "pie\n");
         // Code that only looks like a quote marker stays code.
         let src = "```mermaid\n> x\n```\n";
-        assert_eq!(mermaid_blocks(src)[0].code, "> x\n");
+        assert_eq!(diagram_blocks(src)[0].code, "> x\n");
     }
 
     #[test]
     fn blocks_in_list_items() {
         // An ordered item's content column is past its marker; a nested item's past both.
         let src = "10. step\n\n    ```mermaid\n    graph TD\n      A\n    ```\n- a\n  - b\n\n    ```dot\n    digraph {}\n    ```\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].code, "graph TD\n  A\n");
         assert_eq!(blocks[0].indent, 4);
@@ -678,7 +684,7 @@ mod tests {
         assert!(blocks[0].closed && blocks[1].closed);
         // A fence on the item's own line, and one inside a blockquote's item.
         let src = "- ```mermaid\n  pie\n  ```\n> 1) ```dot\n>    a\n>    ```\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!((blocks[0].indent, blocks[0].code.as_str()), (2, "pie\n"));
         assert_eq!((blocks[1].quote.as_str(), blocks[1].indent), ("> ", 3));
@@ -689,12 +695,12 @@ mod tests {
         );
         // A line less indented than the item ends it, and the block with it.
         let src = "- ```mermaid\n  graph TD\nafter\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "graph TD\n");
         assert!(!block.closed);
         assert_eq!(&src[block.end..], "after\n");
         // Four columns past the item's content column is indented code, not a fence.
-        assert!(mermaid_blocks("- a\n\n      ```mermaid\n      x\n      ```\n").is_empty());
+        assert!(diagram_blocks("- a\n\n      ```mermaid\n      x\n      ```\n").is_empty());
         // Not list items: emphasis, a thematic break, and a marker with nothing after it.
         assert!(list_item("*em*").is_none());
         assert!(list_item("---").is_none());
@@ -708,14 +714,14 @@ mod tests {
             out,
             "- ```mermaid\n  graph TD\n  ```\n\n```dot\ndigraph {}\n```\n"
         );
-        assert_eq!(mermaid_blocks(&out).len(), 2);
+        assert_eq!(diagram_blocks(&out).len(), 2);
     }
 
     #[test]
     fn tab_indented_lines_in_list_items() {
         // A tab reaches column 4, past the item's content column 2: the lines stay in the block.
         let src = "- ```mermaid\n\tflowchart LR\n\ta --> b\n  ```\nafter\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert!(block.closed);
         // The tab only partly fits in the 2 columns taken off, so it stays in the code.
         assert_eq!(block.code, "\tflowchart LR\n\ta --> b\n");
@@ -723,7 +729,7 @@ mod tests {
         assert_eq!(block.position(1, 2), (2, 2));
         // A tab that fits is taken off whole; a closing fence after a tab closes the block.
         let src = "1.  ```mermaid\n\tpie\n\t```\nafter\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "pie\n");
         assert_eq!(block.strips, [1]);
         assert!(block.closed);
@@ -734,7 +740,7 @@ mod tests {
 
     #[test]
     fn position_of_line_zero() {
-        let block = &mermaid_blocks("```mermaid\npie\n```\n")[0];
+        let block = &diagram_blocks("```mermaid\npie\n```\n")[0];
         assert_eq!(block.position(0, 1), (2, 1));
     }
 
@@ -751,14 +757,14 @@ mod tests {
         assert_eq!(info_lang("{#fig}"), None);
         assert_eq!(info_lang("{.python}"), None);
         assert_eq!(info_lang(""), None);
-        let blocks = mermaid_blocks("```{.mermaid}\npie\n```\n~~~ {mermaid}\npie\n~~~\n");
+        let blocks = diagram_blocks("```{.mermaid}\npie\n```\n~~~ {mermaid}\npie\n~~~\n");
         assert_eq!(blocks.len(), 2);
     }
 
     #[test]
     fn byte_order_mark() {
         let src = "\u{feff}```mermaid\r\nflowchart LR\r\n  A\r\n```\r\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].code, "flowchart LR\n  A\n");
         assert_eq!(blocks[0].line, 2);

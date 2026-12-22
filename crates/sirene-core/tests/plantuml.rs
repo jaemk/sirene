@@ -77,9 +77,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -99,9 +97,7 @@ fn ascii_charset_snapshots() {
         }
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -387,11 +383,7 @@ fn salt_wireframes() {
     let lowered = diagram::lower(src);
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
     assert!(matches!(lowered.diagram, Diagram::Wireframe(_)));
-    let text = lowered
-        .ascii(&Options {
-            charset: Charset::Ascii,
-        })
-        .unwrap();
+    let text = lowered.ascii(&Options::new(Charset::Ascii)).unwrap();
     assert!(text.contains("| Login    | |user    | |"), "{text}");
     assert!(text.contains("[ OK ]"), "{text}");
     lowered.scene(&Approx, &Theme::LIGHT).unwrap();
@@ -862,6 +854,7 @@ fn extent(scene: &sirene_core::scene::Scene) -> (f32, f32, f32, f32) {
                 }
             }
             Primitive::Text { center, .. } => add(*center),
+            _ => {}
         }
     }
     b
