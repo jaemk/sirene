@@ -1,8 +1,9 @@
 //! Lexer and recursive-descent parser for Graphviz DOT, producing a lossless rowan tree (DOT-1).
 
-use rowan::{GreenNode, GreenNodeBuilder, TextRange, TextSize};
+use rowan::{GreenNode, TextRange, TextSize};
 
 use crate::diagnostic::Diagnostic;
+use crate::green::{Builder, Checkpoint};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::syntax::SyntaxKind::{self, *};
 
@@ -260,7 +261,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
         src,
         toks,
         pos: 0,
-        builder: GreenNodeBuilder::new(),
+        builder: Builder::new(),
         diagnostics: lexer.diagnostics,
         directed: false,
         depth: 0,
@@ -286,7 +287,7 @@ struct Parser<'a> {
     src: &'a str,
     toks: Vec<Tok>,
     pos: usize,
-    builder: GreenNodeBuilder<'static>,
+    builder: Builder,
     diagnostics: Vec<Diagnostic>,
     /// Whether the graph being parsed is a `digraph`.
     directed: bool,
@@ -510,7 +511,7 @@ impl Parser<'_> {
         }
     }
 
-    fn checkpoint(&mut self) -> rowan::Checkpoint {
+    fn checkpoint(&mut self) -> Checkpoint {
         self.trivia();
         self.builder.checkpoint()
     }
@@ -526,7 +527,7 @@ impl Parser<'_> {
 
     /// After a node ID or subgraph at `checkpoint`: an edge statement when an edge operator
     /// follows, otherwise a node statement with its attributes.
-    fn after_operand(&mut self, checkpoint: rowan::Checkpoint) {
+    fn after_operand(&mut self, checkpoint: Checkpoint) {
         if self.at(ARROW) {
             self.builder.start_node_at(checkpoint, DOT_EDGE_STMT.into());
             while self.at(ARROW) {

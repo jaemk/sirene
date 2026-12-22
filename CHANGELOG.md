@@ -20,6 +20,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A gantt task whose end cannot be read is drawn with no duration and a warning, as in Mermaid, and a repeated task id is a warning; both tasks were left out before. A `%%` comment after a task's data is not part of its end.
 - An `autonumber` badge no longer covers the head of a two-headed arrow, and fits numbers of four or more digits.
+- Parsing no longer slows down with many distinct names that start alike (`n1`, `n2`, ...): a pie chart of 1,000,000 slices is read a third faster, in linear time.
 - `hide empty description` and `scale N width` in a state diagram, and a data block's `{` on its own line in an event model, are no longer errors.
 
 ## [0.11.0] - 2026-12-16

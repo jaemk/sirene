@@ -46,6 +46,7 @@ pub mod flowchart;
 pub mod gantt;
 #[doc(hidden)]
 pub mod git;
+mod green;
 pub mod highlight;
 pub mod ide;
 #[doc(hidden)]
