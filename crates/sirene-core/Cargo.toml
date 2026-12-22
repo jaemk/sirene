@@ -35,6 +35,10 @@ rowan = "0.17.0"
 ttf-parser = { version = "0.25.1", optional = true }
 unicode-width = "0.2.3"
 
+# Emoji fonts of bitmaps are drawn with it. A wasm module reads no installed fonts.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+resvg = { version = "0.46.0", default-features = false, features = ["raster-images"], optional = true }
+
 [[test]]
 name = "png"
 required-features = ["png"]

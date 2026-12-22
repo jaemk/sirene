@@ -57,7 +57,8 @@ fn main() -> sirene_core::Result<()> {
 - `Lowered::scene` gives the display list for other renderers, with text measured by any
   `scene::TextMetrics`.
 - `scene::png` (feature `png`) draws text with embedded Noto Sans faces, so images are the same
-  on every machine.
+  on every machine. Characters those lack are drawn in an installed font;
+  `scene::png::missing_glyphs` lists the ones no font has.
 - `flowchart::parse(src).lower()` gives a flowchart's model with the source range of each part, and
   `flowchart::edit` turns changes to the diagram into minimal source edits; the editor uses them.
 - `ide` answers an editor's questions about a source: `complete`, `hover`, `definition`,

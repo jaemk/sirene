@@ -2,18 +2,23 @@
 
 use std::fmt::Write;
 
-use super::{Color, Primitive, Scene, Segment};
+use super::{Color, Primitive, Scene, Segment, TextStyle};
 
 const FONT: &str = "trebuchet ms, verdana, arial, sans-serif";
 
 /// Writes `scene` as a standalone SVG document.
 pub fn write(scene: &Scene) -> String {
-    document(scene, FONT)
+    document(scene, FONT, &|text, _| escape(text))
 }
 
 /// [`write()`] with text in the font `family`, falling back to the default fonts. An empty
 /// family is [`write()`].
 pub fn write_with_font(scene: &Scene, family: &str) -> String {
+    document(scene, &families(family), &|text, _| escape(text))
+}
+
+/// The `font-family` attribute of text in `family`, falling back to the default fonts.
+pub(super) fn families(family: &str) -> String {
     // Quoted, so that a name with spaces or commas stays one family. CSS has no escape that
     // every renderer reads, so quotes and backslashes are dropped, and XML allows no control
     // characters.
@@ -23,19 +28,25 @@ pub fn write_with_font(scene: &Scene, family: &str) -> String {
         .collect();
     let family = family.trim();
     if family.is_empty() {
-        return write(scene);
+        return FONT.to_owned();
     }
-    document(scene, &escape(&format!("'{family}', {FONT}")))
+    escape(&format!("'{family}', {FONT}"))
 }
 
-fn document(scene: &Scene, font: &str) -> String {
+/// The document with text in `font`, a `font-family` attribute; `markup` writes the content of
+/// each text element.
+pub(super) fn document(
+    scene: &Scene,
+    font: &str,
+    markup: &dyn Fn(&str, TextStyle) -> String,
+) -> String {
     let (w, h) = (num(scene.width), num(scene.height));
     // Text keeps its runs of spaces, as layout measured them.
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" \
          viewBox=\"0 0 {w} {h}\" font-family=\"{font}\" xml:space=\"preserve\">\n"
     );
-    let (body, ids) = body(scene);
+    let (body, ids) = body(scene, markup);
     if ids.is_empty() {
         out.push_str(&body);
     } else {
@@ -63,7 +74,7 @@ fn fnv1a(bytes: &[u8]) -> u32 {
 
 /// The SVG elements of `scene`, and the offsets in them where each id starts (clip paths are
 /// `clipN`).
-fn body(scene: &Scene) -> (String, Vec<usize>) {
+fn body(scene: &Scene, markup: &dyn Fn(&str, TextStyle) -> String) -> (String, Vec<usize>) {
     let mut out = format!(
         "<rect width=\"100%\" height=\"100%\"{}/>\n",
         paint("fill", scene.background)
@@ -138,7 +149,7 @@ fn body(scene: &Scene) -> (String, Vec<usize>) {
                     num(center.y),
                     num(*size),
                     paint("fill", *color),
-                    escape(text)
+                    markup(text, *style)
                 );
             }
         }
@@ -203,7 +214,7 @@ fn num(v: f32) -> String {
     }
 }
 
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {

@@ -112,6 +112,18 @@ fn copy_image(cx: &mut TestAppContext) {
     ));
 }
 
+/// GUISHE-9: a PNG with characters no font has says so.
+#[gpui::test]
+fn missing_characters_are_named(cx: &mut TestAppContext) {
+    let src = "flowchart\nA[\u{10fffd}] --> B\n";
+    let (viewer, vcx) = open(cx, Document::from_source(None, src.into()));
+    vcx.dispatch_action(CopyImage);
+    assert_eq!(
+        viewer.read_with(vcx, |v, _| v.status()),
+        "copied the drawing as an image; no installed font has U+10FFFD"
+    );
+}
+
 /// ERRORH-3: rendering failures return errors instead of becoming successful empty exports.
 #[test]
 fn invalid_graph_exports_return_errors() {

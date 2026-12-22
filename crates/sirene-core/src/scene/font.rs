@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use resvg::usvg::fontdb;
 
-use super::{Approx, TextMetrics, TextStyle};
+use super::png::FontMetrics;
+use super::{TextMetrics, TextStyle};
 use crate::{Error, Result};
 
 /// A font family installed on the system, or read from a font file. It measures text for the
@@ -28,7 +29,7 @@ impl std::fmt::Debug for Font {
 }
 
 /// The system's fonts, read once.
-fn system() -> &'static fontdb::Database {
+pub(super) fn system() -> &'static fontdb::Database {
     static DB: OnceLock<fontdb::Database> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
@@ -128,20 +129,8 @@ impl Font {
         *advances
             .entry((style.bold, style.italic, c))
             .or_insert_with(|| {
-                let id = self.db.query(&fontdb::Query {
-                    families: &[fontdb::Family::Name(&self.family)],
-                    weight: if style.bold {
-                        fontdb::Weight::BOLD
-                    } else {
-                        fontdb::Weight::NORMAL
-                    },
-                    style: if style.italic {
-                        fontdb::Style::Italic
-                    } else {
-                        fontdb::Style::Normal
-                    },
-                    ..fontdb::Query::default()
-                })?;
+                let family = [fontdb::Family::Name(&self.family)];
+                let id = self.db.query(&super::fallback::query(&family, style))?;
                 self.db.with_face_data(id, |data, index| {
                     let face = ttf_parser::Face::parse(data, index).ok()?;
                     let advance = face.glyph_hor_advance(face.glyph_index(c)?)?;
@@ -172,7 +161,7 @@ impl TextMetrics for Font {
             .map(|c| match self.advance(c, style) {
                 Some(em) => em * size,
                 // Drawn in a fallback font.
-                None => Approx.width(c.encode_utf8(&mut buf), size),
+                None => FontMetrics.styled_width(c.encode_utf8(&mut buf), size, style),
             })
             .sum()
     }

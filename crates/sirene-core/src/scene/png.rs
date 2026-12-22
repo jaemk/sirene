@@ -1,10 +1,13 @@
-//! PNG export of scenes with an embedded font (DISPLA-11).
+//! PNG export of scenes with an embedded font (DISPLA-11), and installed fonts for the characters
+//! it lacks.
 
 use std::sync::{Arc, OnceLock};
 
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb};
 
+use super::fallback::Fonts;
+pub use super::fallback::missing_glyphs;
 use super::font::Font;
 use super::{Approx, Scene, TextMetrics, TextStyle};
 
@@ -43,6 +46,27 @@ fn face(style: TextStyle) -> Option<&'static ttf_parser::Face<'static>> {
     faces[i].as_ref()
 }
 
+/// The formula fonts that have the arrows and math symbols Noto Sans lacks, in the order the
+/// renderer looks for a character.
+#[cfg(feature = "math")]
+const SYMBOLS: [crate::math::metrics_data::Face; 2] = [
+    crate::math::metrics_data::Face::MainRegular,
+    crate::math::metrics_data::Face::AmsRegular,
+];
+
+/// The advance in ems of a symbol that only [`SYMBOLS`] draw.
+fn symbol_advance(c: char) -> Option<f32> {
+    #[cfg(feature = "math")]
+    for face in SYMBOLS {
+        let font = crate::math::fonts::font(face)?;
+        if let Some(advance) = font.glyph_index(c).and_then(|g| font.glyph_hor_advance(g)) {
+            return Some(f32::from(advance) / f32::from(font.units_per_em()));
+        }
+    }
+    let _ = c;
+    None
+}
+
 pub(super) fn fonts() -> Arc<fontdb::Database> {
     static DB: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
@@ -51,6 +75,10 @@ pub(super) fn fonts() -> Arc<fontdb::Database> {
             for italic in [false, true] {
                 db.load_font_data(font(TextStyle { bold, italic }).to_vec());
             }
+        }
+        #[cfg(feature = "math")]
+        for face in SYMBOLS {
+            db.load_font_data(crate::math::fonts::bytes(face).to_vec());
         }
         db.set_sans_serif_family(FAMILY);
         Arc::new(db)
@@ -82,10 +110,9 @@ impl TextMetrics for FontMetrics {
             .map(|c| {
                 face.glyph_index(c)
                     .and_then(|g| face.glyph_hor_advance(g))
-                    .map_or_else(
-                        || Approx.width(c.encode_utf8(&mut buf), size),
-                        |a| f32::from(a) * size / em,
-                    )
+                    .map(|a| f32::from(a) / em)
+                    .or_else(|| symbol_advance(c))
+                    .map_or_else(|| Approx.width(c.encode_utf8(&mut buf), size), |a| a * size)
             })
             .sum()
     }
@@ -173,7 +200,9 @@ pub fn fit(scene: &Scene, scale: f32) -> f32 {
     fitted
 }
 
-/// Draws `scene` as a PNG with `options.scale` pixels per scene unit.
+/// Draws `scene` as a PNG with `options.scale` pixels per scene unit. A character the embedded
+/// font lacks is drawn with an installed font that has it; [`missing_glyphs`] lists those that
+/// none has.
 pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
     draw(scene, options, None)
 }
@@ -200,18 +229,20 @@ fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<V
         )));
     }
     let (shape_rendering, text_rendering) = quality.rendering();
+    let phase = crate::profile::Phase::start("png.fonts");
+    let fonts = Fonts::new(scene, font);
+    drop(phase);
     let options = usvg::Options {
         font_family: FAMILY.to_owned(),
-        fontdb: font.map_or_else(fonts, Font::db),
+        fontdb: fonts.db.clone(),
+        font_resolver: fonts.resolver(),
         shape_rendering,
         text_rendering,
         ..usvg::Options::default()
     };
     let phase = crate::profile::Phase::start("png.svg");
-    let svg = match font {
-        Some(font) => super::svg::write_with_font(scene, font.family()),
-        None => super::svg::write(scene),
-    };
+    let families = super::svg::families(font.map_or("", Font::family));
+    let svg = super::svg::document(scene, &families, &|text, style| fonts.markup(text, style));
     drop(phase);
     let phase = crate::profile::Phase::start("png.parse");
     let tree = usvg::Tree::from_str(&svg, &options)
