@@ -1,6 +1,7 @@
 //! Venn diagram to scene (MVENN-4), as Mermaid draws it.
 
 use super::git::luminance;
+use super::paint::contrast;
 use super::shapes;
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
@@ -239,7 +240,16 @@ pub fn venn(chart: &Venn, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
                     }),
                 },
             });
-            color.unwrap_or_else(|| lighten(base, if dark { 30.0 } else { -30.0 }))
+            color.unwrap_or_else(|| {
+                let own = lighten(base, if dark { 30.0 } else { -30.0 });
+                // The text color where the set's own is hard to read (DISPLA-6), as for yellow.
+                let behind = faded(base, opacity).over(theme.background);
+                if contrast(own, behind) >= 3.0 {
+                    own
+                } else {
+                    theme.text
+                }
+            })
         } else {
             if let Some(fill) = style("fill").and_then(parse_color) {
                 elements.push(Element {

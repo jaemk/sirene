@@ -270,7 +270,12 @@ impl Parser<'_> {
         let kw = &r[..n];
         self.end = format!("@end{}", kw[6..].to_ascii_lowercase());
         if !super::supported(self.kind) && !kw.eq_ignore_ascii_case("@startuml") {
-            let message = format!("`{kw}` diagrams are not supported yet");
+            let message = match super::detect::similar_start(&kw[6..]) {
+                Some(word) => {
+                    format!("unknown diagram type `{kw}`; did you mean `@start{word}`?")
+                }
+                None => format!("`{kw}` diagrams are not supported yet"),
+            };
             let start = self.pos;
             self.start(HEADER);
             self.token(GRAPH_KW, n);
@@ -1094,6 +1099,14 @@ mod tests {
             tree("@startsdl\n@endsdl\n").1,
             ["`@startsdl` diagrams are not supported yet"]
         );
+        for (wrong, right) in [("um", "uml"), ("umll", "uml"), ("Mindmpa", "mindmap")] {
+            assert_eq!(
+                tree(&format!("@start{wrong}\nA -> B\n@enduml\n")).1,
+                [format!(
+                    "unknown diagram type `@start{wrong}`; did you mean `@start{right}`?"
+                )]
+            );
+        }
         // Line-read kinds hold one statement per line and end at any `@end...` line.
         let (t, d) = tree("@startuml\nstart\n:a;\n@enduml\n");
         assert!(d.is_empty(), "{d:?}");

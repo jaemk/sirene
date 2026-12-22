@@ -346,7 +346,7 @@ impl Parser<'_> {
             self.finish();
         } else {
             self.builder.start_node_at(checkpoint, ENTITY.into());
-            self.end();
+            self.end_or("expected a relationship such as `||--o{`, `{`, or a new line");
             self.finish();
         }
     }

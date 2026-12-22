@@ -388,34 +388,8 @@ fn misspelled_command(files: &[PathBuf]) -> Option<(String, &'static str)> {
         "help",
     ]
     .into_iter()
-    .find(|cmd| edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 })
+    .find(|cmd| sirene_core::words::edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 })
     .map(|cmd| (name.to_owned(), cmd))
-}
-
-/// The edits between `a` and `b`: insertions, deletions, substitutions, and swaps of two
-/// neighbors (optimal string alignment distance).
-fn edits(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in d[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (d[i - 1][j] + 1)
-                .min(d[i][j - 1] + 1)
-                .min(d[i - 1][j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(d[i - 2][j - 2] + 1);
-            }
-            d[i][j] = best;
-        }
-    }
-    d[a.len()][b.len()]
 }
 
 /// `ascii` and `text`: print a diagram as text, drawn with `default` unless `--charset` says
@@ -443,7 +417,7 @@ fn print_text(args: TextArgs, default: CharsetArg) -> ExitCode {
     if let Some(md) = md {
         if watch && md.as_os_str() == "-" {
             diagnostic!("error: --watch needs a FILE or directory, not stdin");
-            return ExitCode::FAILURE;
+            return ExitCode::from(2);
         }
         return markdown_blocks(md, watch, || markdown::print_ascii(md, charset, width));
     }
@@ -615,7 +589,7 @@ fn run(cli: Cli) -> ExitCode {
             output,
             page,
         }) => {
-            if let Err(e) = page_markdown(&file, page) {
+            if let Err(e) = page_markdown(&file, page).and_then(|()| link_markdown(&file, link)) {
                 diagnostic!("error: {}", e.report());
                 return ExitCode::from(2);
             }
@@ -659,7 +633,7 @@ fn run(cli: Cli) -> ExitCode {
             output,
             page,
         }) => {
-            if let Err(e) = page_markdown(&file, page) {
+            if let Err(e) = page_markdown(&file, page).and_then(|()| link_markdown(&file, link)) {
                 diagnostic!("error: {}", e.report());
                 return ExitCode::from(2);
             }
@@ -776,6 +750,20 @@ fn page_markdown(file: &Option<PathBuf>, page: Option<usize>) -> Result<()> {
         ))),
         _ => Ok(()),
     }
+}
+
+/// An error for `--link` with a `file` that is not Markdown, which has nowhere to put a link.
+fn link_markdown(file: &Option<PathBuf>, link: bool) -> Result<()> {
+    if !link || markdown_file(file).is_some() {
+        return Ok(());
+    }
+    let name = file
+        .as_deref()
+        .filter(|f| f.as_os_str() != "-")
+        .map_or_else(|| "<stdin>".to_owned(), |f| f.display().to_string());
+    Err(Error::new(format!(
+        "--link adds links to a Markdown file; {name} is not one"
+    )))
 }
 
 /// `file` when it names a Markdown file (a directory named like one is a directory).
@@ -1043,7 +1031,7 @@ fn convert(
                 "error: {} is a directory; ascii and text read one file",
                 d.display()
             );
-            return ExitCode::FAILURE;
+            return ExitCode::from(2);
         }
         if let Err(e) = std::fs::read_dir(d) {
             diagnostic!("error: cannot read {}: {e}", d.display());
@@ -1106,7 +1094,7 @@ fn convert(
 
     let Some(watched) = &file else {
         diagnostic!("error: --watch needs a FILE or directory, not stdin");
-        return ExitCode::FAILURE;
+        return ExitCode::from(2);
     };
     diagnostic!("watching {} (Ctrl-C to stop)", watched.display());
     let mut seen = Seen::new();

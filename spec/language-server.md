@@ -64,7 +64,10 @@ only those lowering records.
 ## LSP-5 Document symbols
 
 `ide::symbols(src, lang)` lists the names a diagram defines, each with its kind (node, cluster,
-participant), its label, and the range of its first mention, in source order.
+participant, branch), its label, and the range of its first mention, in source order. What has no
+name in the source (a state's `[*]`, a note, an activity's step) is named by the first line of its
+label, or else as it is written; it is not completed. Tests: `document_symbols`,
+`made_up_names_are_shown_as_written`.
 
 ## LSP-6 Semantic tokens and diagnostics
 

@@ -37,7 +37,7 @@ declare namespace SireneWasm {
     /** The completions at `offset`, in UTF-16 code units. */
     complete(source: string, offset: number, options?: LangOptions): Completion[];
     /** Replaces each diagram block under `scope` (default `document`) with an image of it. */
-    renderAll(scope?: ParentNode | null, options?: { theme?: Theme }): RenderedAll;
+    renderAll(scope?: ParentNode | null, options?: StyleOptions): RenderedAll;
   }
 
   type Lang =
@@ -59,17 +59,20 @@ declare namespace SireneWasm {
     lang?: Lang;
   }
 
-  interface RenderOptions extends LangOptions {
-    /** Default `svg`. */
-    format?: "svg" | "ascii" | "text";
+  interface StyleOptions {
     /** Default `light`. */
     theme?: Theme;
-    /** The page of a Visio drawing, from 0. */
-    page?: number;
     /** A font family to name in the SVG's text. */
     font?: string;
     /** The SVG's text size in pixels, 4 to 200. */
     fontSize?: number;
+  }
+
+  interface RenderOptions extends LangOptions, StyleOptions {
+    /** Default `svg`. */
+    format?: "svg" | "ascii" | "text";
+    /** The page of a Visio drawing, from 0. */
+    page?: number;
   }
 
   type Drawing<Output> = Drawn<Output> | NotDrawn;

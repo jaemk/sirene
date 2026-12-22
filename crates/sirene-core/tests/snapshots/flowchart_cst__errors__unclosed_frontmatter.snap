@@ -36,6 +36,6 @@ ROOT@0..49
   NEWLINE@48..49 "\n"
 --- diagnostics ---
 0..3: unclosed frontmatter: expected a closing `---` line
-4..23: expected `flowchart` or `graph` header
-9..23: expected newline or `;`
-34..36: expected newline or `;`
+4..23: expected a diagram type first, such as `flowchart LR` or `sequenceDiagram`
+9..23: expected an edge such as `-->`, `&`, a new line, or `;`
+34..36: expected an edge such as `-->`, `&`, a new line, or `;`

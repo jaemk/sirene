@@ -15,15 +15,14 @@ ignored, a missing `@enduml` is a warning and the document runs to the end, and 
 document is a warning ("only the first diagram in a file is drawn"). A source with no `@start`
 line (a Markdown block, or `--lang plantuml`) is the diagram's statements without them. `@startuml` may name the
 diagram (`@startuml name`), which is ignored. Other `@start...` kinds are an error naming the
-kind. Comments are a line starting with `'` and `/' ... '/`, which may span lines. Blank lines
+kind, or the one it is an edit from (`@startum`). Comments are a line starting with `'` and `/' ... '/`, which may span lines. Blank lines
 are ignored. Keywords match in any case; participant names match exactly.
 
 A document is a sequence diagram unless a statement only another kind accepts comes first
 (PUML-1): `start` or `:action;` is an activity diagram (PACT), `class`, `enum`, or `object` a
 class diagram (PCLS), `state` or `[*]` a state diagram (PSTA), `usecase`, `component`, `(x)`,
 or `[x]` a use case, component, or deployment diagram (PDSC), and `robust`, `concise`, and the
-like are kinds that are not drawn yet, an error naming the kind ("PlantUML timing diagrams are
-not supported yet").
+like a timing diagram (PTIM).
 
 ## PSEQ-2 Participants
 
@@ -36,7 +35,8 @@ not supported yet").
   ordered ones before them, as PlantUML does). A `#color` fills the header, with its label in a
   color that reads on it; a `<<stereotype>>` is a line `«stereotype»` above the label, without
   its `(S,#color)` spot.
-- `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`).
+- `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`). A
+  `box` inside another is a warning, and its participants are in the outer one.
 - `create A` before a message, or `**` after its target, draws `A`'s header at that message
   (MSEQ-2 creations); `destroy A`, or `!!` after the target, ends its lifeline there.
 - `hide footbox` drops the headers at the bottom.

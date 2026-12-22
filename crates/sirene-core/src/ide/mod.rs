@@ -441,7 +441,7 @@ pub fn hover(src: &str, offset: usize, lang: Option<Lang>) -> Option<Hover> {
             format!(
                 "{} `{}`{label}\n\n{count} mention{plural}",
                 n.kind.name(),
-                n.id
+                n.shown(src)
             ),
         );
     }
@@ -599,15 +599,18 @@ pub fn symbols(src: &str, lang: Option<Lang>) -> Vec<Symbol> {
     Doc::new(src, lang)
         .names()
         .into_iter()
-        .map(|n| Symbol {
-            label: if n.label.is_empty() {
-                n.id.clone()
-            } else {
-                n.label
-            },
-            name: n.id,
-            kind: n.kind,
-            range: n.mentions[0].clone(),
+        .map(|n| {
+            let name = n.shown(src).to_owned();
+            Symbol {
+                label: if n.label.is_empty() {
+                    name.clone()
+                } else {
+                    n.label
+                },
+                name,
+                kind: n.kind,
+                range: n.mentions[0].clone(),
+            }
         })
         .collect()
 }
@@ -625,6 +628,25 @@ struct Name {
     kind: SymbolKind,
     label: String,
     mentions: Vec<Range<usize>>,
+}
+
+impl Name {
+    /// Whether `src` has the name: not a state's `[*]`, a note, or an activity's step, whose ids
+    /// are made up.
+    fn is_written(&self, src: &str) -> bool {
+        self.mentions.iter().any(|r| src[r.clone()] == self.id)
+    }
+
+    /// The name, or else the first line of its label or of what is written there.
+    fn shown<'a>(&'a self, src: &'a str) -> &'a str {
+        if self.is_written(src) {
+            return &self.id;
+        }
+        let first = |s: &'a str| s.lines().map(str::trim).find(|l| !l.is_empty());
+        first(&self.label)
+            .or_else(|| first(&src[self.mentions[0].clone()]))
+            .unwrap_or(&self.id)
+    }
 }
 
 /// The ranges of each word (a run of letters, digits, and `_`) in a source, built on first use.
@@ -922,7 +944,7 @@ impl<'a> Items<'a> {
     /// name of its own.
     fn names(&mut self, doc: &Doc) {
         for n in doc.names() {
-            if n.id != self.typed {
+            if n.id != self.typed && n.is_written(doc.src) {
                 let detail = if n.label.is_empty() || n.label == n.id {
                     n.kind.name().to_owned()
                 } else {

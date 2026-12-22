@@ -211,7 +211,11 @@ impl Lowerer {
         }
         self.check(&name, &Label::plain(&id));
         let i = self.node(&id, stmt.text_range());
-        self.chart.nodes[i].label = Label::plain(format!("«{}»\n{id}", stereotype(&kind)));
+        self.chart.nodes[i].label = Label::plain(format!(
+            "«{}»\n{}",
+            stereotype(&kind),
+            text::drop_icons(&id)
+        ));
         self.shorthand(stmt, &id);
         for f in stmt.children().filter(|n| n.kind() == FIELD) {
             let (Some(key), Some(v)) = (
@@ -223,6 +227,7 @@ impl Lowerer {
             match field(element, key.text(), &value(&v)) {
                 Ok((at, label, text)) => {
                     self.check(&v, &Label::plain(&text));
+                    let text = text::drop_icons(&text).into_owned();
                     self.fields[i][at] = Some((label, text));
                 }
                 Err(message) => self.warning(f.text_range(), message),

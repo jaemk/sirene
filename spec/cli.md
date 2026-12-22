@@ -141,7 +141,7 @@ These are errors that render nothing: a DIR with no diagrams (`error: no .mmd, .
 .pu, .iuml, or .vsdx files in DIR`), a DIR that
 cannot be listed (`error: cannot read DIR: REASON`), an OUTDIR that exists and is not a directory
 (`error: OUTDIR is not a directory; a DIR renders into one`), and a directory given to
-`sirene ascii` and `sirene text` (`error: DIR is a directory; ascii and text read one file`). Tests: `directories`,
+`sirene ascii` and `sirene text` (`error: DIR is a directory; ascii and text read one file`, exit 2). Tests: `directories`,
 `directory_output_collisions`, and `unreadable_directory` in `crates/sirene/tests/cli.rs`,
 `a_directory_page_collision_skips_the_drawing` in `crates/sirene/tests/visio.rs`,
 `page_outputs_are_claimed` in `main.rs`, and `directory_render_errors_name_the_file` in
@@ -157,7 +157,7 @@ diagnostics and read or write errors; none of these stop the watch. Failures to 
 write a present input are retried even when its stamp has not changed, with delays doubling
 from two seconds to at most 30 seconds; a changed input is retried immediately.
 Watching stdin is an error
-(`error: --watch needs a FILE or directory, not stdin`). Tests: `watch_needs_a_path`,
+(`error: --watch needs a FILE or directory, not stdin`, exit 2). Tests: `watch_needs_a_path`,
 `watch_renders_changes`, and `watch_a_file` in `crates/sirene/tests/cli.rs`.
 
 ## CLI-11 `sirene check`
@@ -179,7 +179,9 @@ block into one`). Each image written is reported as `wrote PATH`; a file with no
 prints `NAME: no diagram blocks`. Diagnostics have positions in the Markdown file. The exit status is 1 when the file cannot be
 read, a block has an error, or an image cannot be written.
 
-The Markdown file is never changed, except with `--link`: then, after each closed block that
+`--link` with any other input is a usage error, exit 2
+(`error: --link adds links to a Markdown file; FILE is not one`; test:
+`link_needs_a_markdown_file`). The Markdown file is never changed, except with `--link`: then, after each closed block that
 was written, a line `![diagram N](PATH)` (PATH relative to the Markdown file's directory, with
 `..` to leave it; an absolute `-o` outside that directory stays absolute; in `<...>` when it holds
 a space or parenthesis), indented as the fence, is inserted unless the line after the block
@@ -235,8 +237,9 @@ Directories are scanned as without it. `ascii --markdown --watch` on stdin fails
 
 `sirene check --json` prints nothing to stderr and instead writes one JSON array to stdout, one
 object per diagnostic in the order the text form prints them: `{"file", "line", "column",
-"severity", "message"}`. `severity` is `error` or `warning`. A read failure has `file`, `line`,
-and `column` null and the error chain as `message`; a Markdown file without diagram blocks is a
+"severity", "message"}`. `severity` is `error` or `warning`. An input that
+cannot be read, or a directory without diagrams, has its name as given as `file`, `line` and
+`column` null, and the error chain as `message`; a Markdown file without diagram blocks is a
 `warning` with `line` and `column` null. No diagnostics print `[]`. The exit status is as
 without `--json`. Test: `check_json` in `crates/sirene/tests/cli.rs`.
 

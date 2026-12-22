@@ -321,7 +321,7 @@ impl Parser<'_> {
             self.finish();
         } else {
             self.builder.start_node_at(checkpoint, STATE_STMT.into());
-            self.end();
+            self.end_or("expected `-->` and a state, `:` and a description, or a new line");
             self.finish();
         }
     }

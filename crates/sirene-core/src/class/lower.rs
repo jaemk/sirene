@@ -211,7 +211,7 @@ pub(crate) fn member(raw: &str) -> (bool, Row) {
         None => generics(t),
     };
     let row = Row {
-        cells: vec![cell],
+        cells: vec![text::drop_icons(&cell).into_owned()],
         italic,
         underline,
     };
@@ -464,7 +464,7 @@ impl Lowerer {
         let mut start_label = None;
         let mut end_label = None;
         for s in tokens(stmt).filter(|t| t.kind() == STRING) {
-            let l = Label::plain(text::unquote(s.text()));
+            let l = Label::plain(text::drop_icons(text::unquote(s.text())));
             self.check(&s, &l);
             if rel_at.is_some_and(|at| s.text_range().start() < at) {
                 start_label = Some(l);

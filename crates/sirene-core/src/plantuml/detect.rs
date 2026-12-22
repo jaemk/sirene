@@ -81,6 +81,18 @@ pub(crate) fn start_kind(word: &str) -> Option<Kind> {
     )
 }
 
+/// The word after `@start` that `word`, which names no kind, is one edit from.
+pub(super) fn similar_start(word: &str) -> Option<&'static str> {
+    let word = word.to_ascii_lowercase();
+    let known = START_KINDS
+        .iter()
+        .filter(|(w, k)| super::supported(*k) && *w != word);
+    std::iter::once("uml")
+        .chain(known.map(|(w, _)| *w))
+        .filter(|_| word.len() <= 20)
+        .find(|w| crate::words::edits(&word, w) <= 1)
+}
+
 /// Keywords only one kind starts a statement with, matched without regard to case.
 const STRONG: &[(&str, Kind)] = &[
     ("participant", Kind::Sequence),

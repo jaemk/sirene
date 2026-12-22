@@ -40,9 +40,10 @@ the sum of its items. Tests: `model`, `errors`, and the module's unit tests.
 value, largest first, with `padding` between them, and each section inset by `padding` with a
 25-unit header on top. Sections are filled in the git branch palette by name, with their name
 (bold, truncated to fit) and value (italic) in the header. A leaf takes its section's color, lighter,
-with its name and value centered and sized to fit; a top-level leaf is outlined only. `classDef`
+with its name and value centered and sized to fit; a top-level leaf is outlined only. Text is in the
+theme's color, or white or near-black where that has a contrast under 3:1 on the fills behind it. `classDef`
 styles apply on top. The title is centered above. Every element is owned by the diagram. Tests:
-`drawing` and the scene's unit tests.
+`drawing`, `text_reads_on_its_fill`, and the scene's unit tests.
 
 ## MTREE-4 ASCII
 

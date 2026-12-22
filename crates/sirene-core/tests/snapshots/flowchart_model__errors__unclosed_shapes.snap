@@ -12,6 +12,6 @@ edge 0 E -> F Normal None/Some(Point) len=1
 --- diagnostics ---
 Error 18..19: unclosed `[`: expected `]`
 Error 35..36: unclosed `(`: expected `)`
-Error 47..54: expected newline or `;`
+Error 47..54: expected an edge such as `-->`, `&`, a new line, or `;`
 Error 60..61: unclosed `[`: expected `]`
 Error 61..62: unclosed string: expected `"`

@@ -38,6 +38,10 @@
     var format = code(FORMATS, options.format || "svg", "format");
     var lang = code(LANGS, options.lang || "detect", "language");
     var theme = code(THEMES, options.theme || "light", "theme");
+    var size = options.fontSize || 0; // 0 is the default, as "" is for the other options.
+    if (size && !(size >= 4 && size <= 200)) {
+      throw new Error("sirene: fontSize is 4 to 200, not " + size);
+    }
     // A Visio .vsdx is binary: pass its bytes (a Uint8Array) with lang "visio", or let the
     // "PK" magic detect it. `page` (from 0) picks one of its pages; `pages` is the count.
     var bytes = typeof source === "string" ? new TextEncoder().encode(source) : new Uint8Array(source);
@@ -52,7 +56,7 @@
       // `font` may grow memory, detaching an earlier `memory.buffer`: call it first.
       var fp = x.font(family.length);
       new Uint8Array(x.memory.buffer, fp, family.length).set(family);
-      x.set_font_size(options.fontSize || 0);
+      x.set_font_size(size);
       status = x.render(format, lang, theme);
       pages = x.page_count();
     } catch (e) {
@@ -132,8 +136,8 @@
   ].join(", ");
 
   // Replaces each diagram block under `scope` (default: the document) with an
-  // `<img class="sirene-diagram">` of its SVG, in `options.theme` (default "light"). A block
-  // sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
+  // `<img class="sirene-diagram">` of its SVG, with `options.theme`, `font`, and `fontSize` as for
+  // `render`. A block sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
   // Returns { drawn, failed: [{ element, error }] }.
   Sirene.prototype.renderAll = function (scope, options) {
     options = options || {};
@@ -146,7 +150,12 @@
       var lang = isCode ? el.className.match(/language-(\w+)/)[1] : "mermaid";
       var r;
       try {
-        r = self.render(el.textContent, { format: "svg", lang: lang, theme: options.theme || "light" });
+        r = self.render(el.textContent, {
+          lang: lang,
+          theme: options.theme,
+          font: options.font,
+          fontSize: options.fontSize,
+        });
       } catch (e) {
         r = { ok: false, error: e.message };
       }
@@ -171,8 +180,9 @@
     load: async function (source) {
       source = await source;
       var bytes = source;
-      if (typeof Response !== "undefined" && source instanceof Response) {
-        if (!source.ok) throw new Error("sirene: could not fetch " + source.url + ": " + source.status);
+      // A Response, whichever realm or fetch it comes from, or a Blob.
+      if (source && typeof source.arrayBuffer === "function") {
+        if (source.ok === false) throw new Error("sirene: could not fetch " + source.url + ": " + source.status);
         bytes = await source.arrayBuffer();
       }
       return new Sirene(await WebAssembly.compile(bytes));

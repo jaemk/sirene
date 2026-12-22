@@ -74,6 +74,16 @@ check("font", "family", styled.ok && styled.output.includes("font-family=\"'Fira
 check("font", "size", styled.output.includes("font-size=\"20\""), styled.output);
 const plain = sirene.render("flowchart LR\n  a\n", { format: "svg" });
 check("font", "reset", !plain.output.includes("Fira Code") && !plain.output.includes("font-size=\"20\""), plain.output);
+for (const fontSize of [3, 201, -1, "big"]) {
+  let message = "";
+  try {
+    sirene.render("flowchart LR\n  a\n", { fontSize });
+  } catch (e) {
+    message = e.message;
+  }
+  check("font", `size ${fontSize}`, message.includes("4 to 200"), message);
+}
+check("font", "size 0", sirene.render("flowchart LR\n  a\n", { fontSize: 0 }).output === plain.output, "not the default");
 
 // The theme is light unless `theme` says otherwise, as in `renderAll` and the CLI.
 const light = sirene.render("flowchart LR\n  a\n", { theme: "light" });
@@ -119,13 +129,14 @@ const mermaid = block("PRE", "mermaid", "flowchart LR\n  a --> b\n");
 const unknown = block("CODE", "language-nope", "x");
 unknown.parentNode = block("PRE", "", "");
 doc.blocks = [code, mermaid];
-const all = sirene.renderAll(doc);
+const all = sirene.renderAll(doc, { font: "Fira Code", fontSize: 20 });
 check("renderAll", "selector", doc.query.includes("pre > code.language-plantuml") && doc.query.includes("div.mermaid"), doc.query);
 check("renderAll", "drawn", all.drawn === 2 && all.failed.length === 0,
   `drawn ${all.drawn}, errors ${all.failed.map((f) => f.error)}`);
 const img = pre.replacedBy;
 check("renderAll", "img", img?.className === "sirene-diagram" && img.alt === "dot diagram"
   && decodeURIComponent(img.src.split(",")[1]).startsWith("<svg"), JSON.stringify(img));
+check("renderAll", "font", decodeURIComponent(img.src).includes("'Fira Code'"), img.src);
 check("renderAll", "mermaid", mermaid.replacedBy?.alt === "mermaid diagram", "not replaced");
 // One block it cannot draw does not stop the others.
 const after = block("PRE", "mermaid", "flowchart LR\n  c\n");
@@ -139,6 +150,9 @@ check("renderAll", "failed", some.drawn === 1 && some.failed[0]?.element === unk
 const bytes = readFileSync(path);
 const fromResponse = await globalThis.SireneWasm.load(Promise.resolve(new Response(bytes)));
 check("load", "response", fromResponse.render("flowchart LR\n  a\n").ok, "did not draw");
+const like = { ok: true, status: 200, url: "", arrayBuffer: async () => new Uint8Array(bytes).buffer };
+const fromLike = await globalThis.SireneWasm.load(like);
+check("load", "response-like", fromLike.render("flowchart LR\n  a\n").ok, "did not draw");
 const missing = await globalThis.SireneWasm.load(new Response("", { status: 404 })).then(
   () => "loaded",
   (e) => e.message

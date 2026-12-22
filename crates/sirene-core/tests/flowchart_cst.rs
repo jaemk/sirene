@@ -63,7 +63,7 @@ fn error_fixtures() {
 fn empty_input() {
     let (out, errors) = render("");
     assert_eq!(errors, 1);
-    assert!(out.contains("expected `flowchart` or `graph` header"));
+    assert!(out.contains("there is no diagram"));
 }
 
 #[test]
@@ -84,4 +84,83 @@ fn no_trailing_newline() {
 fn comment_after_semicolon_is_not_a_comment() {
     let parse = flowchart::parse("flowchart LR\n    A;%% not a comment\n");
     assert_eq!(parse.diagnostics().len(), 1);
+}
+
+/// The messages for common mistakes say what to write (FLOWCH-4, FLOWCH-6, FLOWCH-8).
+#[test]
+fn common_mistakes() {
+    let messages = |src: &str| -> Vec<String> {
+        let lowered = sirene_core::diagram::lower(src);
+        let text = |d: &sirene_core::Diagnostic| d.message.clone();
+        lowered.diagnostics.iter().map(text).collect()
+    };
+    let one = |src: &str, message: &str| assert_eq!(messages(src), [message], "{src}");
+    let header = |word: &str, header: &str| {
+        let message = format!("unknown diagram type `{word}`; did you mean `{header}`?");
+        one(&format!("{word}\n  A->>B: x\n"), &message);
+    };
+    header("sequencediagram", "sequenceDiagram");
+    header("sequence", "sequenceDiagram");
+    header("statediagram-v2", "stateDiagram-v2");
+    header("ganttt", "gantt");
+    header("digrpah", "digraph");
+    header("pieChart", "pie");
+    header("usecaseDiagram", "usecase-beta");
+    header("clasDiagram", "classDiagram");
+    // A flowchart's other statements are still read.
+    one(
+        "flowchat LR\n  A --> B\n",
+        "unknown diagram type `flowchat`; did you mean `flowchart`?",
+    );
+    let first = "expected a diagram type first, such as `flowchart LR` or `sequenceDiagram`";
+    one("A --> B\n", first);
+    one("Info --> B\n", first);
+    let none = "there is no diagram; one starts with its type, such as `flowchart LR`";
+    one("", none);
+    one("%% only a comment\n", none);
+    one(
+        "```mermaid\nflowchart LR\n  A --> B\n```\n",
+        "a diagram has no Markdown fence; leave this line and the closing one out",
+    );
+    one(
+        "A -> B: hi\n@enduml\n",
+        "a PlantUML diagram starts with `@startuml` or another `@start` line",
+    );
+
+    let flow = |line: &str, message: &str| one(&format!("flowchart LR\n  {line}\n"), message);
+    flow("A -> B", "`->` is not an edge; write `-->`");
+    flow("A => B", "`=>` is not an edge; write `==>`");
+    flow("A - B", "`-` is not an edge; write `---` or `-->`");
+    flow(
+        "A <- B",
+        "an edge has no head only at its start; swap its ends",
+    );
+    flow(
+        "my node --> B",
+        "expected an edge such as `-->`, `&`, a new line, or `;`",
+    );
+    let quotes = |c: char, around: &str| format!("text with `{c}` in it needs quotes: `{around}`");
+    flow("A[f(x)] --> B", &quotes('(', "[\"...\"]"));
+    flow("A(f(x)) --> B", &quotes('(', "(\"...\")"));
+    flow("A{a[1]?} --> B", &quotes('[', "{\"...\"}"));
+    flow("A[say \"hi\"] --> B", &quotes('"', "[\"...\"]"));
+    flow("A -->|f(x)| B", &quotes('(', "|\"...\"|"));
+    // The text is read whole, and what follows it.
+    let lowered = sirene_core::diagram::lower("flowchart LR\n  A[O(n) time] --> B\n");
+    let graph = lowered.diagram.graph().unwrap();
+    assert_eq!(graph.nodes[0].label.text, "O(n) time");
+    assert_eq!(graph.edges.len(), 1);
+
+    one(
+        "stateDiagram-v2\n  a -> b\n",
+        "expected `-->` and a state, `:` and a description, or a new line",
+    );
+    one(
+        "classDiagram\n  A <|- B\n",
+        "expected a relation such as `<|--`, `:` and a member, or a new line",
+    );
+    one(
+        "erDiagram\n  A has B\n",
+        "expected a relationship such as `||--o{`, `{`, or a new line",
+    );
 }

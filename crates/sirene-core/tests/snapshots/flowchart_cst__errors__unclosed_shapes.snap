@@ -56,6 +56,6 @@ ROOT@0..90
 --- diagnostics ---
 18..19: unclosed `[`: expected `]`
 35..36: unclosed `(`: expected `)`
-47..54: expected newline or `;`
+47..54: expected an edge such as `-->`, `&`, a new line, or `;`
 61..62: unclosed string: expected `"`
 60..61: unclosed `[`: expected `]`

@@ -764,14 +764,14 @@ token NEWLINE 101..102 "\n"
 parse diagnostics: [
     Diagnostic {
         range: 90..93,
-        message: "expected newline or `;`",
+        message: "expected an edge such as `-->`, `&`, a new line, or `;`",
         severity: Error,
     },
 ]
 lower diagnostics: [
     Diagnostic {
         range: 90..93,
-        message: "expected newline or `;`",
+        message: "expected an edge such as `-->`, `&`, a new line, or `;`",
         severity: Error,
     },
 ]

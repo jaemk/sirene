@@ -78,8 +78,11 @@ A label is text plus a markdown flag.
   dropped. Other `<...>` text is kept. Tests: `reads_html_tags`.
 - Font Awesome icons (`fa:`, `fab:`, `fak:`, `fal:`, `far:`, or `fas:`, then `fa-name`) are dropped
   with the spaces after them, and a line of icons only with its break. A label of icons only is
-  their names, with spaces for `-`. Each is a warning in the kinds whose labels have formulas
-  (LEMB-1). Tests: `leaves_out_icons`, `icons_are_warnings`.
+  their names, with spaces for `-`. Each is a warning. This covers the kinds where Mermaid reads
+  icons: flowcharts and the other graphs, class members, ER names and comments, requirement
+  fields, mindmaps, kanban boards, and architecture and use case labels. Elsewhere (C4, sequence,
+  timeline, git) they are text. Tests: `leaves_out_icons`, `icons_are_warnings`,
+  `icons_in_every_kind`.
 - Entity codes are decoded: the HTML 4 names (`#copy;`, `#hearts;`, ...) and `apos`, and decimal
   `#NNN;`, and the same as HTML entities (`&nbsp;`, `&rarr;`, `&#9829;`, `&#x2665;`). Unknown
   codes are kept verbatim. Tests: `decodes_entities`, `has_the_html4_set`.

@@ -164,9 +164,11 @@ keep the defaults), and `highlight(lang)` writes the source's spans as a JSON ar
 
 The loader is a plain script that sets `globalThis.SireneWasm`, and `module.exports` under
 CommonJS. `load` compiles the module from
-its bytes, a fetch `Response`, or a promise of either (a failed fetch is an error naming the URL
-and status). `render(source, {format, lang, theme})` returns `{ok, output, error,
-diagnostics}`, in theme `light` by default. `renderAll(scope, {theme})` replaces each `<pre><code class="language-X">` (X
+its bytes, a fetch `Response` (or anything with its `arrayBuffer`), or a promise of either (a
+failed fetch is an error naming the URL and status). `render(source, {format, lang, theme, page,
+font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by default;
+an unknown name or a size outside 4 to 200 throws. `renderAll(scope, {theme, font, fontSize})`
+replaces each `<pre><code class="language-X">` (X
 one of `mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), `<pre class="mermaid">`, and
 `<div class="mermaid">` under `scope` with an `<img class="sirene-diagram">` of its SVG as a
 `data:` URL, theme `light` by default; a block it cannot draw stays, with the error in

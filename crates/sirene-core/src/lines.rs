@@ -654,6 +654,11 @@ impl<'a> Base<'a> {
 
     /// Requires the statement to end here, allowing a `%%` comment after whitespace.
     pub fn end(&mut self) {
+        self.end_or("expected the end of the line");
+    }
+
+    /// [`end`](Self::end), with the message for anything else that follows.
+    pub fn end_or(&mut self, message: &str) {
         let n = ws_len(self.rest());
         let after = &self.rest()[n..];
         let spaced = n > 0 || self.src[..self.pos].ends_with([' ', '\t']);
@@ -663,7 +668,7 @@ impl<'a> Base<'a> {
             return;
         }
         if !is_end(after) {
-            self.fail("expected the end of the line");
+            self.fail(message);
         }
     }
 

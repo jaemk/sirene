@@ -32,4 +32,4 @@ ROOT@0..40
   NEWLINE@39..40 "\n"
 --- diagnostics ---
 10..12: expected a direction: TB, TD, BT, RL, or LR
-35..39: expected newline or `;`
+35..39: expected an edge such as `-->`, `&`, a new line, or `;`

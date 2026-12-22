@@ -8,6 +8,7 @@ use rowan::{GreenNode, TextRange, TextSize};
 
 use super::scan::{self, Opener, Stroke};
 use crate::diagnostic::Diagnostic;
+use crate::diagram::Kind;
 use crate::green::Builder;
 use crate::lines::{DirectiveEnd, MAX_DEPTH, MetaClose, Next, end_block_len, too_deep};
 use crate::syntax::SyntaxKind::{self, *};
@@ -99,6 +100,95 @@ pub(super) fn other_diagram(r: &str) -> Option<&str> {
         .unwrap_or(r.len());
     let word = &r[..end];
     OTHER_DIAGRAMS.contains(&word).then_some(word)
+}
+
+/// The message for `r` after a node, which is neither an edge nor the end of the statement.
+fn after_node(r: &str) -> &'static str {
+    match r.as_bytes() {
+        [b'-', b'>', ..] => "`->` is not an edge; write `-->`",
+        [b'=', b'>', ..] => "`=>` is not an edge; write `==>`",
+        [b'<', b'-' | b'=', ..] => "an edge has no head only at its start; swap its ends",
+        [b'-', ..] => "`-` is not an edge; write `---` or `-->`",
+        _ => "expected an edge such as `-->`, `&`, a new line, or `;`",
+    }
+}
+
+/// What a source without a known header is not read as.
+enum Skipped {
+    Nothing,
+    /// Its first statement, a misspelled flowchart header.
+    Statement,
+    /// All of it, as it is no flowchart.
+    All,
+}
+
+/// The message for a source `r` that starts with no diagram type (FLOWCH-4), and what to skip.
+fn no_header(r: &str) -> (String, Skipped) {
+    if r.is_empty() {
+        let message = "there is no diagram; one starts with its type, such as `flowchart LR`";
+        return (message.to_owned(), Skipped::Nothing);
+    }
+    if r.starts_with("```") || r.starts_with("~~~") {
+        let message = "a diagram has no Markdown fence; leave this line and the closing one out";
+        return (message.to_owned(), Skipped::All);
+    }
+    if r.lines().any(|l| l.trim_start().starts_with("@end")) {
+        let message = "a PlantUML diagram starts with `@startuml` or another `@start` line";
+        return (message.to_owned(), Skipped::All);
+    }
+    let end = r
+        .find(|c: char| c.is_whitespace() || matches!(c, ';' | ':'))
+        .unwrap_or(r.len());
+    let (word, rest) = r.split_at(end);
+    // A node with an edge or shape is a flowchart without its header.
+    let node = scan::edge_start(&rest[crate::lines::ws_len(rest)..]);
+    if let Some((header, kind)) = (!node).then(|| similar_header(word)).flatten() {
+        let skipped = match kind {
+            Kind::Flowchart => Skipped::Statement,
+            _ => Skipped::All,
+        };
+        let message = format!("unknown diagram type `{word}`; did you mean `{header}`?");
+        return (message, skipped);
+    }
+    let message = "expected a diagram type first, such as `flowchart LR` or `sequenceDiagram`";
+    (message.to_owned(), Skipped::Nothing)
+}
+
+/// The header `word` is a misspelling or the start of: the same but for case, else the fewest
+/// edits away.
+fn similar_header(word: &str) -> Option<(&'static str, Kind)> {
+    let lower = word.to_ascii_lowercase();
+    // Longer than any header.
+    if !(3..=40).contains(&word.len()) {
+        return None;
+    }
+    let most = if word.len() < 5 { 1 } else { 2 };
+    Kind::mermaid_headers()
+        .into_iter()
+        .chain([("digraph", Kind::Dot)])
+        .filter_map(|(header, kind)| {
+            let known = header.to_ascii_lowercase();
+            let edits = crate::words::edits(&lower, &known);
+            let begins = known.starts_with(&lower) && lower.len() > 3;
+            let far = if begins || stem(&known) == stem(&lower) {
+                1
+            } else {
+                edits
+            };
+            (far <= most).then_some((far, edits, header, kind))
+        })
+        .min_by_key(|&(far, edits, ..)| (far, edits))
+        .map(|(_, _, header, kind)| (header, kind))
+}
+
+/// A lower case header without what some have after the type's name, so `pieChart` and
+/// `usecaseDiagram` are like `pie` and `usecase-beta`.
+fn stem(header: &str) -> &str {
+    let mut s = header;
+    for end in ["-beta", "-v2", "diagram", "chart", "graph"] {
+        s = s.strip_suffix(end).filter(|s| !s.is_empty()).unwrap_or(s);
+    }
+    s
 }
 
 /// Whether `s` is an agentflow edge without a label: `-->` or `--x` (any length), or `-.-`
@@ -244,8 +334,19 @@ impl<'a> Parser<'a> {
             self.finish();
             return;
         } else {
+            let (message, skipped) = no_header(r);
             let end = self.pos + crate::lines::stmt_len(r);
-            self.error(self.pos, end, "expected `flowchart` or `graph` header");
+            self.error(self.pos, end, message);
+            let len = match skipped {
+                Skipped::Nothing => 0,
+                Skipped::Statement => crate::lines::stmt_len(r),
+                Skipped::All => r.len(),
+            };
+            if len > 0 {
+                self.start(ERROR);
+                self.token(ERROR_TOKEN, len);
+                self.finish();
+            }
         }
         self.statements(0);
         self.finish();
@@ -388,6 +489,13 @@ impl<'a> Parser<'a> {
             self.acc_stmt(ACC_DESCR_STMT, ACC_DESCR_KW);
         } else if scan::id_len(r) > 0 {
             self.vertex_stmt();
+            let r = self.rest();
+            let r = &r[crate::lines::ws_len(r)..];
+            if !crate::lines::is_stmt_end(r) {
+                let message = after_node(r);
+                self.fail(message);
+            }
+            return;
         } else {
             self.error_rest("expected a statement");
             return;
@@ -481,6 +589,7 @@ impl<'a> Parser<'a> {
         self.label(
             |r, stop| scan::shape_text_len_at(r, stop, opener),
             |r| scan::shape_close(r, opener).is_some(),
+            [&self.src[open..open + open_len], scan::closers(opener)[0]],
         );
         match scan::shape_close(self.rest(), opener) {
             Some(n) => self.token(SHAPE_CLOSE, n),
@@ -500,8 +609,15 @@ impl<'a> Parser<'a> {
     /// label is a single `TEXT` token of `text_len` bytes, cut at the end of its line when
     /// `closes` does not hold where it stops.
     ///
-    /// `text_len` gets the rest and the offset in it of the first `scan::is_label_stop`.
-    fn label(&mut self, text_len: impl Fn(&str, usize) -> usize, closes: impl Fn(&str) -> bool) {
+    /// `text_len` gets the rest and the offset in it of the first `scan::is_label_stop`. Text
+    /// with brackets that `closes` after them is read whole, with an error that shows it quoted
+    /// in `around`.
+    fn label(
+        &mut self,
+        text_len: impl Fn(&str, usize) -> usize,
+        closes: impl Fn(&str) -> bool,
+        around: [&str; 2],
+    ) {
         self.start(LABEL);
         let r = self.rest();
         if r[crate::lines::ws_len(r)..].starts_with('"') {
@@ -513,7 +629,20 @@ impl<'a> Parser<'a> {
             let r = self.rest();
             let mut len = text_len(r, stop);
             if !closes(&r[len..]) {
-                len = crate::lines::line_len(&r[..len]);
+                let line = crate::lines::line_len(&r[..len]);
+                let whole = (line == len).then(|| scan::bracketed_text_len(r, len, &closes));
+                if let Some(whole) = whole.flatten()
+                    && let Some(c) = r[len..].chars().next()
+                {
+                    let [open, close] = around;
+                    let message =
+                        format!("text with `{c}` in it needs quotes: `{open}\"...\"{close}`");
+                    let at = self.pos + len;
+                    len = whole;
+                    self.error(at, at + c.len_utf8(), message);
+                } else {
+                    len = line;
+                }
             }
             if len > 0 {
                 self.token(TEXT, len);
@@ -589,7 +718,7 @@ impl<'a> Parser<'a> {
                     self.start(EDGE_LABEL);
                     let open = self.pos;
                     self.token(PIPE, 1);
-                    self.label(|_, stop| stop, |r| r.starts_with('|'));
+                    self.label(|_, stop| stop, |r| r.starts_with('|'), ["|"; 2]);
                     if self.rest().starts_with('|') {
                         self.token(PIPE, 1);
                     } else {
@@ -605,6 +734,7 @@ impl<'a> Parser<'a> {
                 self.label(
                     |r, _| scan::inline_edge_text_len(r, kind),
                     |r| scan::closing_stroke(r, kind).is_some(),
+                    ["-- ", " -->"],
                 );
                 self.finish();
                 match scan::closing_stroke(self.rest(), kind) {

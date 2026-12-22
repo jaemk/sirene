@@ -195,7 +195,7 @@ fn is_rel(name: &str) -> bool {
 }
 
 fn label(s: &str) -> Label {
-    text::label(s, false)
+    text::label_with_icons(s)
 }
 
 impl Lowerer {
