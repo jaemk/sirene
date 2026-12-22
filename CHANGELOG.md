@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML sequence diagrams: colors of participants, arrows, activation bars, notes, and frames, `bold`, `dashed`, and `dotted` arrows, participant stereotypes, and `&` before a message or note to draw it in the row of the one before it.
 - Colors of PlantUML notes in class, state, component, and activity diagrams (`note right of A #red`, `skinparam noteBackgroundColor`), and of activity tests, loops, partitions, and swimlanes (`#pink:if (a)`, `partition #cyan P`).
 - Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
+- `sirene lsp` renames nodes, clusters, participants, and git branches, and highlights a name's mentions. A rename that would change the diagram is refused. `sirene_core::ide::rename` and `renamable` do the same.
 
 ### Fixed
 
@@ -39,6 +40,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Edges with ports are ordered by where the ports are, so a node's edges cross less.
 - Ports of a DOT table with an empty first row join the right rows.
 - Renaming a DOT record node in the editor no longer drops its other fields.
+- References find a name in `style`, `class`, `click`, and note statements, skip titles, frame labels, and note bodies, and give only the name in PlantUML instead of its whole statement.
 - Font Awesome icons in labels (`fa:fa-car Car`) are left out with a warning instead of printed as text; a label with nothing else shows the icon's name.
 - Edges between shapes a few pixels out of line are drawn straight instead of with a small bend.
 - Railroad rule names no longer touch the drawing's left edge, and a packet field's word that is a little too long for its bits is drawn smaller instead of broken.

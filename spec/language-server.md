@@ -54,8 +54,11 @@ how many times it is mentioned). It returns the word's range and Markdown text.
 
 The names a diagram defines are its graph nodes and subgraphs (for the types lowered to the
 graph model, with the ranges lowering records), and its sequence participants. A name's
-definition is its first mention; its references are every mention. For names with no recorded
-ranges, mentions are the whole-word occurrences of the name outside comments.
+definition is its first mention; its references are every mention: the ranges lowering records,
+and the whole-word occurrences of the name outside comments, labels, and free text (titles, note
+and legend bodies, frame labels, `classDef` and `linkStyle` lines, the class a `class` line
+gives), so `style A`, `class A`, `click A`, and `note right of A` are mentions of `A`. DOT's are
+only those lowering records.
 `ide::definition` and `ide::references` take the name under the cursor.
 
 ## LSP-5 Document symbols
@@ -79,7 +82,8 @@ provider: after a letter, `\`, `!`, `#`, `%`, `:`, `=`, or `@`, and on ctrl-spac
 `sirene lsp` speaks the Language Server Protocol over standard input and output for editors other
 than sirene's own. It keeps the open documents, picks each one's language from its file extension
 (DOT-5) or the client's language id, and publishes diagnostics on open and change. It answers
-completion, hover, definition, references, document symbols, and full-document semantic tokens.
+completion, hover, definition, references, document highlights (the references), rename
+(LSP-11), document symbols, and full-document semantic tokens.
 Positions are converted between the protocol's UTF-16 columns, or UTF-8 when the client offers
 it, and byte offsets; lines end at `\n`, `\r\n`, or a lone `\r`, as the protocol counts them. A
 request before `initialize` fails with `ServerNotInitialized`, and a notification before it other
@@ -108,6 +112,18 @@ split at line ends. `sirene lsp` reads a document as Markdown when it is a `.md`
 file or its language id is `markdown`, unless `--lang` is given. Tests:
 `ide::tests::markdown_blocks_and_formulas`, `ide::tests::docs_markdown_at_many_offsets`,
 `crates/sirene/tests/lsp.rs`, and the `ide` fuzz target.
+
+## LSP-11 Rename
+
+`ide::rename(src, offset, name, lang)` gives the ranges to replace with `name`: every mention of
+the name at `offset`. It fails, and nothing is replaced, when there is no name there, when the
+diagram already has one called `name`, and when the source with the new name would not read the
+same: the same names of the same kinds, labels, and number of mentions, and no more or fewer
+diagnostics. `ide::renamable` gives the range of the name at `offset`. `sirene lsp` answers
+`textDocument/prepareRename` and `textDocument/rename` with them, a failure as `RequestFailed`
+with its message. In Markdown a rename stays in its block. Tests: `renames` and
+`mentions_in_every_statement` in `crates/sirene-core/src/ide/tests.rs`, `highlights_and_renames`
+in `crates/sirene/tests/lsp.rs`, and the `ide` fuzz target.
 
 ## LSP-T Tasks
 

@@ -31,7 +31,7 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
 * Scripts and CI: `sirene check` exits 1 on errors, `svg` and `png` render the diagram blocks in
   Markdown files, and `--watch` renders again on each change.
 * Editor integration: `sirene lsp` is a Language Server for any editor, with completion, hover,
-  go to definition, and diagnostics in diagram files and in Markdown diagram blocks.
+  go to definition, rename, and diagnostics in diagram files and in Markdown diagram blocks.
 
 ## Install
 

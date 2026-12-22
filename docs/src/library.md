@@ -61,7 +61,7 @@ fn main() -> sirene_core::Result<()> {
 - `flowchart::parse(src).lower()` gives a flowchart's model with the source range of each part, and
   `flowchart::edit` turns changes to the diagram into minimal source edits; the editor uses them.
 - `ide` answers an editor's questions about a source: `complete`, `hover`, `definition`,
-  `references`, and `symbols`, with byte offsets; `ide::markdown` does the same for the diagram
+  `references`, `rename`, and `symbols`, with byte offsets; `ide::markdown` does the same for the diagram
   blocks and formulas of a Markdown text. `sirene lsp` and the GUI's source pane use them.
 - Types that grow with new syntax are `#[non_exhaustive]`: match them with a `_` arm or `..`, and
   build them with their constructors (`Scene::new`, `Primitive::text`, `Options::new`) or from a

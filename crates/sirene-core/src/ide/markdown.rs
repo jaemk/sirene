@@ -7,6 +7,7 @@ use std::ops::Range;
 use rowan::{TextRange, TextSize};
 
 use super::{Completion, CompletionKind, Hover, Items, Symbol, floor, word_start};
+use crate::Error;
 use crate::diagnostic::Diagnostic;
 use crate::diagram::{self, Lang};
 use crate::highlight::{self, Class};
@@ -191,6 +192,22 @@ pub fn references(md: &str, offset: usize) -> Vec<Range<usize>> {
         .into_iter()
         .map(|r| e.outer_range(r))
         .collect()
+}
+
+/// The range of the name at `offset`, when there is one to rename (LSP-11).
+pub fn renamable(md: &str, offset: usize) -> Option<Range<usize>> {
+    let (e, inner) = at(md, offset)?;
+    super::renamable(&e.code, inner, Some(e.lang)).map(|r| e.outer_range(r))
+}
+
+/// The ranges to replace with `name` to rename the name at `offset` in its block, as
+/// [`rename`](super::rename) gives them (LSP-11).
+pub fn rename(md: &str, offset: usize, name: &str) -> Result<Vec<Range<usize>>, Error> {
+    let Some((e, inner)) = at(md, offset) else {
+        return Err(Error::new("there is no diagram here"));
+    };
+    let ranges = super::rename(&e.code, inner, name, Some(e.lang))?;
+    Ok(ranges.into_iter().map(|r| e.outer_range(r)).collect())
 }
 
 /// The names each block defines, in order (LSP-5).
