@@ -890,7 +890,8 @@ fn the_release_carries_sirene_wasm() {
     let workflow = read(&repo_root().join(".github/workflows/release.yml"));
     assert!(workflow.contains("    needs: [decide, sign, app, wasm, linux]\n"));
     assert!(workflow.contains("          name: wasm\n          path: dist\n"));
-    assert!(workflow.contains("cp docs/assets/sirene-wasm.js "));
+    assert!(workflow.contains("cp docs/assets/sirene-wasm.js wasm/npm/sirene-wasm.d.ts "));
+    assert!(workflow.contains("\"$dist/sirene-wasm.d.ts\""));
     assert!(repo_root().join("docs/assets/sirene-wasm.js").is_file());
 }
 
@@ -1174,6 +1175,7 @@ fn npm_package_stages_the_versioned_package() {
     for name in [
         "sirene.wasm",
         "sirene-wasm.js",
+        "sirene-wasm.d.ts",
         "LICENSE-MIT",
         "LICENSE-APACHE",
         "THIRD-PARTY-NOTICES",

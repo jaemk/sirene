@@ -23,6 +23,6 @@ mkdir -p "$stage"
 jq --arg v "$version" '.version = $v' "$root/wasm/npm/package.json" > "$stage/package.json"
 sed "s/@VERSION/@$version/g" "$root/wasm/npm/README.md" > "$stage/README.md"
 cp "$wasm" "$stage/sirene.wasm"
-cp "$root/docs/assets/sirene-wasm.js" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" \
-    "$root/THIRD-PARTY-NOTICES" "$stage/"
+cp "$root/docs/assets/sirene-wasm.js" "$root/wasm/npm/sirene-wasm.d.ts" \
+    "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/THIRD-PARTY-NOTICES" "$stage/"
 npm pack "$stage" --pack-destination "$out"

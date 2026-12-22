@@ -166,22 +166,23 @@ The loader is a plain script that sets `globalThis.SireneWasm`, and `module.expo
 CommonJS. `load` compiles the module from
 its bytes, a fetch `Response`, or a promise of either (a failed fetch is an error naming the URL
 and status). `render(source, {format, lang, theme})` returns `{ok, output, error,
-diagnostics}`. `renderAll(scope, {theme})` replaces each `<pre><code class="language-X">` (X
+diagnostics}`, in theme `light` by default. `renderAll(scope, {theme})` replaces each `<pre><code class="language-X">` (X
 one of `mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), `<pre class="mermaid">`, and
 `<div class="mermaid">` under `scope` with an `<img class="sirene-diagram">` of its SVG as a
 `data:` URL, theme `light` by default; a block it cannot draw stays, with the error in
 `data-sirene-error`. It returns `{drawn, failed}`.
 
 Each release attaches `sirene-wasm-X.Y.Z.tar.gz` (WORKSP-8): a `sirene-wasm-X.Y.Z/` directory
-with `sirene.wasm` (the `wasm` profile), `sirene-wasm.js`, `LICENSE-MIT`, `LICENSE-APACHE`, and
+with `sirene.wasm` (the `wasm` profile), `sirene-wasm.js`, its TypeScript types
+`sirene-wasm.d.ts` (`wasm/npm/sirene-wasm.d.ts`), `LICENSE-MIT`, `LICENSE-APACHE`, and
 `THIRD-PARTY-NOTICES`. `examples/web/index.html` is a page that draws its blocks with them.
-The `@jaemk/sirene` npm package (`wasm/npm/`, version `X.Y.Z`) holds the same five files, with
+The `@jaemk/sirene` npm package (`wasm/npm/`, version `X.Y.Z`) holds the same six files, with
 `sirene-wasm.js` as its main entry and `sirene.wasm` exported as `@jaemk/sirene/sirene.wasm`.
 
 CI's `wasm` job builds `sirene-wasm` with `png` for the target and runs `scripts/wasm-test.mjs`
 under Node: through the loader, it renders each file in `examples/` and a gantt chart as SVG,
-ASCII, and PNG, requires no error diagnostics, and checks a diagnostic's line. Any failure fails
-the job.
+ASCII, and PNG, requires no error diagnostics, checks a diagnostic's line, and checks that the
+types name every method, language, format, and theme of the loader. Any failure fails the job.
 
 The docs site (`.github/workflows/pages.yml`) serves the module as `wasm/sirene.wasm`.
 `docs/assets/custom.js` fetches it on first use: an `edit` button on each sample `samples.py`

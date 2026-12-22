@@ -75,6 +75,23 @@ check("font", "size", styled.output.includes("font-size=\"20\""), styled.output)
 const plain = sirene.render("flowchart LR\n  a\n", { format: "svg" });
 check("font", "reset", !plain.output.includes("Fira Code") && !plain.output.includes("font-size=\"20\""), plain.output);
 
+// The theme is light unless `theme` says otherwise, as in `renderAll` and the CLI.
+const light = sirene.render("flowchart LR\n  a\n", { theme: "light" });
+const dark = sirene.render("flowchart LR\n  a\n", { theme: "dark" });
+check("theme", "default", plain.output === light.output && plain.output !== dark.output, plain.output);
+
+// The type declarations name every method, language, and format of the loader.
+const types = readFileSync("wasm/npm/sirene-wasm.d.ts", "utf8");
+const loader = readFileSync("docs/assets/sirene-wasm.js", "utf8");
+const methods = Object.keys(Object.getPrototypeOf(sirene)).filter((m) => m !== "exports");
+check("types", "methods", methods.length >= 4, methods.join());
+for (const m of methods) check("types", m, types.includes(`    ${m}(`), "not declared");
+for (const table of ["FORMATS", "LANGS", "THEMES"]) {
+  const keys = [...loader.match(new RegExp(`var ${table} = {(.*)}`))[1].matchAll(/(\w+):/g)];
+  check("types", table, keys.length > 1, "no values found");
+  for (const [, k] of keys) check("types", k, types.includes(`"${k}"`), "not declared");
+}
+
 // Diagnostics carry their 1-based line and column.
 const bad = sirene.render("flowchart LR\n  a --> \n", { format: "svg" });
 check("bad", "diagnostics", bad.diagnostics[0]?.line === 2, JSON.stringify(bad.diagnostics));

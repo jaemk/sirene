@@ -192,7 +192,7 @@ enum Command {
         page: Option<usize>,
     },
     /// Serve the Language Server Protocol over stdin and stdout, for completion, hover, go to
-    /// definition, references, symbols, highlighting, and diagnostics in other editors.
+    /// definition, references, rename, symbols, highlighting, and diagnostics in other editors.
     Lsp,
     /// Print a shell completion script, e.g. `sirene completions zsh > ~/.zfunc/_sirene`.
     Completions {

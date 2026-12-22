@@ -24,6 +24,8 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
 
 * Two-way editing: the source sits beside a live drawing. Drag, connect, restyle, or relabel a
   flowchart in the drawing, and each change is written back to the source as a text edit.
+  Sequence, class, state, ER, and other diagrams take
+  [fewer edits](https://jaemk.github.io/sirene/guide/editor.html#diagrams-other-than-flowcharts).
 * Three outputs: SVG and PNG for documents, text for terminals, READMEs, and code comments
   (plain ASCII, or box-drawing characters with `sirene text`).
 * One binary: no browser, Node, or network needed to render. PNG text uses embedded fonts, so
@@ -64,7 +66,7 @@ for the details.
 
 ```
 sirene diagram.mmd           # open the editor; follows changes on disk
-sirene notes.md              # edit a Markdown file's mermaid blocks, one at a time
+sirene notes.md              # edit a Markdown file's diagram blocks, one at a time
 sirene ascii diagram.mmd     # print it as plain ASCII text
 sirene text diagram.mmd      # print it with Unicode box-drawing characters
 sirene svg diagram.mmd       # print SVG (--theme light|dark, -o FILE)
@@ -93,8 +95,8 @@ try: `sirene examples/login.mmd`.
 
 | Language | Diagrams |
 |---|---|
-| Mermaid | flowcharts (editable in the drawing), sequence, state, class, ER, git graphs, timelines, pie, gantt, mindmaps, user journeys, quadrant, XY, requirement, kanban, packet, radar, sankey, treemaps, block, architecture, C4, ZenUML, info, ishikawa, venn, Wardley maps, tree views, use case, railroad, swimlane, Cynefin, event modeling, agentflow |
-| PlantUML | sequence, activity, class, object, state, use case, component, deployment, timing, network, mindmap, WBS, gantt, JSON, YAML, DOT, EBNF, regex, Chen ER, chronology, file trees |
+| Mermaid | flowcharts, sequence, state, class, ER, git graphs, timelines, pie, gantt, mindmaps, user journeys, quadrant, XY, requirement, kanban, packet, radar, sankey, treemaps, block, architecture, C4, ZenUML, info, ishikawa, venn, Wardley maps, tree views, use case, railroad, swimlane, Cynefin, event modeling, agentflow |
+| PlantUML | sequence, activity, class, object, state, use case, component, deployment, timing, network, mindmap, WBS, gantt, JSON, YAML, DOT, EBNF, regex, Chen ER, chronology, file trees, Salt wireframes, ditaa, Creole, board, wire, LaTeX and AsciiMath formulas |
 | Graphviz | DOT graphs (`digraph`, `graph`), with records, clusters, and compass ports |
 | LaTeX | one formula per `.tex` file, and `$...$`, `$$...$$`, and `math` blocks in Markdown |
 | Visio | `.vsdx` drawings (shapes, masters, text, connectors), to SVG and PNG with `--page N`; not `.vsd`, and not editable |

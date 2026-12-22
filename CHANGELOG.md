@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `markdown::mermaid_blocks` is now `markdown::diagram_blocks`, as it also finds DOT and PlantUML blocks; the old name is deprecated.
 - The `sequence` model's structs and `Event` are `#[non_exhaustive]` and gain colors; `Event::Start` and `Event::Divider` hold a `Block` and a `Divider`, and `Event::Activate` the bar's color.
 - `flowchart::Parse::syntax`, `flowchart::formula`, `flowchart::clean`, `flowchart::Measure`, `diagram::DRAWN`, and `diagram::NO_TEXT_FORM` are hidden from the docs and not covered by semver.
+- JavaScript library: `render` draws in the `light` theme by default, as `renderAll` and the CLI do; it was `dark`.
 
 ### Added
 
@@ -29,6 +30,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PNGs draw characters the embedded font lacks: arrows, relations, and check marks in the embedded formula fonts, and Chinese, Japanese, Korean, Hebrew, emoji, and others in an installed font. They were empty boxes. `sirene png`, the app, and the JavaScript library warn about characters no font has, and `scene::png::missing_glyphs` lists them.
 - Label formulas in every language, and PlantUML `@startlatex`, warn about characters the math fonts lack.
 - `sirene lsp` renames nodes, clusters, participants, and git branches, and highlights a name's mentions. A rename that would change the diagram is refused. `sirene_core::ide::rename` and `renamable` do the same.
+- `@jaemk/sirene` and the `sirene-wasm` tarball include TypeScript types.
 
 ### Fixed
 
