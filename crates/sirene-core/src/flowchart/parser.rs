@@ -4,10 +4,11 @@
 //! input (FLOWCH-1). Errors are recorded as diagnostics and confined to the statement they occur
 //! in (FLOWCH-2).
 
-use rowan::{GreenNode, GreenNodeBuilder, TextRange, TextSize};
+use rowan::{GreenNode, TextRange, TextSize};
 
 use super::scan::{self, Opener, Stroke};
 use crate::diagnostic::Diagnostic;
+use crate::green::Builder;
 use crate::lines::{DirectiveEnd, MAX_DEPTH, MetaClose, Next, end_block_len, too_deep};
 use crate::syntax::SyntaxKind::{self, *};
 
@@ -18,7 +19,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser {
         src,
         pos: 0,
-        builder: GreenNodeBuilder::new(),
+        builder: Builder::new(),
         diagnostics: Vec::new(),
         agentflow: false,
         stop: None,
@@ -31,7 +32,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
 struct Parser<'a> {
     src: &'a str,
     pos: usize,
-    builder: GreenNodeBuilder<'static>,
+    builder: Builder,
     diagnostics: Vec<Diagnostic>,
     /// An `agentflow-beta` diagram (MAGF-1): `flow` containers, `global` blocks,
     /// `connector` declarations, and only `-->`, `--x`, and `-.-` edges.

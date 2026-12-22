@@ -2,10 +2,11 @@
 //! the source, where every byte becomes exactly one token, so a tree's text always equals its
 //! input (LANGS-2).
 
-use rowan::{GreenNode, GreenNodeBuilder, TextRange, TextSize};
+use rowan::{GreenNode, TextRange, TextSize};
 
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::scan;
+use crate::green::Builder;
 use crate::syntax::SyntaxKind::{self, *};
 
 /// The byte order mark a file may start with (LANGS-9). It reads as inline whitespace.
@@ -250,7 +251,7 @@ pub(crate) fn identifier_keyword(s: &str, kw: &str) -> bool {
 pub(crate) struct Base<'a> {
     pub src: &'a str,
     pub pos: usize,
-    pub builder: GreenNodeBuilder<'static>,
+    pub builder: Builder,
     pub diagnostics: Vec<Diagnostic>,
     pub directives: DirectiveEnd,
     /// The next `"`, for strings over several lines.
@@ -401,7 +402,7 @@ pub(crate) fn oversized(src: &str) -> Option<(GreenNode, Vec<Diagnostic>)> {
 
 pub(crate) fn limited_tree(src: &str, limit: usize) -> Option<(GreenNode, Vec<Diagnostic>)> {
     let diagnostic = source_limit(src, limit)?;
-    let mut builder = GreenNodeBuilder::new();
+    let mut builder = Builder::new();
     builder.start_node(ROOT.into());
     builder.finish_node();
     Some((builder.finish(), vec![diagnostic]))
@@ -589,7 +590,7 @@ impl<'a> Base<'a> {
         Base {
             src,
             pos: 0,
-            builder: GreenNodeBuilder::new(),
+            builder: Builder::new(),
             quote: Next::default(),
             diagnostics: diagnostic.into_iter().collect(),
             directives: DirectiveEnd::default(),

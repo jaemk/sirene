@@ -165,6 +165,7 @@ more than 64 deep`, which is reported once per diagram (once per rule in a railr
 - Sequence diagrams: a deeper block is left out with the statements inside it, up to its `end`.
   A participant draws 64 activations at once; deeper ones are tracked but not drawn.
 - Architecture diagrams: a deeper group is drawn outside any group.
+- ER diagrams: a deeper subgraph has no box; what it names is in the one around it.
 - Railroad diagrams: a rule with a deeper group or expression fails at that point, as any other
   syntax error in a rule does.
 - JSON (use case sources, `%%{init}%%` directives): a deeper value is invalid JSON. A directive
@@ -174,6 +175,10 @@ more than 64 deep`, which is reported once per diagram (once per rule in a railr
 
 Flowchart and use case metadata closers are cached, so repeated unclosed `@{` lines do not
 each rescan the remaining source. Test: `crates/sirene-core/tests/usecase_limits.rs`.
+
+Trees are built by `green::Builder`, not rowan's `GreenNodeBuilder`, whose token table takes
+quadratic time on many tokens with the same first bytes (`n1`, `n2`, ...). It shares repeated
+tokens through a table of fixed size, so each costs constant time. Tests: `green::tests`.
 
 A diagram reports at most `diagram::MAX_DIAGNOSTICS` (500) problems; the rest are one more,
 `<n> more problems not shown`, at the first one left out, an error when any of them is.
