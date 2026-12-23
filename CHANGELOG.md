@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-22
+
 ### Changed
 
 - `sirene-core`: the `flowchart` model, the `scene` display list and `Theme`, and the `ascii` and `png` options are `#[non_exhaustive]`, so later fields and variants are not breaking. Match them with a `_` arm or `..`, and build them with the new `Scene::new`, `Element::new`, `Primitive::path`, `Primitive::text`, `scene::Stroke::new`, `Label::markdown`, `ascii::Options::new`, and `png::Options::with_scale`.
