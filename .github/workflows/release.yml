@@ -114,7 +114,7 @@ jobs:
       # exactly the toolchain cargo will then select. Keep the two in step.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           components: clippy, rustfmt, llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
@@ -133,7 +133,7 @@ jobs:
       # exactly the toolchain cargo will then select. Keep the two in step.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           components: clippy, rustfmt, llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
@@ -167,7 +167,7 @@ jobs:
     # RUSTUP_TOOLCHAIN outranks rust-toolchain.toml, so the pin holds even if
     # the two drift apart.
     env:
-      RUSTUP_TOOLCHAIN: "1.99.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"
       VERSION: ${{ needs.decide.outputs.version }}
     permissions:
       contents: read
@@ -224,7 +224,7 @@ jobs:
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -273,7 +273,7 @@ jobs:
     timeout-minutes: 15
     environment: signing
     env:
-      RUSTUP_TOOLCHAIN: "1.99.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"
     permissions:
       contents: read
       id-token: write
@@ -282,7 +282,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: sign
@@ -322,7 +322,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     env:
-      RUSTUP_TOOLCHAIN: "1.99.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"
       VERSION: ${{ needs.decide.outputs.version }}
     permissions:
       contents: read
@@ -332,7 +332,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -376,7 +376,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      RUSTUP_TOOLCHAIN: "1.99.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"
       VERSION: ${{ needs.decide.outputs.version }}
     permissions:
       contents: read
@@ -386,7 +386,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -425,7 +425,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      RUSTUP_TOOLCHAIN: "1.99.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"
       VERSION: ${{ needs.decide.outputs.version }}
     permissions:
       contents: read
@@ -450,7 +450,7 @@ jobs:
           sudo apt-get install -y squashfs-tools rpm
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: linux-${{ matrix.arch }}
@@ -535,7 +535,7 @@ jobs:
     # Same reason as the build job: keep the deliberate pin from being
     # overridden by rust-toolchain.toml.
     env:
-      RUSTUP_TOOLCHAIN: "1.99.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"
       VERSION: ${{ needs.decide.outputs.version }}
     permissions:
       contents: write
@@ -549,7 +549,7 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit (moving branch ref; runs alongside id-token: write)
         with:
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth

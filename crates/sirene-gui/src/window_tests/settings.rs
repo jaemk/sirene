@@ -73,7 +73,7 @@ fn recent_files(cx: &mut TestAppContext) {
     let b = write(dir.path(), "b.mmd", "flowchart\nB\n");
     cx.update(|cx| {
         crate::init(cx);
-        crate::open_paths(&[a.clone(), b.clone()], cx);
+        crate::open_paths(&[a.clone(), b.clone()], cx).detach();
     });
     cx.run_until_parked();
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap();

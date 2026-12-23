@@ -14,6 +14,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - A Mermaid Gantt task that starts with `until ID` says that `until` can only be an end; it was reported as an unreadable date.
+- The minimum Rust version of `sirene` and `sirene-gui` is 1.100, which GPUI Kit 1.1 needs. `sirene-core` stays at 1.92.
+- The window is built on GPUI Kit 1.1, and PNGs on `resvg` 0.49.
 
 ## [0.12.0] - 2026-12-22
 

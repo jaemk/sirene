@@ -36,8 +36,10 @@ pub fn open_another(
     cx: &mut TestAppContext,
     doc: Document,
 ) -> (Entity<Viewer>, &'static mut VisualTestContext) {
+    let opening = cx.update(|cx| crate::open_window(doc, cx));
     let (handle, viewer) = cx
-        .update(|cx| crate::open_window(doc, cx))
+        .foreground_executor()
+        .block_test(opening)
         .expect("open a window");
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.run_until_parked();

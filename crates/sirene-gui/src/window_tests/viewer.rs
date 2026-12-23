@@ -189,20 +189,46 @@ fn close_window(cx: &mut TestAppContext) {
     assert!(cx.windows().is_empty());
 }
 
+/// Two windows on one file would write over each other's edits.
+#[gpui::test]
+fn a_file_asked_for_while_it_opens_has_one_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let a = write(dir.path(), "a.mmd", "flowchart\nA\n");
+    let b = write(dir.path(), "b.mmd", "flowchart\nB\n");
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::open_paths(std::slice::from_ref(&a), cx).detach();
+        crate::open_paths(&[a.clone(), b, a.clone()], cx).detach();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+
+    // Closed, it opens again.
+    for window in cx.windows() {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    cx.run_until_parked();
+    cx.update(|cx| crate::open_paths(&[a], cx).detach());
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+}
+
 #[gpui::test]
 fn open_windows_for_paths(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let a = write(dir.path(), "a.mmd", "flowchart\nA\n");
     cx.update(|cx| {
         crate::init(cx);
-        crate::open_paths(&[a.clone(), dir.path().join("missing.mmd")], cx);
+        crate::open_paths(&[a.clone(), dir.path().join("missing.mmd")], cx).detach();
     });
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
 
     // A file already open, however it is spelled, brings its window forward.
     let same = dir.path().join(".").join("a.mmd");
-    cx.update(|cx| crate::open_paths(&[a.clone(), same, a.clone()], cx));
+    cx.update(|cx| crate::open_paths(&[a.clone(), same, a.clone()], cx).detach());
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
 

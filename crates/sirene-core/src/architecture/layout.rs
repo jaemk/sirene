@@ -755,9 +755,9 @@ mod tests {
         let (_, p) = placed(&src);
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
         // One column right of the hub, one row each.
-        for i in 1..=n {
-            assert_eq!(p.nodes[i].x, 14.0);
-            assert_eq!(p.nodes[i].y, 14.0 * (i - 1) as f64);
+        assert_eq!(p.nodes.len(), n + 1);
+        for (i, node) in p.nodes[1..].iter().enumerate() {
+            assert_eq!((node.x, node.y), (14.0, 14.0 * i as f64));
         }
     }
 
