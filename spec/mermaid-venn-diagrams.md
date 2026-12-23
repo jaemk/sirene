@@ -56,7 +56,8 @@ As Mermaid draws it at its default 800 by 450: the title at the top; each set's 
 default theme's `venn1` to `venn8` colors at 10% fill opacity with a stroke of 2.5, and its label
 (the set's label or id) in the color darkened by 30% lightness, or lightened on a dark background, or in
 the text color where that has a contrast under 3:1;
-an overlap's label in the text color; labels at 24px, wrapped as venn.js wraps them. A styled
+an overlap's label in the text color; labels at 24px, wrapped as venn.js wraps them, or
+wrapped to their region at 12 to 24px when they would cross a circle. A styled
 overlap is filled with its `fill`. Text nodes are 20px in a grid inside their region, below its
 label, wrapped to their cells; `style id color:...` colors one. Tests: `drawing`, `snapshots`.
 

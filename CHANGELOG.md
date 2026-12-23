@@ -30,6 +30,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Mindmap shapes whose text runs over several lines, and architecture diagrams with `title` on the header line and escaped quotes in labels.
 - Frontmatter indented as a whole is read.
 - `@{ shape }` takes the names Mermaid reads and does not document: `note`, `choice`, `state`, `anchor`, and `doublecircle`.
+- PlantUML association classes (`(A, B) .. C`), and the lollipop ends `()` and `0`.
 - DOT record nodes are drawn as Graphviz lays them out: fields across in top-down graphs and stacked in left-right ones, turned by `{...}`, with edges to a port joining its field in every direction.
 - DOT `\l` and `\r` align label lines in boxes and records; `shape=polygon` with `sides`, `house`, `invhouse`, and `style="setlinewidth(N)"` are read.
 - PlantUML text reads Creole everywhere: bold, italic, and `<color:red>` in sequence text and class members, colors in other labels, and headings, lists, and table rows in labels and notes, whose lines are aligned at their left. `<U+2713>` and `<:1f600:>` are characters.
@@ -48,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Labels at the ends of an edge (multiplicities such as `"1" --> "0..*"`, DOT `headlabel`) no longer run under the edge's label, into each other, or across lines: the layout keeps room for them.
 - A quadrant chart's point names no longer cover each other, other points, or the labels: a name moves above or beside its point.
+- A venn label too long for its region is wrapped to it, and drawn smaller if needed, instead of running over other labels.
+- A PlantUML Salt menu bar has room around its entries, and tabs stay inside their grid.
+- PlantUML class links and notes that name a member (`A::id --> B::owner`, `note right of A::id`, `user --> Map::key`) join its class, at the member's row in a left-right diagram, instead of drawing a new class.
 - An edge below an actor stops at the actor's name instead of running through it.
 - The label of a PlantUML timing message is beside its arrow in a lane of its own, clear of the signals' lines, and the bullet of a list item in a legend is not in the style of the bold or underlined text after it.
 - PlantUML `%newline()` breaks the line inside its message, label, or note instead of cutting the statement in two.

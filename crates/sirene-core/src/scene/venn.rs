@@ -7,7 +7,7 @@ use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
     parse_color,
 };
-use crate::venn::layout::{self, Area, Region};
+use crate::venn::layout::{self, Area, Circle, Region};
 use crate::venn::{Subset, TextNode, Venn};
 
 const WIDTH: f32 = 800.0;
@@ -24,6 +24,8 @@ const FILL_OPACITY: f32 = 0.1;
 const STROKE_OPACITY: f32 = 0.95;
 /// Line height of wrapped labels, in ems.
 const LINE: f32 = 1.1;
+/// The size of a region's label.
+const LABEL_SIZE: f32 = 48.0 * SCALE;
 /// The widest stroke a `stroke-width` style sets.
 const MAX_STROKE: f32 = 100.0;
 
@@ -144,6 +146,62 @@ fn wrap_label(metrics: &impl TextMetrics, label: &str, size: f32, max: f32) -> V
     lines
 }
 
+/// How far a line of text centered on `at` and `height` tall may reach to each side without
+/// crossing a circle; `inside` says which circles it is in.
+fn reach(circles: &[(Circle, bool)], at: Pt, height: f32) -> f32 {
+    let (x, y, h) = (f64::from(at.x), f64::from(at.y), f64::from(height) / 2.0);
+    let half = |&(c, inside): &(Circle, bool)| {
+        let dx = (x - c.x).abs();
+        // The row of the line that the circle is narrowest in, or widest when it is outside.
+        let off = (y - c.y).abs();
+        let dy = if inside { off + h } else { (off - h).max(0.0) };
+        let chord = c.radius * c.radius - dy * dy;
+        match inside {
+            true if chord <= 0.0 => 0.0,
+            true => chord.sqrt() - dx,
+            false if chord <= 0.0 => f64::INFINITY,
+            false => dx - chord.sqrt(),
+        }
+    };
+    circles
+        .iter()
+        .map(half)
+        .fold(f64::INFINITY, f64::min)
+        .max(0.0) as f32
+}
+
+/// The lines of a region's label and their size: as venn.js wraps it, or when that crosses a
+/// circle wrapped to the region and up to half as large; as venn.js wraps it when neither fits.
+fn fit_label(
+    metrics: &impl TextMetrics,
+    label: &str,
+    at: Pt,
+    circles: &[(Circle, bool)],
+    max: f32,
+) -> (Vec<String>, f32) {
+    let fits = |lines: &[String], size: f32| {
+        let n = lines.len() as f32;
+        lines.iter().enumerate().all(|(i, l)| {
+            let y = at.y + (i as f32 - (n - 1.0) / 2.0) * size * LINE;
+            metrics.width(l, size) / 2.0 <= reach(circles, Pt::new(at.x, y), size * 0.8)
+        })
+    };
+    let own = wrap_label(metrics, label, LABEL_SIZE, max);
+    if fits(&own, LABEL_SIZE) {
+        return (own, LABEL_SIZE);
+    }
+    (0..=6)
+        .map(|k| LABEL_SIZE - 2.0 * k as f32)
+        .find_map(|size| {
+            let room = 2.0 * reach(circles, at, size * 0.8);
+            [1.0, 0.85, 0.7].iter().find_map(|part| {
+                let lines = wrap(metrics, label, size, room * part);
+                fits(&lines, size).then_some((lines, size))
+            })
+        })
+        .unwrap_or((own, LABEL_SIZE))
+}
+
 /// `lines` centered on `at`, `LINE` ems apart.
 fn lines_at(out: &mut Vec<Element>, lines: Vec<String>, at: Pt, size: f32, color: Color) {
     let n = lines.len() as f32;
@@ -207,7 +265,15 @@ pub fn venn(chart: &Venn, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
             theme.text,
         ));
     }
-    let label_size = 48.0 * SCALE;
+    // Each set's circle, moved below the title.
+    let sets: Vec<(&str, Circle)> = (regions.iter().zip(&laid))
+        .filter(|(s, _)| s.sets.len() == 1)
+        .filter_map(|(s, r)| {
+            let mut c = *r.as_ref()?.circles.first()?;
+            c.y += f64::from(top);
+            Some((s.sets[0].as_str(), c))
+        })
+        .collect();
     let mut circles = 0;
     for (subset, region) in regions.iter().zip(&laid) {
         let Some(region) = region else { continue };
@@ -271,9 +337,12 @@ pub fn venn(chart: &Venn, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
             .or((subset.sets.len() == 1).then(|| subset.sets[0].as_str()));
         if let (Some(label), Some(at)) = (label, region.text) {
             let max = region.circles.first().map_or(50.0, |c| c.radius as f32);
-            let lines = wrap_label(metrics, label, label_size, max);
             let at = Pt::new(at.x.floor() as f32, at.y.floor() as f32 + top);
-            lines_at(&mut elements, lines, at, label_size, label_color);
+            let circles: Vec<(Circle, bool)> = (sets.iter())
+                .map(|&(id, c)| (c, subset.sets.iter().any(|s| s == id)))
+                .collect();
+            let (lines, size) = fit_label(metrics, label, at, &circles, max);
+            lines_at(&mut elements, lines, at, size, label_color);
         }
     }
     text_nodes(chart, &regions, &laid, metrics, theme, top, &mut elements);
@@ -382,6 +451,36 @@ mod tests {
             wrap_label(&Approx, "a much longer label", 24.0, 100.0).len(),
             3
         );
+    }
+
+    #[test]
+    fn long_labels_stay_in_their_region() {
+        let long = "A very long label that goes on and on well past what fits";
+        let src = format!(
+            "venn-beta\n  set A[\"Alpha things\"]\n  set B[\"{long}\"]\n  set C\n  \
+             union A,B[\"both\"]\n  union A,B,C[\"all\"]\n"
+        );
+        let (chart, _) = crate::venn::parse(&src).lower();
+        let scene = venn(&chart, &Approx, &Theme::LIGHT);
+        let texts: Vec<(&str, f32, Pt, f32)> = (scene.elements.iter())
+            .filter_map(|e| match &e.primitive {
+                Primitive::Text {
+                    text, center, size, ..
+                } => Some((text.as_str(), *size, *center, Approx.width(text, *size))),
+                _ => None,
+            })
+            .collect();
+        let both = texts.iter().find(|t| t.0 == "both").unwrap();
+        assert_eq!(both.1, LABEL_SIZE);
+        let lines: Vec<_> = texts.iter().filter(|t| long.contains(t.0)).collect();
+        let joined: Vec<&str> = lines.iter().map(|t| t.0).collect();
+        assert_eq!(joined.join(" "), long);
+        for (text, size, at, w) in lines {
+            assert!(*size >= LABEL_SIZE / 2.0);
+            let clear = at.x - w / 2.0 > both.2.x + both.3 / 2.0
+                || (at.y - both.2.y).abs() > (size + both.1) / 2.0;
+            assert!(clear, "`{text}` is over `both`");
+        }
     }
 
     #[test]

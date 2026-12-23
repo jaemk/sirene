@@ -33,6 +33,8 @@ struct Dim {
     cols: Vec<f32>,
     rows: Vec<f32>,
     pad: f32,
+    /// Room left and right of the cells inside the padding, for the ends of a menu bar or of tabs.
+    inset: f32,
     top: f32,
     w: f32,
     h: f32,
@@ -100,6 +102,10 @@ impl<M: TextMetrics> Draw<'_, M> {
         }
         let bordered = g.lines != Lines::None || g.group.is_some();
         let pad = if bordered { PAD } else { 0.0 };
+        let inset = match g.kind {
+            GridKind::Menu | GridKind::Tabs => TAB_PAD,
+            _ => 0.0,
+        };
         let top = if g.group.is_some() { TITLE_H } else { 0.0 };
         let gaps_x = n.saturating_sub(1) as f32 * COL_GAP;
         let gaps_y = rows.len().saturating_sub(1) as f32 * ROW_GAP;
@@ -118,13 +124,15 @@ impl<M: TextMetrics> Draw<'_, M> {
             ),
             _ => (0.0, 0.0),
         };
-        let w = (cols.iter().sum::<f32>() + gaps_x + pad * 2.0 + bar_w).max(title_w + pad * 2.0);
+        let w = (cols.iter().sum::<f32>() + gaps_x + (pad + inset) * 2.0 + bar_w)
+            .max(title_w + pad * 2.0);
         let h = rows.iter().sum::<f32>() + gaps_y + pad * 2.0 + top + bar_h;
         Dim {
             bar_w,
             cols,
             rows,
             pad,
+            inset,
             top,
             w,
             h,
@@ -336,8 +344,8 @@ impl<M: TextMetrics> Draw<'_, M> {
     /// Draws `g` with its top left at `(x, y)`.
     fn grid(&mut self, g: &Grid, x: f32, y: f32) {
         let d = self.measure(g);
-        let (left, top) = (x + d.pad, y + d.pad + d.top);
-        let inner_w = d.w - d.pad * 2.0 - d.bar_w;
+        let (left, top) = (x + d.pad + d.inset, y + d.pad + d.top);
+        let inner_w = d.w - (d.pad + d.inset) * 2.0 - d.bar_w;
         let mut ys = Vec::with_capacity(d.rows.len());
         let mut cy = top;
         for (r, row) in g.rows.iter().enumerate() {
@@ -526,6 +534,8 @@ mod tests {
         let (menu, t) = texts("{* a | b }\n");
         assert_eq!(t, ["a", "b"]);
         assert!(menu.elements.len() > plain.elements.len());
+        // The entries are inside the bar, clear of its ends.
+        assert!(menu.width > plain.width + TAB_PAD);
         let (tree, t) = texts("{T\n + a\n ++ b\n}\n");
         assert_eq!(t, ["a", "b"]);
         // The deeper item is drawn further right.
