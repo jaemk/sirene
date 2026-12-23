@@ -31,7 +31,8 @@ strictly: the text must match it exactly and be a real date. The tokens are `YYY
 `ss`, `S`, `SS`, `SSS`, `Z`, `ZZ` (applied, giving UTC), `X` and `x` (Unix seconds and
 milliseconds), and `[literal]`; the weekday tokens `d` to `dddd` and `Q` only format. A start date
 that does not match falls back to ISO 8601 (`2014-01-06`, `2014-01-06T09:30`, with seconds and
-milliseconds) as Mermaid falls back to `Date`; anything else is an error. `axisFormat` (default
+milliseconds) as Mermaid falls back to `Date`; anything else is an error, which for `until ID`
+says that it can only be an end. `axisFormat` (default
 `%Y-%m-%d`) is a d3 time format: `%a %A %b %B %c %d %e %f %H %I %j %L %m %M %p %q %Q %s %S %u %U
 %V %w %W %x %X %y %Y %Z %%`, with the `-`, `_`, and `0` padding flags, in the en-US locale.
 

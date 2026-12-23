@@ -430,10 +430,12 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
                 Start::Date(s) => match date(s) {
                     Some(t) => t,
                     None => {
-                        diagnostics.push(Diagnostic::new(
-                            r.range,
-                            format!("`{s}` is not a date in `{}`", g.date_format),
-                        ));
+                        let message = if until(s).is_some() {
+                            format!("`{s}` can only be an end; start with a date or `after ID`")
+                        } else {
+                            format!("`{s}` is not a date in `{}`", g.date_format)
+                        };
+                        diagnostics.push(Diagnostic::new(r.range, message));
                         break 'task None;
                     }
                 },

@@ -1,0 +1,9 @@
+@startuml
+state merge <<junction>>
+[*] --> Card
+[*] --> Cash
+Card --> merge
+Cash --> merge
+merge --> Paid : [x > 0]
+merge --> Free : [x <= 0]
+@enduml

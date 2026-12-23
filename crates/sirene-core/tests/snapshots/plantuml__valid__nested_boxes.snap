@@ -1,0 +1,35 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nbox \"Platform\" #LightBlue\n  box \"Edge\" #LightGreen\n    participant Gateway\n    participant Auth\n  end box\n  participant Orders\n  box\n    database Replica\n  end box\nend box\ndatabase DB\nGateway -> Auth : check token\nAuth --> Gateway : ok\nGateway -> Orders : create\nOrders -> DB : insert\nDB -> Replica : copy\n@enduml\n"
+---
+
+┌┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ Platform ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┐
+┆                                                             ┆
+┆ ┌┄┄┄┄┄┄┄┄┄ Edge ┄┄┄┄┄┄┄┄┄┄┐                 ┌┄┄┄┄┄┄┄┄┄┄┄┄┄┐ ┆
+┆ ┆                         ┆                 ┆             ┆ ┆
+┆ ┆ ┌─────────┐   ┌───────┐ ┆   ┌─────────┐   ┆ ┌─────────┐ ┆ ┆   ┌─────┐
+┆ ┆ │ Gateway │   │ Auth  │ ┆   │ Orders  │   ┆ │ Replica │ ┆ ┆   │ DB  │
+┆ ┆ └────┬────┘   └───┬───┘ ┆   └────┬────┘   ┆ └────┬────┘ ┆ ┆   └──┬──┘
+┆ ┆      │            │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │check token │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      ├───────────►│     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │            │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │     ok     │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │◄┄┄┄┄┄┄┄┄┄┄┄┤     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │            │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │          create  ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      ├────────────┼─────┼───────►│        ┆      │      ┆ ┆      │
+┆ ┆      │            │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │            │     ┆        │        ┆   insert    ┆ ┆      │
+┆ ┆      │            │     ┆        ├────────┼──────┼──────┼─┼─────►│
+┆ ┆      │            │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆      │            │     ┆        │        ┆      │     copy      │
+┆ ┆      │            │     ┆        │        ┆      │◄─────┼─┼──────┤
+┆ ┆      │            │     ┆        │        ┆      │      ┆ ┆      │
+┆ ┆ ┌────┴────┐   ┌───┴───┐ ┆   ┌────┴────┐   ┆ ┌────┴────┐ ┆ ┆   ┌──┴──┐
+┆ ┆ │ Gateway │   │ Auth  │ ┆   │ Orders  │   ┆ │ Replica │ ┆ ┆   │ DB  │
+┆ ┆ └─────────┘   └───────┘ ┆   └─────────┘   ┆ └─────────┘ ┆ ┆   └─────┘
+┆ ┆                         ┆                 ┆             ┆ ┆
+┆ └┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┘                 └┄┄┄┄┄┄┄┄┄┄┄┄┄┘ ┆
+┆                                                             ┆
+└┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┘

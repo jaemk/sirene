@@ -82,6 +82,9 @@ pub struct Group {
     /// The CSS color it was given, as written.
     pub color: Option<String>,
     pub title: Option<String>,
+    /// Index in [`Sequence::groups`] of the group around this one, always a lower index.
+    /// Only PlantUML nests them.
+    pub parent: Option<usize>,
 }
 
 /// The line of a message arrow.

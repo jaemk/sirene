@@ -218,24 +218,40 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     let hw = |i: usize| sizes.headers[i].0;
     let header_h = sizes.headers.iter().map(|h| h.1).fold(0.0, f32::max);
     let grouped = |i: usize| seq.participants[i].group;
-    let group_pad = |i: usize| {
-        if grouped(i).is_some() {
-            s.group_pad
-        } else {
-            0.0
-        }
+    let parent = |g: usize| {
+        let around = seq.groups.get(g).and_then(|group| group.parent);
+        around.filter(|&p| p < g)
     };
+    // The room the group borders between two participants (or one and the edge) take.
+    let group_pad = |mut a: Option<usize>, mut b: Option<usize>| {
+        let mut borders = 0;
+        while a != b {
+            // The later group cannot hold the earlier one, so its border is between them.
+            if a > b {
+                a = a.and_then(parent);
+            } else {
+                b = b.and_then(parent);
+            }
+            borders += 1;
+        }
+        borders as f32 * s.group_pad
+    };
+    let mut levels = 0;
+    let mut depth: Vec<usize> = Vec::with_capacity(seq.groups.len());
+    for g in 0..seq.groups.len() {
+        depth.push(parent(g).map_or(0, |p| depth[p] + 1));
+        levels = levels.max(depth[g] + 1);
+    }
 
     // Columns: `x[b] - x[a] >= d` for each pair, and room at each edge.
     let mut pairs: Vec<(usize, usize, f32)> = Vec::new();
-    let mut left: Vec<f32> = (0..n).map(|i| hw(i) / 2.0 + group_pad(i)).collect();
+    let mut left: Vec<f32> = (0..n)
+        .map(|i| hw(i) / 2.0 + group_pad(None, grouped(i)))
+        .collect();
     let mut right = left.clone();
     for i in 1..n {
-        let mut d = hw(i - 1) / 2.0 + hw(i) / 2.0 + s.col_gap;
-        if grouped(i - 1) != grouped(i) {
-            d += group_pad(i - 1) + group_pad(i);
-        }
-        pairs.push((i - 1, i, d));
+        let d = hw(i - 1) / 2.0 + hw(i) / 2.0 + s.col_gap;
+        pairs.push((i - 1, i, d + group_pad(grouped(i - 1), grouped(i))));
     }
     let mut spans: Vec<(usize, usize, f32)> = Vec::new();
     // Room beside participant `p`: to its right when `after`, else to its left.
@@ -303,17 +319,14 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     // Rows.
     let any_title = seq.groups.iter().any(|g| g.title.is_some());
     let groups_top = s.margin + sizes.title_h;
-    let top = if seq.groups.is_empty() {
-        groups_top
-    } else {
-        groups_top
-            + s.group_pad
-            + if any_title {
-                s.group_title_h.max(sizes.group_title_h)
-            } else {
-                0.0
-            }
-    };
+    // From a group's top to the top of what is in it.
+    let group_top = s.group_pad
+        + if any_title {
+            s.group_title_h.max(sizes.group_title_h)
+        } else {
+            0.0
+        };
+    let top = groups_top + levels as f32 * group_top;
     let mut head_y = vec![top; n];
     let mut life_end = vec![0.0; n];
     let mut destroyed = vec![false; n];
@@ -522,35 +535,36 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     let mut bottom = footer_y + footbox_h;
 
     let mut groups = Vec::new();
-    let mut by_group: Vec<Vec<usize>> = vec![Vec::new(); seq.groups.len()];
-    for i in 0..n {
-        if let Some(list) = grouped(i).and_then(|g| by_group.get_mut(g)) {
-            list.push(i);
+    // What each group holds: its participants, then the groups in it.
+    let mut held: Vec<Option<(f32, f32)>> = vec![None; seq.groups.len()];
+    let hold = |held: &mut Option<(f32, f32)>, x0: f32, x1: f32| {
+        *held = Some(held.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
+    };
+    for (i, &x) in x.iter().enumerate() {
+        if let Some(held) = grouped(i).and_then(|g| held.get_mut(g)) {
+            hold(held, x - hw(i) / 2.0, x + hw(i) / 2.0);
         }
     }
-    for (g, members) in by_group.into_iter().enumerate() {
-        if members.is_empty() {
-            continue;
-        }
-        let x0 = members
-            .iter()
-            .map(|&i| x[i] - hw(i) / 2.0)
-            .fold(f32::INFINITY, f32::min);
-        let x1 = members
-            .iter()
-            .map(|&i| x[i] + hw(i) / 2.0)
-            .fold(f32::NEG_INFINITY, f32::max);
+    for g in (0..seq.groups.len()).rev() {
+        let Some((x0, x1)) = held[g] else { continue };
         let min_w = sizes.groups.get(g).copied().unwrap_or(0.0);
+        let x0 = x0 - s.group_pad;
+        let x1 = (x1 + s.group_pad).max(x0 + min_w);
+        if let Some(p) = parent(g) {
+            hold(&mut held[p], x0, x1);
+        }
         groups.push(GroupBox {
             group: g,
-            x0: x0 - s.group_pad,
-            x1: (x1 + s.group_pad).max(x0 - s.group_pad + min_w),
-            y0: groups_top,
-            y1: footer_y + footbox_h + s.group_pad,
+            x0,
+            x1,
+            y0: groups_top + depth[g] as f32 * group_top,
+            y1: footer_y + footbox_h + (levels - depth[g]) as f32 * s.group_pad,
         });
     }
+    // The outer ones first, to draw the inner ones over them.
+    groups.reverse();
     if !groups.is_empty() {
-        bottom += s.group_pad;
+        bottom += levels as f32 * s.group_pad;
     }
 
     // Shift right when a frame or note reaches past the left margin.
@@ -730,6 +744,37 @@ mod tests {
         let l = layout(&seq, &sizes, &SPACING);
         assert_eq!(y(&l, 1).1, y(&l, 0).1);
         assert_eq!(y(&l, 1).0, y(&l, 1).1 - 1.0);
+    }
+
+    #[test]
+    fn a_group_is_inside_its_parent() {
+        let (mut seq, apart) = place(
+            "sequenceDiagram\n  box Out\n  participant A\n  end\n  box In\n  participant B\n  end\n  \
+             participant C\n  A->>B: x\n",
+        );
+        seq.groups[1].parent = Some(0);
+        let sizes = Sizes {
+            headers: vec![(5.0, 3.0); 3],
+            events: vec![(1.0, 1.0)],
+            title_h: 0.0,
+            group_title_h: 0.0,
+            groups: vec![0.0, 0.0],
+        };
+        let l = layout(&seq, &sizes, &SPACING);
+        let [out, inner] = &l.groups[..] else {
+            panic!("{:?}", l.groups)
+        };
+        assert_eq!((out.group, inner.group), (0, 1));
+        assert!(out.x0 < l.x[0] && out.x1 == inner.x1 + SPACING.group_pad);
+        assert!(out.y0 < inner.y0 && inner.y1 < out.y1 && out.y1 <= l.height);
+        // One border between A and B, two between B and C.
+        assert_eq!(l.x[1] - l.x[0], apart.x[1] - apart.x[0] - SPACING.group_pad);
+        assert_eq!(l.x[2] - l.x[1], apart.x[2] - apart.x[1] + SPACING.group_pad);
+        // The headers are below both titles.
+        assert!(l.head_y[0] > inner.y0 + SPACING.group_title_h);
+        // A parent that is not an earlier group is ignored.
+        seq.groups[1].parent = Some(1);
+        assert_eq!(layout(&seq, &sizes, &SPACING).x, apart.x);
     }
 
     #[test]

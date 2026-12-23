@@ -351,6 +351,17 @@ fn endless_excludes() {
     assert_eq!(task(&g, "x").end, date(2014, 1, 26));
 }
 
+/// MGANTT-2: `until` as a start is not reported as an unreadable date.
+#[test]
+fn until_as_a_start_names_the_fix() {
+    let (_, d) = gantt::parse("gantt\n  A : a, 2026-01-05, 1d\n  B : until a, 2d\n").lower_at(NOW);
+    let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["`until a` can only be an end; start with a date or `after ID`"]
+    );
+}
+
 /// MGANTT-3: a task waiting for one that cannot be dated is left out without a second error,
 /// in any source order.
 #[test]
