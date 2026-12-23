@@ -8,7 +8,7 @@ use std::path::Path;
 use sirene_core::Severity;
 use sirene_core::ascii::{self, Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lang, Lowered};
-use sirene_core::flowchart::{Flowchart, Shape, Stroke};
+use sirene_core::flowchart::{Arrow, Flowchart, Shape, Stroke};
 use sirene_core::plantuml;
 use sirene_core::scene::{Approx, Color, Primitive, Theme};
 use sirene_core::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
@@ -790,7 +790,7 @@ fn unnamed_containers() {
     assert_eq!(g.subgraphs[1].styles.len(), 1);
 }
 
-/// PDSC-5: a lollipop `()` end names no element and gives a warning.
+/// PDSC-5: a lollipop `()` end names no element and is a circle.
 #[test]
 fn lollipop_link_ends() {
     let (g, d) = graph("@startuml\nclass Bar\nBar --() IFace\nIFace2 ()-- Bar\n@enduml\n");
@@ -802,8 +802,9 @@ fn lollipop_link_ends() {
         g.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()
     );
     assert!(g.node("IFace").is_some() && g.node("IFace2").is_some());
-    assert!(d.iter().all(|(s, _)| *s == Severity::Warning), "{d:?}");
-    assert_eq!(d.len(), 2, "{d:?}");
+    assert!(d.is_empty(), "{d:?}");
+    assert_eq!(g.edges[0].end, Some(Arrow::Circle));
+    assert_eq!(g.edges[1].start, Some(Arrow::Circle));
 }
 
 /// PACT-4: the `is` label names the yes branch of `if` and `elseif`.

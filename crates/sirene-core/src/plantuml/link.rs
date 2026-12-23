@@ -34,7 +34,7 @@ pub(crate) struct Link<'a> {
 
 const LEFT_HEADS: &[u8] = b"<|*o#x}{+^";
 const RIGHT_HEADS: &[u8] = b">|*o#x{}+^";
-/// Interface sockets and balls, read but not drawn, longest first.
+/// Interface sockets and balls, longest first. Only the balls `()` and `0` at an end are drawn.
 const SOCKETS_LEFT: &[&str] = &["()", "(0)", "0)", ")", "0"];
 const SOCKETS_RIGHT: &[&str] = &["()", "(0)", "(0", "(", "0"];
 const SOCKETS_INSIDE: &[&str] = &["()", "(0)", "(0", "0)", "0"];
@@ -47,7 +47,7 @@ fn left_head(h: &str) -> Option<Option<Arrow>> {
         "*" => Some(Arrow::Diamond),
         "o" => Some(Arrow::HollowDiamond),
         "x" => Some(Arrow::Cross),
-        "+" => Some(Arrow::Circle),
+        "+" | "()" | "0" => Some(Arrow::Circle),
         "}|" => Some(Arrow::OneMany),
         "}o" => Some(Arrow::ZeroMany),
         "|o" => Some(Arrow::ZeroOne),
@@ -64,7 +64,7 @@ fn right_head(h: &str) -> Option<Option<Arrow>> {
         "*" => Some(Arrow::Diamond),
         "o" => Some(Arrow::HollowDiamond),
         "x" => Some(Arrow::Cross),
-        "+" => Some(Arrow::Circle),
+        "+" | "()" | "0" => Some(Arrow::Circle),
         "|{" => Some(Arrow::OneMany),
         "o{" => Some(Arrow::ZeroMany),
         "o|" => Some(Arrow::ZeroOne),
@@ -493,6 +493,9 @@ mod tests {
             ("I", "[B]", none, none, vec!["head `)`".to_owned()])
         );
         assert_eq!(parts("[A] 0)-- [B]").4, ["head `0)`"]);
+        let ball = Some(Arrow::Circle);
+        assert_eq!(parts("I ()-- [B]"), ("I", "[B]", ball, none, vec![]));
+        assert_eq!(parts("[B] --0 I"), ("[B]", "I", none, ball, vec![]));
         assert_eq!(parts("[A] -(0- [B]").4, ["head `(0`"]);
         assert_eq!(parts("[A] -(0)-> [B]").3, Some(Arrow::Point));
         // Names and use cases next to a shaft are not sockets.

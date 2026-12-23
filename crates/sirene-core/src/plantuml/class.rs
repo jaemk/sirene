@@ -94,6 +94,8 @@ struct Lower {
     implicit: HashSet<String>,
     /// The package each node was created in.
     placed: HashMap<String, usize>,
+    /// The edges that start at a map's row, with the row's key.
+    row_links: Vec<(usize, String)>,
     /// How many `{` deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
     skip: usize,
     /// Whether the `MAX_DEPTH` error was reported.
@@ -131,6 +133,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         hide: Hide::default(),
         implicit: HashSet::new(),
         placed: HashMap::new(),
+        row_links: Vec::new(),
         skip: 0,
         deep: false,
     };
@@ -204,6 +207,26 @@ fn parents(s: &str) -> Vec<&str> {
     }
     out.push(&s[start..]);
     out
+}
+
+/// The row of `node` that shows the member `name`: the row a link end or note names after `::`,
+/// numbered as [`Edge::rows`].
+fn member_row(node: &Node, name: &str) -> Option<usize> {
+    let name = name.trim().trim_end_matches("()");
+    // The name of a member is before its `(`, `:`, or `=`, and after its type.
+    let named = |row: &Row| {
+        let cell = row.cells.first().map_or("", String::as_str);
+        let front = cell.split(['(', ':', '=']).next().unwrap_or(cell).trim();
+        let other = |c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'));
+        front == name || front.rsplit(other).next() == Some(name)
+    };
+    let title = if node.untitled() {
+        0
+    } else {
+        node.label.spans().len()
+    };
+    let at = node.sections.iter().flatten().position(named)?;
+    Some(title + at)
 }
 
 /// A compartment separator (`--`, `..`, `==`, `__`), with its title if it has one.
@@ -583,6 +606,7 @@ impl Lower {
                     let from = self.chart.nodes[i].id.clone();
                     let mut edge = Edge::new(from, target, row.range);
                     edge.start = Some(Arrow::Circle);
+                    self.row_links.push((self.chart.edges.len(), key.clone()));
                     self.chart.edges.push(edge);
                     self.classes[i].fields.push(Row {
                         cells: vec![key],
@@ -642,6 +666,64 @@ impl Lower {
         }
     }
 
+    /// The node, package, or association (`(A, B)`) a link end names.
+    fn link_end(&mut self, line: &Line, raw: &str) -> String {
+        let pair = (raw.strip_prefix('(').and_then(|r| r.strip_suffix(')')))
+            .and_then(|r| r.split_once(','))
+            .map(|(a, b)| (a.trim(), b.trim()))
+            .filter(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains(','));
+        match pair {
+            Some((a, b)) => self.association(line, a, b),
+            None => self.end(raw, line.range_of(raw)),
+        }
+    }
+
+    /// The point on the last link between `a` and `b` that an association class joins, which
+    /// splits the link in two (PCLS-4). Without a link the two are joined by a line.
+    fn association(&mut self, line: &Line, a: &str, b: &str) -> String {
+        let a = self.end(a, line.range_of(a));
+        let b = self.end(b, line.range_of(b));
+        let (id, turned) = (format!("({a}, {b})"), format!("({b}, {a})"));
+        if let Some(known) = [&id, &turned]
+            .into_iter()
+            .find(|i| self.index.contains_key(*i))
+        {
+            return known.clone();
+        }
+        let joins = |e: &Edge| (e.from == a && e.to == b) || (e.from == b && e.to == a);
+        let at = self.chart.edges.iter().rposition(joins).unwrap_or_else(|| {
+            let mut edge = Edge::new(a.clone(), b.clone(), line.range);
+            edge.end = None;
+            self.chart.edges.push(edge);
+            self.chart.edges.len() - 1
+        });
+        let point = self.chart.nodes.len();
+        let mut node = Node::new(&id, Label::default(), Shape::SmallCircle);
+        node.mentions.push(line.range);
+        self.chart.nodes.push(node);
+        self.classes.push(Class {
+            plain: true,
+            ..Class::default()
+        });
+        self.index.insert(id.clone(), point);
+        // In the package the two are both in.
+        if let Some(&p) = self.placed.get(&a)
+            && self.placed.get(&b) == Some(&p)
+        {
+            self.chart.subgraphs[p].members.push(id.clone());
+            self.placed.insert(id.clone(), p);
+        }
+        let first = &mut self.chart.edges[at];
+        let mut second = first.clone();
+        first.to.clone_from(&id);
+        (first.end, first.end_label, first.rows[1]) = (None, None, None);
+        second.from.clone_from(&id);
+        (second.start, second.start_label, second.rows[0]) = (None, None, None);
+        second.label = None;
+        self.chart.edges.push(second);
+        id
+    }
+
     /// A link between classes (PCLS-4).
     fn link(&mut self, line: &Line, link: &Link) {
         for item in &link.unknown {
@@ -650,14 +732,8 @@ impl Lower {
                 format!("`{}`: {item} is not drawn; ignoring it", link.arrow),
             );
         }
-        if link.from.starts_with('(') && link.from.contains(',') {
-            return self.warn(
-                line.range,
-                "association classes (`(A, B) .. C`) are not drawn yet; ignoring it",
-            );
-        }
-        let from = self.end(link.from, line.range_of(link.from));
-        let to = self.end(link.to, line.range_of(link.to));
+        let from = self.link_end(line, link.from);
+        let to = self.link_end(line, link.to);
         let mut edge = Edge::new(from, to, line.range);
         edge.start = link.start;
         edge.end = link.end;
@@ -724,6 +800,9 @@ impl Lower {
                 format!("a note on package `{target}` is not drawn yet; ignoring it"),
             );
         }
+        if !self.index.contains_key(&target) {
+            self.implicit.insert(target.clone());
+        }
         self.class(&target, line.range);
         self.chart.notes.push(Note {
             target,
@@ -739,10 +818,21 @@ impl Lower {
         let hide = self.hide;
         // A package of the same name replaces a node made only by a link end.
         let stray = |id: &String| self.implicit.contains(id) && self.packages.contains_key(id);
+        // `A::m` is the member `m` of the class `A`, unless it is a class itself.
+        let members: HashMap<String, (String, String)> = (self.implicit.iter())
+            .filter_map(|id| {
+                let (class, member) = id.rsplit_once("::")?;
+                let known = self.index.contains_key(class)
+                    && !(self.implicit.contains(class) && class.contains("::"));
+                let class = class.to_owned();
+                (known && !stray(&class)).then(|| (id.clone(), (class, member.to_owned())))
+            })
+            .collect();
+        let gone = |id: &String| stray(id) || members.contains_key(id);
         // Its membership came before any entry for the package of the same id, so drop the
         // first one in the package it was made in.
         let mut drop: HashMap<usize, HashSet<String>> = HashMap::new();
-        for id in self.implicit.iter().filter(|id| stray(id)) {
+        for id in self.implicit.iter().filter(|id| gone(id)) {
             if let Some(&p) = self.placed.get(id) {
                 drop.entry(p).or_default().insert(id.clone());
             }
@@ -753,7 +843,7 @@ impl Lower {
         let (mut nodes, classes): (Vec<Node>, Vec<Class>) = std::mem::take(&mut self.chart.nodes)
             .into_iter()
             .zip(std::mem::take(&mut self.classes))
-            .filter(|(n, _)| !stray(&n.id))
+            .filter(|(n, _)| !gone(&n.id))
             .unzip();
         for (node, class) in nodes.iter_mut().zip(classes) {
             if !class.stereotypes.is_empty() && !hide.stereotypes {
@@ -783,6 +873,31 @@ impl Lower {
                     && !(s.is_empty() && hide_empty)
                 {
                     node.sections.push(s);
+                }
+            }
+        }
+        let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let row = |class: &str, member: &str| {
+            let node = by_id.get(class)?;
+            member_row(node, member)
+        };
+        for (edge, key) in &self.row_links {
+            let edge = &mut self.chart.edges[*edge];
+            edge.rows[0] = row(&edge.from, key);
+        }
+        if !members.is_empty() {
+            for edge in &mut self.chart.edges {
+                let ends = [&mut edge.from, &mut edge.to];
+                for (end, joined) in ends.into_iter().zip(&mut edge.rows) {
+                    if let Some((class, member)) = members.get(end) {
+                        *joined = row(class, member);
+                        end.clone_from(class);
+                    }
+                }
+            }
+            for note in &mut self.chart.notes {
+                if let Some((class, _)) = members.get(&note.target) {
+                    note.target.clone_from(class);
                 }
             }
         }
@@ -830,6 +945,74 @@ mod tests {
                 assert_eq!(g.subgraphs.len(), MAX_DEPTH, "{open}");
             }
         }
+    }
+
+    #[test]
+    fn links_and_notes_join_members() {
+        let (g, d) = lower_src(
+            "package P {\nA::id --> B::owner : fk\n}\nclass A {\n+int id\n+go(int x): int\n}\n\
+             class B {\nowner : int\n}\nA::go() --> B\nA::none --> A::id\n\
+             note left of A::id : n\nns::C --> ns::D",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["A", "B", "ns::C", "ns::D"]);
+        assert!(g.subgraphs[0].members.is_empty());
+        let ends: Vec<_> = (g.edges.iter())
+            .map(|e| (e.from.as_str(), e.to.as_str(), e.rows))
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                ("A", "B", [Some(1), Some(1)]),
+                ("A", "B", [Some(2), None]),
+                ("A", "A", [None, Some(1)]),
+                ("ns::C", "ns::D", [None, None]),
+            ]
+        );
+        assert_eq!(g.notes[0].target, "A");
+        // A declared class of that name is the class.
+        let (g, _) = lower_src("class A\nclass A::b\nA::b --> A");
+        assert_eq!(g.edges[0].from, "A::b");
+        let (g, d) = lower_src("map M {\nUK => London\nUS *-> W\n}\nobject u\nu --> M::UK");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(g.edges[0].rows, [Some(2), None]);
+        assert_eq!(
+            (g.edges[1].to.as_str(), g.edges[1].rows),
+            ("M", [None, Some(1)])
+        );
+    }
+
+    #[test]
+    fn association_classes_join_the_link() {
+        let (g, d) = lower_src(
+            "package P {\nclass S\nclass C\n}\nS \"0..*\" <-- \"1\" C : in\n(S, C) .. E\n\
+             F . (C,S)\n(S, X) .. E",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let ends: Vec<_> = (g.edges.iter())
+            .map(|e| (e.from.as_str(), e.to.as_str(), e.start, e.end))
+            .collect();
+        let point = Some(Arrow::Point);
+        assert_eq!(
+            ends,
+            [
+                ("S", "(S, C)", point, None),
+                ("(S, C)", "C", None, None),
+                ("(S, C)", "E", None, None),
+                ("F", "(S, C)", None, None),
+                ("S", "(S, X)", None, None),
+                ("(S, X)", "X", None, None),
+                ("(S, X)", "E", None, None),
+            ]
+        );
+        let text = |l: &Option<Label>| l.as_ref().map(|l| l.text.clone());
+        assert_eq!(text(&g.edges[0].start_label).as_deref(), Some("0..*"));
+        assert_eq!(text(&g.edges[0].label).as_deref(), Some("in"));
+        assert_eq!(text(&g.edges[1].end_label).as_deref(), Some("1"));
+        assert_eq!(text(&g.edges[1].label), None);
+        assert_eq!(g.subgraphs[0].members, ["S", "C", "(S, C)"]);
+        assert_eq!(g.node("(S, C)").unwrap().shape, Shape::SmallCircle);
     }
 
     #[test]

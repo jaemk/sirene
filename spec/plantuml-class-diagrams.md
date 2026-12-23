@@ -52,13 +52,17 @@ and each further dash adds a rank. `-up->`, `-down->`, `-left->`, and `-right->`
 `l`, `r`) set the direction. `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
 `bold`, `hidden`, `thickness=N`), and `norank` stops the link from ranking its ends. Quoted labels
 beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A name
-not declared yet is a new class. Association classes (`(A, B) .. C`) are a warning.
+not declared yet is a new class, but `A::member` where `A` is a class and `A::member` is not
+one joins `A`, at the row of that member in a left-right diagram. An
+association class (`(A, B) .. C`, or `C .. (A, B)`) joins a point on the last link between `A` and
+`B`, which is split there; without one, the two are joined by a line. The balls `()` and `0` at an
+end (`A --() B`) are a circle; sockets are a warning.
 
 ## PCLS-5 Objects and maps
 
 `object o` has one compartment of fields (`name = value`); every row is a field, one with `(`
 included. `map M { key => value }` has one compartment of two-column rows; `key *-> Target` is
-a row with a link to `Target`.
+a row with a link to `Target`, and `M::key` in a link names the row (PCLS-4).
 
 ## PCLS-6 Packages
 
@@ -76,7 +80,8 @@ stereotypes; `show` turns each back on. `hide circle` is accepted (spots are not
 
 ## PCLS-8 Notes
 
-`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`;
+`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`
+(`A::member` too);
 without `of`, it attaches to the last class declared. `note "text" as N` (or `note as N` and a
 block) is a note of its own that links can name. `note on link` adds its text to the last link's
 label. A `#color` before the `:`, or after `as N`, fills the note (`Note::styles`), over
