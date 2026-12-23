@@ -17,6 +17,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--watch` on stdin and `ascii` or `text` on a directory exit 2, as other usage errors do, and `--link` with an input that is not Markdown is a usage error instead of being ignored.
 - JavaScript library: a `fontSize` outside 4 to 200 throws; it was ignored.
 - Clearer errors for common mistakes: a misspelled diagram type or `@start...` line (which names the one it is like), a missing `@startuml`, a Markdown fence, `A -> B` in a flowchart, and unquoted text with brackets (`A[f(x)]`), whose text and edges are now read.
+- An unclosed block, note, or attribute list is one error on what opens it, as in flowcharts; it was at the end of the file, sometimes with others after it. A DOT attribute list without its `]` ends before the next statement.
+- DOT `a --> b`, `a => b`, `a -> b, c`, and names without quotes (`my-node`, `a.b`) are one error that names the fix, and are read as meant.
+- An unknown `@{ shape }` name and a PlantUML Gantt clause that cannot be read name what they are like or what is expected.
 
 ### Added
 
@@ -26,6 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `class a, b x, y` takes spaces and several classes in state, requirement, and block diagrams.
 - Mindmap shapes whose text runs over several lines, and architecture diagrams with `title` on the header line and escaped quotes in labels.
 - Frontmatter indented as a whole is read.
+- `@{ shape }` takes the names Mermaid reads and does not document: `note`, `choice`, `state`, `anchor`, and `doublecircle`.
 - DOT record nodes are drawn as Graphviz lays them out: fields across in top-down graphs and stacked in left-right ones, turned by `{...}`, with edges to a port joining its field in every direction.
 - DOT `\l` and `\r` align label lines in boxes and records; `shape=polygon` with `sides`, `house`, `invhouse`, and `style="setlinewidth(N)"` are read.
 - PlantUML text reads Creole everywhere: bold, italic, and `<color:red>` in sequence text and class members, colors in other labels, and headings, lists, and table rows in labels and notes, whose lines are aligned at their left. `<U+2713>` and `<:1f600:>` are characters.
@@ -42,6 +46,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Labels at the ends of an edge (multiplicities such as `"1" --> "0..*"`, DOT `headlabel`) no longer run under the edge's label, into each other, or across lines: the layout keeps room for them.
+- A quadrant chart's point names no longer cover each other, other points, or the labels: a name moves above or beside its point.
+- An edge below an actor stops at the actor's name instead of running through it.
+- The label of a PlantUML timing message is beside its arrow in a lane of its own, clear of the signals' lines, and the bullet of a list item in a legend is not in the style of the bold or underlined text after it.
 - PlantUML `%newline()` breaks the line inside its message, label, or note instead of cutting the statement in two.
 - Text on pie slices, timeline and mindmap sections, git branches, treemap boxes, and Gantt bars is dark where white has a contrast under 3:1, and a venn label is in the text color where its set's color has.
 - PlantUML `!pragma`, `skinparam shadowing false`, `allowmixing`, and `set separator none`, which change nothing here, no longer warn, and `//` comments in nwdiag are read.

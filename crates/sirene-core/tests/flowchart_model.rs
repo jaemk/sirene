@@ -328,7 +328,7 @@ fn bad_metadata() {
     assert_eq!(
         msgs,
         [
-            "unknown shape `Rect`",
+            "unknown shape `Rect`; did you mean `rect`?",
             "expected `key: value` in metadata, found `junk`",
             "unknown shape `nope`"
         ]

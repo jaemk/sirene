@@ -547,14 +547,21 @@ pub(super) fn outline(shape: Shape, b: BoxF) -> Outline {
     out.boundary = if !out.boundary.is_empty() {
         std::mem::take(&mut out.boundary)
     } else if geo(shape) == Geo::Actor {
-        // Edges meet the figure, not the label below it.
+        // Edges from the side meet the figure, and those from below stop at the label.
         let o = figure_origin(b);
         let (l, t) = (o.x - FIGURE_W / 2.0, b.y + ACTOR_PAD);
         let (r, bottom) = (o.x + FIGURE_W / 2.0, t + FIGURE_H);
+        let label = text_box(shape, b);
+        let (ll, lr) = (label.x + ACTOR_PAD, label.right() - ACTOR_PAD);
+        let lb = label.bottom().max(bottom) + 2.0;
         vec![
             Pt::new(l, t),
             Pt::new(r, t),
             Pt::new(r, bottom),
+            Pt::new(lr.max(r), bottom),
+            Pt::new(lr.max(r), lb),
+            Pt::new(ll.min(l), lb),
+            Pt::new(ll.min(l), bottom),
             Pt::new(l, bottom),
         ]
     } else if out.body.is_empty() {

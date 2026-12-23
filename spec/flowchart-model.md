@@ -62,8 +62,9 @@ Each delimiter pair maps to a shape:
 | `[\ /]` | `trap-t` |
 
 `@{ shape: name }` accepts every documented mermaid shape by short name or alias (e.g. `rect`,
-`proc`, `process`, `rectangle`). An unknown name, or a name with uppercase letters or `_`, is an
-error and leaves the shape unchanged.
+`proc`, `process`, `rectangle`), and the undocumented `anchor`, `choice`, `doublecircle`, `note`,
+and `state`. An unknown name, or a name with uppercase letters or `_`, is an error that names the
+one it is like and leaves the shape unchanged.
 
 ## FLOWMO-6 Labels
 

@@ -88,6 +88,50 @@ fn comment_after_semicolon_is_not_a_comment() {
 
 /// The messages for common mistakes say what to write (FLOWCH-4, FLOWCH-6, FLOWCH-8).
 #[test]
+fn unclosed_blocks_are_one_error_on_the_opener() {
+    for (src, opener) in [
+        ("flowchart LR\n  subgraph S\n    A\n", "subgraph"),
+        ("classDiagram\n  class A {\n    +b\n", "{"),
+        ("classDiagram\n  namespace N {\n    class A {\n", "{"),
+        (
+            "stateDiagram-v2\n  state A {\n    state B {\n      C\n",
+            "{",
+        ),
+        ("erDiagram\n  A {\n    int id\n", "{"),
+        ("requirementDiagram\n  requirement r {\n    id: 1\n", "{"),
+        (
+            "C4Context\n  System_Boundary(b, \"B\") {\n    System(s, \"S\")\n",
+            "{",
+        ),
+        ("zenuml\n  if(x) {\n    A.b()\n", "{"),
+        ("block-beta\n  block\n    a\n", "block"),
+        (
+            "wardley-beta\n  component A [0.5, 0.5]\n  pipeline A {\n    component B [0.6]\n",
+            "{",
+        ),
+        (
+            "usecase-beta\n  systemBoundary S\n    a\n",
+            "systemBoundary",
+        ),
+        ("digraph {\n  a -> b [color=red\n  ", "["),
+        ("digraph {\n  subgraph x {\n    a -> b\n", "{"),
+        (
+            "@startuml\nA -> B\nnote left of A\n  x\n@enduml\n",
+            "note left of A",
+        ),
+    ] {
+        let found = sirene_core::diagram::lower(src).diagnostics;
+        let unclosed: Vec<_> = found
+            .iter()
+            .filter(|d| d.message.starts_with("unclosed"))
+            .collect();
+        assert_eq!(unclosed.len(), 1, "{src}: {found:?}");
+        assert_eq!(&src[unclosed[0].range], opener, "{src}");
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+    }
+}
+
+#[test]
 fn common_mistakes() {
     let messages = |src: &str| -> Vec<String> {
         let lowered = sirene_core::diagram::lower(src);
@@ -104,6 +148,9 @@ fn common_mistakes() {
     header("statediagram-v2", "stateDiagram-v2");
     header("ganttt", "gantt");
     header("digrpah", "digraph");
+    let dot = "a DOT graph starts with `digraph {` or `digraph name {`";
+    one("digraph\n  a -> b\n", dot);
+    one("digraph my graph {\n  a -> b\n}\n", dot);
     header("pieChart", "pie");
     header("usecaseDiagram", "usecase-beta");
     header("clasDiagram", "classDiagram");

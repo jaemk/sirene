@@ -42,6 +42,11 @@ fn direction() -> impl Strategy<Value = Direction> {
     ])
 }
 
+fn end_label() -> impl Strategy<Value = Size> {
+    prop::option::weighted(0.3, (1..8i32, 1..4i32))
+        .prop_map(|l| l.map_or(Size::default(), |(w, h)| Size::new(w, h)))
+}
+
 fn compass() -> impl Strategy<Value = Option<Compass>> {
     prop::option::weighted(
         0.3,
@@ -122,16 +127,18 @@ fn graph() -> impl Strategy<Value = Graph> {
                     item(),
                     0..4u32,
                     prop::option::weighted(0.3, (1..8i32, 1..3i32)),
+                    [end_label(), end_label()],
                     prop::bool::weighted(0.8),
                     [compass(), compass()],
                     [anchor(), anchor()],
                 )
                     .prop_map(
-                        |(from, to, min_len, label, constraint, ports, anchors)| EdgeSpec {
+                        |(from, to, min_len, label, ends, constraint, ports, anchors)| EdgeSpec {
                             from,
                             to,
                             min_len,
                             label: label.map(|(w, h)| Size::new(w, h)),
+                            ends,
                             constraint,
                             ports,
                             anchors,

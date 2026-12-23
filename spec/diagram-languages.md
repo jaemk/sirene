@@ -80,7 +80,8 @@ the state shapes, which reuse the flowchart shapes `sm-circ`, `fr-circ`, `fork`,
 diamond are one character. Compartments (`Node::sections`, rows of cells aligned in columns),
 end markers (`Arrow::Triangle`, `Diamond`, `HollowDiamond`, and the crow's feet `ZeroOne`, `One`,
 `ZeroMany`, `OneMany`), and end labels (`Edge::start_label`, `Edge::end_label`) came with class
-diagrams. End labels take no room in the layout. In ASCII the crow's feet are `?` (zero or one),
+diagrams. The layout keeps room for end labels (LAYOUT-7, LAYOUT-8), except in ASCII, where they
+are written beside the line. In ASCII the crow's feet are `?` (zero or one),
 `1`, `*` (zero or more), and `+` (one or more).
 
 `diagram::Kind::of` is a PlantUML kind for a source with an `@start...` line, `Kind::Dot` for one
@@ -151,8 +152,9 @@ more than 64 deep`, which is reported once per diagram (once per rule in a railr
 - Blocks with a closer (flowchart subgraphs, composite states, class namespaces, C4 boundaries,
   ZenUML blocks, DOT subgraphs): a deeper block is not read. Its
   text through the matching closer is one `ERROR` node, so the tree still holds every byte.
-  Blocks left open at the end of the source are one `unclosed` error per kind of block in the
-  shared line parser (`lines::Base`).
+  Blocks left open at the end of the source are one `unclosed` error in the shared line parser
+  (`lines::Base`), on the innermost one's `{` or keyword. A flowchart has one on each open
+  `subgraph`.
 - Block diagrams nest 8 deep, since sizing a block visits its children twice per level.
 - Flowchart subgraphs nest at most 65 deep however they are made, so listing a subgraph as a
   member of another cannot build a deeper chain than blocks can; a member past that is left

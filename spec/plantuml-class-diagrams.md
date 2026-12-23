@@ -28,7 +28,8 @@ PACT-1.
 - After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill,
   `extends A` and `implements B, C` (solid and dotted inheritance links; a comma inside
   `<...>` is part of a generic parent, `extends Map<K, V>`), and `{` to open a body. Anything
-  else is a warning.
+  else is a warning, but an arrow with nothing after it (`class A -->`) is an error, as it is
+  after a state or description element.
 - A class declared twice is one class; a later declaration adds to it.
 
 ## PCLS-3 Members

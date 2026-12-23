@@ -12,7 +12,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "classDiagram", id_len);
-    Base::block(&mut p, 0, "namespace", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -258,8 +258,16 @@ impl Parser<'_> {
         }
         self.ws();
         if self.rest().starts_with('{') {
+            let open = self.pos;
             self.token(L_BRACE, 1);
-            Base::block(self, depth + 1, "namespace", STATEMENT, Parser::statement);
+            Base::block(
+                self,
+                open,
+                depth + 1,
+                "namespace",
+                STATEMENT,
+                Parser::statement,
+            );
         } else {
             self.fail("expected `{`");
         }
@@ -312,7 +320,6 @@ impl Parser<'_> {
             self.ws();
         }
         if self.rest().starts_with('{') {
-            self.token(L_BRACE, 1);
             self.body();
         } else {
             self.end_or("expected `{` or a new line");
@@ -322,12 +329,13 @@ impl Parser<'_> {
 
     /// Member lines and annotations up to the `}` that closes a class body.
     fn body(&mut self) {
+        let open = self.pos;
+        self.token(L_BRACE, 1);
         loop {
             self.trivia();
             let r = self.rest();
             if r.is_empty() {
-                let at = self.pos;
-                self.error(at, at, "unclosed class body: expected `}`");
+                self.unclosed(open..open + 1, "unclosed class body: expected `}`");
                 return;
             }
             if r.starts_with('}') {

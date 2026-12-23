@@ -12,7 +12,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "quadrantChart", word_len);
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }

@@ -18,7 +18,12 @@ separators, repeated lists), edge chains `a -> b -> c`, subgraphs as edge endpoi
 lines starting with `#`. Keywords are case-insensitive. `->` in a `graph` and `--` in a `digraph`
 are errors. Only the first graph in a file is drawn; each later one is a warning. Subgraphs nest
 64 deep (LANGS-8); a deeper one is an error and is skipped up to its closing brace, so no source
-overflows the stack. An unclosed block is one error, however many blocks are open.
+overflows the stack. An unclosed block is one error, on its `{`, however many blocks are open,
+and an unclosed string or comment is one, on its opener. An attribute list without its `]` ends
+before the next statement (a name followed by `->`, `--`, or `[`), with an error on its `[`.
+Mermaid's `-->`, `=>`, a name such as `my-node`, `a.b`, or `src/x` without its quotes, and `,`
+between nodes are errors that name the fix, and the statement is read as it was meant. (`a-1` is
+the two nodes `a` and `-1`, as in Graphviz.)
 
 ## DOT-2 Model
 

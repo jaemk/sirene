@@ -16,7 +16,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "block-beta", word_len);
-    p.statements(0);
+    p.statements(0, 0..0);
     p.finish();
     p.0.finish_tree()
 }
@@ -73,13 +73,14 @@ fn word_id_len(s: &str) -> usize {
 const DIRECTIONS: &[&str] = &["right", "left", "up", "down", "x", "y"];
 
 impl Parser<'_> {
-    /// Statements up to the end of input, or at `depth` > 0 up to and including `end`.
-    fn statements(&mut self, depth: usize) {
+    /// Statements up to the end of input, or at `depth` > 0 up to and including the `end` of the
+    /// `block` keyword at `opener`.
+    fn statements(&mut self, depth: usize, opener: std::ops::Range<usize>) {
         loop {
             self.trivia();
             if self.at_eof() {
                 if depth > 0 {
-                    self.unclosed("unclosed `block`: expected `end`".into());
+                    self.unclosed(opener, "unclosed `block`: expected `end`");
                 }
                 return;
             }
@@ -142,7 +143,9 @@ impl Parser<'_> {
     fn group(&mut self, depth: usize) {
         self.start(COMPOSITE);
         self.start(SUBGRAPH_HEADER);
+        let open = self.pos;
         self.token(SUBGRAPH_KW, "block".len());
+        let opener = open..self.pos;
         if self.rest().starts_with(':') {
             self.token(COLON, 1);
             if id_len(self.rest()) > 0 {
@@ -153,7 +156,7 @@ impl Parser<'_> {
         }
         self.finish();
         if depth < MAX_GROUPS {
-            self.statements(depth + 1);
+            self.statements(depth + 1, opener);
         } else {
             // LANGS-8: not read; its content is one `ERROR` node.
             let end = end_block_len(self.rest(), &["block:", "block"]).map(|n| self.pos + n);
@@ -161,7 +164,7 @@ impl Parser<'_> {
             if end.is_some() {
                 self.token(END_KW, 3);
             } else {
-                self.unclosed("unclosed `block`: expected `end`".into());
+                self.unclosed(opener, "unclosed `block`: expected `end`");
             }
         }
         self.finish();

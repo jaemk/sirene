@@ -21,6 +21,9 @@ const MAX_MARKED_DAYS: usize = 10_000;
 /// The most days placing every task may step through to skip closed days.
 const STEP_BUDGET: i64 = 2_000_000;
 
+/// What a clause about a task may start with.
+const CLAUSES: &[&str] = &["lasts", "requires", "starts", "ends", "happens", "is"];
+
 /// When a task starts or ends (PGANTT-3).
 #[derive(Debug, Clone, PartialEq)]
 enum When {
@@ -563,7 +566,25 @@ impl Lower {
     fn clause(&mut self, line: &Line, i: usize, c: &str) {
         let w = lines::word(c).to_ascii_lowercase();
         let rest = c[w.len()..].trim_start();
-        let bad = |l: &mut Self| l.error(line.range_of(c), format!("cannot read `{c}`"));
+        let bad = |l: &mut Self| {
+            let hint = match w.as_str() {
+                "lasts" | "requires" => {
+                    format!(": expected a length such as `{w} 5 days`")
+                }
+                "starts" | "ends" | "happens" => format!(
+                    ": expected a date or another task's end, such as `{w} 2026-01-05` or \
+                     `{w} at [A]'s end`"
+                ),
+                "is" => {
+                    ": expected `is 40% completed`, `is deleted`, or `is colored in red`".into()
+                }
+                _ => match CLAUSES.iter().find(|k| crate::words::edits(&w, k) <= 1) {
+                    Some(known) if w.len() > 2 => format!("; did you mean `{known}`?"),
+                    _ => String::new(),
+                },
+            };
+            l.error(line.range_of(c), format!("cannot read `{c}`{hint}"));
+        };
         match w.as_str() {
             "lasts" | "requires" => match days(rest) {
                 Some((n, "")) => self.tasks[i].duration = Some(n),
@@ -1165,14 +1186,19 @@ mod tests {
     #[test]
     fn errors() {
         let (g, d) = lower_src(
-            "[A] lasts forever\n[B] starts at [Nope]'s end\n[C] starts at [D]'s end\n\
+            "[A] lasts forever\n[A] last 5 days\n[A] is late\n[A] starts later\n[B] starts at [Nope]'s end\n[C] starts at [D]'s end\n\
              [D] starts at [C]'s end\nwhat\n[E] is colored in red\n[F] lasts 1 day\n\
              [F] is deleted\nProject starts soon",
         );
         assert_eq!(
             d,
             [
-                "cannot read `lasts forever`",
+                "cannot read `lasts forever`: expected a length such as `lasts 5 days`",
+                "cannot read `last 5 days`; did you mean `lasts`?",
+                "cannot read `is late`: expected `is 40% completed`, `is deleted`, or `is colored \
+                 in red`",
+                "cannot read `starts later`: expected a date or another task's end, such as \
+                 `starts 2026-01-05` or `starts at [A]'s end`",
                 "no task is named `[Nope]`",
                 "`[C]` depends on itself and cannot be placed",
                 "`[D]` depends on itself and cannot be placed",

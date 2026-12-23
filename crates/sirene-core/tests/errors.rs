@@ -78,6 +78,7 @@ fn invalid_layout_endpoint_is_an_error() {
             to: Item::Node(1),
             min_len: 1,
             label: None,
+            ends: Default::default(),
             constraint: true,
             ports: [None; 2],
             anchors: [None; 2],

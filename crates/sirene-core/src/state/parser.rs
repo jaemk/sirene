@@ -15,7 +15,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "stateDiagram", id_len);
-    Base::block(&mut p, 0, "composite state", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -243,9 +243,11 @@ impl Parser<'_> {
             self.finish();
         } else if r.starts_with('{') {
             self.builder.start_node_at(checkpoint, COMPOSITE.into());
+            let open = self.pos;
             self.token(L_BRACE, 1);
             Base::block(
                 self,
+                open,
                 depth + 1,
                 "composite state",
                 STATEMENT,

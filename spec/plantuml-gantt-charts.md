@@ -59,5 +59,6 @@ Lines close, open, and color at most 10,000 days in total. Text output has no co
 ## PGANTT-5 Diagnostics
 
 A line that is not a Gantt statement, a clause that cannot be read, a bad date, a `then N days`
-with no colored days before it, and a task that cannot be placed are errors. An unknown color
-is a warning.
+with no colored days before it, and a task that cannot be placed are errors. A clause's error
+says what it may be (`` expected a length such as `lasts 5 days` ``) or which one it is like. An
+unknown color is a warning.

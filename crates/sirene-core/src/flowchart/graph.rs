@@ -10,6 +10,12 @@ pub trait Measure {
     fn node(&self, node: &Node) -> Size;
     /// The size of an edge label, or `None` when it takes no room.
     fn edge_label(&self, label: &Label) -> Option<Size>;
+    /// The room a label beside an edge's end takes, with its distance from the line and the end;
+    /// empty when it takes none.
+    fn end_label(&self, label: &Label) -> Size {
+        let _ = label;
+        Size::default()
+    }
     /// The size of a subgraph's title, starting on its top border; empty for no title.
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size;
     /// The size of a note's box.
@@ -199,6 +205,8 @@ impl Flowchart {
                         to,
                         min_len: u32::from(e.length),
                         label: e.label.as_ref().and_then(|l| measure.edge_label(l)),
+                        ends: [&e.start_label, &e.end_label]
+                            .map(|l| l.as_ref().map_or(Size::default(), |l| measure.end_label(l))),
                         constraint: e.constraint,
                         ports: e.ports,
                         anchors: [anchor(from, e.rows[0]), anchor(to, e.rows[1])],

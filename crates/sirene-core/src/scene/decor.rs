@@ -179,8 +179,15 @@ fn items(lines: &[String]) -> Vec<Item> {
         } else {
             let mut runs = line.runs;
             let mut prefix = line.marker.prefix("\u{2022}");
-            // The marker is the start of the line's first run, when that is text.
-            if let Some(first) = runs.first_mut().filter(|r| !r.span.math) {
+            // The marker is the start of the line's first run, when that is text in no style.
+            let plain = |r: &Run| {
+                let span = Span::plain(r.span.text.clone());
+                *r == Run {
+                    span,
+                    ..Run::default()
+                }
+            };
+            if let Some(first) = runs.first_mut().filter(|r| plain(r)) {
                 first.span.text.insert_str(0, &std::mem::take(&mut prefix));
             }
             if !prefix.is_empty() {

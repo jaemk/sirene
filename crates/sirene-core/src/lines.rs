@@ -254,6 +254,8 @@ pub(crate) struct Base<'a> {
     pub builder: Builder,
     pub diagnostics: Vec<Diagnostic>,
     pub directives: DirectiveEnd,
+    /// Whether a block left open at the end was reported.
+    unclosed: bool,
     /// The next `"`, for strings over several lines.
     quote: Next,
 }
@@ -594,6 +596,7 @@ impl<'a> Base<'a> {
             quote: Next::default(),
             diagnostics: diagnostic.into_iter().collect(),
             directives: DirectiveEnd::default(),
+            unclosed: false,
         }
     }
 
@@ -994,21 +997,30 @@ impl<'a> Base<'a> {
         }
     }
 
-    /// Reports a block left open at the end of the source, once for the innermost one and not
-    /// again for each block around it.
-    pub fn unclosed(&mut self, message: String) {
-        let range = TextRange::empty(offset(self.pos));
-        let told = self.diagnostics.last();
-        if told.is_none_or(|d| d.range != range || d.message != message) {
-            self.diagnostics.push(Diagnostic::new(range, message));
+    /// Reports, on its opener, a block left open at the end of the source: once for the
+    /// innermost one and not again for each block around it.
+    pub fn unclosed(&mut self, opener: std::ops::Range<usize>, message: impl Into<String>) {
+        if !self.unclosed {
+            self.unclosed = true;
+            self.error(opener.start, opener.end, message);
         }
     }
 
-    /// Statements up to the end of input, or at `depth` > 0 up to and including the closing
-    /// `}` (an error naming `what` when it is missing). `statement` parses one; when it consumes
-    /// nothing the line is reported as `expected`.
+    /// Statements up to the end of input. `statement` parses one; when it consumes nothing the
+    /// line is reported as `expected`.
+    pub fn document<P: std::ops::DerefMut<Target = Self>>(
+        p: &mut P,
+        expected: &str,
+        statement: fn(&mut P, usize),
+    ) {
+        Self::block(p, 0, 0, "", expected, statement);
+    }
+
+    /// Like `document`, but at `depth` > 0 up to and including the `}` that closes the `{` at
+    /// `open` (an error naming `what` when it is missing).
     pub fn block<P: std::ops::DerefMut<Target = Self>>(
         p: &mut P,
+        open: usize,
         depth: usize,
         what: &str,
         expected: &str,
@@ -1024,7 +1036,7 @@ impl<'a> Base<'a> {
             if end.is_some() {
                 p.token(R_BRACE, 1);
             } else {
-                p.unclosed(format!("unclosed {what}: expected `}}`"));
+                p.unclosed(open..open + 1, format!("unclosed {what}: expected `}}`"));
             }
             return;
         }
@@ -1032,7 +1044,7 @@ impl<'a> Base<'a> {
             p.trivia();
             if p.at_eof() {
                 if depth > 0 {
-                    p.unclosed(format!("unclosed {what}: expected `}}`"));
+                    p.unclosed(open..open + 1, format!("unclosed {what}: expected `}}`"));
                 }
                 return;
             }
@@ -1258,16 +1270,9 @@ mod tests {
     fn unclosed_is_told_once() {
         let (_, d) = built("a", |p| {
             p.token(TEXT, 1);
-            p.unclosed("unclosed x".into());
-            p.unclosed("unclosed x".into());
-            p.unclosed("unclosed y".into());
+            p.unclosed(0..1, "unclosed x");
+            p.unclosed(0..1, "unclosed y");
         });
-        assert_eq!(
-            d,
-            [
-                (1..1, "unclosed x".to_owned()),
-                (1..1, "unclosed y".to_owned())
-            ]
-        );
+        assert_eq!(d, [(0..1, "unclosed x".to_owned())]);
     }
 }

@@ -8,6 +8,15 @@ use rowan::GreenNode;
 
 pub(crate) use parser::HEADERS;
 
+/// A state's id as it was written, for messages: `[*]` and PlantUML's history states have made-up
+/// ids with their container's name.
+pub(crate) fn shown(id: &str) -> &str {
+    ["[*]", "[H*]", "[H]"]
+        .into_iter()
+        .find(|s| id.contains(s))
+        .unwrap_or(id)
+}
+
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::Lowered;
 use crate::syntax::SyntaxNode;

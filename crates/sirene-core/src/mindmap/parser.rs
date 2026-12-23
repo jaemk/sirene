@@ -24,7 +24,7 @@ pub(crate) fn parse_with(src: &str, headers: &[&str]) -> (GreenNode, Vec<Diagnos
     );
     p.start(ROOT);
     p.header(headers, headers[0], word_len);
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }

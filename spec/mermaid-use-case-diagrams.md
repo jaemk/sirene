@@ -87,7 +87,8 @@ ids; an unknown target is a warning. Tests: `styling`, `edge_ids`.
 ## MUSE-8 Drawing
 
 Drawn, laid out, and rendered in ASCII as the graph model is (DISPLA, ASCIIR). Actors are
-Mermaid's stick, hollow, and awesome figures with the label below; edges meet the figure.
+Mermaid's stick, hollow, and awesome figures with the label below. Edges meet the
+figure, and edges from below stop at the label.
 Business elements get Mermaid's slash. In ASCII an actor is a box and a use case a rounded box.
 Tests: `snapshots`, `ascii_charset_snapshots`.
 

@@ -300,7 +300,19 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
             p.tallest(labels, small, lh)
         })
         .collect();
-    let layout = |extra: &[f32]| -> (Vec<Row>, f32) {
+    // A message's label is in a lane between its two signals, below the upper one's rows, so
+    // it is clear of the signals' lines.
+    let ends = |m: &crate::timing::Message| -> Option<(usize, usize)> {
+        let (&a, &b) = (index.get(m.from.as_str())?, index.get(m.to.as_str())?);
+        (a != b).then_some((a.min(b), a.max(b)))
+    };
+    let mut lanes = vec![0.0_f32; timing.signals.len()];
+    for m in timing.messages.iter().filter(|m| !m.label.is_empty()) {
+        if let Some((a, _)) = ends(m) {
+            lanes[a] = lanes[a].max(p.note_h(&m.label));
+        }
+    }
+    let layout = || -> (Vec<Row>, f32) {
         let mut y = rows_top;
         let mut rows = Vec::new();
         for (i, (s, lv)) in timing.signals.iter().zip(&levels).enumerate() {
@@ -332,7 +344,7 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
             for n in s.notes.iter().filter(|n| !n.above) {
                 y += p.note_room(&n.text) + PAD;
             }
-            y += extra[i];
+            y += lanes[i];
             rows.push(Row {
                 top,
                 y: band_y,
@@ -343,28 +355,7 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         }
         (rows, y)
     };
-    let mut gaps = vec![0.0; timing.signals.len()];
-    let (mut rows, mut rows_bottom) = layout(&gaps);
-    // A message's label sits in the gap between its two signals, so a formula taller than the
-    // gap grows the gap below the upper signal.
-    let label_h = |m: &crate::timing::Message| p.math_h(&m.label, small);
-    let ends = |m: &crate::timing::Message| -> Option<(usize, usize)> {
-        let (&a, &b) = (index.get(m.from.as_str())?, index.get(m.to.as_str())?);
-        (a != b).then_some((a.min(b), a.max(b)))
-    };
-    let mut grown = false;
-    for m in &timing.messages {
-        if let (Some(h), Some((a, b))) = (label_h(m), ends(m)) {
-            let room = rows[b].y - (rows[a].y + rows[a].h);
-            if room < h {
-                gaps[a] = gaps[a].max(h - room);
-                grown = true;
-            }
-        }
-    }
-    if grown {
-        (rows, rows_bottom) = layout(&gaps);
-    }
+    let (rows, rows_bottom) = layout();
     let axis_y = rows_bottom + PAD;
     let mut height = axis_y;
     if !timing.hide_axis {
@@ -621,23 +612,20 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         p.line(a, end, arrow);
         p.head(b, dir, theme.edge);
         if !m.label.is_empty() {
-            let mx = (a.x + b.x) / 2.0;
-            let my = (a.y + b.y) / 2.0;
-            // A formula is centered in the gap between the two signals, which was grown to
-            // hold it; plain text hangs above the arrow's middle.
-            let in_gap = index
-                .get(m.from.as_str())
-                .zip(index.get(m.to.as_str()))
-                .filter(|(f, t)| f != t)
-                .map(|(&f, &t)| {
-                    let (a, b) = (f.min(t), f.max(t));
-                    (rows[a].y + rows[a].h + rows[b].y) / 2.0
-                });
-            let ly = match in_gap {
-                Some(gap) if p.math_h(&m.label, small).is_some() => gap,
-                _ => p.trail(&m.label, my - lh / 2.0, small),
+            let (mx, my) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            let (lx, ly) = if let Some((upper, _)) = ends(m) {
+                // Right of the arrow where it goes through the lane.
+                let h = p.note_h(&m.label);
+                let mid = rows[upper + 1].top - lanes[upper] / 2.0;
+                let at = |y: f32| a.x + dir.0 * ((y - a.y) / dir.1).clamp(0.0, 1.0);
+                let first = p
+                    .math_h(&m.label, small)
+                    .map_or(mid - h / 2.0 + lh / 2.0, |_| mid);
+                (at(mid - h / 2.0).max(at(mid + h / 2.0)), first)
+            } else {
+                (mx, p.trail(&m.label, my - lh / 2.0, small))
             };
-            p.text_at(&m.label, mx + 4.0, ly, small, theme.text);
+            p.text_at(&m.label, lx + 4.0, ly, small, theme.text);
         }
     }
 

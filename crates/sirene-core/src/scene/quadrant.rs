@@ -18,6 +18,9 @@ const GAP: f32 = 10.0;
 const RADIUS: f32 = 5.0;
 /// Space between a point and its name.
 const NAME_GAP: f32 = 5.0;
+/// The most points whose names are kept clear of each other; with more the drawing is unreadable
+/// either way.
+const MAX_PLACED: usize = 500;
 /// The tint of each quadrant's fill, from `quadrant-1` to `quadrant-4`.
 const TINTS: [u8; 4] = [0x50, 0x38, 0x20, 0x38];
 
@@ -40,6 +43,56 @@ fn rect(b: BoxF) -> Vec<Segment> {
 /// `label` wrapped at spaces, with overlong words split between characters.
 fn label_lines(px: &Px<'_, impl TextMetrics>, label: &str, max: f32) -> Vec<Vec<Span>> {
     super::packet::wrap_words(px, &Label::plain(label).spans(), max)
+}
+
+fn overlap(a: BoxF, b: BoxF) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// The center of each point's name: below its point, or above, right, or left of it when there
+/// it would be over another point, a name before it, or one of `taken`. `points` are centers,
+/// radii, and name widths.
+fn place_names(
+    points: &[(Pt, f32, f32)],
+    mut taken: Vec<BoxF>,
+    size: f32,
+    line_height: f32,
+) -> Vec<Pt> {
+    let around = |c: Pt, w: f32, h: f32| BoxF {
+        x: c.x - w / 2.0,
+        y: c.y - h / 2.0,
+        w,
+        h,
+    };
+    let below = |c: Pt, r: f32| Pt::new(c.x, c.y + r + NAME_GAP + line_height / 2.0);
+    if points.len() > MAX_PLACED {
+        return points.iter().map(|&(c, r, _)| below(c, r)).collect();
+    }
+    let dots: Vec<BoxF> = points
+        .iter()
+        .map(|&(c, r, _)| around(c, 2.0 * r, 2.0 * r))
+        .collect();
+    (points.iter().enumerate())
+        .map(|(i, &(c, r, w))| {
+            let (dx, dy) = (r + NAME_GAP + w / 2.0, r + NAME_GAP + line_height / 2.0);
+            let clear = |at: &Pt| {
+                let name = around(*at, w, size);
+                let dots = dots.iter().enumerate().filter(|&(k, _)| k != i);
+                !(dots.map(|(_, b)| b).chain(&taken)).any(|b| overlap(name, *b))
+            };
+            let at = [
+                below(c, r),
+                Pt::new(c.x, c.y - dy),
+                Pt::new(c.x + dx, c.y),
+                Pt::new(c.x - dx, c.y),
+            ]
+            .into_iter()
+            .find(clear)
+            .unwrap_or(below(c, r));
+            taken.push(around(at, w, size));
+            at
+        })
+        .collect()
 }
 
 /// Draws `chart` (MQUAD-3).
@@ -107,13 +160,44 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
             )
         })
         .collect();
+    // Quadrant labels: at the top of their quadrant, or in its middle when there are no points.
+    let label_boxes: Vec<Option<BoxF>> = (quadrants.iter().enumerate())
+        .map(|(k, lines)| {
+            let (w, h) = px.text_size(lines.as_ref()?);
+            let c = corner(k, side);
+            let y = if points.is_empty() {
+                c.y + (half - h) / 2.0
+            } else {
+                c.y + PAD
+            };
+            let x = c.x + (half - w) / 2.0;
+            Some(BoxF { x, y, w, h })
+        })
+        .collect();
+    let x_centers: Vec<Pt> = (x_labels.iter().enumerate())
+        .map(|(i, (_, f))| {
+            let row = if x_overlap { i as f32 } else { 0.0 };
+            Pt::new(*f as f32 * side, side + GAP + (row + 0.5) * lh)
+        })
+        .collect();
+    let mut taken: Vec<BoxF> = label_boxes.iter().flatten().copied().collect();
+    for ((t, _), c) in x_labels.iter().zip(&x_centers) {
+        let w = text_width(t, fs);
+        taken.push(BoxF {
+            x: c.x - w / 2.0,
+            y: c.y - fs / 2.0,
+            w,
+            h: fs,
+        });
+    }
+    let names = place_names(&points, taken, small, lh);
     let (mut left, mut right, mut top, mut bottom) = (-gutter, side, 0.0f32, side + x_band);
-    for (point, &(c, r, w)) in chart.points.iter().zip(&points) {
+    for ((point, &(c, r, w)), name) in chart.points.iter().zip(&points).zip(&names) {
         let edge = r + point.style.stroke_width.unwrap_or(0.0) / 2.0;
-        left = left.min(c.x - edge).min(c.x - w / 2.0);
-        right = right.max(c.x + edge).max(c.x + w / 2.0);
-        top = top.min(c.y - edge);
-        bottom = bottom.max(c.y + edge).max(c.y + r + NAME_GAP + lh);
+        left = left.min(c.x - edge).min(name.x - w / 2.0);
+        right = right.max(c.x + edge).max(name.x + w / 2.0);
+        top = top.min(c.y - edge).min(name.y - lh / 2.0);
+        bottom = bottom.max(c.y + edge).max(name.y + lh / 2.0);
     }
     for (label, f) in &x_labels {
         let x = *f as f32 * side;
@@ -188,22 +272,13 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
         h: side,
     };
     p.path(owner, rect(square), None, line(2.0));
-    // Quadrant labels: at the top of their quadrant, or in its middle when there are no points.
-    for (k, lines) in quadrants.iter().enumerate() {
-        let Some(lines) = lines else { continue };
-        let c = corner(k, side);
-        let (_, h) = px.text_size(lines);
-        let cy = if points.is_empty() {
-            c.y + half / 2.0
-        } else {
-            c.y + PAD + h / 2.0
-        };
-        p.lines(owner, lines, at(Pt::new(c.x + half / 2.0, cy)), theme.text);
+    for (lines, b) in quadrants.iter().zip(&label_boxes) {
+        if let (Some(lines), Some(b)) = (lines, b) {
+            p.lines(owner, lines, at(b.center()), theme.text);
+        }
     }
-    for (i, (t, f)) in x_labels.iter().enumerate() {
-        let row = if x_overlap { i as f32 } else { 0.0 };
-        let c = at(Pt::new(*f as f32 * side, side + GAP + (row + 0.5) * lh));
-        text(&mut p, t, c, theme.text, fs);
+    for ((t, _), c) in x_labels.iter().zip(&x_centers) {
+        text(&mut p, t, at(*c), theme.text, fs);
     }
     for (t, f) in &y_labels {
         let w = text_width(t, fs);
@@ -211,7 +286,8 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
         text(&mut p, t, c, theme.text, fs);
     }
     // Point `i` and its name are owned by `Owner::Node(i)` (WYSIWY-28).
-    for (i, (pt, &(c, r, _))) in chart.points.iter().zip(&points).enumerate() {
+    for (i, ((pt, &(c, r, _)), name)) in (chart.points.iter().zip(&points).zip(&names)).enumerate()
+    {
         let fill = pt.style.color.unwrap_or(theme.node_stroke);
         let stroke = pt.style.stroke_width.map(|width| Stroke {
             width,
@@ -220,12 +296,11 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
         });
         let owner = Owner::Node(i);
         p.path(owner, shapes::ellipse(at(c), r, r), Some(fill), stroke);
-        let name_at = at(Pt::new(c.x, c.y + r + NAME_GAP + lh / 2.0));
         p.elements.push(Element {
             owner,
             primitive: Primitive::Text {
                 text: pt.name.clone(),
-                center: name_at,
+                center: at(*name),
                 size: small,
                 color: theme.text,
                 style: TextStyle::default(),
@@ -279,6 +354,69 @@ mod tests {
         assert_eq!(locations.len(), 2);
         assert!(locations[1].y - locations[0].y >= Theme::LIGHT.line_height);
         assert!(locations[1].y < scene.height);
+    }
+
+    #[test]
+    fn names_are_clear_of_points_labels_and_each_other() {
+        let chart = |points: &[(&str, f64, f64)]| QuadrantChart {
+            x_axis: Axis {
+                low: Some("low".into()),
+                high: Some("a long high label here".into()),
+            },
+            quadrants: [Some("Expand".into()), None, None, None],
+            points: points
+                .iter()
+                .map(|&(name, x, y)| Point {
+                    name: name.into(),
+                    x,
+                    y,
+                    class: None,
+                    style: PointStyle::default(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let boxes = |points: &[(&str, f64, f64)]| -> Vec<(String, BoxF)> {
+            quadrant(&chart(points), &Shaped, &Theme::LIGHT)
+                .elements
+                .iter()
+                .filter_map(|e| match &e.primitive {
+                    Primitive::Text {
+                        text, center, size, ..
+                    } => {
+                        let w = Shaped.styled_width(text, *size, TextStyle::default());
+                        let b = BoxF {
+                            x: center.x - w / 2.0,
+                            y: center.y - size / 2.0,
+                            w,
+                            h: *size,
+                        };
+                        Some((text.clone(), b))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = boxes(&[
+            ("one", 0.3, 0.5),
+            ("two", 0.31, 0.5),
+            ("three", 0.32, 0.5),
+            ("corner", 0.8, 0.0),
+            ("top", 0.75, 0.99),
+        ]);
+        for (i, (a, ab)) in all.iter().enumerate() {
+            for (b, bb) in &all[i + 1..] {
+                assert!(!overlap(*ab, *bb), "`{a}` {ab:?} is over `{b}` {bb:?}");
+            }
+        }
+        // A name with room is below its point.
+        let y = |name: &str, all: &[(String, BoxF)]| {
+            let of = |name: &str| all.iter().find(|(t, _)| t == name).unwrap().1.y;
+            of(name) - of("low")
+        };
+        let alone = boxes(&[("one", 0.3, 0.5)]);
+        assert_eq!(y("one", &alone), y("one", &all));
+        assert!(y("two", &all) < y("one", &all));
     }
 
     #[test]

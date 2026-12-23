@@ -13,8 +13,9 @@ text "note" (154.0, 19.4) #333333
 text "code" (196.0, 19.4) #333333
 path 4 points (16.0, 46.9)-(174.8, 210.9) fill stroke
 text "Key" (36.6, 64.9) bold #333333
-text "• underlined" (74.4, 84.9) #333333
-path 2 points (24.0, 92.6)-(124.8, 92.6) stroke
+text "•" (28.2, 84.9) #333333
+text "underlined" (82.8, 84.9) #333333
+path 2 points (40.8, 92.6)-(124.8, 92.6) stroke
 text "item" (150.0, 84.9) #333333
 path 2 points (24.0, 98.9)-(166.8, 98.9) stroke
 path 4 points (24.0, 102.9)-(78.0, 126.9) stroke

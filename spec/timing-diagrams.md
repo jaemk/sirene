@@ -31,7 +31,8 @@ Names are in a left column, with robust state labels in a second column at their
 Robust, binary, and clock signals are lines stepping between levels; analog signals are lines
 through their values; concise signals are bands with slanted ends and the state name in them,
 in a box for rectangle signals. Undefined spans are grey, hidden spans empty. Messages are
-arrows between signal centers, constraints two-headed arrows under their signal (or under the
+arrows between signal centers, their label beside the arrow in a lane between the two signals
+that is clear of both, constraints two-headed arrows under their signal (or under the
 axis), highlights shaded spans with their caption above, and notes boxes above or below their
 signal. The axis has a tick and label per tick unless hidden. When a `Timing` reads formulas
 (`Timing::tags`, set by PlantUML), a label with one is a formula block set in the label's text

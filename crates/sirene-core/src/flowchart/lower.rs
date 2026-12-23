@@ -603,7 +603,19 @@ impl Lowerer {
                 node.shape = Shape::Rounded;
                 self.warning(range, agentflow::unsupported(&name));
             }
-            Some((name, None)) => self.error(range, format!("unknown shape `{name}`")),
+            Some((name, None)) => {
+                // Not for each of many: the names are compared one by one.
+                let similar = (!agentflow && self.diagnostics.len() < 100)
+                    .then(|| Shape::similar_name(&name))
+                    .flatten();
+                self.error(
+                    range,
+                    match similar {
+                        Some(s) => format!("unknown shape `{name}`; did you mean `{s}`?"),
+                        None => format!("unknown shape `{name}`"),
+                    },
+                );
+            }
             None => {}
         }
         if dropped {

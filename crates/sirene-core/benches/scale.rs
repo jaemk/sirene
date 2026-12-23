@@ -205,6 +205,7 @@ fn layout_scale(c: &mut Criterion) {
                     to: Item::Node(i),
                     min_len: 1,
                     label: None,
+                    ends: Default::default(),
                     constraint: true,
                     ports: [None; 2],
                     anchors: [None; 2],

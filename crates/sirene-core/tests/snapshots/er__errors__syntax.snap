@@ -7,7 +7,7 @@ expression: "erDiagram\n    A ||--o{\n    B ||--o{ C : ok\n    |}--o{ D\n    E {
 6:15: error: expected an attribute name after its type
 7:19: error: unclosed comment: expected `"`
 10:10: error: expected an entity name
-13:1: error: unclosed attribute block: expected `}`
+11:7: error: unclosed attribute block: expected `}`
 
                 ┌───────────┐           ┌─────────────┐
 ┌───┐   ┌───┐   │     E     │   ┌───┐   │      H      │
