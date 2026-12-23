@@ -7,7 +7,8 @@ use super::mathtext::{
 use super::shapes::{self, BoxF};
 use super::style::parse_color;
 use super::{
-    Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
+    Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle,
+    Theme,
 };
 use crate::flowchart::Span;
 use crate::gantt::time::DAY;
@@ -32,6 +33,7 @@ struct Painter<'a, M> {
     metrics: &'a M,
     theme: &'a Theme,
     elements: Vec<Element>,
+    links: Vec<Link>,
     right: f32,
     /// The owner of what is drawn next.
     owner: Owner,
@@ -211,6 +213,9 @@ pub fn gantt(gantt: &Gantt, metrics: &impl TextMetrics, theme: &Theme) -> Scene 
         metrics,
         theme,
         elements: Vec::new(),
+        links: (gantt.tasks().enumerate())
+            .filter_map(|(n, t)| Some(Link::new(Owner::Node(n), t.link.as_deref()?)))
+            .collect(),
         right: 0.0,
         owner: Owner::Diagram,
         tags: gantt.tags,
@@ -480,6 +485,7 @@ fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<&str>, height: f32) -
         height,
         background: p.theme.background,
         elements,
+        links: p.links,
     }
 }
 

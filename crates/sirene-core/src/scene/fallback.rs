@@ -355,6 +355,7 @@ mod tests {
                     style: TextStyle::default(),
                 },
             }],
+            links: Vec::new(),
         }
     }
 

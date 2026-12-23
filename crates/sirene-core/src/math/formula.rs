@@ -492,6 +492,7 @@ mod tests {
             height: 10.0,
             background: Color::rgb(0xffffff),
             elements: vec![],
+            links: Vec::new(),
         };
         f.draw_into(&mut scene, Owner::Node(3), Pt::new(1.0, 8.0), 10.0, BLACK);
         assert!(!scene.elements.is_empty());

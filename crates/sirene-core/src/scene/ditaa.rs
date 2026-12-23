@@ -214,6 +214,7 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         height: MARGIN * 2.0 + drawing.rows as f32 * ch,
         background: theme.background,
         elements: out,
+        links: Vec::new(),
     }
 }
 

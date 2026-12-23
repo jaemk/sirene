@@ -125,6 +125,7 @@ const STATE: &[Word] = &[
     ),
     ("class", "Gives states a class: `class s1,s2 name`"),
     ("style", "Styles one state: `style s1 fill:#f9f`"),
+    ("click", "A link on a state: `click s1 href \"url\"`"),
     ACC[0],
     ACC[1],
 ];

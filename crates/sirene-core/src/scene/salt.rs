@@ -486,6 +486,7 @@ pub fn salt(wireframe: &Wireframe, metrics: &impl TextMetrics, theme: &Theme) ->
         height: dim.h + MARGIN * 2.0,
         background: theme.background,
         elements: d.out,
+        links: Vec::new(),
     }
 }
 

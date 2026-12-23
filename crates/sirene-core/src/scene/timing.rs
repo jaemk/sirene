@@ -742,5 +742,6 @@ fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<&str>, height: f32) -
         height,
         background: p.theme.background,
         elements,
+        links: Vec::new(),
     }
 }

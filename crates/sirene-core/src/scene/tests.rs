@@ -952,6 +952,7 @@ fn svg_details() {
                 },
             },
         ],
+        links: Vec::new(),
     };
     assert_eq!(
         svg::write(&scene),

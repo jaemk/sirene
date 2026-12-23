@@ -143,7 +143,7 @@ fn links_and_callbacks() {
         click("A"),
         (link("https://a", Some("_blank")), Some("tip a".into()))
     );
-    assert_eq!(click("B"), (link("https://b", None), None));
+    assert_eq!(click("B"), (link("https://b", Some("_blank")), None));
     assert_eq!(click("C"), (call("onC", &[]), Some("tip c".into())));
     assert_eq!(
         click("D"),

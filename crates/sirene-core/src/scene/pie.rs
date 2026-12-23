@@ -186,6 +186,7 @@ pub fn pie(pie: &Pie, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         height: top + body_h + MARGIN,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

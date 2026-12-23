@@ -242,7 +242,9 @@ fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<V
     };
     let phase = crate::profile::Phase::start("png.svg");
     let families = super::svg::families(font.map_or("", Font::family));
-    let svg = super::svg::document(scene, &families, &|text, style| fonts.markup(text, style));
+    let svg = super::svg::document(scene, &[], &families, &|text, style| {
+        fonts.markup(text, style)
+    });
     drop(phase);
     let phase = crate::profile::Phase::start("png.parse");
     let tree = usvg::Tree::from_str(&svg, &options)
@@ -296,6 +298,7 @@ mod tests {
                     clip,
                 },
             }],
+            links: Vec::new(),
         }
     }
 

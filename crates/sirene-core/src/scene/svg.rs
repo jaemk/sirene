@@ -1,20 +1,24 @@
 //! SVG export of scenes (DISPLA-9).
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
-use super::{Color, Primitive, Scene, Segment, TextStyle};
+use super::link::{TARGETS, safe_url};
+use super::{Color, Link, Owner, Primitive, Scene, Segment, TextStyle};
 
 const FONT: &str = "trebuchet ms, verdana, arial, sans-serif";
 
 /// Writes `scene` as a standalone SVG document.
 pub fn write(scene: &Scene) -> String {
-    document(scene, FONT, &|text, _| escape(text))
+    document(scene, &scene.links, FONT, &|text, _| escape(text))
 }
 
 /// [`write()`] with text in the font `family`, falling back to the default fonts. An empty
 /// family is [`write()`].
 pub fn write_with_font(scene: &Scene, family: &str) -> String {
-    document(scene, &families(family), &|text, _| escape(text))
+    document(scene, &scene.links, &families(family), &|text, _| {
+        escape(text)
+    })
 }
 
 /// The `font-family` attribute of text in `family`, falling back to the default fonts.
@@ -33,10 +37,11 @@ pub(super) fn families(family: &str) -> String {
     escape(&format!("'{family}', {FONT}"))
 }
 
-/// The document with text in `font`, a `font-family` attribute; `markup` writes the content of
-/// each text element.
+/// The document with `links` and text in `font`, a `font-family` attribute; `markup` writes the
+/// content of each text element.
 pub(super) fn document(
     scene: &Scene,
+    links: &[Link],
     font: &str,
     markup: &dyn Fn(&str, TextStyle) -> String,
 ) -> String {
@@ -46,7 +51,7 @@ pub(super) fn document(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" \
          viewBox=\"0 0 {w} {h}\" font-family=\"{font}\" xml:space=\"preserve\">\n"
     );
-    let (body, ids) = body(scene, markup);
+    let (body, ids) = body(scene, links, markup);
     if ids.is_empty() {
         out.push_str(&body);
     } else {
@@ -74,14 +79,35 @@ fn fnv1a(bytes: &[u8]) -> u32 {
 
 /// The SVG elements of `scene`, and the offsets in them where each id starts (clip paths are
 /// `clipN`).
-fn body(scene: &Scene, markup: &dyn Fn(&str, TextStyle) -> String) -> (String, Vec<usize>) {
+fn body(
+    scene: &Scene,
+    links: &[Link],
+    markup: &dyn Fn(&str, TextStyle) -> String,
+) -> (String, Vec<usize>) {
     let mut out = format!(
         "<rect width=\"100%\" height=\"100%\"{}/>\n",
         paint("fill", scene.background)
     );
     let mut ids = Vec::new();
     let mut clips = 0usize;
+    // Each link goes around the first run of elements its item owns: a node's shape and label,
+    // and not a note on it, which is drawn later.
+    let mut links: HashMap<Owner, String> = links
+        .iter()
+        .filter_map(|l| Some((l.owner, link_start(l)?)))
+        .collect();
+    let mut linked = None;
     for e in &scene.elements {
+        if linked.is_some_and(|owner| owner != e.owner) {
+            out.push_str("</a>\n");
+            linked = None;
+        }
+        if linked.is_none()
+            && let Some(start) = links.remove(&e.owner)
+        {
+            out.push_str(&start);
+            linked = Some(e.owner);
+        }
         match &e.primitive {
             Primitive::Path {
                 segments,
@@ -154,7 +180,28 @@ fn body(scene: &Scene, markup: &dyn Fn(&str, TextStyle) -> String) -> (String, V
             }
         }
     }
+    if linked.is_some() {
+        out.push_str("</a>\n");
+    }
     (out, ids)
+}
+
+/// The start tag of a link, with its tooltip, or `None` when its URL is not one to draw
+/// (DISPLA-14).
+fn link_start(link: &Link) -> Option<String> {
+    let mut out = format!("<a href=\"{}\"", escape(safe_url(&link.url)?));
+    if let Some(target) = link.target.as_deref().filter(|t| TARGETS.contains(t)) {
+        let _ = write!(out, " target=\"{target}\"");
+        if target == "_blank" {
+            out.push_str(" rel=\"noopener\"");
+        }
+    }
+    out.push('>');
+    if let Some(tip) = link.tooltip.as_deref().filter(|t| !t.trim().is_empty()) {
+        let _ = write!(out, "<title>{}</title>", escape(tip));
+    }
+    out.push('\n');
+    Some(out)
 }
 
 /// A color attribute, with an opacity attribute when it is translucent.
@@ -257,6 +304,7 @@ mod tests {
             height: 10.0,
             background: Color::rgb(0xffffff),
             elements,
+            links: Vec::new(),
         }
     }
 

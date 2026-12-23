@@ -256,6 +256,7 @@ pub fn treeview(view: &TreeView, metrics: &impl TextMetrics, theme: &Theme) -> S
         height: d.height,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

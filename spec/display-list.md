@@ -87,7 +87,8 @@ at most two decimals; translucent colors use `fill-opacity`/`stroke-opacity`; bo
 runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped. The root has
 `xml:space="preserve"`, so text keeps the runs of spaces it was measured with. A path with a clip
 rectangle refers to a `clipPath` whose id starts with `sirene-` and a hash of the document's
-elements, so SVGs inlined in one HTML page do not share ids unless they draw the same.
+elements, so SVGs inlined in one HTML page do not share ids unless they draw the same. Items with
+a link are wrapped in an `a` element (DISPLA-14).
 
 ## DISPLA-10 Hit testing
 
@@ -140,3 +141,22 @@ for characters the family lacks. `svg::write_with_font` puts the quoted family b
 fonts in the root `font-family`; the file does not embed it. `png::write_with_font` draws with the
 family's faces, and with the fonts of DISPLA-11 for characters it lacks. `Theme::with_font_size` sets
 the text size and scales the line height with it. Tests: `crates/sirene-core/tests/font.rs`.
+
+## DISPLA-14 Links
+
+`Scene::links` lists the items that link to a URL, at most one link each: the owner (DISPLA-3), the
+URL, and optionally a target and a tooltip. They come from `click` and `link` in flowcharts
+(FLOWMO-14), class diagrams (MCLASS-6), state diagrams (MSTATE-5), and Gantt charts (MGANTT-8). A
+link of a node hidden in a collapsed subgraph is dropped.
+
+The SVG writer puts the first run of consecutive elements an owner draws inside `<a href="URL">`,
+so a note beside a node is outside its link. The tooltip is a `title` element in it, `target` is
+written when it is `_self`, `_blank`, `_parent`, or `_top` and otherwise dropped, and `_blank` adds
+`rel="noopener"`.
+
+A URL is written only when it is relative or its scheme is `http`, `https`, `mailto`, or `tel`, in
+any case, and it has no control characters; so a source cannot put a `javascript:` or `data:` link
+in a page. The writer checks this itself, also for scenes built by hand. Lowering warns about a URL
+that is not written, and the item is drawn without a link; `Scene::links` keeps it. A PNG has no
+links. Tests:
+`crates/sirene-core/tests/links.rs`, and unit tests in `crates/sirene-core/src/scene/link.rs`.

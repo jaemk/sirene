@@ -370,7 +370,19 @@ fn unsupported_is_a_warning() {
     for (src, want) in [
         (
             "stateDiagram-v2\n  click a \"x\"\n",
-            "`click` is not supported",
+            "`click` refers to unknown state `a`",
+        ),
+        (
+            "stateDiagram-v2\n  a\n  click a f\n",
+            "callbacks are not supported",
+        ),
+        (
+            "stateDiagram-v2\n  a\n  click a\n",
+            "expected a state and a link",
+        ),
+        (
+            "stateDiagram-v2\n  state S {\n    a\n  }\n  click S \"x\"\n",
+            "`S` is a composite state",
         ),
         ("stateDiagram-v2\n  note \"x\" as N\n", "floating notes"),
         (

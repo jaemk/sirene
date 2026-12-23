@@ -279,6 +279,7 @@ pub fn radar(radar: &Radar, metrics: &impl TextMetrics, theme: &Theme) -> Scene 
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

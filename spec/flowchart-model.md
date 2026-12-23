@@ -193,7 +193,9 @@ name. An index with no edge yet is an error.
 
 `click id ...` attaches to an existing node either a callback (name and arguments) or a link
 (URL and optional target), plus an optional tooltip. Callback arguments are split at commas
-outside double quotes, trimmed, and unquoted. A `click` on an unknown node is a warning.
+outside double quotes, trimmed, and unquoted. A `click` on an unknown node is a warning. SVG
+output draws links (DISPLA-14); a link without a target opens in the same tab. Callbacks have no
+effect.
 
 ## FLOWMO-15 Collapsed subgraphs
 

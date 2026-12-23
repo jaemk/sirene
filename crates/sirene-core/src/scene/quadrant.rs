@@ -312,6 +312,7 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

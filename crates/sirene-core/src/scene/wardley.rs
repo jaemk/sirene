@@ -366,6 +366,7 @@ pub fn wardley(map: &Wardley, metrics: &impl TextMetrics, theme: &Theme) -> Scen
         height,
         background: theme.background,
         elements: d.out,
+        links: Vec::new(),
     }
 }
 

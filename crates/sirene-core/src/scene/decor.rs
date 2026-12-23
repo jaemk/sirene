@@ -94,6 +94,7 @@ pub fn decorated(d: &Decorated, metrics: &impl TextMetrics, theme: &Theme) -> cr
         height,
         background: scene.background,
         elements: out,
+        links: scene.links,
     })
 }
 

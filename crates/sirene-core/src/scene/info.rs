@@ -49,5 +49,6 @@ pub fn info(info: &Info, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         height: y + MARGIN,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }

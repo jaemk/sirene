@@ -32,8 +32,8 @@ relations, setting relation kinds, and adding and removing members.
 | `A --() B`, `A ()-- B` | a lollipop interface: a small circle at the `()` end |
 | `A "1" --> "*" B : label` | cardinalities beside each end, the label in the middle |
 | `namespace N { ... }`, `namespace N["Label"] { ... }` | a box around the classes declared in it with `class` |
-| `link A "url"`, `click A href "url" "tip"` | a link, with an optional tooltip and target (`_blank`) |
-| `callback A "fn"`, `click A call fn(args)` | a callback, as in flowcharts |
+| `link A "url"`, `click A "url"`, `click A href "url" "tip"` | a [link](syntax.md#links) in SVG output, opened in a new tab unless it names a target |
+| `callback A "fn"`, `click A call fn(args)` | nothing: callbacks are read and have no effect |
 | `note for A "text"` | a note beside the class; `\n` or a line break in the text starts a line |
 | `note "text"` | a note on its own |
 | `direction`, `classDef`, `cssClass "A,B" name`, `A:::name`, `style` | as in flowcharts |

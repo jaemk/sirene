@@ -325,6 +325,7 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

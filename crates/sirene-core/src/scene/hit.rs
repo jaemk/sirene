@@ -237,6 +237,7 @@ mod tests {
                 owner: Owner::Node(0),
                 primitive: strip,
             }],
+            links: Vec::new(),
         };
         assert_eq!(
             s.bounds(Owner::Node(0)),

@@ -64,6 +64,7 @@ Tests: `namespace_membership`.
 
 ## MCLASS-6 Links and callbacks
 
-`link A "url"` and `click A href "url"` set the class's link, `callback A "fn"`, `click A call
-fn(args)`, and `click A fn` its callback (`Node::click`, as FLOWMO-14), each with an optional
-tooltip string after; a link may name a target (`_blank`). Tests: `links_and_callbacks`.
+`link A "url"`, `click A "url"`, and `click A href "url"` set the class's link, `callback A "fn"`,
+`click A call fn(args)`, and `click A fn` its callback (`Node::click`, as FLOWMO-14), each with an
+optional tooltip string after. A link may name a target, and opens in a new tab (`_blank`) without
+one, as in Mermaid. SVG output draws links (DISPLA-14). Tests: `links_and_callbacks`.

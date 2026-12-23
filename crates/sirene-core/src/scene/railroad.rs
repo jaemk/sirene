@@ -428,6 +428,7 @@ pub fn railroad(chart: &Railroad, metrics: &impl TextMetrics, theme: &Theme) -> 
         height,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

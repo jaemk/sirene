@@ -39,6 +39,8 @@ pub struct Task {
     pub drawn_end: Time,
     /// The bar's fill and outline as CSS colors, over its tags' (PlantUML, PGANTT-2).
     pub colors: Option<(String, Option<String>)>,
+    /// The URL the bar links to (MGANTT-8).
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -390,6 +392,7 @@ mod tests {
                     end: days.saturating_mul(time::DAY),
                     drawn_end: 0,
                     colors: None,
+                    link: None,
                 }],
             }],
             ..Gantt::default()

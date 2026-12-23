@@ -2590,7 +2590,7 @@ fn state_diagrams() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "<stdin>:2:3: warning: `click` is not supported in state diagrams",
+            "<stdin>:2:3: warning: `click` refers to unknown state `a`",
         ));
     let tmp = tempfile::tempdir().unwrap();
     let md = tmp.path().join("doc.md");

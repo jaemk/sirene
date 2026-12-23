@@ -485,5 +485,6 @@ pub fn cynefin(chart: &Cynefin, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         height,
         background: theme.background,
         elements: dr.out,
+        links: Vec::new(),
     }
 }

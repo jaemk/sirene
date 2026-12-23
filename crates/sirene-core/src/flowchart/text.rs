@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use super::model::{Label, Style};
+use super::model::{Click, Label, Style};
 use crate::theme::strip_yaml_comment;
 
 /// Content of a `STRING` or `MD_STRING` token, without its quotes (which may be missing when
@@ -93,6 +93,30 @@ pub(crate) fn drop_icons(text: &str) -> Cow<'_, str> {
 pub(crate) fn plain_label(raw: &str, markdown: bool) -> Label {
     let (text, _) = replace_html(raw, false);
     decode_lines(&text, markdown)
+}
+
+/// A tooltip's text: as [`label`], without markers for emphasis.
+pub(crate) fn tooltip(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let known = |name: &str| {
+            matches!(name, "b" | "strong" | "i" | "em") || DROPPED_TAGS.contains(&name)
+        };
+        let (n, text) = if let Some(n) = br_len(tail) {
+            (n, "\n")
+        } else if let Some((n, _, _)) = tag(tail).filter(|(_, name, _)| known(name)) {
+            (n, "")
+        } else {
+            (1, "<")
+        };
+        out.push_str(text);
+        rest = &tail[n..];
+    }
+    out.push_str(rest);
+    decode_lines(&out, false).text
 }
 
 fn decode_lines(text: &str, markdown: bool) -> Label {
@@ -621,8 +645,121 @@ pub(crate) fn frontmatter_config(block: &str, section: &str) -> Vec<(String, Str
     out
 }
 
+/// The pieces after the id in a `click` line: `"strings"` (unquoted) and bare words.
+fn click_pieces(s: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let mut r = s.trim_start();
+    while !r.is_empty() {
+        if let Some(body) = r.strip_prefix('"') {
+            let end = body.find('"').unwrap_or(body.len());
+            out.push((true, &body[..end]));
+            r = body.get(end + 1..).unwrap_or("");
+        } else {
+            let end = r.find(char::is_whitespace).unwrap_or(r.len());
+            out.push((false, &r[..end]));
+            r = &r[end..];
+        }
+        r = r.trim_start();
+    }
+    out
+}
+
+/// The id, action, and tooltip of a `click`, `link`, or `callback` line of a class (MCLASS-6) or
+/// state diagram (MSTATE-5), where a link opens in a new tab unless it names a target.
+pub(crate) fn click(kw: &str, s: &str) -> Option<(String, Click, Option<String>)> {
+    let s = s.trim();
+    let (id, rest) = match s.strip_prefix('`') {
+        Some(t) => {
+            let end = t.find('`')?;
+            (&t[..end], &t[end + 1..])
+        }
+        None => s.split_at(s.find(char::is_whitespace).unwrap_or(s.len())),
+    };
+    if id.is_empty() {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let first_word = rest.split_whitespace().next().unwrap_or("");
+    let link = |rest: &str| {
+        let pieces = click_pieces(rest);
+        let (true, url) = *pieces.first()? else {
+            return None;
+        };
+        let tooltip = pieces.iter().skip(1).find(|p| p.0).map(|p| p.1.to_owned());
+        let target = pieces
+            .iter()
+            .skip(1)
+            .find(|p| !p.0 && p.1.starts_with('_'))
+            .map_or("_blank", |p| p.1);
+        Some((
+            Click::Link {
+                url: url.to_owned(),
+                target: Some(target.to_owned()),
+            },
+            tooltip,
+        ))
+    };
+    let (click, tooltip) = match kw {
+        "link" => link(rest)?,
+        "callback" => {
+            let pieces = click_pieces(rest);
+            let (true, name) = *pieces.first()? else {
+                return None;
+            };
+            let tooltip = pieces.get(1).filter(|p| p.0).map(|p| p.1.to_owned());
+            let click = Click::Callback {
+                name: name.to_owned(),
+                args: Vec::new(),
+            };
+            (click, tooltip)
+        }
+        _ if first_word.eq_ignore_ascii_case("href") => link(&rest[4..])?,
+        _ if rest.starts_with('"') => link(rest)?,
+        _ => {
+            // `call fn(args)` or a bare `fn`, then an optional tooltip.
+            let call = rest
+                .get(..4)
+                .is_some_and(|w| w.eq_ignore_ascii_case("call"))
+                && first_word.len() == 4;
+            let r = if call { rest[4..].trim_start() } else { rest };
+            let name_end = r
+                .find(|c: char| c == '(' || c.is_whitespace())
+                .unwrap_or(r.len());
+            let (name, mut after) = r.split_at(name_end);
+            if name.is_empty() {
+                return None;
+            }
+            let mut args = Vec::new();
+            if let Some(inner) = after.strip_prefix('(') {
+                let close = inner.rfind(')')?;
+                args = callback_args(&inner[..close]);
+                after = &inner[close + 1..];
+            }
+            let tooltip = click_pieces(after)
+                .into_iter()
+                .find(|p| p.0)
+                .map(|p| p.1.to_owned());
+            let click = Click::Callback {
+                name: name.to_owned(),
+                args,
+            };
+            (click, tooltip)
+        }
+    };
+    Some((id.to_owned(), click, tooltip))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tooltips_drop_tags() {
+        assert_eq!(
+            tooltip("Visit <strong>the</strong> <a href='x'>docs</a><br>now #amp; a < b"),
+            "Visit the docs\nnow & a < b"
+        );
+        assert_eq!(tooltip("<"), "<");
+    }
+
     use super::*;
 
     fn style(p: &str, v: &str) -> Style {

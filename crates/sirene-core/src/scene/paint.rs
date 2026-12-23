@@ -6,11 +6,12 @@ use super::mathtext::{self, Formulas, style_of};
 use super::shapes::{self, BoxF, Outline};
 use super::style::{self, Resolved};
 use super::{
-    Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
+    Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle,
+    Theme,
 };
 use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Align, Arrow, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
+    Align, Arrow, Click, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
     Stroke as Line, Subgraph, formula,
 };
 use crate::layout::{self, Config, Layout, Rect, Size, Spacing};
@@ -608,18 +609,38 @@ pub fn flowchart(
     // Collapsed subgraphs (FLOWMO-15): draw the folded chart, owned by the original's elements.
     let layout = layout::layout(&c.chart.layout_graph(&px)?, &CONFIG)?;
     let mut scene = draw_with(&c.chart, &layout, metrics, theme, formulas)?.0;
+    let original = |owner: Owner| match owner {
+        Owner::Node(i) => match c.nodes[i] {
+            Origin::Node(n) => Owner::Node(n),
+            Origin::Subgraph(s) => Owner::Cluster(s),
+        },
+        Owner::Edge(i) => Owner::Edge(c.edges[i]),
+        Owner::Cluster(i) => Owner::Cluster(c.subgraphs[i]),
+        Owner::Diagram => Owner::Diagram,
+    };
     for e in &mut scene.elements {
-        e.owner = match e.owner {
-            Owner::Node(i) => match c.nodes[i] {
-                Origin::Node(n) => Owner::Node(n),
-                Origin::Subgraph(s) => Owner::Cluster(s),
-            },
-            Owner::Edge(i) => Owner::Edge(c.edges[i]),
-            Owner::Cluster(i) => Owner::Cluster(c.subgraphs[i]),
-            Owner::Diagram => Owner::Diagram,
-        };
+        e.owner = original(e.owner);
+    }
+    for l in &mut scene.links {
+        l.owner = original(l.owner);
     }
     Ok(scene)
+}
+
+/// The links of `chart`'s nodes (DISPLA-14).
+fn links(chart: &Flowchart) -> Vec<Link> {
+    let mut out = Vec::new();
+    for (i, n) in chart.nodes.iter().enumerate() {
+        if let Some(Click::Link { url, target }) = &n.click {
+            out.push(Link {
+                owner: Owner::Node(i),
+                url: url.clone(),
+                target: target.clone(),
+                tooltip: n.tooltip.as_deref().map(crate::flowchart::text::tooltip),
+            });
+        }
+    }
+    out
 }
 
 /// Draws `chart` where `layout` placed it: node `i` at `layout.nodes[i]`, and so on, as
@@ -984,6 +1005,7 @@ pub(super) fn draw_with(
             height,
             background: theme.background,
             elements,
+            links: links(chart),
         },
         off,
     ))

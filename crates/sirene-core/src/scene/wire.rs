@@ -244,6 +244,7 @@ pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         height: extent.hi.y + shift.y + MARGIN,
         background: theme.background,
         elements: out,
+        links: Vec::new(),
     }
 }
 

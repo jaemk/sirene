@@ -17,7 +17,7 @@ picks it by the header keyword. Tests: `crates/sirene-core/tests/gantt.rs` and t
   `until ID ID...`. A task whose END is none of these is drawn with no duration, as in Mermaid,
   with a warning unless it is a `milestone` or `vert` written with `0` or nothing. A repeated ID
   is a warning (none for repeated `vert` markers) and names the last task that has it.
-- `click ID href "URL"` and `click ID call fn(args)` are warnings (LANGS-6) and skipped.
+- `click ID,ID href "URL"` links tasks, and `click ID call fn(args)` is a warning (MGANTT-8).
 - Comments (`%%`, and `#` to the end of a line), directives, frontmatter `title`, `accTitle`,
   `accDescr`. Keywords match in any case, as in Mermaid.
 
@@ -112,4 +112,13 @@ with `topAxis` it is repeated above. Tests: `snapshots`, `ascii_charset_snapshot
 
 ## MGANTT-7 Editor
 
-Drawing edits are adding, renaming, and deleting tasks (WYSIWY-28). Theme variables (`taskBkgColor`, ...) are ignored.
+Drawing edits are adding, renaming, and deleting tasks (WYSIWY-28). Deleting a task deletes the
+`click` lines that name only it. Theme variables (`taskBkgColor`, ...) are ignored.
+
+## MGANTT-8 Links
+
+`click ID href "URL"` links the bar, name, or milestone of a task (`Task::link`), and `click ID,ID
+href "URL"` those of several, declared before or after the line; SVG output draws the link
+(DISPLA-14), which opens in the same tab. The last `click` of a task wins. `call fn(args)`, alone or
+beside `href`, an id no task has, and a `click` without either are warnings. Tests:
+`click_problems` and `crates/sirene-core/tests/links.rs`.

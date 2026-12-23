@@ -469,6 +469,7 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
         height,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

@@ -28,6 +28,7 @@ off.
 | `note left of s : text`, `note right of s` ... `end note` | a note beside the state, joined by a dashed line |
 | `direction TB\|BT\|LR\|RL` | the diagram's direction, or a composite state's |
 | `classDef`, `class s1,s2 name,name`, `s1:::name`, `style` | colors and strokes, as in flowcharts |
+| `click s "url"`, `click s href "url" "tip"` | a [link](syntax.md#links) in SVG output, opened in a new tab unless it names a target |
 | `hide empty description`, `scale 350 width` | nothing: Mermaid reads and ignores them too |
 | `%%` comments, frontmatter `title`, `accTitle`, `accDescr` | as in flowcharts |
 
@@ -38,7 +39,7 @@ A note on a composite state sits beside its box.
 
 These are warnings on the line that has them, and the rest of the diagram is drawn:
 
-- `click`
+- `click` with a callback, or on a composite state
 - floating notes (`note "text" as N`), which Mermaid parses but does not draw either
 - transitions between two concurrent regions of one composite state
 - transitions between a composite state and a state inside it

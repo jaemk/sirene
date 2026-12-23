@@ -351,6 +351,7 @@ pub fn venn(chart: &Venn, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         height: HEIGHT,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

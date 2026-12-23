@@ -7130,7 +7130,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "sirene"
-version = "0.12.1-dev"
+version = "0.13.0-dev"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -7151,7 +7151,7 @@ dependencies = [
 
 [[package]]
 name = "sirene-core"
-version = "0.12.1-dev"
+version = "0.13.0-dev"
 dependencies = [
  "criterion",
  "insta",
@@ -7168,7 +7168,7 @@ dependencies = [
 
 [[package]]
 name = "sirene-gui"
-version = "0.12.1-dev"
+version = "0.13.0-dev"
 dependencies = [
  "anyhow",
  "futures",
@@ -7182,7 +7182,7 @@ dependencies = [
 
 [[package]]
 name = "sirene-wasm"
-version = "0.12.1-dev"
+version = "0.13.0-dev"
 dependencies = [
  "miniz_oxide 0.9.1",
  "sirene-core",
@@ -9391,7 +9391,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.12.1-dev"
+version = "0.13.0-dev"
 dependencies = [
  "assert_cmd",
  "clap",
