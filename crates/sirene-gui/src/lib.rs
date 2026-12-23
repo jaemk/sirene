@@ -560,10 +560,12 @@ pub(crate) fn init(cx: &mut App) {
         .detach();
     });
     cx.on_action(|_: &New, cx| {
-        open_or_report(Document::untitled(), cx);
+        open_or_report(Document::untitled(), cx).detach();
     });
     cx.on_action(|_: &Open, cx| prompt_open(cx));
-    cx.on_action(|a: &OpenRecent, cx| open_paths(std::slice::from_ref(&a.path), cx));
+    cx.on_action(|a: &OpenRecent, cx| {
+        open_paths(std::slice::from_ref(&a.path), cx).detach();
+    });
     cx.on_action(|_: &ClearRecent, cx| {
         settings::update(cx, |s| s.recent.clear());
         refresh_menus(cx);
@@ -608,7 +610,7 @@ pub(crate) fn note_recent(path: &Path, cx: &mut App) {
 pub(crate) fn open_window(
     doc: Document,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, Entity<Viewer>)> {
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Viewer>)>> {
     let want = settings::get(cx).window.unwrap_or((1200.0, 760.0));
     let (w, h) = settings::fit_window(want, screen(cx));
     let size = size(px(w), px(h));
@@ -622,7 +624,7 @@ pub(crate) fn open_window(
         app_id: Some("sirene".into()),
         ..Default::default()
     };
-    gpui::open_window(options, cx, |window, cx| {
+    gpui::open_window(options, cx, move |window, cx| {
         cx.new(|cx| Viewer::new(doc, window, cx))
     })
 }
@@ -666,21 +668,41 @@ fn cascade(size: gpui::Size<gpui::Pixels>, cx: &mut App) -> Option<Bounds<gpui::
     fits.then_some(bounds)
 }
 
-fn open_or_report(doc: Document, cx: &mut App) {
+/// The files whose windows are still opening, which `focus_existing` cannot find yet.
+#[derive(Default)]
+struct Opening(Vec<PathBuf>);
+
+impl gpui::Global for Opening {}
+
+/// Opens a window showing `doc`; the task ends once it is open.
+fn open_or_report(doc: Document, cx: &mut App) -> Task<()> {
     if let Some(p) = &doc.path {
         note_recent(p, cx);
     }
     let name = doc.name();
-    match open_window(doc, cx) {
-        Ok(_) => log::debug!("opened a window for {name}"),
-        Err(e) => report_app_error(
-            sirene_core::Error::with_boxed_source(
-                format!("cannot open a window for {name}"),
-                e.reallocate_into_boxed_dyn_error_without_backtrace(),
-            ),
-            cx,
-        ),
+    let file = (doc.path.as_deref()).and_then(|p| std::fs::canonicalize(p).ok());
+    if let Some(file) = &file {
+        cx.default_global::<Opening>().0.push(file.clone());
     }
+    let window = open_window(doc, cx);
+    cx.spawn(async move |cx| {
+        let opened = window.await;
+        cx.update(|cx| {
+            if let Some(file) = file {
+                cx.default_global::<Opening>().0.retain(|f| *f != file);
+            }
+            match opened {
+                Ok(_) => log::debug!("opened a window for {name}"),
+                Err(e) => report_app_error(
+                    sirene_core::Error::with_boxed_source(
+                        format!("cannot open a window for {name}"),
+                        e.reallocate_into_boxed_dyn_error_without_backtrace(),
+                    ),
+                    cx,
+                ),
+            }
+        });
+    })
 }
 
 /// Asks for files and opens each in a new window.
@@ -688,7 +710,7 @@ pub(crate) fn prompt_open(cx: &mut App) {
     let chosen = cx.prompt_for_paths(open_options());
     cx.spawn(
         async move |cx| match dialog_result(chosen.await, "open dialog failed") {
-            Ok(Some(paths)) => cx.update(|cx| open_paths(&paths, cx)),
+            Ok(Some(paths)) => cx.update(|cx| open_paths(&paths, cx)).await,
             Ok(None) => log::debug!("open cancelled"),
             Err(error) => cx.update(|cx| report_app_error(error, cx)),
         },
@@ -705,21 +727,31 @@ pub(crate) fn open_options() -> PathPromptOptions {
     }
 }
 
-/// Opens each path in a new window, or brings forward the window already showing it.
-pub(crate) fn open_paths(paths: &[PathBuf], cx: &mut App) {
-    for p in paths {
-        if focus_existing(p, cx) {
-            log::debug!(
-                "{} is already open; brought its window forward",
-                p.display()
-            );
-        } else {
-            open_or_report(Document::open(p), cx);
+/// Opens each path in a new window, or brings forward the window already showing it. They open
+/// in turn, as each one's place depends on the last (GUISHE-11).
+pub(crate) fn open_paths(paths: &[PathBuf], cx: &mut App) -> Task<()> {
+    let paths = paths.to_vec();
+    cx.spawn(async move |cx| {
+        for p in paths {
+            let opening = cx.update(|cx| {
+                if focus_existing(&p, cx) {
+                    log::debug!(
+                        "{} is already open; brought its window forward",
+                        p.display()
+                    );
+                    return None;
+                }
+                Some(open_or_report(Document::open(&p), cx))
+            });
+            if let Some(opening) = opening {
+                opening.await;
+            }
         }
-    }
+    })
 }
 
 /// Brings forward the window showing `path` (compared after resolving links and `..`), if any.
+/// True also while that window is still opening.
 pub(crate) fn focus_existing(path: &Path, cx: &mut App) -> bool {
     let Ok(want) = std::fs::canonicalize(path) else {
         return false;
@@ -739,7 +771,8 @@ pub(crate) fn focus_existing(path: &Path, cx: &mut App) -> bool {
             return true;
         }
     }
-    false
+    cx.try_global::<Opening>()
+        .is_some_and(|opening| opening.0.contains(&want))
 }
 
 /// Where Save As and Export dialogs start (GUISHE-9, WYSIWY-4): the document's directory, else
@@ -865,19 +898,23 @@ pub fn run(paths: Vec<PathBuf>) {
         }
         init(cx);
         log::debug!("app started; opening {paths:?}");
-        if paths.is_empty() {
-            open_or_report(Document::untitled(), cx);
+        let opening = if paths.is_empty() {
+            open_or_report(Document::untitled(), cx)
         } else {
-            open_paths(&paths, cx);
-        }
+            open_paths(&paths, cx)
+        };
+        cx.spawn(async move |cx| {
+            opening.await;
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
         cx.spawn(async move |cx| {
             while let Some(urls) = rx.next().await {
                 let paths: Vec<PathBuf> = urls.iter().filter_map(|u| url_path(u)).collect();
-                cx.update(|cx| open_paths(&paths, cx));
+                cx.update(|cx| open_paths(&paths, cx)).await;
             }
         })
         .detach();
-        cx.activate(true);
     });
 }
 

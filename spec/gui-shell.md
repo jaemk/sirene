@@ -174,6 +174,10 @@ leave the drawing under 240px; the remembered width is kept for wider windows. T
 `windows_remember_their_layout` and `remembered_sizes_fit_the_screen` in
 `crates/sirene-gui/src/window_tests/settings.rs`.
 
+Windows open one after another, and a file asked for again while its window is still opening
+gets no second one. Test: `a_file_asked_for_while_it_opens_has_one_window` in
+`crates/sirene-gui/src/window_tests/viewer.rs`.
+
 ## GUISHE-12 Menus, text editing, and focus
 
 On macOS the menus are the system menu bar. Elsewhere, where gpui shows no menu bar, each window

@@ -866,7 +866,7 @@ impl Viewer {
             }
             _ => paths,
         };
-        crate::open_paths(rest, cx);
+        crate::open_paths(rest, cx).detach();
     }
 
     fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {

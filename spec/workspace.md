@@ -31,10 +31,10 @@ fail CI.
 
 ## WORKSP-4
 
-`rust-toolchain.toml` pins the development toolchain to Rust `1.99.1`, with `rustfmt`, `clippy`,
+`rust-toolchain.toml` pins the development toolchain to Rust `1.100.1`, with `rustfmt`, `clippy`,
 and `llvm-tools-preview`. This is separate from the workspace's minimum supported Rust version,
-`rust-version = "1.92"`, the newest minimum any locked dependency declares (from GPUI Kit's
-tree).
+`rust-version = "1.100"`, the newest minimum any locked dependency declares (from GPUI Kit's
+tree). `sirene-core` does not use GPUI and declares its own, `1.92`.
 
 ## WORKSP-5
 
