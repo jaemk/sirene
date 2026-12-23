@@ -36,7 +36,8 @@ like a timing diagram (PTIM).
   color that reads on it; a `<<stereotype>>` is a line `«stereotype»` above the label, without
   its `(S,#color)` spot.
 - `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`). A
-  `box` inside another is a warning, and its participants are in the outer one.
+  `box` inside another (`Group::parent`) is drawn inside it, up to the nesting limit (LANGS-8).
+  Tests: `boxes_nest`, `a_group_is_inside_its_parent`, and the fixture `nested_boxes`.
 - `create A` before a message, or `**` after its target, draws `A`'s header at that message
   (MSEQ-2 creations); `destroy A`, or `!!` after the target, ends its lifeline there.
 - `hide footbox` drops the headers at the bottom.

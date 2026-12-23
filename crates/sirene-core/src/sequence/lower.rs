@@ -139,6 +139,7 @@ fn group(s: &str) -> Group {
     Group {
         color: (color_len > 0).then(|| s[..color_len].to_owned()),
         title: (!title.is_empty()).then(|| title.to_owned()),
+        parent: None,
     }
 }
 

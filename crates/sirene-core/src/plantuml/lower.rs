@@ -77,6 +77,7 @@ struct Lower {
     /// How many frames are open past the nesting limit; their content is left out (LANGS-8).
     skipped: usize,
     deep_block: bool,
+    deep_box: bool,
     deep_activation: bool,
     /// Each participant's index by id.
     index: HashMap<String, usize>,
@@ -258,6 +259,7 @@ fn group(s: &str) -> (Group, bool) {
     let g = Group {
         color,
         title: (!title.is_empty()).then_some(title),
+        parent: None,
     };
     (g, bad_color)
 }
@@ -842,16 +844,20 @@ impl Lower {
             "box" => {
                 if self.stack.iter().any(|o| matches!(o, Open::Block(..))) {
                     self.error(range, "a `box` cannot be inside a frame");
-                } else if let Some(outer) = self.current_group() {
-                    self.warning(
-                        range,
-                        "a `box` inside another `box` is not drawn; its participants are in the \
-                         outer one",
-                    );
+                }
+                let parent = self.current_group();
+                let open = self.stack.iter().filter(|o| matches!(o, Open::Box(..)));
+                if let Some(outer) = parent
+                    && open.count() >= MAX_DEPTH
+                {
+                    if !std::mem::replace(&mut self.deep_box, true) {
+                        self.error(range, too_deep("boxes", MAX_DEPTH));
+                    }
                     self.stack.push(Open::Box(range, outer));
                     return;
                 }
-                let (g, bad) = group(&label);
+                let (mut g, bad) = group(&label);
+                g.parent = parent;
                 if let Some(t) = &g.title {
                     self.check_math(token(stmt, TEXT).as_ref(), std::slice::from_ref(t), range);
                 }
@@ -1228,18 +1234,34 @@ mod tests {
     }
 
     #[test]
-    fn nested_box_is_part_of_the_outer_one() {
+    fn boxes_nest() {
         let (seq, d) = lowered(
             "@startuml\nbox \"Out\" #red\nparticipant A\nbox \"In\"\nparticipant B\nend box\n\
              participant C\nend box\nparticipant D\n@enduml\n",
         );
-        assert!(errors(&d).is_empty(), "{d:?}");
-        assert_eq!(d.len(), 1, "{d:?}");
-        assert!(d[0].message.contains("not drawn"), "{}", d[0].message);
-        assert_eq!(seq.groups.len(), 1);
-        assert_eq!(seq.groups[0].title.as_deref(), Some("Out"));
+        assert!(d.is_empty(), "{d:?}");
+        let boxes: Vec<_> = (seq.groups.iter())
+            .map(|g| (g.title.as_deref(), g.parent))
+            .collect();
+        assert_eq!(boxes, [(Some("Out"), None), (Some("In"), Some(0))]);
         let groups: Vec<_> = seq.participants.iter().map(|p| p.group).collect();
-        assert_eq!(groups, [Some(0), Some(0), Some(0), None]);
+        assert_eq!(groups, [Some(0), Some(1), Some(0), None]);
+    }
+
+    #[test]
+    fn boxes_nested_too_deep_are_one_error() {
+        let n = MAX_DEPTH + 3;
+        let src = format!(
+            "@startuml\n{}participant A\n{}participant B\n@enduml\n",
+            "box\n".repeat(n),
+            "end box\n".repeat(n)
+        );
+        let (seq, d) = lowered(&src);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].message.contains("boxes"), "{}", d[0].message);
+        assert_eq!(seq.groups.len(), MAX_DEPTH);
+        assert_eq!(seq.participants[0].group, Some(MAX_DEPTH - 1));
+        assert_eq!(seq.participants[1].group, None);
     }
 
     #[test]

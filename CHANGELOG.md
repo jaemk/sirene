@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- PlantUML sequence `box` groups nest: a `box` inside another is drawn inside it (`sequence::Group::parent`); it was a warning, and its participants stayed in the outer one.
+- PlantUML `<<junction>>` states are drawn as a filled circle; they were plain states with a warning.
+
+### Changed
+
+- A Mermaid Gantt task that starts with `until ID` says that `until` can only be an end; it was reported as an unreadable date.
+
 ## [0.12.0] - 2026-12-22
 
 ### Changed

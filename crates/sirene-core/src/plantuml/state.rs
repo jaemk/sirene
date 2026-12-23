@@ -99,6 +99,7 @@ fn stereotype_shape(s: &str, name: &str) -> Option<(Shape, Label)> {
         "choice" => (Shape::Diamond, Label::default()),
         "fork" | "join" => (Shape::Fork, Label::default()),
         "start" => (Shape::SmallCircle, Label::default()),
+        "junction" => (Shape::FilledCircle, Label::default()),
         "end" => (Shape::FramedCircle, Label::default()),
         "history" => (Shape::Circle, Label::plain("H")),
         "history*" => (Shape::Circle, Label::plain("H*")),
