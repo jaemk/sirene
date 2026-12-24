@@ -20,6 +20,7 @@ mod info;
 mod ishikawa;
 mod journey;
 mod kanban;
+mod link;
 mod mathtext;
 mod mindmap;
 mod packet;
@@ -85,6 +86,8 @@ pub use self::{
     wire::wire,
     xychart::xychart,
 };
+pub use link::Link;
+pub(crate) use link::url_problem;
 pub use style::parse_color;
 
 /// A point in scene coordinates (pixels, y down).
@@ -335,15 +338,19 @@ pub struct Scene {
     pub height: f32,
     pub background: Color,
     pub elements: Vec<Element>,
+    /// Links from the items drawn, at most one each (DISPLA-14).
+    pub links: Vec<Link>,
 }
 
 impl Scene {
+    /// A drawing without links.
     pub fn new(width: f32, height: f32, background: Color, elements: Vec<Element>) -> Scene {
         Scene {
             width,
             height,
             background,
             elements,
+            links: Vec::new(),
         }
     }
 }

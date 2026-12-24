@@ -51,6 +51,7 @@ impl<'a> Doc<'a> {
                     | NOTE_STMT
                     | CLASS_STMT
                     | STYLE_STMT
+                    | CLICK_STMT
             ) && !s.descendants().any(|n| n.kind() == ERROR)
         })
     }
@@ -453,6 +454,13 @@ pub fn delete(src: &str, states: &[&str], edges: &[usize]) -> Option<TextEdit> {
                     edits.push((span(list.text_range()), kept.join(",")));
                 }
             }
+            CLICK_STMT => {
+                let text = token(&s, TEXT).map_or_else(String::new, |t| t.text().to_owned());
+                let id = text.split_whitespace().next().unwrap_or_default();
+                if named.contains(&id) {
+                    doomed.push(s.text_range());
+                }
+            }
             _ if ids(&s).iter().any(|t| named.contains(&t.text())) => doomed.push(s.text_range()),
             _ => {}
         }
@@ -691,7 +699,7 @@ mod tests {
     #[test]
     fn deletes() {
         // A state takes every statement naming it, and its id from class lists.
-        let src = "stateDiagram-v2\n    [*] --> A\n    A --> B\n    A : desc\n    note left of A : n\n    class A,B hot\n    class A cold\n    B --> [*]\n";
+        let src = "stateDiagram-v2\n    [*] --> A\n    A --> B\n    A : desc\n    note left of A : n\n    class A,B hot\n    class A cold\n    click A \"x\"\n    B --> [*]\n";
         assert_eq!(
             apply(src, delete(src, &["A"], &[])),
             "stateDiagram-v2\n    class B hot\n    B --> [*]\n"

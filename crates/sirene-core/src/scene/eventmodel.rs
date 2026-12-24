@@ -385,6 +385,7 @@ pub fn eventmodel(chart: &EventModel, metrics: &impl TextMetrics, theme: &Theme)
         height,
         background: theme.background,
         elements: dr.out,
+        links: Vec::new(),
     }
 }
 

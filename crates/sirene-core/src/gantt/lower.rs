@@ -68,6 +68,7 @@ pub(crate) fn lower_statements(
         }
     }
     let mut raws: Vec<Raw> = Vec::new();
+    let mut clicks = Vec::new();
     for stmt in root.children() {
         match stmt.kind() {
             TITLE_STMT => title = text_of(&stmt, TEXT).filter(|s| !s.is_empty()),
@@ -76,10 +77,7 @@ pub(crate) fn lower_statements(
                 tasks: Vec::new(),
             }),
             SETTING_STMT => setting(&mut g, &stmt, &mut diagnostics),
-            CLICK_STMT => diagnostics.push(Diagnostic::warning(
-                stmt.text_range(),
-                "`click` is not supported in gantt charts; ignoring it",
-            )),
+            CLICK_STMT => clicks.push(stmt),
             TASK_STMT => {
                 if g.sections.is_empty() {
                     g.sections.push(Section::default());
@@ -96,12 +94,14 @@ pub(crate) fn lower_statements(
         }
     }
     g.title = title;
+    let links = links(&clicks, &raws, &mut diagnostics);
     let dated = date_tasks(&g, &raws, &mut diagnostics);
     for ((raw, dates), stmt) in raws.into_iter().zip(dated).zip(task_stmts) {
         if let Some((start, end, drawn_end)) = dates {
             statements.push(stmt);
             g.sections[raw.section].tasks.push(Task {
                 name: raw.name,
+                link: raw.id.as_ref().and_then(|id| links.get(id).cloned()),
                 id: raw.id,
                 tags: raw.tags,
                 start,
@@ -112,6 +112,86 @@ pub(crate) fn lower_statements(
         }
     }
     (g, diagnostics, statements)
+}
+
+/// A `click` line (MGANTT-8).
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct ClickLine {
+    pub ids: Vec<String>,
+    url: Option<String>,
+    callback: bool,
+}
+
+/// Reads `click ID,ID href "URL"` and `click ID call FN(ARGS)`, which may be on one line in either
+/// order.
+pub(super) fn click(stmt: &SyntaxNode) -> Option<ClickLine> {
+    let text = text_of(stmt, TEXT)?;
+    let (ids, mut rest) = text.split_once(char::is_whitespace)?;
+    let mut out = ClickLine {
+        ids: ids.split(',').map(str::to_owned).collect(),
+        ..ClickLine::default()
+    };
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() || rest.starts_with("%%") {
+            break;
+        }
+        let (word, after) = rest.split_at_checked(4)?;
+        let after_space = after.trim_start();
+        if word.eq_ignore_ascii_case("href") {
+            let (url, tail) = after_space.strip_prefix('"')?.split_once('"')?;
+            out.url = Some(url.to_owned());
+            rest = tail;
+        } else if word.eq_ignore_ascii_case("call") && after_space.len() < after.len() {
+            let end = after_space
+                .find(|c: char| c == '(' || c.is_whitespace())
+                .unwrap_or(after_space.len());
+            let tail = &after_space[end..];
+            rest = match tail.strip_prefix('(') {
+                Some(args) => args.split_once(')')?.1,
+                None => tail,
+            };
+            out.callback = true;
+        } else {
+            return None;
+        }
+    }
+    (out.url.is_some() || out.callback).then_some(out)
+}
+
+/// The URL each task id links to (MGANTT-8).
+fn links(
+    clicks: &[SyntaxNode],
+    raws: &[Raw],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if clicks.is_empty() {
+        return out;
+    }
+    let known: HashSet<&str> = raws.iter().filter_map(|r| r.id.as_deref()).collect();
+    for stmt in clicks {
+        let mut warn = |message: String| {
+            diagnostics.push(Diagnostic::warning(stmt.text_range(), message));
+        };
+        let Some(line) = click(stmt) else {
+            warn("expected `href \"URL\"` after `click ID`; ignoring it".to_owned());
+            continue;
+        };
+        if line.callback {
+            warn("callbacks are not supported in gantt charts; ignoring it".to_owned());
+        }
+        for id in line.ids.iter().filter(|id| !known.contains(id.as_str())) {
+            warn(format!("`click` refers to unknown task `{id}`"));
+        }
+        if let Some(url) = line.url {
+            if let Some(message) = crate::scene::url_problem(&url) {
+                warn(message);
+            }
+            out.extend(line.ids.into_iter().map(|id| (id, url.clone())));
+        }
+    }
+    out
 }
 
 /// The `key: value` lines under `config:` `gantt:` in a frontmatter block (MGANTT-2).

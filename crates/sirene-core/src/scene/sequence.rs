@@ -1027,5 +1027,6 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         height: l.height,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }

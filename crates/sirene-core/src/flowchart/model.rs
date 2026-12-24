@@ -478,6 +478,16 @@ pub enum Click {
     Link { url: String, target: Option<String> },
 }
 
+impl Click {
+    /// The warning for a link whose URL is not drawn (DISPLA-14).
+    pub(crate) fn problem(&self) -> Option<String> {
+        match self {
+            Click::Link { url, .. } => crate::scene::url_problem(url),
+            Click::Callback { .. } => None,
+        }
+    }
+}
+
 /// One row of a compartment: cells aligned in columns across the section (LANGS-3).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

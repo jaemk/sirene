@@ -400,6 +400,7 @@ pub fn xychart(chart: &XyChart, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

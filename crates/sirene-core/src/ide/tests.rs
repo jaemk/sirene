@@ -605,8 +605,8 @@ fn mentions_in_every_statement() {
             "---\ntitle: x\n---\nclassDiagram\n  class <Foo> {\n    +int x\n  }\n  <Foo> <|-- Bar\n  note for <Foo> \"Foo is\"\n  style <Foo> fill:#f00\n  cssClass \"<Foo>,Bar\" x\n",
         ),
         (
-            "stateDiagram-v2\n  |s1 --> s2\n  note right of s1 : hi s1\n  class s1 big\n",
-            "stateDiagram-v2\n  <s1> --> s2\n  note right of <s1> : hi s1\n  class <s1> big\n",
+            "stateDiagram-v2\n  |s1 --> s2\n  note right of s1 : hi s1\n  class s1 big\n  click s1 \"s1\"\n",
+            "stateDiagram-v2\n  <s1> --> s2\n  note right of <s1> : hi s1\n  class <s1> big\n  click <s1> \"s1\"\n",
         ),
         (
             "erDiagram\n  |CUST ||--o{ ORD : has\n  style CUST fill:#f00\n",

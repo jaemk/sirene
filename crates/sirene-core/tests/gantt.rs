@@ -444,7 +444,7 @@ fn errors() {
             (Severity::Error, CIRCLE_F2),
             (
                 Severity::Warning,
-                "`click` is not supported in gantt charts; ignoring it"
+                "callbacks are not supported in gantt charts; ignoring it"
             ),
         ]
     );
@@ -456,6 +456,35 @@ fn errors() {
 const CIRCLE_F: &str = "`f` cannot be dated: its `after` and `until` tasks wait on each other";
 const CIRCLE_G: &str = "`g` cannot be dated: its `after` and `until` tasks wait on each other";
 const CIRCLE_F2: &str = "`f2` cannot be dated: its `after` and `until` tasks wait on each other";
+
+/// MGANTT-8: `click` lines that name no task or cannot be read are warnings.
+#[test]
+fn click_problems() {
+    let messages = |click: &str| -> Vec<String> {
+        let src = format!("gantt\n  T :a, 2014-01-01, 1d\n  {click}\n");
+        let found = diagram::lower(&src).diagnostics.into_iter();
+        found.map(|d| d.message).collect()
+    };
+    assert_eq!(
+        messages("click a,z href \"x\""),
+        ["`click` refers to unknown task `z`"]
+    );
+    assert!(messages("CLICK a HREF \"x\" %% why").is_empty());
+    for bad in [
+        "click a",
+        "click a href x",
+        "click a href \"x",
+        "click a call f(1",
+        "click a fn",
+        "click a h\u{e9}\u{e9}",
+    ] {
+        assert_eq!(
+            messages(bad),
+            ["expected `href \"URL\"` after `click ID`; ignoring it"],
+            "{bad}"
+        );
+    }
+}
 
 #[test]
 fn syntax_errors() {

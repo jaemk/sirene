@@ -10,12 +10,19 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - PlantUML sequence `box` groups nest: a `box` inside another is drawn inside it (`sequence::Group::parent`); it was a warning, and its participants stayed in the outer one.
 - PlantUML `<<junction>>` states are drawn as a filled circle; they were plain states with a warning.
+- Mermaid links are links in SVG output, with their tooltip and target: `click` in flowcharts, class, state, and Gantt diagrams, and `link` in class diagrams. Only relative, `http`, `https`, `mailto`, and `tel` URLs are written; any other is a warning. In state and Gantt diagrams `click` was a warning.
+- `sirene-core`: `scene::Scene::links`, `scene::Link`, and `gantt::Task::link`.
 
 ### Changed
 
 - A Mermaid Gantt task that starts with `until ID` says that `until` can only be an end; it was reported as an unreadable date.
 - The minimum Rust version of `sirene` and `sirene-gui` is 1.100, which GPUI Kit 1.1 needs. `sirene-core` stays at 1.92.
 - The window is built on GPUI Kit 1.1, and PNGs on `resvg` 0.49.
+- A Mermaid class link without a target has the target `_blank`, as in Mermaid, and `click A "url"` is a link; it was a callback.
+
+### Removed
+
+- `sirene-core`: `markdown::mermaid_blocks`, deprecated in 0.12.0. Use `markdown::diagram_blocks`.
 
 ## [0.12.0] - 2026-12-22
 

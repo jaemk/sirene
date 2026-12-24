@@ -1011,6 +1011,7 @@ impl Lower {
                 end,
                 drawn_end: end,
                 colors: task.colors.clone(),
+                link: None,
             });
         }
         // Day numbers need a tick per day at least: the automatic ticks of a short chart are

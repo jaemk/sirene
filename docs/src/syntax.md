@@ -149,9 +149,30 @@ Nodes read `shape` and `label`;
 edges read `animate`, `animation`, and `curve`, and `linkStyle` reads `interpolate`. Those four
 are parsed but not drawn. Other keys are kept but have no effect.
 
-## Click and accessibility
+## Links
 
-`click`, `accTitle`, and `accDescr` are parsed and checked; `click` has no effect in the editor.
+`click` makes a node a link in SVG output, with an optional tooltip and target:
+
+```
+flowchart LR
+  A[Docs] --> B[Source]
+  click A "https://example.com/docs" "Read the docs"
+  click B href "https://example.com/src" _blank
+```
+
+[Class](class.md), [state](state.md), and [Gantt](gantt.md) diagrams have links too.
+
+- A URL is relative, or starts with `http:`, `https:`, `mailto:`, or `tel:`. Any other, such as
+  `javascript:`, is a warning, and the node is drawn without a link.
+- A link opens in the same tab unless its target is `_blank`. In class and state diagrams it opens
+  in a new tab unless it names another target.
+- Links work where the SVG is part of the page or opened by itself. A browser follows no links
+  inside an `<img>`, and PNGs have none.
+- Callbacks (`click A call fn()`) are read and have no effect.
+
+## Accessibility
+
+`accTitle` and `accDescr` are parsed and checked.
 
 ## Errors
 

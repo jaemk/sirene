@@ -7,8 +7,8 @@ use rowan::TextRange;
 use super::shown;
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
-    Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke, Style,
-    Subgraph,
+    Arrow, ClassDef, Click, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke,
+    Style, Subgraph,
 };
 use crate::flowchart::{formula, text};
 use crate::syntax::SyntaxKind::{self, *};
@@ -79,6 +79,8 @@ struct Lowerer {
     described: HashSet<String>,
     /// `class`, `style`, and `:::` statements, applied once every state exists.
     styling: Vec<(String, Styling, TextRange)>,
+    /// The text after each `click`, applied once every state exists.
+    clicks: Vec<(String, TextRange)>,
     /// The source range of each edge, for the region check.
     edge_ranges: Vec<TextRange>,
     /// The index in `chart.classes` of each `classDef` name.
@@ -233,10 +235,10 @@ impl Lowerer {
                 STYLE_STMT => self.style(stmt),
                 ACC_TITLE_STMT => self.chart.acc_title = text_of(stmt, ACC_TEXT),
                 ACC_DESCR_STMT => self.chart.acc_descr = text_of(stmt, ACC_TEXT),
-                CLICK_STMT => self.warning(
-                    stmt.text_range(),
-                    "`click` is not supported in state diagrams; ignoring it",
-                ),
+                CLICK_STMT => {
+                    let text = text_of(stmt, TEXT).unwrap_or_default();
+                    self.clicks.push((text, stmt.text_range()));
+                }
                 _ => {}
             }
         }
@@ -581,7 +583,39 @@ impl Lowerer {
         out
     }
 
+    /// `click s "url" "tooltip"` or `click s href "url"` (MSTATE-5).
+    fn click(&mut self, text: &str, range: TextRange) {
+        let Some((id, click, tooltip)) = text::click("click", text) else {
+            self.warning(
+                range,
+                "expected a state and a link after `click`; ignoring it",
+            );
+            return;
+        };
+        let message = if matches!(click, Click::Callback { .. }) {
+            Some("callbacks are not supported in state diagrams; ignoring it".to_owned())
+        } else if let Some(&i) = self.node_index.get(&id) {
+            let problem = click.problem();
+            let node = &mut self.chart.nodes[i];
+            node.click = Some(click);
+            node.tooltip = tooltip;
+            problem
+        } else if self.subgraph_index.contains_key(&id) {
+            Some(format!(
+                "`{id}` is a composite state, which takes no link; ignoring it"
+            ))
+        } else {
+            Some(format!("`click` refers to unknown state `{id}`"))
+        };
+        if let Some(message) = message {
+            self.warning(range, message);
+        }
+    }
+
     fn finish(mut self) -> (Flowchart, Vec<Diagnostic>) {
+        for (text, range) in std::mem::take(&mut self.clicks) {
+            self.click(&text, range);
+        }
         for (id, styling, range) in std::mem::take(&mut self.styling) {
             let (classes, styles) = if let Some(&i) = self.node_index.get(&id) {
                 let n = &mut self.chart.nodes[i];

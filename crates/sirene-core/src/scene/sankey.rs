@@ -207,6 +207,7 @@ pub fn sankey(sankey: &Sankey, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

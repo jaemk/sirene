@@ -524,6 +524,7 @@ pub fn ishikawa(chart: &Ishikawa, metrics: &impl TextMetrics, theme: &Theme) -> 
         height: d.max.y - d.min.y + 2.0 * PADDING + title_h,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

@@ -245,5 +245,8 @@ A source that crashes the module returns `ok: false` and the next call starts a 
 --features png`); the released module does not include it. `ascii` and `text` fail for a Visio drawing,
 which has no text form.
 
+[Links](syntax.md#links) in a diagram work when `r.output` is inserted in the page, and not in the
+images `renderAll` makes. Only relative, `http`, `https`, `mailto`, and `tel` URLs are written.
+
 A page with a Content Security Policy needs `script-src 'wasm-unsafe-eval'` to compile the
 module and `img-src data:` for `renderAll`'s images.

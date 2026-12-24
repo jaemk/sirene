@@ -434,12 +434,6 @@ fn closes(line: &str, c: char, len: usize) -> bool {
     run >= len && rest[run..].trim().is_empty()
 }
 
-/// The former name of [`diagram_blocks`].
-#[deprecated(since = "0.12.0", note = "use `diagram_blocks`")]
-pub fn mermaid_blocks(src: &str) -> Vec<Block> {
-    diagram_blocks(src)
-}
-
 /// The diagram blocks in `src` (see [`Block`]), in order. Other fenced blocks are skipped whole,
 /// so a diagram fence inside one is not a block.
 pub fn diagram_blocks(src: &str) -> Vec<Block> {

@@ -6,7 +6,6 @@ expression: "stateDiagram-v2\n    state Split {\n        a --> b\n        --\n  
 8:5: warning: transitions between concurrent regions are not supported; ignoring `a --> d`
 9:5: warning: `<<history>>` states are not supported; drawing a plain state
 10:5: warning: floating notes are not supported; ignoring it
-11:5: warning: `click` is not supported in state diagrams; ignoring it
 12:5: warning: `--` separates regions only inside a composite state
 17:11: warning: unknown state `nowhere`
 

@@ -263,6 +263,7 @@ pub fn journey(journey: &Journey, metrics: &impl TextMetrics, theme: &Theme) -> 
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

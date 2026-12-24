@@ -29,6 +29,7 @@ pub fn equation(equation: &Equation, metrics: &impl TextMetrics, theme: &Theme) 
                 style: TextStyle::default(),
             },
         }],
+        links: Vec::new(),
     }
 }
 
@@ -86,6 +87,7 @@ fn formula(equation: &Equation, theme: &Theme) -> Option<Scene> {
         height: y1 - y0 + 2.0 * MARGIN,
         background: theme.background,
         elements: Vec::new(),
+        links: Vec::new(),
     };
     let origin = Pt::new(MARGIN - x0, MARGIN - y0 + ascent);
     f.draw_into(&mut scene, Owner::Diagram, origin, size, theme.text);

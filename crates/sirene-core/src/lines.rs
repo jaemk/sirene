@@ -961,7 +961,7 @@ impl<'a> Base<'a> {
         self.finish();
     }
 
-    /// `click ...`, kept as text for the lowering to report.
+    /// `click ...`, kept as text for the lowering to read.
     pub fn click(&mut self) {
         self.start(CLICK_STMT);
         self.token(CLICK_KW, 5);

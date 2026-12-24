@@ -6,7 +6,7 @@ reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
 
 ```toml
 [dependencies]
-sirene-core = { version = "0.12", features = ["png"] }  # `png` only for PNG output
+sirene-core = { version = "0.13", features = ["png"] }  # `png` only for PNG output
 ```
 
 Features: `math` (default) typesets formulas with embedded KaTeX fonts (without it a formula is
@@ -55,7 +55,8 @@ fn main() -> sirene_core::Result<()> {
   diagnostics have empty ranges.
 - A diagram's own `theme` and `themeVariables` apply over the theme passed in.
 - `Lowered::scene` gives the display list for other renderers, with text measured by any
-  `scene::TextMetrics`.
+  `scene::TextMetrics`. `Scene::links` has the URLs as the source writes them, also those
+  `svg` leaves out, such as `javascript:...`; check them before use.
 - `scene::png` (feature `png`) draws text with embedded Noto Sans faces, so images are the same
   on every machine. Characters those lack are drawn in an installed font;
   `scene::png::missing_glyphs` lists the ones no font has.

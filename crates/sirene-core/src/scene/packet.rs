@@ -310,6 +310,7 @@ pub fn packet(packet: &Packet, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         height,
         background: theme.background,
         elements: p.elements,
+        links: Vec::new(),
     }
 }
 

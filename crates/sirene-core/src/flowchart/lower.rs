@@ -1118,10 +1118,14 @@ impl Lowerer {
         let id = &toks[1];
         match self.node_index.get(id.text()) {
             Some(&i) => {
+                let problem = click.problem();
                 let node = &mut self.chart.nodes[i];
                 node.click = Some(click);
                 if tooltip.is_some() {
                     node.tooltip = tooltip;
+                }
+                if let Some(message) = problem {
+                    self.warning(toks[tooltip_from - 1].text_range(), message);
                 }
             }
             None => self.warning(

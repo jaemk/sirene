@@ -1312,6 +1312,7 @@ pub(crate) fn draw(visio: &Visio, metrics: &impl TextMetrics) -> Result<Drawn> {
             height: (page_h * PX) as f32,
             background: Color::rgb(0xffffff),
             elements: d.elements,
+            links: Vec::new(),
         },
         warnings: d.warnings,
     })

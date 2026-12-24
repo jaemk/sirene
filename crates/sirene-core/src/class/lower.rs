@@ -7,8 +7,8 @@ use rowan::TextRange;
 use super::parser::opens;
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
-    Arrow, ClassDef, Click, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Row, Shape,
-    Stroke, Style, Subgraph,
+    Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Row, Shape, Stroke,
+    Style, Subgraph,
 };
 use crate::flowchart::{formula, text};
 use crate::syntax::SyntaxKind::{self, *};
@@ -60,108 +60,6 @@ fn generics(s: &str) -> String {
         }
     }
     out
-}
-
-/// The pieces after a class id in a `click` line: `"strings"` (unquoted) and bare words.
-fn click_pieces(s: &str) -> Vec<(bool, &str)> {
-    let mut out = Vec::new();
-    let mut r = s.trim_start();
-    while !r.is_empty() {
-        if let Some(body) = r.strip_prefix('"') {
-            let end = body.find('"').unwrap_or(body.len());
-            out.push((true, &body[..end]));
-            r = body.get(end + 1..).unwrap_or("");
-        } else {
-            let end = r.find(char::is_whitespace).unwrap_or(r.len());
-            out.push((false, &r[..end]));
-            r = &r[end..];
-        }
-        r = r.trim_start();
-    }
-    out
-}
-
-/// The class id, action, and tooltip of a `click`, `link`, or `callback` line (MCLASS-6).
-fn parse_click(kw: &str, s: &str) -> Option<(String, Click, Option<String>)> {
-    let s = s.trim();
-    let (id, rest) = match s.strip_prefix('`') {
-        Some(t) => {
-            let end = t.find('`')?;
-            (&t[..end], &t[end + 1..])
-        }
-        None => s.split_at(s.find(char::is_whitespace).unwrap_or(s.len())),
-    };
-    if id.is_empty() {
-        return None;
-    }
-    let rest = rest.trim_start();
-    let first_word = rest.split_whitespace().next().unwrap_or("");
-    let link = |rest: &str| {
-        let pieces = click_pieces(rest);
-        let (true, url) = *pieces.first()? else {
-            return None;
-        };
-        let tooltip = pieces.iter().skip(1).find(|p| p.0).map(|p| p.1.to_owned());
-        let target = pieces
-            .iter()
-            .skip(1)
-            .find(|p| !p.0 && p.1.starts_with('_'))
-            .map(|p| p.1.to_owned());
-        Some((
-            Click::Link {
-                url: url.to_owned(),
-                target,
-            },
-            tooltip,
-        ))
-    };
-    let (click, tooltip) = match kw {
-        "link" => link(rest)?,
-        "callback" => {
-            let pieces = click_pieces(rest);
-            let (true, name) = *pieces.first()? else {
-                return None;
-            };
-            let tooltip = pieces.get(1).filter(|p| p.0).map(|p| p.1.to_owned());
-            let click = Click::Callback {
-                name: name.to_owned(),
-                args: Vec::new(),
-            };
-            (click, tooltip)
-        }
-        _ if first_word.eq_ignore_ascii_case("href") => link(&rest[4..])?,
-        _ => {
-            // `call fn(args)` or a bare `fn`, then an optional tooltip.
-            let call = rest
-                .get(..4)
-                .is_some_and(|w| w.eq_ignore_ascii_case("call"))
-                && first_word.len() == 4;
-            let r = if call { rest[4..].trim_start() } else { rest };
-            let name_end = r
-                .find(|c: char| c == '(' || c.is_whitespace())
-                .unwrap_or(r.len());
-            let (name, mut after) = r.split_at(name_end);
-            if name.is_empty() {
-                return None;
-            }
-            let mut args = Vec::new();
-            if let Some(inner) = after.strip_prefix('(') {
-                let close = inner.rfind(')')?;
-                args = text::callback_args(&inner[..close]);
-                after = &inner[close + 1..];
-            }
-            let tooltip = click_pieces(after)
-                .into_iter()
-                .find(|p| p.0)
-                .map(|p| p.1.to_owned());
-            let click = Click::Callback {
-                name: name.to_owned(),
-                args,
-            };
-            (click, tooltip)
-        }
-    };
-    Some((id.to_owned(), click, tooltip))
 }
 
 /// A class id without the backticks around it.
@@ -381,7 +279,7 @@ impl Lowerer {
     fn click(&mut self, stmt: &SyntaxNode) {
         let kw = text_of(stmt, CLICK_KW).unwrap_or_default();
         let rest = text_of(stmt, TEXT).unwrap_or_default();
-        let Some((id, click, tooltip)) = parse_click(&kw.to_ascii_lowercase(), &rest) else {
+        let Some((id, click, tooltip)) = text::click(&kw.to_ascii_lowercase(), &rest) else {
             self.warning(
                 stmt.text_range(),
                 format!("expected a class and a link or callback after `{kw}`; ignoring it"),
@@ -390,10 +288,14 @@ impl Lowerer {
         };
         match self.node_index.get(&id) {
             Some(&i) => {
+                let problem = click.problem();
                 let node = &mut self.chart.nodes[i];
                 node.click = Some(click);
                 if tooltip.is_some() {
                     node.tooltip = tooltip;
+                }
+                if let Some(message) = problem {
+                    self.warning(stmt.text_range(), message);
                 }
             }
             None => self.warning(

@@ -575,6 +575,7 @@ pub fn timeline(timeline: &Timeline, metrics: &impl TextMetrics, theme: &Theme) 
         height,
         background: theme.background,
         elements,
+        links: Vec::new(),
     }
 }
 

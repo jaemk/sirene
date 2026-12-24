@@ -14,7 +14,6 @@ expression: "gantt\n    dateFormat YYYY-MM-DD\n    tickInterval 1year\n    weekd
 13:5: error: expected at most an id, a start, and an end
 14:5: error: `H` cannot be dated: its `after` and `until` tasks wait on each other
 15:5: error: `I` cannot be dated: its `after` and `until` tasks wait on each other
-16:5: warning: `click` is not supported in gantt charts; ignoring it
 17:5: error: expected a task (`name : dates`) or a setting
 
 A  ██████████████████████████████
