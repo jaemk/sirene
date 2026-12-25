@@ -126,6 +126,14 @@ impl Rule {
     }
 }
 
+/// A cell of a table row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Cell {
+    pub runs: Vec<Run>,
+    /// The background as written, the cell's own (`|<#pink> a |`) or its row's (`<#pink>|a|b|`).
+    pub back: Option<String>,
+}
+
 /// A line of a decoration read as Creole: a rule, a row of table cells, or text runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
@@ -133,7 +141,7 @@ pub struct Line {
     pub runs: Vec<Run>,
     pub rule: Option<Rule>,
     /// The cells of a table row `|a|b|`; a `|=` cell is a bold heading. Empty for other lines.
-    pub cells: Vec<Vec<Run>>,
+    pub cells: Vec<Cell>,
 }
 
 /// Reads the source `lines` as Creole lines. A list line is `*` or `#` (repeated for a deeper
@@ -188,8 +196,27 @@ pub(crate) fn rule(line: &str) -> Option<Rule> {
     }
 }
 
+/// The background that `<#color>` at the start of `s` sets, and the text after it. A second
+/// color (`<#white,#red>`) is the border's, which is not drawn.
+fn cell_color(s: &str) -> Option<(&str, &str)> {
+    let (tag, rest) = s.strip_prefix("<#")?.split_once('>')?;
+    let (back, border) = tag.split_once(',').unwrap_or((tag, "x"));
+    let word = |w: &str| !w.is_empty() && w.chars().all(char::is_alphanumeric);
+    (word(back) && word(border.trim_start_matches('#'))).then_some((back, rest))
+}
+
+/// Whether `line` is a table row: `|a|b|`, or one with its color first (`<#pink>|a|b|`).
+pub(crate) fn is_row(line: &str) -> bool {
+    let row = cell_color(line).map_or(line, |(_, rest)| rest);
+    row.len() > 2 && row.starts_with('|') && row.ends_with('|')
+}
+
 /// The cells of `|a|b|`, each a heading when it starts `=`.
-pub(crate) fn table_row(line: &str) -> Option<Vec<Vec<Run>>> {
+pub(crate) fn table_row(line: &str) -> Option<Vec<Cell>> {
+    let (row_color, line) = match cell_color(line) {
+        Some((back, rest)) => (Some(back), rest),
+        None => (None, line),
+    };
     let inner = line.strip_prefix('|')?;
     let inner = inner.strip_suffix('|').unwrap_or(inner);
     // A `|` inside a formula (`|x|`) is the formula's.
@@ -198,9 +225,17 @@ pub(crate) fn table_row(line: &str) -> Option<Vec<Vec<Run>>> {
     let mut from = 0;
     let mut cut = |end: usize, next: usize| {
         let cell = inner[from..end].trim();
-        cells.push(match cell.strip_prefix('=') {
-            Some(head) => creole::styled(head.trim(), true),
-            None => creole::styled(cell, false),
+        let (cell, heading) = match cell.strip_prefix('=') {
+            Some(head) => (head.trim(), true),
+            None => (cell, false),
+        };
+        let (own, cell) = match cell_color(cell) {
+            Some((back, rest)) => (Some(back), rest.trim()),
+            None => (None, cell),
+        };
+        cells.push(Cell {
+            runs: creole::styled(cell, heading),
+            back: own.or(row_color).map(str::to_owned),
         });
         from = next;
     };
@@ -450,13 +485,46 @@ mod tests {
             "| a | <latex>|x|</latex> |".into(),
         ]);
         assert_eq!(l[0].cells.len(), 2);
-        assert!(l[0].cells[0][0].span.bold);
-        assert_eq!(l[0].cells[1][0].span.text, "Qty");
+        assert!(l[0].cells[0].runs[0].span.bold);
+        assert_eq!(l[0].cells[1].runs[0].span.text, "Qty");
         assert_eq!(l[1].cells.len(), 2);
-        assert_eq!(l[1].cells[0][0].span.text, "a");
+        assert_eq!(l[1].cells[0].runs[0].span.text, "a");
         // The bars of the formula are not cell breaks.
-        assert!(l[1].cells[1][0].span.text.contains("|x|"));
+        assert!(l[1].cells[1].runs[0].span.text.contains("|x|"));
         assert!(l[0].runs.is_empty());
+    }
+
+    #[test]
+    fn cells_and_rows_have_colors() {
+        let row = |line: &str| -> Vec<(String, Option<String>)> {
+            (table_row(line).unwrap_or_default().into_iter())
+                .map(|c| (c.runs.iter().map(|r| &*r.span.text).collect(), c.back))
+                .collect()
+        };
+        let cell = |text: &str, back: Option<&str>| (text.to_owned(), back.map(str::to_owned));
+        assert_eq!(
+            row("|<#FF8080> red |<#green>green| none |"),
+            [
+                cell("red", Some("FF8080")),
+                cell("green", Some("green")),
+                cell("none", None)
+            ]
+        );
+        // A row's color is each cell's that has none of its own; the border's is left out.
+        assert_eq!(
+            row("<#yellow,#red>| a |<#pink> b |=<#blue> c |"),
+            [
+                cell("a", Some("yellow")),
+                cell("b", Some("pink")),
+                cell("c", Some("blue"))
+            ]
+        );
+        // Text that only looks like a color stays.
+        assert_eq!(
+            row("|<#> a |<#a b> c |"),
+            [cell("<#> a", None), cell("<#a b> c", None)]
+        );
+        assert!(is_row("<#pink>|a|b|") && is_row("|a|") && !is_row("<#pink> a") && !is_row("||"));
     }
 
     #[test]
@@ -464,7 +532,7 @@ mod tests {
         let row = table_row("|<math>|a|</math>| b |<latex>|c|</latex>|d|").unwrap_or_default();
         let texts: Vec<String> = row
             .iter()
-            .map(|c| c.iter().map(|r| r.span.text.as_str()).collect())
+            .map(|c| c.runs.iter().map(|r| r.span.text.as_str()).collect())
             .collect();
         assert_eq!(texts.len(), 4);
         assert!(texts[0].contains("|a|") && texts[2].contains("|c|"));

@@ -5,12 +5,11 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, id_of, keyword, name, stereotype};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{
-    Arrow, Edge, Flowchart, Label, Node, Note, Row, Shape, Stroke, Style, Subgraph,
-};
+use crate::flowchart::{Arrow, Edge, Flowchart, Label, Node, Note, Row, Shape, Stroke, Subgraph};
 use crate::lines::MAX_DEPTH;
 use crate::syntax::SyntaxNode;
 
@@ -186,6 +185,7 @@ fn member(raw: &str) -> (bool, Row) {
             cells: vec![t],
             italic,
             underline,
+            ..Row::default()
         },
     )
 }
@@ -461,16 +461,9 @@ impl Lower {
         };
         for part in rest.split_whitespace() {
             if part.starts_with('#') {
-                match lines::color(part) {
-                    Some(c) => self.chart.subgraphs[i].styles.push(Style {
-                        property: "fill".into(),
-                        value: c,
-                    }),
-                    None => self.warn(
-                        line.range_of(part),
-                        format!("unknown color `{part}`; drawing the default"),
-                    ),
-                }
+                let (spec, _) = inline::split(part);
+                let styles = inline::element(spec, line.range_of(spec), &mut self.d);
+                self.chart.subgraphs[i].styles.extend(styles);
             }
         }
         if line.text.ends_with('{') {
@@ -526,23 +519,10 @@ impl Lower {
             } else if let Some(r) = rest.strip_prefix("[[") {
                 rest = r.find("]]").map_or("", |e| r[e + 2..].trim_start());
             } else if rest.starts_with('#') {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let end = rest[..end].find('{').unwrap_or(end);
-                let spec = &rest[..end];
-                let fill = spec.split(';').next().unwrap_or(spec);
-                if !fill.starts_with("##") {
-                    match lines::color(fill) {
-                        Some(c) => self.chart.nodes[i].styles.push(Style {
-                            property: "fill".into(),
-                            value: c,
-                        }),
-                        None => self.warn(
-                            line.range_of(spec),
-                            format!("unknown color `{fill}`; drawing the default"),
-                        ),
-                    }
-                }
-                rest = rest[end..].trim_start();
+                let (spec, after) = inline::split(rest);
+                let styles = inline::element(spec, line.range_of(spec), &mut self.d);
+                self.chart.nodes[i].styles.extend(styles);
+                rest = after.trim_start();
             } else if let Some(r) = keyword(rest, "extends").or_else(|| keyword(rest, "implements"))
             {
                 let dotted = keyword(rest, "implements").is_some();
@@ -661,6 +641,7 @@ impl Lower {
                         cells: vec![title],
                         italic: true,
                         underline: false,
+                        ..Row::default()
                     })
                 });
                 sections.push(title.unwrap_or_default());

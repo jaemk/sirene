@@ -519,13 +519,12 @@ pub fn ishikawa(chart: &Ishikawa, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
         elements.push(e);
     }
-    Scene {
+    Scene::new(
         width,
-        height: d.max.y - d.min.y + 2.0 * PADDING + title_h,
-        background: theme.background,
+        d.max.y - d.min.y + 2.0 * PADDING + title_h,
+        theme.background,
         elements,
-        links: Vec::new(),
-    }
+    )
 }
 
 #[cfg(test)]

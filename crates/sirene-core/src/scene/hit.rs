@@ -229,16 +229,15 @@ mod tests {
             stroke: None,
             clip: Some(crate::scene::Rect::new(10.0, 0.0, 20.0, 30.0)),
         };
-        let s = Scene {
-            width: 100.0,
-            height: 100.0,
-            background: Theme::LIGHT.background,
-            elements: vec![crate::scene::Element {
+        let s = Scene::new(
+            100.0,
+            100.0,
+            Theme::LIGHT.background,
+            vec![crate::scene::Element {
                 owner: Owner::Node(0),
                 primitive: strip,
             }],
-            links: Vec::new(),
-        };
+        );
         assert_eq!(
             s.bounds(Owner::Node(0)),
             Some((Pt::new(10.0, 10.0), Pt::new(30.0, 12.0)))

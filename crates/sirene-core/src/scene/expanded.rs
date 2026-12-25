@@ -122,7 +122,7 @@ pub(super) fn size(shape: Shape, tw: f32, th: f32) -> (f32, f32) {
         Shape::Person => {
             let w = w0.max(100.0);
             let (head, _) = person_head(w);
-            (w, h0 + 2.0 * head * 0.73)
+            (w, h0 + 2.0 * head)
         }
         Shape::Bang => extent(&bang(tw + 40.0, th + 32.0)),
         Shape::Cloud => extent(&cloud(tw + PAD_Y, th + PAD_Y)),
@@ -246,8 +246,8 @@ pub(super) fn text_box(shape: Shape, b: BoxF) -> BoxF {
             ..b
         },
         Shape::Person => {
-            let (head, overlap) = person_head(b.w);
-            let top = b.y + 2.0 * head - overlap;
+            // Below the head, which reaches into the body.
+            let top = b.y + 2.0 * person_head(b.w).0;
             BoxF {
                 y: top,
                 h: b.bottom() - top,
@@ -824,6 +824,28 @@ mod tests {
                     "{shape:?}: {t:?}"
                 );
             }
+        }
+    }
+
+    /// The text of a person starts below the head, with as much room under it as before.
+    #[test]
+    fn a_persons_head_is_clear_of_the_text() {
+        for (w, h) in [(60.0, 20.0), (240.0, 100.0)] {
+            let (w, h1) = size(Shape::Person, w, h);
+            let b = BoxF {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h: h1,
+            };
+            let t = text_box(Shape::Person, b);
+            let top = t.y + (t.h - h) / 2.0;
+            let head = 2.0 * person_head(w).0;
+            assert!(top - head >= 5.0, "{w}x{h}: text at {top}, head to {head}");
+            assert!(
+                b.bottom() - (top + h) >= PAD_Y / 2.0 - 0.5,
+                "{w}x{h}: {t:?}"
+            );
         }
     }
 }

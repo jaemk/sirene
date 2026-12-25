@@ -728,6 +728,9 @@ pub(super) fn dot_attribute(name: &str) -> Option<&'static str> {
         "compound" => "Lets edges end at clusters, with `lhead` and `ltail`",
         "ordering" => "Keeps edges in input order: `out` or `in`",
         "group" => "Nodes of a group are kept in a straight line",
+        "xlabel" => "The text of an edge without a `label`",
+        "cluster" => "Whether a subgraph is a cluster whatever its name: `true` or `false`",
+        "peripheries" => "How many outlines: `2` for a double circle, `0` for none",
         "headlabel" => "Text at an edge's head",
         "taillabel" => "Text at an edge's tail",
         "arrowhead" => {

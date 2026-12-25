@@ -49,8 +49,22 @@ pub(super) fn document(
     // Text keeps its runs of spaces, as layout measured them.
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" \
-         viewBox=\"0 0 {w} {h}\" font-family=\"{font}\" xml:space=\"preserve\">\n"
+         viewBox=\"0 0 {w} {h}\" font-family=\"{font}\" xml:space=\"preserve\""
     );
+    let accessible = [
+        ("title", &scene.accessible.title),
+        ("desc", &scene.accessible.description),
+    ];
+    // Its text stays readable: `img` would hide it (DISPLA-15).
+    if accessible.iter().any(|(_, text)| text.is_some()) {
+        out.push_str(" role=\"graphics-document document\"");
+    }
+    out.push_str(">\n");
+    for (tag, text) in accessible {
+        if let Some(text) = text {
+            let _ = writeln!(out, "<{tag}>{}</{tag}>", escape(text));
+        }
+    }
     let (body, ids) = body(scene, links, markup);
     if ids.is_empty() {
         out.push_str(&body);
@@ -299,13 +313,7 @@ mod tests {
     }
 
     fn scene(elements: Vec<Element>) -> Scene {
-        Scene {
-            width: 10.0,
-            height: 10.0,
-            background: Color::rgb(0xffffff),
-            elements,
-            links: Vec::new(),
-        }
+        Scene::new(10.0, 10.0, Color::rgb(0xffffff), elements)
     }
 
     /// The id prefix of a drawing with clip paths.

@@ -49,6 +49,9 @@ mod xychart;
 
 use unicode_width::UnicodeWidthStr;
 
+use crate::flowchart::text::decode_entities;
+use crate::syntax::{SyntaxKind, SyntaxNode};
+
 // Each diagram type's painter, for sirene-gui and the tests; not part of the documented API.
 #[doc(hidden)]
 pub use self::{
@@ -330,6 +333,42 @@ impl Element {
     }
 }
 
+/// A drawing's name and description for assistive technology, from a Mermaid diagram's
+/// `accTitle` and `accDescr` (DISPLA-15). SVG output has them; they are not drawn.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Accessible {
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+impl Accessible {
+    /// The last `accTitle` and `accDescr` statements of a Mermaid syntax tree, with entity codes
+    /// decoded and the lines of a block trimmed. Empty text is none.
+    pub(crate) fn from_syntax(root: &SyntaxNode) -> Accessible {
+        let mut out = Accessible::default();
+        for stmt in root.descendants() {
+            let field = match stmt.kind() {
+                SyntaxKind::ACC_TITLE_STMT => &mut out.title,
+                SyntaxKind::ACC_DESCR_STMT => &mut out.description,
+                _ => continue,
+            };
+            let text = crate::edits::token(&stmt, SyntaxKind::ACC_TEXT)
+                .map(|t| {
+                    t.text()
+                        .lines()
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let text = text.trim();
+            *field = (!text.is_empty()).then(|| decode_entities(text));
+        }
+        out
+    }
+}
+
 /// A drawing: primitives in paint order on a background (DISPLA-1).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
@@ -340,10 +379,12 @@ pub struct Scene {
     pub elements: Vec<Element>,
     /// Links from the items drawn, at most one each (DISPLA-14).
     pub links: Vec<Link>,
+    /// What the drawing is called and shows, for assistive technology (DISPLA-15).
+    pub accessible: Accessible,
 }
 
 impl Scene {
-    /// A drawing without links.
+    /// A drawing without links or accessible text.
     pub fn new(width: f32, height: f32, background: Color, elements: Vec<Element>) -> Scene {
         Scene {
             width,
@@ -351,6 +392,7 @@ impl Scene {
             background,
             elements,
             links: Vec::new(),
+            accessible: Accessible::default(),
         }
     }
 }

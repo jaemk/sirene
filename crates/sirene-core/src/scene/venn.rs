@@ -346,13 +346,7 @@ pub fn venn(chart: &Venn, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         }
     }
     text_nodes(chart, &regions, &laid, metrics, theme, top, &mut elements);
-    Scene {
-        width: WIDTH,
-        height: HEIGHT,
-        background: theme.background,
-        elements,
-        links: Vec::new(),
-    }
+    Scene::new(WIDTH, HEIGHT, theme.background, elements)
 }
 
 /// Draws the `text` nodes of each region in a grid inside it, as Mermaid does.

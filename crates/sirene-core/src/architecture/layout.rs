@@ -323,16 +323,21 @@ impl<'a> Ctx<'a> {
         // Boxes in a row share a middle line, with the labels hanging below.
         let mut col_w = vec![0.0f64; cols.len()];
         let mut row_box = vec![0.0f64; rows.len()];
-        let mut row_label = vec![0.0f64; rows.len()];
+        // How far the row reaches below its middle line.
+        let mut row_below = vec![0.0f64; rows.len()];
         let index = |v: &[i32], x: i32| v.binary_search(&x).unwrap_or(0);
         for (&c, &(x, y)) in &at {
             let ((w, h), (lw, lh)) = sizes[&c];
             let (i, j) = (index(&cols, x), index(&rows, y));
             col_w[i] = col_w[i].max(w.max(lw));
             row_box[j] = row_box[j].max(h);
-            row_label[j] = row_label[j].max(lh);
+            row_below[j] = row_below[j].max(h / 2.0 + lh);
         }
-        let row_h: Vec<f64> = row_box.iter().zip(&row_label).map(|(b, l)| b + l).collect();
+        let row_h: Vec<f64> = row_box
+            .iter()
+            .zip(&row_below)
+            .map(|(b, below)| b / 2.0 + below)
+            .collect();
         // The gap after each column and row: wider where a label sits in it. A label goes on an
         // edge's longest run, which for an edge between neighboring columns (or rows) out of
         // facing sides lies in the gap between them.
@@ -776,6 +781,27 @@ mod tests {
         assert_eq!(c.x - b.right(), 4.0 + 3.0);
         assert_eq!(p.width, c.right() + 3.0);
         assert_eq!(p.edges[0].0, [(10.0, 5.0), (22.0, 5.0)]);
+    }
+
+    /// The label of a service beside a taller group takes no space below the group.
+    #[test]
+    fn rows_are_as_tall_as_their_items() {
+        let src = "architecture-beta\ngroup g\nservice a in g\nservice b in g\nservice c\n\
+                   a:B -- T:b\na:R -- L:c\n";
+        let Diagram::Architecture(a) = diagram::lower(src).diagram else {
+            panic!("not an architecture diagram")
+        };
+        let sizes = Sizes {
+            node: &|_| ((10.0, 10.0), (0.0, 2.0)),
+            title: &|_| (0.0, 2.0),
+            label: &|_| (0.0, 0.0),
+            gap_x: 4.0,
+            gap_y: 4.0,
+            pad: 1.0,
+        };
+        let p = layout(&a, &sizes);
+        assert!(p.nodes[2].bottom() + 2.0 < p.groups[0].bottom());
+        assert_eq!(p.height, p.groups[0].bottom());
     }
 
     #[test]

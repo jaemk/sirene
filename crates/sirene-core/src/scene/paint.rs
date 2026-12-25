@@ -6,8 +6,8 @@ use super::mathtext::{self, Formulas, Title, style_of};
 use super::shapes::{self, BoxF, Outline};
 use super::style::{self, Resolved};
 use super::{
-    Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle,
-    Theme,
+    Accessible, Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics,
+    TextStyle, Theme,
 };
 use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
@@ -430,7 +430,7 @@ const SECTION_PAD: f32 = 6.0;
 
 fn row_style(r: &Row) -> TextStyle {
     TextStyle {
-        bold: false,
+        bold: r.bold,
         italic: r.italic,
     }
 }
@@ -444,6 +444,7 @@ fn cell_runs(node: &Node, row: &Row, cell: &str) -> Option<Vec<Span>> {
     }
     let mut line = delim.runs(cell);
     for s in line.iter_mut().filter(|s| !s.math) {
+        s.bold |= row.bold;
         s.italic |= row.italic;
     }
     Some(line)
@@ -580,6 +581,8 @@ pub fn flowchart(
     metrics: &impl TextMetrics,
     theme: &Theme,
 ) -> crate::Result<Scene> {
+    let fonts = style::fonts(chart);
+    let chart = fonts.as_ref().unwrap_or(chart);
     // The formulas typeset to size the layout are the ones drawn.
     let px = Px::new(metrics, theme);
     let formulas = px.formulas.clone();
@@ -607,6 +610,15 @@ pub fn flowchart(
         l.owner = original(l.owner);
     }
     Ok(scene)
+}
+
+/// The box `b` with corners of `radius`, as far as it has room; 0 is square.
+fn corners(b: BoxF, radius: f32) -> Vec<Segment> {
+    if radius > 0.0 {
+        shapes::rounded(b, radius.min(b.h / 2.0).min(b.w / 2.0))
+    } else {
+        rect(b)
+    }
 }
 
 /// The links of `chart`'s nodes (DISPLA-14).
@@ -709,7 +721,8 @@ pub(super) fn draw_with(
             };
             p.path(
                 Owner::Cluster(i),
-                rect(b),
+                r.radius
+                    .map_or_else(|| rect(b), |radius| corners(b, radius)),
                 fill,
                 Some(stroke(&r, theme.cluster_stroke, 1.0, dash)),
             );
@@ -812,18 +825,7 @@ pub(super) fn draw_with(
         };
         let mut o = o;
         if let (Some(radius), Shape::Rect | Shape::Rounded) = (s.radius, n.shape) {
-            // A `roundCorner` setting: 0 is square.
-            let b = at(r);
-            o.body = if radius > 0.0 {
-                shapes::rounded(b, radius.min(b.h / 2.0).min(b.w / 2.0))
-            } else {
-                shapes::polygon(&[
-                    (b.x, b.y),
-                    (b.right(), b.y),
-                    (b.right(), b.bottom()),
-                    (b.x, b.bottom()),
-                ])
-            };
+            o.body = corners(at(r), radius);
         }
         if chart.agentflow && n.shape == Shape::Collapsed {
             // An agentflow collapsed flow is drawn like an open one: unfilled, rx 10, thin
@@ -947,6 +949,7 @@ pub(super) fn draw_with(
             background: theme.background,
             elements,
             links: links(chart),
+            accessible: Accessible::default(),
         },
         off,
     ))

@@ -24,7 +24,7 @@ the score and actors of the task it follows, or a score of 3 at the end.
 | `title text` | the title above; frontmatter `title` too |
 | `section name` | a colored box over its tasks |
 | `name: score: actor, actor` | a task box with a dot per actor, and a face below it for the score |
-| `accTitle`, `accDescr` | kept in the model |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 
 A score runs from 1 to 5 and may have a fraction. Faces sit lower for lower scores, and smile
 above 3, frown below 3, and are level at 3. Actors are listed with their colors at the left. In

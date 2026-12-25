@@ -8,7 +8,7 @@ use sirene_core::flowchart::Flowchart;
 use sirene_core::items::Items;
 use sirene_core::markdown::{Block, append_block, diagram_blocks, is_markdown};
 use sirene_core::mindmap::Mindmap;
-use sirene_core::scene::{Scene, TextMetrics, Theme};
+use sirene_core::scene::{Accessible, Scene, TextMetrics, Theme};
 use sirene_core::sequence::Sequence;
 use sirene_core::theme::ThemeConfig;
 use sirene_core::timeline::Timeline;
@@ -142,6 +142,8 @@ pub struct Document {
     /// The diagram's own theme settings: Mermaid's frontmatter and directives, or DOT's
     /// `bgcolor`.
     pub theme: ThemeConfig,
+    /// The diagram's `accTitle` and `accDescr`, for its SVG export (DISPLA-15).
+    accessible: Accessible,
     /// Why the file could not be read, when it could not.
     pub read_error: Option<Error>,
     /// Why the last save failed, until the next save or reload.
@@ -233,7 +235,7 @@ impl Document {
                 .map_or_else(Default::default, |b| (b.code.clone(), Some(b.lang))),
             None => (source.clone(), path.as_deref().and_then(Lang::of_path)),
         };
-        let (chart, other, problems, theme) = parse(&code, lang);
+        let (chart, other, problems, theme, accessible) = parse(&code, lang);
         Self {
             path,
             saved: source,
@@ -243,6 +245,7 @@ impl Document {
             other,
             problems,
             theme,
+            accessible,
             read_error: None,
             write_error: None,
             disk_changed: false,
@@ -418,10 +421,12 @@ impl Document {
     pub fn scene(&self, metrics: &impl TextMetrics, theme: &Theme) -> Result<Scene> {
         // The diagram's own theme settings win over the app's (MTHEME-1).
         let theme = &self.theme.apply(theme);
-        match &self.other {
+        let mut scene = match &self.other {
             Some(d) => d.scene(metrics, theme),
             None => sirene_core::scene::flowchart(&self.chart, metrics, theme),
-        }
+        }?;
+        scene.accessible = self.accessible.clone();
+        Ok(scene)
     }
 
     /// The text a save writes: the diagram's, or the whole Markdown file's.
@@ -459,7 +464,13 @@ impl Document {
         }
         md.block = i;
         self.source = block.code.clone();
-        (self.chart, self.other, self.problems, self.theme) = parse(&self.source, Some(block.lang));
+        (
+            self.chart,
+            self.other,
+            self.problems,
+            self.theme,
+            self.accessible,
+        ) = parse(&self.source, Some(block.lang));
         true
     }
 
@@ -578,7 +589,13 @@ impl Document {
             md.block = md.block.min(md.blocks.len().saturating_sub(1));
         }
         // Parsed after the block is placed, so a changed info string changes the language.
-        (self.chart, self.other, self.problems, self.theme) = parse(&source, self.lang());
+        (
+            self.chart,
+            self.other,
+            self.problems,
+            self.theme,
+            self.accessible,
+        ) = parse(&source, self.lang());
         self.source = source;
         true
     }
@@ -827,8 +844,13 @@ impl Document {
             Ok(()) => {
                 // The new file's extension may read the diagram as another language.
                 if next.lang() != lang {
-                    (next.chart, next.other, next.problems, next.theme) =
-                        parse(&next.source, next.lang());
+                    (
+                        next.chart,
+                        next.other,
+                        next.problems,
+                        next.theme,
+                        next.accessible,
+                    ) = parse(&next.source, next.lang());
                 }
                 *self = next;
             }
@@ -984,7 +1006,13 @@ fn fence_info(source: &str, lang: Option<Lang>) -> &'static str {
 fn parse(
     source: &str,
     lang: Option<Lang>,
-) -> (Flowchart, Option<Diagram>, Vec<Problem>, ThemeConfig) {
+) -> (
+    Flowchart,
+    Option<Diagram>,
+    Vec<Problem>,
+    ThemeConfig,
+    Accessible,
+) {
     let lowered = diagram::lower_as(source, lang);
     let lines = sirene_core::diagnostic::LineIndex::new(source);
     let problems = lowered
@@ -1001,10 +1029,11 @@ fn parse(
             }
         })
         .collect();
-    match lowered.diagram {
-        Diagram::Graph(chart) => (chart, None, problems, lowered.theme),
-        other => (Flowchart::default(), Some(other), problems, lowered.theme),
-    }
+    let (chart, other) = match lowered.diagram {
+        Diagram::Graph(chart) => (chart, None),
+        other => (Flowchart::default(), Some(other)),
+    };
+    (chart, other, problems, lowered.theme, lowered.accessible)
 }
 
 /// Writes `text` to a temporary file beside `path`, then renames it over `path`. A symlink is
@@ -1126,6 +1155,31 @@ pub(crate) mod testpkg;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DISPLA-15: the window's drawing has the document's accessible title and description, as
+    /// its SVG exports do, and they follow an edit.
+    #[test]
+    fn accessible_text_is_exported() {
+        let mut d = Document::untitled();
+        let draw = |d: &Document| {
+            let scene = d.scene(&sirene_core::scene::Approx, &Theme::LIGHT).unwrap();
+            sirene_core::scene::svg::write(&scene)
+        };
+        d.set_source(
+            "flowchart LR\naccTitle: Sign in\naccDescr: From form to session\na --> b\n".into(),
+        );
+        let svg = draw(&d);
+        assert!(svg.contains(">Sign in</title>"), "{svg}");
+        assert!(svg.contains(">From form to session</desc>"), "{svg}");
+        d.set_source("pie\naccTitle: Share\n\"a\" : 1\n".into());
+        let svg = draw(&d);
+        assert!(
+            svg.contains(">Share</title>") && !svg.contains("<desc"),
+            "{svg}"
+        );
+        d.set_source("pie\n\"a\" : 1\n".into());
+        assert!(!draw(&d).contains("<title"));
+    }
 
     /// VISIO-12: a `.vsdx` opens as a read-only drawing of its pages; it is never saved over.
     #[test]

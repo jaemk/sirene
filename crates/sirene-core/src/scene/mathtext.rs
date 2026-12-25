@@ -84,6 +84,7 @@ pub(super) fn tag_runs(text: &str, tags: bool) -> Option<Vec<Vec<Span>>> {
         text: text.to_owned(),
         markdown: false,
         delim: Delim::Latex,
+        ..Label::default()
     };
     (label.styled() || text.contains('\n')).then(|| label.runs())
 }
@@ -127,15 +128,12 @@ impl Title {
             return None;
         }
         let lines: Vec<Vec<Span>> = match delim {
-            Some(delim) => {
-                let markdown = false;
-                Label {
-                    text,
-                    markdown,
-                    delim,
-                }
-                .runs()
+            Some(delim) => Label {
+                text,
+                delim,
+                ..Label::default()
             }
+            .runs(),
             None => text.split('\n').map(|l| vec![Span::plain(l)]).collect(),
         };
         let big = title_theme(theme);

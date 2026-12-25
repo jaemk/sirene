@@ -44,7 +44,8 @@ the two nodes `a` and `-1`, as in Graphviz.)
   when `rankdir` is LR or RL; in a top-down graph it is a warning and joins the node, as is a
   name the record or table lacks. An end clipped to a cluster (`lhead`, `ltail`) drops its
   record port. A port on a node statement is ignored.
-- A subgraph whose name starts with `cluster` (any case) is a cluster titled by its `label`,
+- A subgraph whose name starts with `cluster` (any case), or whose body sets `cluster` to true (a
+  boolean as for `constraint`), is a cluster titled by its `label`,
   nested as in the source; a node is a member of the innermost cluster it is mentioned in, and of
   the first of two clusters that do not nest. Other subgraphs only scope defaults. A cluster named
   as a node is renamed with a trailing `_`, since the graph model names both from one set. A
@@ -78,10 +79,13 @@ the two nodes `a` and `-1`, as in Graphviz.)
   empty is none, and another value is a warning. `group`: the edges between nodes of one
   nonempty group are kept straight before others (LAYOUT-6).
 - Cluster: `label`, `color` and `pencolor` (border), `bgcolor` (fill), `style=filled` (fills
-  with `fillcolor`, else `color`, else `bgcolor`, else light gray), `fontcolor`, and `style`.
+  with `fillcolor`, else `color`, else `bgcolor`, else light gray), `fontcolor`, and `style`
+  (as a node's; `rounded` is a corner radius of 16 pixels).
 - Node: `shape`, `style` (`filled`, `rounded`, `dashed`, `dotted`, `bold`, `invis`, `solid`),
   `color` (border, and fill when filled without `fillcolor`), `fillcolor` (with `filled`; light
-  gray by default), `fontcolor`, `penwidth`. Shapes are drawn as the nearest sirene shape: `box`,
+  gray by default), `fontcolor`, `penwidth`, `peripheries` (0 is no border, of a cluster too, and
+  2 and more a double circle for a circle or ellipse; around another shape it is a warning).
+  Shapes are drawn as the nearest sirene shape: `box`,
   `rect`, `rectangle`, `square`, `Msquare` a box; `ellipse`, `oval`, `egg` an ellipse (the
   default); `circle`, `Mcircle`, `doublecircle`; `point` a dot without a label; `diamond`,
   `Mdiamond`; `plaintext`, `plain`, `none`, `underline` text alone; `cylinder`; `hexagon` (also
@@ -98,7 +102,8 @@ the two nodes `a` and `-1`, as in Graphviz.)
   labels center every line. A record of one centered field is an ordinary box. In text, field
   borders are drawn as rules between the cells. Tests: `flowchart/record.rs`, and `records`,
   `record_ports`, and `aligned_lines` in `tests/dot.rs`.
-- Edge: `label`, `headlabel`, `taillabel` (end labels), `style` (`dashed` and `dotted` dashed,
+- Edge: `label`, or `xlabel` without one (with both, `xlabel` is a warning), `headlabel`,
+  `taillabel` (end labels), `style` (`dashed` and `dotted` dashed,
   `bold` thick, `invis`), `color`, `fontcolor`, `penwidth` (drawn up to 32px, DISPLA-6), `dir`,
   `minlen` (rounded, 0 to 10), `constraint` (`true`, `yes`, `false`, `no` in any case, or an
   integer, nonzero for true; another value is a warning and reads as true), `lhead` and
@@ -129,15 +134,18 @@ the two nodes `a` and `-1`, as in Graphviz.)
   TeX, and `\\` is a TeX row break. A record's field splits at `{`, `}`, `|`, and `<` first, so a
   formula there writes them with a backslash (`\{`). A formula that does not typeset is one
   error on its body; with the `math` feature off each is one warning. `<latex>` and `<math>`
-  are not read (a DOT label is not Creole, PCREO-3). `xlabel` is not drawn (an attribute
-  warning), so it takes none.
+  are not read (a DOT label is not Creole, PCREO-3).
 
-Any other attribute is a warning, once per name and kind per file (LANGS-6); layout attributes
-sirene does not read (`overlap`, `splines`, `nodesep`), font attributes, and `width` and `height`
-are among them. Attributes that would change nothing here are ignored without one: links, names,
+Any other attribute is a warning, once per name and kind per file (LANGS-6): a name Graphviz does
+not have, and one whose loss changes what the drawing says (`image`, a node's `xlabel`, `layer`,
+`clusterrank`, `rotate`, `labelfontcolor`, ...). Attributes a drawing without them has the same
+content as are ignored without one, since other tools write them into every file: links, names,
 and tooltips (`URL`, `href`, `id`, `class`, `comment`, `tooltip`, ...), output pages and scale
-(`size`, `ratio`, `page`, `dpi`, a graph's `margin`, ...), and the results of a layout run
-(`pos`, `bb`, `lp`, `rects`, `_draw_`, ...). Also a warning is an unknown shape (drawn as an ellipse), arrow (drawn as `normal`), or style
+(`size`, `ratio`, `page`, `dpi`, `margin`, ...), the results of a layout run (`pos`, `bb`, `lp`,
+`rects`, `_draw_`, ...), fonts and sizes (`fontname`, `fontsize`, `width`, `height`, `arrowsize`,
+...), and what tunes Graphviz's layout (`splines`, `overlap`, `nodesep`, `weight`, `labelloc`, ...).
+Tests: `layout_attributes_are_quiet`, `peripheries`, `edge_xlabels`, and `clusters_by_attribute` in
+`tests/dot.rs`. Also a warning is an unknown shape (drawn as an ellipse), arrow (drawn as `normal`), or style
 word.
 
 ## DOT-4 Not drawn

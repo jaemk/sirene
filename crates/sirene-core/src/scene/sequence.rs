@@ -977,11 +977,5 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         let at = (width / 2.0, SPACING.margin);
         elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
-    Scene {
-        width,
-        height: l.height,
-        background: theme.background,
-        elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, l.height, theme.background, elements)
 }

@@ -123,6 +123,13 @@
     return JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.complete_ptr(), x.complete_len())));
   };
 
+  // The diagram's `accTitle`, which `svg` has as the root's title.
+  function accessibleTitle(svg) {
+    var title = /^<svg [^>]*>\s*<title>([^<]*)<\/title>/.exec(svg);
+    var chars = { lt: "<", gt: ">", quot: '"', amp: "&" };
+    return title && title[1].replace(/&(lt|gt|quot|amp);/g, function (_, name) { return chars[name]; });
+  }
+
   // The diagram blocks `renderAll` draws: Markdown renderers' `<pre><code class="language-X">`,
   // and mermaid.js's `<pre class="mermaid">` and `<div class="mermaid">`.
   var BLOCKS = [
@@ -166,7 +173,7 @@
       }
       var img = block.ownerDocument.createElement("img");
       img.className = "sirene-diagram";
-      img.alt = lang + " diagram";
+      img.alt = accessibleTitle(r.output) || lang + " diagram";
       img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(r.output);
       block.replaceWith(img);
       drawn++;

@@ -423,13 +423,7 @@ pub fn railroad(chart: &Railroad, metrics: &impl TextMetrics, theme: &Theme) -> 
     let mut elements = d.lines;
     elements.append(&mut d.boxes);
     elements.append(&mut names);
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, elements)
 }
 
 #[cfg(test)]

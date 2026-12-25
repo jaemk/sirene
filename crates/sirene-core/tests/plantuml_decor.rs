@@ -9,7 +9,7 @@ use sirene_core::Severity;
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::decor::{Banner, Decorations, HAlign, Legend, VAlign};
 use sirene_core::diagram::{self, Diagram};
-use sirene_core::scene::{Approx, Primitive, Scene, Segment, TextMetrics as _, Theme};
+use sirene_core::scene::{Approx, Color, Primitive, Scene, Segment, TextMetrics as _, Theme};
 
 fn fixture(dir: &str, name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -83,6 +83,45 @@ fn single_line_forms_have_the_documented_default_positions() {
     assert_eq!(d.footer, banner(&["F"], HAlign::Center));
     assert_eq!(d.caption, banner(&["C"], HAlign::Center));
     assert_eq!(d.legend, None);
+}
+
+/// PCREO-1: table cells and rows are filled with their color, and text on a color is black or
+/// white, whichever reads on it, in either theme.
+#[test]
+fn table_cells_have_colors() {
+    let src = wrap("legend\n|= Name |= State |\n|<#navy> a | b |\n<#yellow>| c | d |\nend legend");
+    let d = diagram::lower(&src);
+    assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+    for theme in [&Theme::LIGHT, &Theme::DARK] {
+        let scene = d.diagram.scene(&Approx, theme).unwrap();
+        let fills = |hex: u32| {
+            (scene.elements.iter())
+                .filter(|e| {
+                    matches!(&e.primitive, Primitive::Path { fill: Some(c), .. } if *c == Color::rgb(hex))
+                })
+                .count()
+        };
+        assert_eq!((fills(0x000080), fills(0xffff00)), (1, 2));
+        let color = |s: &str| {
+            (scene.elements.iter())
+                .find_map(|e| match &e.primitive {
+                    Primitive::Text { text, color, .. } if text == s => Some(*color),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(color("a"), Color::rgb(0xffffff));
+        assert_eq!(color("b"), theme.text);
+        assert_eq!(
+            (color("c"), color("d")),
+            (Color::rgb(0x222222), Color::rgb(0x222222))
+        );
+    }
+    let text = ascii(&src, Charset::Ascii);
+    assert!(
+        text.contains("| a    | b     |") && text.contains("| c    | d     |"),
+        "{text}"
+    );
 }
 
 #[test]

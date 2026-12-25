@@ -43,6 +43,10 @@ pub struct Label {
     pub markdown: bool,
     /// The delimiters that make a formula in `text`.
     pub delim: Delim,
+    /// All of `text` is bold or italic, from its item's `font-weight` and `font-style`, set when
+    /// the label is drawn (DISPLA-6).
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
 }
 
 /// Shows `delim` only when it is not Mermaid's, so the debug text of Mermaid labels is as it was.
@@ -156,7 +160,7 @@ impl Label {
         Self {
             text: text.into(),
             markdown: false,
-            delim: Delim::Dollar,
+            ..Self::default()
         }
     }
 
@@ -204,6 +208,18 @@ impl Label {
     /// in Mermaid, with or without the `math` feature (without it, a formula run draws as its
     /// source). Without a formula, this is `spans()`.
     pub fn runs(&self) -> Vec<Vec<Span>> {
+        let mut lines = self.plain_runs();
+        if self.bold || self.italic {
+            for s in lines.iter_mut().flatten() {
+                s.bold |= self.bold;
+                s.italic |= self.italic;
+            }
+        }
+        lines
+    }
+
+    /// [`Label::runs`] without the item's font.
+    fn plain_runs(&self) -> Vec<Vec<Span>> {
         if !self.has_formula() {
             return self.spans();
         }
@@ -217,11 +233,11 @@ impl Label {
     }
 
     /// Whether [`runs`](Label::runs) differs from the text: some line holds a formula, or
-    /// PlantUML markup.
+    /// PlantUML markup, or its item's font is bold or italic.
     pub(crate) fn styled(&self) -> bool {
-        self.text
-            .split('\n')
-            .any(|line| self.delim.styled(&clean(line)))
+        self.bold
+            || self.italic
+            || (self.text.split('\n')).any(|line| self.delim.styled(&clean(line)))
     }
 
     /// Whether the lines are aligned at their left: PlantUML text with a list in it.
@@ -503,6 +519,7 @@ impl Click {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Row {
     pub cells: Vec<String>,
+    pub bold: bool,
     pub italic: bool,
     pub underline: bool,
 }

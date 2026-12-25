@@ -7,11 +7,12 @@
 //! size (a title at 1.2 times it) on lines one line height tall, or as tall as the formulas in
 //! them (LEMB-4).
 
+use super::git::ink;
 use super::mathtext::{self, Formulas};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, Theme, parse_color,
 };
-use crate::decor::{self, Decorated, HAlign, Rule, Run, VAlign};
+use crate::decor::{self, Cell, Decorated, HAlign, Rule, Run, VAlign};
 use crate::flowchart::Span;
 
 /// Space above and below each decoration, in pixels.
@@ -98,6 +99,7 @@ pub fn decorated(d: &Decorated, metrics: &impl TextMetrics, theme: &Theme) -> cr
         background: scene.background,
         elements: out,
         links: scene.links,
+        accessible: scene.accessible,
     })
 }
 
@@ -165,7 +167,7 @@ const CELL_Y: f32 = 2.0;
 enum Item {
     Text(Vec<Run>),
     Rule(Rule),
-    Table(Vec<Vec<Vec<Run>>>),
+    Table(Vec<Vec<Cell>>),
 }
 
 /// The lines of a block as items, the list marker of a line made the start of its text and
@@ -273,10 +275,10 @@ impl<M: TextMetrics + ?Sized> Ctx<'_, M> {
         }
     }
 
-    fn grid(&self, rows: &[Vec<Vec<Run>>]) -> Grid {
+    fn grid(&self, rows: &[Vec<Cell>]) -> Grid {
         let cells: Vec<Vec<Geo>> = rows
             .iter()
-            .map(|row| row.iter().map(|c| self.measure(c)).collect())
+            .map(|row| row.iter().map(|c| self.measure(&c.runs)).collect())
             .collect();
         let count = cells.iter().map(Vec::len).max().unwrap_or(0);
         let cols = (0..count)
@@ -292,14 +294,27 @@ impl<M: TextMetrics + ?Sized> Ctx<'_, M> {
         Grid { cols, rows, cells }
     }
 
-    /// Draws `runs`, measured as `g`, on a row from `(x, top)`.
-    fn draw(&self, runs: &[Run], g: Geo, x: f32, top: f32, out: &mut Vec<Primitive>) {
+    /// Draws `runs`, measured as `g`, on a row from `(x, top)`, over `fill` when they are in a
+    /// cell with a color. Text with a color behind it and none of its own is drawn to be read
+    /// on it, whatever the theme.
+    fn draw(
+        &self,
+        runs: &[Run],
+        g: Geo,
+        (x, top): (f32, f32),
+        fill: Option<Color>,
+        out: &mut Vec<Primitive>,
+    ) {
         let theme = self.theme;
         let baseline = top + g.above.unwrap_or(g.h / 2.0);
         let mut x = x;
         for run in runs {
             let size = self.size(run);
-            let color = color_of(run.color.as_deref(), theme);
+            let back = run.back.as_deref().and_then(named);
+            let color = match (&run.color, back.or(fill)) {
+                (None, Some(behind)) => ink(behind),
+                _ => color_of(run.color.as_deref(), theme),
+            };
             if let Some(f) = self.formulas.inline(&run.span) {
                 out.extend(f.place(Pt::new(x, baseline), size, color));
                 x += f.width * size;
@@ -312,7 +327,6 @@ impl<M: TextMetrics + ?Sized> Ctx<'_, M> {
             let style = mathtext::style_of(&run.span);
             let width = |t: &str| self.metrics.styled_width(t, size, style);
             let text = &run.span.text;
-            let back = run.back.as_deref().and_then(named);
             if let Some(fill) = back {
                 let half = theme.line_height * size / theme.font_size / 2.0;
                 out.push(rect(
@@ -435,7 +449,9 @@ fn text_block(
             HAlign::Right => w - own,
         };
         match (item, m) {
-            (Item::Text(runs), Laid::Text(g)) => cx.draw(runs, *g, x, top, &mut primitives),
+            (Item::Text(runs), Laid::Text(g)) => {
+                cx.draw(runs, *g, (x, top), None, &mut primitives);
+            }
             (Item::Rule(rule), _) => {
                 let y = top + height / 2.0;
                 let ink = theme.text;
@@ -460,10 +476,12 @@ fn text_block(
                             color: theme.cluster_stroke,
                             dash: None,
                         };
-                        primitives.push(rect(cx0, y, cw, rh, None, Some(border)));
+                        let fill = cell.back.as_deref().and_then(named);
+                        primitives.push(rect(cx0, y, cw, rh, fill, Some(border)));
                         let g = grid.cells[r][c];
                         let inner = y + (rh - g.h) / 2.0;
-                        cx.draw(cell, g, cx0 + CELL_X, inner, &mut primitives);
+                        let at = (cx0 + CELL_X, inner);
+                        cx.draw(&cell.runs, g, at, fill, &mut primitives);
                         cx0 += cw;
                     }
                     y += grid.rows[r];

@@ -114,11 +114,18 @@ linkStyle 0 stroke:#d33,stroke-width:3px
 linkStyle default stroke:#888
 ```
 
-These properties are drawn: `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, and `color`
-(text). Others are ignored. Colors may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`,
-`hsl()`, a CSS color name, `none`, or `transparent`. Declarations are split at commas, so
-separate a function's values by spaces, `style A fill:rgb(255 0 0)`, or escape its commas:
-`rgb(255\,0\,0)`. `\,` is a literal comma.
+These properties are drawn, and others, such as `font-size`, are ignored:
+
+| Property | Draws |
+| --- | --- |
+| `fill`, `stroke`, `color` | the shape's fill, its outline or line, and its text |
+| `stroke-width`, `stroke-dasharray` | the width and dashes of the outline or line |
+| `font-weight`, `font-style` | bold (`bold`, or 600 and up) and `italic` text |
+| `rx`, `ry` | the corner radius of a rectangle or subgraph; the last one given sets both |
+
+Colors may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()`, a CSS color name, `none`,
+or `transparent`. Declarations are split at commas, so separate a function's values by spaces,
+`style A fill:rgb(255 0 0)`, or escape its commas: `rgb(255\,0\,0)`. `\,` is a literal comma.
 
 Precedence, lowest first: `classDef default` (nodes) or `linkStyle default` (edges), then the
 item's classes in order, then its own `style` or `linkStyle`. A filled node without a `color`
@@ -145,9 +152,8 @@ B@{
 }
 ```
 
-Nodes read `shape` and `label`;
-edges read `animate`, `animation`, and `curve`, and `linkStyle` reads `interpolate`. Those four
-are parsed but not drawn. Other keys are kept but have no effect.
+Nodes read `shape` and `label`. Edges read `animate`, `animation`, and `curve`, and `linkStyle`
+reads `interpolate`; those four are parsed but not drawn. Other keys are kept but have no effect.
 
 ## Links
 
@@ -172,7 +178,22 @@ flowchart LR
 
 ## Accessibility
 
-`accTitle` and `accDescr` are parsed and checked.
+`accTitle` names the diagram for screen readers, and `accDescr` describes it:
+
+```
+flowchart LR
+  accTitle: How an order is paid
+  accDescr {
+    The checkout sends the order to the payment service,
+    which answers with a receipt.
+  }
+  Checkout --> Payment --> Receipt
+```
+
+SVG output has them as the root's `title` and `desc`, so a browser also shows the title as a tooltip.
+They are not drawn, and a PNG has neither. In an `<img>`, screen readers read its `alt` instead:
+[`renderAll`](embedding.md) fills it from `accTitle`. Every Mermaid type reads both, but for
+Ishikawa, kanban, mindmap, Sankey, Venn, and ZenUML diagrams, as in Mermaid.
 
 ## Errors
 

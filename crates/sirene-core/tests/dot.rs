@@ -977,24 +977,104 @@ fn records() {
 #[test]
 fn warnings() {
     let (c, d) = lowered(
-        "digraph {\n  splines=ortho; splines=line\n  { rank=same; a; b }\n  a:p -> b:s\n  a [label=<<i>x</i>>, shape=star2]\n  b [width=1, color=nope]\n  a -> b [arrowhead=zzz, weight=2]\n}\ndigraph two {}\n",
+        "digraph {\n  rotate=90; rotate=0\n  { rank=same; a; b }\n  a:p -> b:s\n  a [label=<<i>x</i>>, shape=star2]\n  b [image=x, color=nope]\n  a -> b [arrowhead=zzz, layer=2]\n}\ndigraph two {}\n",
     );
     let w = |s: &str| (Severity::Warning, s.to_owned());
     assert_eq!(
         d,
         [
-            w("the graph attribute `splines` is not supported; ignored"),
+            w("the graph attribute `rotate` is not supported; ignored"),
             w("`a` has no record port `p`; the edge joins the node"),
             w("HTML labels are drawn as their text"),
             w("the shape `star2` is not supported; drawn as an ellipse"),
-            w("the node attribute `width` is not supported; ignored"),
+            w("the node attribute `image` is not supported; ignored"),
             w("unknown color `nope`; ignored"),
             w("unknown arrow `zzz`; drawn as `normal`"),
-            w("the edge attribute `weight` is not supported; ignored"),
+            w("the edge attribute `layer` is not supported; ignored"),
             w("only the first graph in a file is drawn"),
         ]
     );
     assert_eq!(c.nodes[0].label.text, "x");
+}
+
+/// DOT-3: what tunes Graphviz's layout, sizes, and fonts is ignored without a warning, as other
+/// tools write it into every file.
+#[test]
+fn layout_attributes_are_quiet() {
+    let (c, d) = lowered(
+        r#"digraph {
+          graph [fontname="Helvetica", fontsize=12, nodesep=0.5, ranksep="1 equally", splines=ortho,
+                 overlap=false, layout=dot, newrank=true, concentrate=true, labelloc=t, margin=0]
+          node [fontname="Helvetica", fontsize=10, width=1.2, height=0.4, fixedsize=true, margin="0.1,0.1"]
+          edge [fontname="Helvetica", fontsize=9, arrowsize=0.7, weight=2, len=1.5, labeldistance=2]
+          a -> b
+        }"#,
+    );
+    assert_eq!(d, []);
+    assert_eq!(c.nodes.len(), 2);
+}
+
+/// DOT-3: `peripheries` is the double outline of a circle, and 0 no outline.
+#[test]
+fn peripheries() {
+    let (c, d) = lowered(
+        r#"digraph {
+          a [shape=circle, peripheries=2]
+          b [peripheries=1]
+          c [shape=box, peripheries=0, color=red, style=filled]
+          subgraph cluster_x { peripheries=0; bgcolor=gray; d }
+        }"#,
+    );
+    assert_eq!(d, []);
+    assert_eq!(c.nodes[0].shape, Shape::DoubleCircle);
+    assert_eq!(c.nodes[1].shape, Shape::Ellipse);
+    assert_eq!(style(&c.nodes[2].styles, "stroke"), Some("none"));
+    assert_eq!(style(&c.nodes[2].styles, "fill"), Some("#ff0000"));
+    assert_eq!(style(&c.subgraphs[0].styles, "stroke"), Some("none"));
+    let (_, d) = lowered("digraph { a [shape=box, peripheries=2] }");
+    assert_eq!(d.len(), 1, "{d:?}");
+}
+
+/// DOT-3: an edge without a `label` has its `xlabel`, which Graphviz's orthogonal edges need.
+#[test]
+fn edge_xlabels() {
+    let (c, d) = lowered("digraph { splines=ortho; a -> b [xlabel=\"one\\ntwo\"] }");
+    assert_eq!(d, []);
+    assert_eq!(c.edges[0].label.as_ref().unwrap().text, "one\ntwo");
+    let (c, d) = lowered("digraph { a -> b [xlabel=x, label=l] }");
+    assert_eq!(c.edges[0].label.as_ref().unwrap().text, "l");
+    assert_eq!(
+        d,
+        [(
+            Severity::Warning,
+            "an edge with a `label` is drawn without its `xlabel`".to_owned()
+        )]
+    );
+}
+
+/// DOT-2: `cluster=true` makes a cluster of a subgraph with any name, or none.
+#[test]
+fn clusters_by_attribute() {
+    let (c, d) = lowered(
+        r#"digraph {
+          subgraph cats { cluster=true; label="Cats"; a }
+          subgraph { graph [cluster=true, label="Dogs"]; b }
+          subgraph { cluster=1; c }
+          subgraph birds { cluster=false; d }
+        }"#,
+    );
+    assert_eq!(d, []);
+    let clusters: Vec<_> = (c.subgraphs.iter())
+        .map(|s| (s.title.text.as_str(), s.members.clone()))
+        .collect();
+    assert_eq!(
+        clusters,
+        [
+            ("Cats", vec!["a".to_owned()]),
+            ("Dogs", vec!["b".to_owned()]),
+            ("", vec!["c".to_owned()])
+        ]
+    );
 }
 
 #[test]
@@ -1033,17 +1113,12 @@ fn cluster_label_graph_name() {
     assert_eq!(c.subgraphs[0].title.text, "cluster_x");
 }
 
-/// `style=rounded` is not drawn on a cluster, so it is a warning.
+/// `style=rounded` rounds a cluster's corners.
 #[test]
-fn cluster_rounded_warns() {
-    let (_, d) = lowered("digraph { subgraph cluster_x { style=rounded; a } }");
-    assert_eq!(
-        d,
-        [(
-            Severity::Warning,
-            "the style `rounded` is not supported; ignored".to_owned()
-        )]
-    );
+fn cluster_rounded() {
+    let (c, d) = lowered("digraph { subgraph cluster_x { style=\"rounded,filled\"; a } }");
+    assert_eq!(d, []);
+    assert_eq!(style(&c.subgraphs[0].styles, "border-radius"), Some("16px"));
 }
 
 /// A named subgraph used as an operand stands for all its nodes so far.

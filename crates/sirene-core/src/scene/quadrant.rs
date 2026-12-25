@@ -50,11 +50,12 @@ fn overlap(a: BoxF, b: BoxF) -> bool {
 }
 
 /// The center of each point's name: below its point, or above, right, or left of it when there
-/// it would be over another point, a name before it, or one of `taken`. `points` are centers,
-/// radii, and name widths.
+/// it would be over another point, a name before it, or one of `taken`, or cross one of `lines`.
+/// With no such place, a name may cross a line. `points` are centers, radii, and name widths.
 fn place_names(
     points: &[(Pt, f32, f32)],
     mut taken: Vec<BoxF>,
+    lines: &[BoxF],
     size: f32,
     line_height: f32,
 ) -> Vec<Pt> {
@@ -80,15 +81,17 @@ fn place_names(
                 let dots = dots.iter().enumerate().filter(|&(k, _)| k != i);
                 !(dots.map(|(_, b)| b).chain(&taken)).any(|b| overlap(name, *b))
             };
-            let at = [
+            let places = [
                 below(c, r),
                 Pt::new(c.x, c.y - dy),
                 Pt::new(c.x + dx, c.y),
                 Pt::new(c.x - dx, c.y),
-            ]
-            .into_iter()
-            .find(clear)
-            .unwrap_or(below(c, r));
+            ];
+            let off_lines = |at: &Pt| !lines.iter().any(|l| overlap(around(*at, w, size), *l));
+            let at = (places.iter().find(|at| clear(at) && off_lines(at)))
+                .or_else(|| places.iter().find(|at| clear(at)))
+                .copied()
+                .unwrap_or(below(c, r));
             taken.push(around(at, w, size));
             at
         })
@@ -190,7 +193,28 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
             h: fs,
         });
     }
-    let names = place_names(&points, taken, small, lh);
+    // The square's sides and the lines between quadrants, with a little space around them.
+    let lines: Vec<BoxF> = [0.0, half, side]
+        .into_iter()
+        .flat_map(|at| {
+            let (long, thin) = (side, 4.0);
+            let from = at - thin / 2.0;
+            let level = BoxF {
+                x: 0.0,
+                y: from,
+                w: long,
+                h: thin,
+            };
+            let upright = BoxF {
+                x: from,
+                y: 0.0,
+                w: thin,
+                h: long,
+            };
+            [level, upright]
+        })
+        .collect();
+    let names = place_names(&points, taken, &lines, small, lh);
     let (mut left, mut right, mut top, mut bottom) = (-gutter, side, 0.0f32, side + x_band);
     for ((point, &(c, r, w)), name) in chart.points.iter().zip(&points).zip(&names) {
         let edge = r + point.style.stroke_width.unwrap_or(0.0) / 2.0;
@@ -307,13 +331,7 @@ pub fn quadrant(chart: &QuadrantChart, metrics: &impl TextMetrics, theme: &Theme
             },
         });
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 #[cfg(test)]
@@ -418,6 +436,9 @@ mod tests {
         let alone = boxes(&[("one", 0.3, 0.5)]);
         assert_eq!(y("one", &alone), y("one", &all));
         assert!(y("two", &all) < y("one", &all));
+        // Below this point is the line between the quadrants, so its name is above.
+        let near = boxes(&[("near", 0.25, 0.55)]);
+        assert!(y("near", &near) < y("one", &alone) - 0.05 * SIDE - 1.0);
     }
 
     #[test]

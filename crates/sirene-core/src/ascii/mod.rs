@@ -338,11 +338,10 @@ fn title_over(rows: &Rows, text: Option<&str>, delim: Option<Delim>, w: i32) -> 
     }
     let lines: Vec<String> = match delim {
         Some(delim) => {
-            let markdown = false;
             let label = Label {
                 text,
-                markdown,
                 delim,
+                ..Label::default()
             };
             lines_in(rows, &label)
         }

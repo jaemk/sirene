@@ -299,7 +299,7 @@ pub(crate) fn block(lines: impl IntoIterator<Item = String>) -> Vec<Vec<Span>> {
                 return spans(text, true);
             }
             match line.trim() {
-                row if row.len() > 2 && row.starts_with('|') && row.ends_with('|') => table(row),
+                row if decor::is_row(row) => table(row),
                 _ => label_spans(&line),
             }
         })
@@ -317,7 +317,7 @@ fn table(row: &str) -> Vec<Span> {
         if i > 0 {
             out.push(Span::plain(" | "));
         }
-        out.extend(cell.into_iter().map(|r| r.span));
+        out.extend(cell.runs.into_iter().map(|r| r.span));
     }
     out
 }
@@ -584,6 +584,7 @@ pub(crate) fn mark_labels(chart: &mut Flowchart, root: &SyntaxNode) -> Vec<Diagn
             text: cell.clone(),
             markdown: false,
             delim: Delim::Latex,
+            ..Label::default()
         };
         if label.has_formula() {
             found.push((label, whole.to_vec()));
@@ -596,6 +597,7 @@ pub(crate) fn mark_labels(chart: &mut Flowchart, root: &SyntaxNode) -> Vec<Diagn
             text: title.clone(),
             markdown: false,
             delim: Delim::Latex,
+            ..Label::default()
         };
         if label.has_formula() {
             found.push((label, whole.to_vec()));
@@ -619,6 +621,7 @@ pub(crate) fn check_texts(
                 text,
                 markdown: false,
                 delim: Delim::Latex,
+                ..Label::default()
             };
             (label, at)
         })

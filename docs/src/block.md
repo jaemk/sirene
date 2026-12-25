@@ -27,7 +27,7 @@ editor a block diagram is read-only on the drawing side.
 | `classDef`, `class`, `style` | styles, on blocks and groups |
 | frontmatter `title` | the title above |
 | `config.block.padding` | the space between blocks, 0 to 10000 (8) |
-| `accTitle`, `accDescr` | read, not drawn |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 
 Every block in a group is as large as the largest, per column it spans, as in Mermaid. Labels
 decode entities in both forms, `&nbsp;` and `#nbsp;`.

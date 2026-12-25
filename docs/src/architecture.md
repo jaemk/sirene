@@ -35,7 +35,7 @@ group edges. In the editor an architecture diagram is read-only on the drawing s
 | `a{group}:R -- L:b` | an edge from the side of `a`'s group |
 | `align row a b`, `align column a b` | the services kept in one row or column, in order |
 | `title`, frontmatter `title` | the title above |
-| `accTitle`, `accDescr` | read, not drawn |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 
 The icons `cloud`, `database`, `disk`, `internet`, and `server` are drawn; any other icon, such
 as `logos:aws-s3`, is a question mark.

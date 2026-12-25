@@ -126,18 +126,20 @@ const pre = block("PRE", "", "");
 const code = block("CODE", "language-dot", "digraph { a -> b }");
 code.parentNode = pre;
 const mermaid = block("PRE", "mermaid", "flowchart LR\n  a --> b\n");
+const named = block("PRE", "mermaid", "flowchart LR\n  accTitle: Orders #amp; \"pay\" <now>\n  a\n");
 const unknown = block("CODE", "language-nope", "x");
 unknown.parentNode = block("PRE", "", "");
-doc.blocks = [code, mermaid];
+doc.blocks = [code, mermaid, named];
 const all = sirene.renderAll(doc, { font: "Fira Code", fontSize: 20 });
 check("renderAll", "selector", doc.query.includes("pre > code.language-plantuml") && doc.query.includes("div.mermaid"), doc.query);
-check("renderAll", "drawn", all.drawn === 2 && all.failed.length === 0,
+check("renderAll", "drawn", all.drawn === 3 && all.failed.length === 0,
   `drawn ${all.drawn}, errors ${all.failed.map((f) => f.error)}`);
 const img = pre.replacedBy;
 check("renderAll", "img", img?.className === "sirene-diagram" && img.alt === "dot diagram"
   && decodeURIComponent(img.src.split(",")[1]).startsWith("<svg"), JSON.stringify(img));
 check("renderAll", "font", decodeURIComponent(img.src).includes("'Fira Code'"), img.src);
 check("renderAll", "mermaid", mermaid.replacedBy?.alt === "mermaid diagram", "not replaced");
+check("renderAll", "accTitle", named.replacedBy?.alt === 'Orders & "pay" <now>', named.replacedBy?.alt);
 // One block it cannot draw does not stop the others.
 const after = block("PRE", "mermaid", "flowchart LR\n  c\n");
 doc.blocks = [unknown, after];

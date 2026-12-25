@@ -320,13 +320,7 @@ pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
         p.lines(owner, &lines[i], b.center(), ink(color));
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 /// Places node `i`'s subtree in a band of its height from `top`, the node's facing side at `x`.

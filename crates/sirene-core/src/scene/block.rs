@@ -17,7 +17,8 @@ const HEAD: f32 = 0.6;
 
 pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Scene> {
     let px = Px::new(metrics, theme);
-    let chart = &b.chart;
+    let fonts = style::fonts(&b.chart);
+    let chart = fonts.as_ref().unwrap_or(&b.chart);
     let node = |i: usize| -> (f64, f64) {
         let s = px.node(&chart.nodes[i]);
         let (w, h) = ((s.w - 1) as f32, (s.h - 1) as f32);

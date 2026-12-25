@@ -112,6 +112,7 @@ pub(crate) fn member(raw: &str) -> (bool, Row) {
         cells: vec![text::drop_icons(&cell).into_owned()],
         italic,
         underline,
+        ..Row::default()
     };
     (method, row)
 }

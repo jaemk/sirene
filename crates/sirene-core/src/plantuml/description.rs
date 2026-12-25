@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, keyword, name, stereotype};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
@@ -128,7 +129,7 @@ fn alias(s: &str) -> Option<(String, &str)> {
 #[derive(Default)]
 struct Decor {
     stereotypes: Vec<String>,
-    fill: Option<String>,
+    styles: Vec<Style>,
     description: Option<String>,
     open: bool,
 }
@@ -435,12 +436,7 @@ impl Lower {
                     }
                     self.containers.insert(id.clone(), i);
                     self.last = Some(id);
-                    self.chart.subgraphs[i]
-                        .styles
-                        .extend(decor.fill.map(|value| Style {
-                            property: "fill".into(),
-                            value,
-                        }));
+                    self.chart.subgraphs[i].styles.extend(decor.styles);
                     return self.open(Some(i), line.range);
                 }
             }
@@ -458,10 +454,6 @@ impl Lower {
             let s: Vec<String> = decor.stereotypes.iter().map(|s| format!("«{s}»")).collect();
             title = format!("{}\n{title}", s.join(" "));
         }
-        let fill = decor.fill.map(|value| Style {
-            property: "fill".into(),
-            value,
-        });
         if decor.open && self.too_deep(line.range) {
             return;
         }
@@ -482,7 +474,7 @@ impl Lower {
                     i
                 }
             };
-            self.chart.subgraphs[i].styles.extend(fill);
+            self.chart.subgraphs[i].styles.extend(decor.styles);
             super::skin::tag(&styled_as(kw, shape), &self.chart.subgraphs[i].id, true);
             return self.open(Some(i), line.range);
         }
@@ -491,7 +483,7 @@ impl Lower {
         let node = &mut self.chart.nodes[i];
         node.label = Label::plain(title);
         node.shape = shape;
-        node.styles.extend(fill);
+        node.styles.extend(decor.styles);
         self.implicit[i] = false;
     }
 
@@ -536,20 +528,11 @@ impl Lower {
                     }
                 }
             } else if rest.starts_with('#') {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let end = rest[..end].find('{').unwrap_or(end);
-                let spec = &rest[..end];
-                let fill = spec.split(';').next().unwrap_or(spec);
-                if !fill.starts_with("##") {
-                    match lines::color(fill) {
-                        Some(c) => decor.fill = Some(c),
-                        None => self.warn(
-                            range_of(spec),
-                            format!("unknown color `{fill}`; drawing the default"),
-                        ),
-                    }
-                }
-                rest = rest[end..].trim_start();
+                let (spec, after) = inline::split(rest);
+                decor
+                    .styles
+                    .extend(inline::element(spec, range_of(spec), &mut self.d));
+                rest = after.trim_start();
             } else if rest == "{" {
                 decor.open = true;
                 break;

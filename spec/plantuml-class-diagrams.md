@@ -25,7 +25,7 @@ PACT-1.
 - `circle` and `diamond` declare a small circle or diamond with no compartments.
 - The name is a word (`a.b.C` and `a::B` included), `"Display" as Id`, `Id as "Display"`, or a
   quoted string; generics (`Box<T>`) are part of the label, not the id.
-- After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill,
+- After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill (PSKIN-4),
   `extends A` and `implements B, C` (solid and dotted inheritance links; a comma inside
   `<...>` is part of a generic parent, `extends Map<K, V>`), and `{` to open a body. Anything
   else is a warning, but an arrow with nothing after it (`class A -->`) is an error, as it is
@@ -70,7 +70,7 @@ a row with a link to `Target`, and `M::key` in a link names the row (PCLS-4).
 
 `package`, `namespace`, and the package styles `rectangle`, `folder`, `frame`, `cloud`, `node`,
 `database`, and `card` with a `{` body draw a titled cluster around the classes declared in it;
-packages nest, and a `#color` fills them. A link may name a package. `together {` groups
+packages nest, and a `#color` (PSKIN-4) fills them. A link may name a package. `together {` groups
 classes with no cluster.
 
 ## PCLS-7 Hiding

@@ -8,5 +8,5 @@ sirene vX.Y.Z
 ```
 
 `showInfo` (after `info` or on its own line) is read and draws the same. A `title` line or
-frontmatter `title` is drawn above the version. `accTitle` and `accDescr` are read. Any other
+frontmatter `title` is drawn above the version. `accTitle` and `accDescr` are [as usual](syntax.md#accessibility). Any other
 line is an error.

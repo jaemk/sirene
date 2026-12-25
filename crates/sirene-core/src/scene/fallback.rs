@@ -341,11 +341,11 @@ mod tests {
     use crate::scene::{Color, Element, Owner, Pt, png};
 
     fn scene(text: &str) -> Scene {
-        Scene {
-            width: 200.0,
-            height: 40.0,
-            background: Color::rgb(0xffffff),
-            elements: vec![Element {
+        Scene::new(
+            200.0,
+            40.0,
+            Color::rgb(0xffffff),
+            vec![Element {
                 owner: Owner::Diagram,
                 primitive: Primitive::Text {
                     text: text.to_owned(),
@@ -355,8 +355,7 @@ mod tests {
                     style: TextStyle::default(),
                 },
             }],
-            links: Vec::new(),
-        }
+        )
     }
 
     fn markup(text: &str) -> String {
