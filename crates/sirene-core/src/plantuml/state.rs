@@ -56,6 +56,8 @@ struct Lower {
     stack: Vec<Scope>,
     /// The last state declared, which `note left: text` attaches to.
     last: Option<String>,
+    /// The stereotypes that are no shape or color, and where they are.
+    stereotypes: Vec<(String, TextRange)>,
 }
 
 pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
@@ -79,6 +81,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         descriptions: HashMap::new(),
         stack: Vec::new(),
         last: None,
+        stereotypes: Vec::new(),
     };
     let mut cursor = Cursor::new(lines);
     while let Some(line) = cursor.next() {
@@ -89,6 +92,19 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
             open.range,
             format!("unclosed state `{}`: expected `}}`", open.id),
         );
+    }
+    // Stereotypes are not drawn: one with no settings of its own may be a mistyped shape.
+    let stereotypes = std::mem::take(&mut l.stereotypes);
+    if !stereotypes.is_empty() {
+        let styled = super::skin::stereotypes(&super::skin::read(&root.to_string()));
+        for (s, at) in stereotypes {
+            if !styled.contains(&super::skin::compact(&s)) {
+                l.warn(
+                    at,
+                    format!("`<<{s}>>` states are not supported; drawing a plain state"),
+                );
+            }
+        }
     }
     l.finish()
 }
@@ -367,10 +383,10 @@ impl Lower {
                             self.chart.nodes[i].label = l;
                         }
                     }
-                    _ => self.warn(
-                        at,
-                        format!("`<<{s}>>` states are not supported; drawing a plain state"),
-                    ),
+                    _ => {
+                        super::skin::stereotype(&s, &id, composite);
+                        self.stereotypes.push((s, at));
+                    }
                 }
                 rest = r[end + 2..].trim_start();
             } else if rest.starts_with("[[") {

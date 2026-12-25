@@ -530,7 +530,7 @@ mod tests {
     fn skinparam_sets_the_theme_and_element_styles() {
         let src = "@startuml\nskinparam backgroundColor #eef\nskinparam ArrowColor red\n\
                    skinparam rectangle {\n  BackgroundColor pink\n  BorderColor #red\n}\n\
-                   skinparam FontName Arial\n<style>\nnode {\n  BackgroundColor lightblue\n}\n</style>\n\
+                   skinparam Monochrome true\n<style>\nnode {\n  BackgroundColor lightblue\n}\n</style>\n\
                    rectangle R\nnode N #yellow\ndatabase D\n@enduml\n";
         let (d, diagnostics, theme) = parse(src).lower_themed();
         let Diagram::Graph(g) = d else {
@@ -556,11 +556,11 @@ mod tests {
             [pair("background", "#eef"), pair("lineColor", "red")]
         );
         let messages: Vec<_> = diagnostics.iter().map(|d| d.message.as_str()).collect();
-        assert_eq!(messages, ["`fontname` is not drawn; ignoring it"]);
+        assert_eq!(messages, ["`monochrome` is not drawn; ignoring it"]);
         let range = diagnostics[0].range;
         assert_eq!(
             &src[usize::from(range.start())..usize::from(range.end())],
-            "FontName"
+            "Monochrome"
         );
     }
 

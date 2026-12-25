@@ -494,6 +494,12 @@ impl Lower {
             let package = &mut self.chart.subgraphs[i];
             (package.click, package.tooltip) = link::click(url, line.range_of(url), &mut self.d);
         }
+        for part in before.split("<<").skip(1) {
+            if let Some((name, _)) = part.split_once(">>") {
+                let id = &self.chart.subgraphs[i].id;
+                super::skin::stereotype(&stereotype(name), id, true);
+            }
+        }
         for part in before.split_whitespace().chain(after.split_whitespace()) {
             if part.starts_with('#') {
                 let (spec, _) = inline::split(part);
@@ -548,6 +554,7 @@ impl Lower {
                 let Some(end) = r.find(">>") else { break };
                 let s = stereotype(&r[..end]);
                 if !s.is_empty() {
+                    super::skin::stereotype(&s, &id, false);
                     self.classes[i].stereotypes.push(s);
                 }
                 rest = r[end + 2..].trim_start();
