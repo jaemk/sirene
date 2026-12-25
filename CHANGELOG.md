@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
 ### Added
 
 - PlantUML sequence `box` groups nest: a `box` inside another is drawn inside it (`sequence::Group::parent`); it was a warning, and its participants stayed in the outer one.
