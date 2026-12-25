@@ -1,5 +1,8 @@
 //! Ordering items within ranks to reduce crossings (LAYOUT-5).
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
+
 const SWEEPS: usize = 12;
 /// The most times the elements of every layer are tried in each other's place after a sweep.
 const SWAPS: usize = 4;
@@ -17,16 +20,141 @@ struct Link {
     there: usize,
 }
 
+/// What the order of a layer has to keep.
+struct Rules<'a> {
+    /// Per layer, the groups whose elements stay in the group's order.
+    groups: Vec<Vec<&'a [usize]>>,
+    /// The groups each element is in, in order.
+    groups_of: Vec<Vec<usize>>,
+    /// Two elements of a layer each, the first of which stays before the second.
+    pairs: HashSet<(usize, usize)>,
+    /// The elements that stay after each one.
+    after: Vec<Vec<usize>>,
+    /// Per layer, the elements in `pairs`.
+    paired: Vec<Vec<usize>>,
+}
+
+impl<'a> Rules<'a> {
+    fn new(
+        layers: &[Vec<usize>],
+        elements: usize,
+        fixed: &'a [Vec<usize>],
+        before: &[(usize, usize)],
+    ) -> Self {
+        let mut layer_of = vec![0usize; elements];
+        for (l, layer) in layers.iter().enumerate() {
+            for &e in layer {
+                layer_of[e] = l;
+            }
+        }
+        let mut groups = vec![Vec::new(); layers.len()];
+        let mut groups_of = vec![Vec::new(); elements];
+        for (i, g) in fixed.iter().enumerate().filter(|(_, g)| g.len() > 1) {
+            groups[layer_of[g[0]]].push(g.as_slice());
+            for &e in g {
+                groups_of[e].push(i);
+            }
+        }
+        let pairs: HashSet<(usize, usize)> = before.iter().copied().collect();
+        let mut after = vec![Vec::new(); elements];
+        let mut paired = vec![Vec::new(); layers.len()];
+        let mut seen = vec![false; elements];
+        for &(u, v) in before {
+            after[u].push(v);
+            for e in [u, v] {
+                if !std::mem::replace(&mut seen[e], true) {
+                    paired[layer_of[e]].push(e);
+                }
+            }
+        }
+        Rules {
+            groups,
+            groups_of,
+            pairs,
+            after,
+            paired,
+        }
+    }
+
+    /// Puts the elements of layer `l` in an order that keeps the rules, in the slots they hold.
+    fn keep(&self, l: usize, layer: &mut [usize], pos: &mut [usize]) {
+        keep(layer, &self.groups[l], pos);
+        self.keep_pairs(l, layer, pos);
+    }
+
+    /// Puts each element of `paired` after those that stay before it, and otherwise in the order
+    /// they have.
+    fn keep_pairs(&self, l: usize, layer: &mut [usize], pos: &mut [usize]) {
+        let paired = &self.paired[l];
+        let kept = |&e: &usize| self.after[e].iter().all(|&v| pos[e] < pos[v]);
+        if paired.iter().all(kept) {
+            return;
+        }
+        let mut slots: Vec<usize> = paired.iter().map(|&e| pos[e]).collect();
+        slots.sort_unstable();
+        // How many elements each slot's one still waits for.
+        let mut waits = vec![0usize; layer.len()];
+        for &e in paired {
+            for &v in &self.after[e] {
+                waits[pos[v]] += 1;
+            }
+        }
+        let mut ready: BinaryHeap<Reverse<usize>> = slots
+            .iter()
+            .filter(|&&slot| waits[slot] == 0)
+            .map(|&slot| Reverse(slot))
+            .collect();
+        let mut order = Vec::with_capacity(slots.len());
+        while let Some(Reverse(slot)) = ready.pop() {
+            let e = layer[slot];
+            order.push(e);
+            for &v in &self.after[e] {
+                waits[pos[v]] -= 1;
+                if waits[pos[v]] == 0 {
+                    ready.push(Reverse(pos[v]));
+                }
+            }
+        }
+        for (&slot, &e) in slots.iter().zip(&order) {
+            layer[slot] = e;
+            pos[e] = slot;
+        }
+    }
+
+    /// Whether neighbors `a` and `b`, in this order, are to stay in it.
+    fn bound(&self, a: usize, b: usize) -> bool {
+        if self.pairs.contains(&(a, b)) {
+            return true;
+        }
+        let (mut few, mut many) = (&self.groups_of[a], &self.groups_of[b]);
+        if few.len() > many.len() {
+            (few, many) = (many, few);
+        }
+        few.iter().any(|g| many.binary_search(g).is_ok())
+    }
+
+    /// How many elements are between the two of each pair, whose edge runs past them.
+    fn passed(&self, pos: &[usize]) -> usize {
+        self.pairs
+            .iter()
+            .map(|&(u, v)| pos[u].abs_diff(pos[v]).saturating_sub(1))
+            .sum()
+    }
+}
+
 /// Reorders `layers` (element ids per layer) in place. `segments` connect an element to one in
 /// the next layer, as `(upper, lower)`, and `ports` are where each one's ends sit on their
 /// elements, below [`PORTS`]; no `ports` puts them all in one place. `elements` is the number of
-/// element ids. The elements of each `fixed` group, all in one layer, stay in the group's order.
+/// element ids. The elements of each `fixed` group, all in one layer, stay in the group's order,
+/// and the first element of each pair of `before`, two of one layer, before the second. The pairs
+/// have no cycle.
 pub(super) fn order(
     layers: &mut [Vec<usize>],
     segments: &[(usize, usize)],
     ports: &[(usize, usize)],
     elements: usize,
     fixed: &[Vec<usize>],
+    before: &[(usize, usize)],
 ) {
     let scale = if ports.is_empty() { 1 } else { PORTS };
     let mut up = vec![Vec::new(); elements];
@@ -46,25 +174,12 @@ pub(super) fn order(
     }
     let mut pos = vec![0usize; elements];
     index(layers, &mut pos);
-    let mut layer_of = vec![0usize; elements];
-    for (l, layer) in layers.iter().enumerate() {
-        for &e in layer {
-            layer_of[e] = l;
-        }
-    }
-    let mut groups = vec![Vec::new(); layers.len()];
-    let mut groups_of = vec![Vec::new(); elements];
-    for (i, g) in fixed.iter().enumerate().filter(|(_, g)| g.len() > 1) {
-        groups[layer_of[g[0]]].push(g.as_slice());
-        for &e in g {
-            groups_of[e].push(i);
-        }
-    }
-    for (layer, groups) in layers.iter_mut().zip(&groups) {
-        keep(layer, groups, &mut pos);
+    let rules = Rules::new(layers, elements, fixed, before);
+    for (l, layer) in layers.iter_mut().enumerate() {
+        rules.keep(l, layer, &mut pos);
     }
     let mut best = layers.to_vec();
-    let mut best_crossings = crossings(layers, &down, &pos, scale);
+    let mut best_crossings = crossings(layers, &down, &pos, scale) + rules.passed(&pos);
     // From the order given, then from the bottom up, then from the reverse of the order given:
     // the sweeps can settle on an order with crossings another start avoids.
     let starts = if segments.len() > RETRY_LIMIT { 1 } else { 3 };
@@ -79,19 +194,19 @@ pub(super) fn order(
                 layers.iter_mut().for_each(|layer| layer.reverse());
             }
             index(layers, &mut pos);
-            for (layer, groups) in layers.iter_mut().zip(&groups) {
-                keep(layer, groups, &mut pos);
+            for (l, layer) in layers.iter_mut().enumerate() {
+                rules.keep(l, layer, &mut pos);
             }
         }
         if (sweep + usize::from(start == 1)) % 2 == 0 {
-            for (layer, groups) in layers.iter_mut().zip(&groups).skip(1) {
+            for (l, layer) in layers.iter_mut().enumerate().skip(1) {
                 reorder(layer, &up, &mut pos, scale);
-                keep(layer, groups, &mut pos);
+                rules.keep(l, layer, &mut pos);
             }
         } else {
-            for (layer, groups) in layers.iter_mut().zip(&groups).rev().skip(1) {
+            for (l, layer) in layers.iter_mut().enumerate().rev().skip(1) {
                 reorder(layer, &down, &mut pos, scale);
-                keep(layer, groups, &mut pos);
+                rules.keep(l, layer, &mut pos);
             }
         }
         // Trying neighbors that cross as much either way in each other's place gets out of
@@ -101,13 +216,13 @@ pub(super) fn order(
             let mut swapped = false;
             for layer in layers.iter_mut() {
                 let links = [&mut up, &mut down].map(|l| l.as_mut_slice());
-                swapped |= swap_neighbors(layer, &groups_of, links, &mut pos, scale, ties);
+                swapped |= swap_neighbors(layer, &rules, links, &mut pos, scale, ties);
             }
             if !swapped {
                 break;
             }
         }
-        let c = crossings(layers, &down, &pos, scale);
+        let c = crossings(layers, &down, &pos, scale) + rules.passed(&pos);
         if c < best_crossings {
             best_crossings = c;
             best = layers.to_vec();
@@ -117,11 +232,11 @@ pub(super) fn order(
 }
 
 /// Swaps each two neighbors of `layer` whose segments cross each other less the other way
-/// round (or as much, with `ties`), except two of one group. `groups_of` has the groups each
-/// element is in, in order. Returns whether any were swapped.
+/// round (or as much, with `ties`), except two that `rules` keep in order. Returns whether any
+/// were swapped.
 fn swap_neighbors(
     layer: &mut [usize],
-    groups_of: &[Vec<usize>],
+    rules: &Rules,
     [up, down]: [&mut [Vec<Link>]; 2],
     pos: &mut [usize],
     scale: usize,
@@ -132,13 +247,6 @@ fn swap_neighbors(
             links.sort_unstable_by_key(|l| pos[l.to] * scale + l.there);
         }
     }
-    let grouped = |a: usize, b: usize| {
-        let (mut few, mut many) = (&groups_of[a], &groups_of[b]);
-        if few.len() > many.len() {
-            (few, many) = (many, few);
-        }
-        few.iter().any(|g| many.binary_search(g).is_ok())
-    };
     let mut swapped = false;
     for i in 1..layer.len() {
         let (a, b) = (layer[i - 1], layer[i]);
@@ -147,7 +255,7 @@ fn swap_neighbors(
             now += inversions(&links[a], &links[b], pos, scale);
             then += inversions(&links[b], &links[a], pos, scale);
         }
-        if (then < now || (ties && then == now)) && !grouped(a, b) {
+        if (then < now || (ties && then == now)) && !rules.bound(a, b) {
             layer.swap(i - 1, i);
             (pos[a], pos[b]) = (i, i - 1);
             swapped = true;
@@ -268,7 +376,7 @@ mod tests {
     fn untangles_a_cross() {
         // 0 1 / 2 3 with 0->3 and 1->2.
         let mut layers = vec![vec![0, 1], vec![2, 3]];
-        order(&mut layers, &[(0, 3), (1, 2)], &[], 4, &[]);
+        order(&mut layers, &[(0, 3), (1, 2)], &[], 4, &[], &[]);
         assert_eq!(layers, [vec![0, 1], vec![3, 2]]);
     }
 
@@ -276,18 +384,32 @@ mod tests {
     fn fixed_groups_keep_their_order() {
         // As above, but 2 must stay left of 3, so the top layer turns instead.
         let mut layers = vec![vec![0, 1], vec![2, 3]];
-        order(&mut layers, &[(0, 3), (1, 2)], &[], 4, &[vec![2, 3]]);
+        order(&mut layers, &[(0, 3), (1, 2)], &[], 4, &[vec![2, 3]], &[]);
         assert_eq!(layers, [vec![1, 0], vec![2, 3]]);
         // A group out of order to begin with is put in order.
         let mut layers = vec![vec![0, 1, 2], vec![3, 4, 5]];
-        order(&mut layers, &[], &[], 6, &[vec![5, 3]]);
+        order(&mut layers, &[], &[], 6, &[vec![5, 3]], &[]);
         assert_eq!(layers, [vec![0, 1, 2], vec![5, 4, 3]]);
+    }
+
+    #[test]
+    fn pairs_keep_their_order() {
+        // 3 stays before 2, though that crosses the segments, so the top layer turns.
+        let mut layers = vec![vec![0, 1], vec![2, 3]];
+        order(&mut layers, &[(0, 2), (1, 3)], &[], 4, &[], &[(3, 2)]);
+        assert_eq!(layers, [vec![1, 0], vec![3, 2]]);
+        // Pairs that share an element: each is after all that stay before it, and one in no
+        // pair does not stay between them.
+        let mut layers = vec![vec![4, 3, 2, 1, 0]];
+        let pairs = [(0, 1), (1, 2), (0, 4)];
+        order(&mut layers, &[], &[], 5, &[], &pairs);
+        assert_eq!(layers, [vec![0, 4, 1, 2, 3]]);
     }
 
     #[test]
     fn keeps_order_without_crossings() {
         let mut layers = vec![vec![0, 1], vec![2, 3]];
-        order(&mut layers, &[(0, 2), (1, 3)], &[], 4, &[]);
+        order(&mut layers, &[(0, 2), (1, 3)], &[], 4, &[], &[]);
         assert_eq!(layers, [vec![0, 1], vec![2, 3]]);
     }
 
@@ -295,7 +417,7 @@ mod tests {
     fn unconnected_elements_keep_their_slot() {
         // 4 has no neighbors and stays in the middle.
         let mut layers = vec![vec![0, 1], vec![2, 4, 3]];
-        order(&mut layers, &[(0, 3), (1, 2)], &[], 5, &[]);
+        order(&mut layers, &[(0, 3), (1, 2)], &[], 5, &[], &[]);
         assert_eq!(layers[1][1], 4);
         assert_eq!(layers, [vec![0, 1], vec![3, 4, 2]]);
     }
@@ -348,9 +470,9 @@ mod tests {
     fn ends_on_one_element_can_cross() {
         let mut layers = vec![vec![0], vec![1, 2]];
         let segments = [(0, 1), (0, 2)];
-        order(&mut layers, &segments, &[(31, 16), (0, 16)], 3, &[]);
+        order(&mut layers, &segments, &[(31, 16), (0, 16)], 3, &[], &[]);
         assert_eq!(layers, [vec![0], vec![2, 1]]);
-        order(&mut layers, &segments, &[(0, 16), (31, 16)], 3, &[]);
+        order(&mut layers, &segments, &[(0, 16), (31, 16)], 3, &[], &[]);
         assert_eq!(layers, [vec![0], vec![1, 2]]);
     }
 
@@ -413,7 +535,7 @@ mod tests {
                 }
             }
             let mut layers = given;
-            order(&mut layers, &segments, &[], 12, &[]);
+            order(&mut layers, &segments, &[], 12, &[], &[]);
             missed += usize::from(count(&layers) > best);
         }
         assert!(missed <= 10, "{missed} of 200 have needless crossings");
@@ -423,7 +545,7 @@ mod tests {
     fn upward_sweep_reorders_top_layer() {
         // Reordering the lower layer cannot remove the crossing; reordering the top one can.
         let mut layers = vec![vec![0, 1, 2], vec![3, 4]];
-        order(&mut layers, &[(0, 4), (1, 3), (2, 4)], &[], 5, &[]);
+        order(&mut layers, &[(0, 4), (1, 3), (2, 4)], &[], 5, &[], &[]);
         assert_eq!(layers, [vec![1, 0, 2], vec![3, 4]]);
     }
 }

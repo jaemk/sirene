@@ -57,12 +57,17 @@ in a container share a rank too: `Min` the first and `Max` the last, which other
 share, and `Source` one above and `Sink` one below every other item. An edge into a `Min` or
 `Source` group, or out of a `Max` or `Sink` group, is ranked as if reversed. An edge whose ends then share a rank, or one of
 length 0, is flat. A flat edge between two neighboring nodes with nothing on their facing sides
-is a straight line, one per pair; another leaves the bottom of one end and runs through a track
-in the gap below the rank (a gap added below the last rank if needed) to the bottom of the
-other. A labeled flat edge instead goes up into its label on the free rank above (one added
-above the first rank if needed) and down to its other end. Through a cluster's border it passes
-the side it leaves or enters by. Tests: `flat_edges` and `rank.rs` in `src/layout`, and
-`ranks` and `flat_edges` in `tests/dot.rs`.
+is a straight line, one per pair, with its label on the line; the nodes are far enough apart for
+the label, the arrowheads, and the end labels. Another leaves the bottom of one end and runs
+through a track in the gap below the rank (a gap added below the last rank if needed) to the
+bottom of the other. A labeled one that is not straight, and any between lanes, instead goes up
+into its label on the free rank above (one added above the first rank if needed) and down to its
+other end. It runs straight across through its label, at its height, when nothing else on that
+rank is between its ends but lines of other edges, and otherwise leaves the label's bottom twice.
+Which labeled edges can be straight is known once the ranks are ordered, so they are
+ordered again without the others, at most four times. Through a cluster's border a flat edge
+passes the side it leaves or enters by. Tests: `flat_edges`, `flat_edge_labels`, and `rank.rs` in
+`src/layout`, and `ranks` and `flat_edges` in `tests/dot.rs`.
 
 ## LAYOUT-5 Order
 
@@ -78,6 +83,11 @@ two sweeps also swap neighbors whose edges cross as much either way. Test:
 an `ordering` keeps the first elements of its edges leaving downward (`Out`), or the last of
 its edges entering from above (`In`), in edge input order along their rank; edges whose ends
 the ranks swapped are not ordered. Layout is deterministic.
+
+The source of a flat edge is before its target in their rank: to its left, or above it in a
+left-right diagram. An edge that would close a cycle is left out of this. The items that flat edges
+join start side by side, and each item between the ends of one counts as a crossing. Tests:
+`flat_edges_run_forward` in `src/layout`, and `pairs_keep_their_order` in `src/layout/order.rs`.
 
 ## LAYOUT-6 Positions
 
@@ -121,7 +131,9 @@ onto a cross-axis track in the gap; gaps grow to fit their tracks. Tracks are or
 does not run along another route's segment, nor, in a gap of up to 1,000 turning routes and where
 it can, within half a track of one. An edge asks for a straight run at each end
 (`EdgeSpec::leads`), for its arrowhead: a turn is at least that far from the end, plus
-`Spacing::turn`, and so is a label (without `turn`), and gaps grow to fit. A gap is at least as tall as the end labels in it, and
+`Spacing::turn`, and so is a label (without `turn`), and gaps grow to fit. The route of a flat
+edge that leaves its label straight above one end also turns that far from it (test:
+`raised_labels_leave_room_for_arrowheads`). A gap is at least as tall as the end labels in it, and
 its tracks start past those a route's cross-axis part would run over. In a gap of up to 1,000 turning routes a route also
 turns before crossing another's cross-axis part where it can; past that, only shared columns
 order the tracks. A route takes the lowest free track that order allows, or a new track once 64

@@ -679,6 +679,10 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn labeled_flat(&self, e: usize) -> bool {
+        self.flat[e] && self.graph.edges[e].label.is_some()
+    }
+
     /// Adds a proxy to every cluster an edge crosses (LAYOUT-7).
     fn add_proxies(&mut self) {
         for e in 0..self.graph.edges.len() {
@@ -961,6 +965,9 @@ struct Chain {
     flip: bool,
 }
 
+/// The segments `(upper, lower, chain)`, and each element's lane when there are lanes.
+type Arranged = (Vec<(usize, usize, usize)>, Vec<usize>);
+
 /// Port offsets from the anchors of a route's two ends.
 type PortPair = (i32, i32);
 
@@ -971,8 +978,8 @@ struct Flat {
     /// The elements of its source and target ends.
     u: usize,
     v: usize,
-    /// Drawn as a straight line between neighbors; otherwise it runs from the bottom of one end
-    /// through the gap below to the bottom of the other.
+    /// Drawn as a straight line between neighbors, with its label on it; otherwise it runs from
+    /// the bottom of one end through the gap below to the bottom of the other.
     straight: bool,
 }
 
@@ -986,6 +993,9 @@ struct Placer<'a, 'b> {
     elems: Vec<Elem>,
     chains: Vec<Chain>,
     flats: Vec<Flat>,
+    /// The labeled flat edges that go up to their label in the layer above their ends and down
+    /// again. The label of any other is on its line.
+    raised: HashSet<usize>,
     item_elem: HashMap<Item, usize>,
     /// Edge of each label element.
     label_edge: HashMap<usize, usize>,
@@ -1005,6 +1015,14 @@ impl<'a, 'b> Placer<'a, 'b> {
         } else {
             b.config.vertical
         };
+        // Only a line between two nodes can be straight, and a lane does not grow for a label on
+        // its border.
+        let lanes = s == 0 && !b.lanes.is_empty();
+        let nodes = |from, to| matches!((from, to), (Item::Node(_), Item::Node(_)));
+        let raised = (b.scopes[s].edges.iter())
+            .filter(|&&(e, from, to)| b.labeled_flat(e) && (lanes || !nodes(from, to)))
+            .map(|&(e, _, _)| e)
+            .collect();
         Placer {
             b,
             s,
@@ -1014,6 +1032,7 @@ impl<'a, 'b> Placer<'a, 'b> {
             elems: Vec::new(),
             chains: Vec::new(),
             flats: Vec::new(),
+            raised,
             item_elem: HashMap::new(),
             label_edge: HashMap::new(),
             proxy_of: HashMap::new(),
@@ -1087,12 +1106,8 @@ impl<'a, 'b> Placer<'a, 'b> {
         let scope = &b.scopes[self.s];
         // Ranks are even, so the layer above a flat edge holds no items and takes its label;
         // a label above the first rank needs a layer of its own.
-        let labeled_flat =
-            |&(e, _, _): &(usize, Item, Item)| b.flat[e] && b.graph.edges[e].label.is_some();
-        let lifted = scope
-            .edges
-            .iter()
-            .any(|edge| labeled_flat(edge) && scope.ranks[&edge.1] == 0);
+        let lifted = (scope.edges.iter())
+            .any(|(e, from, _)| self.raised.contains(e) && scope.ranks[from] == 0);
         let base = usize::from(self.bordered()) + usize::from(lifted);
         let max_rank = scope.ranks.values().copied().max().unwrap_or(-1);
         let item_layers = (max_rank + 1) as usize;
@@ -1105,7 +1120,7 @@ impl<'a, 'b> Placer<'a, 'b> {
         }
         for &(e, from, to) in &scope.edges {
             let (eu, ev) = (self.item_elem[&from], self.item_elem[&to]);
-            if let Some(size) = self.label_size(e).filter(|_| b.flat[e]) {
+            if let Some(size) = self.label_size(e).filter(|_| self.raised.contains(&e)) {
                 // Up from the source to the label, then down to the target.
                 let layer = self.elems[eu].layer - 1;
                 let el = self.elem(Kind::Label, layer, size);
@@ -1451,6 +1466,74 @@ impl<'a, 'b> Placer<'a, 'b> {
         pos
     }
 
+    /// The ends of each flat edge, source first, without those that close a cycle. Puts the
+    /// items that flat edges join side by side, each after the sources of the edges that reach
+    /// it (LAYOUT-5).
+    fn order_flats(&mut self) -> Vec<(usize, usize)> {
+        let pairs: Vec<(usize, usize)> = (self.b.scopes[self.s].edges.iter())
+            .filter(|&&(e, _, _)| self.b.flat[e])
+            .map(|(_, from, to)| (self.item_elem[from], self.item_elem[to]))
+            .collect();
+        if pairs.is_empty() {
+            return pairs;
+        }
+        let mut next = vec![Vec::new(); self.elems.len()];
+        let mut prev = vec![Vec::new(); self.elems.len()];
+        for &(u, v) in &pairs {
+            next[u].push(v);
+            prev[v].push(u);
+        }
+        let mut waits: Vec<usize> = prev.iter().map(Vec::len).collect();
+        let pos = self.positions();
+        let mut seen = vec![false; self.elems.len()];
+        let mut place = vec![usize::MAX; self.elems.len()];
+        let mut placed = 0;
+        for layer in &mut self.layers {
+            let mut out = Vec::with_capacity(layer.len());
+            for &first in layer.iter() {
+                if std::mem::replace(&mut seen[first], true) {
+                    continue;
+                }
+                // What `first` is joined to, in the layer's order.
+                let mut joined = vec![first];
+                let mut at = 0;
+                while let Some(&e) = joined.get(at) {
+                    at += 1;
+                    for &other in next[e].iter().chain(&prev[e]) {
+                        if !std::mem::replace(&mut seen[other], true) {
+                            joined.push(other);
+                        }
+                    }
+                }
+                joined.sort_unstable_by_key(|&e| pos[e]);
+                // Follow each edge from the last one placed; in a cycle, start with its first.
+                let mut ready: Vec<usize> =
+                    (joined.iter().rev().copied().filter(|&e| waits[e] == 0)).collect();
+                let mut rest = joined.iter().copied();
+                while let Some(e) = (ready.pop()).or_else(|| rest.find(|&e| place[e] == usize::MAX))
+                {
+                    if place[e] != usize::MAX {
+                        continue;
+                    }
+                    place[e] = placed;
+                    placed += 1;
+                    out.push(e);
+                    for &v in next[e].iter().rev() {
+                        waits[v] -= 1;
+                        if waits[v] == 0 {
+                            ready.push(v);
+                        }
+                    }
+                }
+            }
+            *layer = out;
+        }
+        pairs
+            .into_iter()
+            .filter(|&(u, v)| place[u] < place[v])
+            .collect()
+    }
+
     /// Draws a flat edge straight when it joins two nodes side by side with nothing on the
     /// sides between them, at most one per pair.
     fn mark_straight(&mut self) {
@@ -1504,6 +1587,73 @@ impl<'a, 'b> Placer<'a, 'b> {
         let spec = &self.b.graph.edges[edge];
         let end = [spec.from, spec.to].iter().position(|&end| end == item);
         end.map_or(Size::default(), |end| swap_if(self.dir, spec.ends[end]))
+    }
+
+    /// The first segment of each raised flat edge, up to its source, and its label; the next
+    /// segment is the one down to its target.
+    fn raised_segments(&self) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut first = 0;
+        for (chain, next) in self.chains.iter().zip(self.chains.iter().skip(1)) {
+            let label = chain.elems[0];
+            if self.elems[label].kind == Kind::Label && label == next.elems[0] {
+                out.push((first, label));
+            }
+            first += chain.elems.len() - 1;
+        }
+        out
+    }
+
+    /// The raised flat edges that run at the height of their label to both ends: those with no
+    /// other label or line of that kind between their ends. `x` has the positions and `port`
+    /// where a segment ends. Returns, for each of their segments, where the line meets the label.
+    fn level(
+        &self,
+        segments: usize,
+        x: &[i32],
+        port: impl Fn(usize, bool) -> i32,
+    ) -> Vec<Option<i32>> {
+        let mut level = vec![None; segments];
+        let first_of: HashMap<usize, usize> = (self.raised_segments().into_iter())
+            .map(|(first, label)| (label, first))
+            .collect();
+        if first_of.is_empty() {
+            return level;
+        }
+        let span = |e: usize| {
+            let start = x[e] - self.elems[e].cross / 2;
+            (start, start + self.elems[e].cross - 1)
+        };
+        for layer in &self.layers {
+            let solid: Vec<usize> = (layer.iter().copied())
+                .filter(|&e| self.elems[e].kind != Kind::Dummy)
+                .collect();
+            // A line down from the layer too near `at` to be told from one there.
+            let shared = |at: i32| {
+                let from = layer.partition_point(|&e| x[e] < at - self.near());
+                (layer[from..].iter())
+                    .take_while(|&&e| x[e] <= at + self.near())
+                    .any(|&e| self.elems[e].kind == Kind::Dummy)
+            };
+            // Where the last such line ends.
+            let mut taken = i32::MIN;
+            for (k, label) in solid.iter().enumerate() {
+                let Some(&first) = first_of.get(label) else {
+                    continue;
+                };
+                let (a, b) = (port(first, false), port(first + 1, false));
+                let (lo, hi) = (a.min(b), a.max(b));
+                let (start, end) = span(*label);
+                let clear = (k.checked_sub(1)).is_none_or(|k| span(solid[k]).1 < lo)
+                    && solid.get(k + 1).is_none_or(|&e| hi < span(e).0);
+                if clear && start <= hi && lo <= end && taken < lo && !shared(a) && !shared(b) {
+                    let at = Some(x[*label].clamp(lo, hi));
+                    (level[first], level[first + 1]) = (at, at);
+                    taken = hi;
+                }
+            }
+        }
+        level
     }
 
     /// How much of the route of `edge` is to be straight at `e`, 0 when it only passes through.
@@ -1799,7 +1949,25 @@ impl<'a, 'b> Placer<'a, 'b> {
         spread(self.sp.port_inset, width, k, n)
     }
 
-    fn run(mut self) -> crate::Result<Placed> {
+    /// The least length of a straight flat edge at `e`, beside its label: what its arrowhead and
+    /// its end label there need.
+    fn flat_side(&self, e: usize, f: Flat) -> i32 {
+        let side = self.lead(e, f.edge).max(self.end_label(e, f.edge).w);
+        if self.label_size(f.edge).is_none() {
+            return side;
+        }
+        // The line runs across the direction of the ranks.
+        let across = if horizontal(self.dir) {
+            self.b.config.vertical
+        } else {
+            self.b.config.horizontal
+        };
+        side.max(across.rank_gap)
+    }
+
+    /// Builds the elements and orders them. Returns the segments, and each element's lane when
+    /// there are lanes.
+    fn arrange(&mut self) -> crate::Result<Arranged> {
         let phase = Phase::start("layout.build");
         let count = self.build()?;
         let segments = self.segments();
@@ -1809,7 +1977,9 @@ impl<'a, 'b> Placer<'a, 'b> {
         let pairs: Vec<(usize, usize)> = segments.iter().map(|&(u, v, _)| (u, v)).collect();
         let fixed = self.ordered(&segments);
         let ports = self.port_places(&segments);
-        order::order(&mut self.layers, &pairs, &ports, self.elems.len(), &fixed);
+        let flats = self.order_flats();
+        let elements = self.elems.len();
+        order::order(&mut self.layers, &pairs, &ports, elements, &fixed, &flats);
         drop(phase);
         let keys = if self.has_lanes() {
             let keys = self.lane_keys();
@@ -1820,17 +1990,52 @@ impl<'a, 'b> Placer<'a, 'b> {
         } else {
             Vec::new()
         };
-        let phase = Phase::start("layout.ports");
         self.mark_straight();
+        Ok((segments, keys))
+    }
+
+    /// Arranges the elements with the label of each labeled flat edge that can be straight on its
+    /// line, and of the others above them.
+    fn arrange_flats(&mut self) -> crate::Result<Arranged> {
+        /// How often the edges that came out straight are tried again without the others.
+        const TRIES: usize = 3;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let arranged = self.arrange()?;
+            let labeled = |f: &&Flat| self.b.labeled_flat(f.edge);
+            if self.flats.iter().filter(labeled).all(|f| f.straight) {
+                return Ok(arranged);
+            }
+            let raised: Vec<usize> = (self.flats.iter().filter(labeled))
+                .filter(|f| !f.straight || tries >= TRIES)
+                .map(|f| f.edge)
+                .collect();
+            self.raised.extend(raised);
+            self.elems.clear();
+            self.chains.clear();
+            self.flats.clear();
+            self.item_elem.clear();
+            self.label_edge.clear();
+            self.proxy_of.clear();
+            self.dummies = 0;
+        }
+    }
+
+    fn run(mut self) -> crate::Result<Placed> {
+        let (segments, keys) = self.arrange_flats()?;
+        let phase = Phase::start("layout.ports");
         // A straight flat edge is as long as an edge between ranks.
-        let room = (2 * self.sp.rank_gap - self.sp.node_gap).max(0);
         let pos = self.positions();
         for f in self.flats.clone() {
             if f.straight {
                 let left = if pos[f.u] < pos[f.v] { f.u } else { f.v };
-                let labels = self.end_label(f.u, f.edge).w + self.end_label(f.v, f.edge).w;
-                let room = room.max(labels - self.sp.node_gap);
-                self.elems[left].after = self.elems[left].after.max(room);
+                let label = self.label_size(f.edge).unwrap_or_default();
+                let ends = self.flat_side(f.u, f) + self.flat_side(f.v, f);
+                let room = (2 * self.sp.rank_gap).max(ends + label.w) - self.sp.node_gap;
+                let left = &mut self.elems[left];
+                left.after = left.after.max(room);
+                left.loop_main = left.loop_main.max(label.h);
             }
         }
         let inc = self.incident(&segments);
@@ -1994,6 +2199,8 @@ impl<'a, 'b> Placer<'a, 'b> {
             let g = self.elems[self.flats[i].u].layer;
             by_gap[g].1.push(i);
         }
+        // Where the segments that turn beside their label, not in the gap, meet it.
+        let level = self.level(segments.len(), &x, port);
         // A short item in a tall layer adds its distance from the layer's side to a straight run.
         let short = |e: usize| (heights[self.elems[e].layer] - self.elems[e].main) / 2;
         let turn_room = |e: usize, edge: usize| match self.lead(e, edge) {
@@ -2023,11 +2230,26 @@ impl<'a, 'b> Placer<'a, 'b> {
             }
             first += n;
         }
+        // The two routes of a raised flat edge leave its label by one column. When the label is
+        // straight above one end, the other route turns out of the run to that end, so it keeps
+        // that end's distance too.
+        for (first, _) in self.raised_segments() {
+            for (i, turning) in [(first, first + 1), (first + 1, first)] {
+                if port(i, true) == port(i, false) {
+                    let (_, end, c) = segments[i];
+                    let room = turn_room(end, self.chains[c].edge);
+                    runs[turning][1] = runs[turning][1].max(room);
+                }
+            }
+        }
         for ((g, gap), (segs, flats)) in gaps.iter_mut().enumerate().zip(by_gap) {
             let jogs: Vec<Jog> = segs
                 .iter()
                 .map(|&i| Jog {
-                    top: port(i, true),
+                    top: match level[i] {
+                        Some(_) => port(i, false),
+                        None => port(i, true),
+                    },
                     bottom: port(i, false),
                     flat: false,
                 })
@@ -2115,6 +2337,7 @@ impl<'a, 'b> Placer<'a, 'b> {
                     let edge = self.chains[c].edge;
                     let label = |e: usize| self.elems[e].kind == Kind::Label;
                     match (label(u), label(v)) {
+                        (true, _) if level[i].is_some() => turn_room(v, edge),
                         (true, _) => self.lead(v, edge) - short(v),
                         (_, true) => self.lead(u, edge) - short(u),
                         _ => 0,
@@ -2212,6 +2435,13 @@ impl<'a, 'b> Placer<'a, 'b> {
         for (i, &(u, v, c)) in segments.iter().enumerate() {
             let points: &mut Vec<Point> = &mut points_of[c];
             let (xu, xv) = (port(i, true), port(i, false));
+            if let Some(at) = level[i] {
+                let row = rows[u].0 + (self.elems[u].main - 1) / 2;
+                points.push(real(Point::new(at, row)));
+                points.push(real(Point::new(xv, row)));
+                points.push(real(Point::new(xv, rows[v].0)));
+                continue;
+            }
             points.push(real(Point::new(xu, rows[u].1)));
             if let Some(t) = track_of[i] {
                 let l = self.elems[u].layer;
@@ -2233,6 +2463,19 @@ impl<'a, 'b> Placer<'a, 'b> {
             let (ru, rv) = (rect(f.u), rect(f.v));
             let points = if f.straight {
                 let row = tops[l] + (heights[l] - 1) / 2;
+                if let Some(size) = self.label_size(f.edge) {
+                    let (left, right, ends) = if ru.x < rv.x {
+                        (ru, rv, [f.u, f.v])
+                    } else {
+                        (rv, ru, [f.v, f.u])
+                    };
+                    let [before, after] = ends.map(|e| self.flat_side(e, *f));
+                    let start = left.right() + 1 + before;
+                    let slack = right.x - after - start - size.w;
+                    let y = tops[l] + (heights[l] - size.h) / 2;
+                    let label = Rect::new(start + slack / 2, y, size.w, size.h);
+                    placed.labels.push((f.edge, real_rect(label)));
+                }
                 if ru.x < rv.x {
                     vec![Point::new(ru.right(), row), Point::new(rv.x, row)]
                 } else {

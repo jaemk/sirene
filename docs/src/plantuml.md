@@ -173,10 +173,21 @@ api --> Orders
 @enduml
 ```
 
-In all four, `-->` puts its target on the next rank and `->` beside its source; `-left->`,
-`-right->`, `-up->`, and `-down->` pick a side, and `-[#red,dashed]->` sets the color and line.
+In all four, `-->` puts its target on the next rank and `->` to the right of its source;
+`-left->`, `-right->`, `-up->`, and `-down->` pick a side, and `-[#red,dashed]->` sets the color and
+line. `A -[hidden]right- B` places B without drawing a line.
 `note left of X : text` (or `right`, `top`, `bottom`) adds a note, and `left to right direction`
 turns the diagram.
+
+```plantuml
+@startuml
+[Browser] -right-> [API] : HTTPS
+[API] -right-> [Queue] : publish
+[API] -down-> [Orders]
+[Queue] -down-> [Worker]
+[Worker] -left-> [Orders] : save
+@enduml
+```
 
 Except in activity diagrams, a `#color` after a name fills the element, frame, or note. More parts
 follow with `;`: `line:color`, `text:color`, and `line.dashed`, `line.dotted`, or `line.bold`. After

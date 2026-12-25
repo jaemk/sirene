@@ -12,11 +12,8 @@ expression: "@startuml\n!include https://raw.githubusercontent.com/plantuml-stdl
                  │       with the bank       │
                  └─────────────┬─────────────┘
                                │
-                             Uses                            Sends mail
-                            [HTTPS]                               ┆
-                               │                                  ┆
-                               │                        ┌┄┄┄┄┄┄┄┄┄┤
-                               │                        ┆         └┄┄┄┄┄┐
+                             Uses                       ┌┄┄┄┄Sends mail┄┐
+                            [HTTPS]                     ┆               ┆
                                │                        ┆               ┆
 ┌──────────────────────────────┼─── Internet banking ───┼───┐           ┆
 │                              │        [System]        ┆   │           ┆

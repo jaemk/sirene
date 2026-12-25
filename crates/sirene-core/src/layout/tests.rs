@@ -363,6 +363,134 @@ fn flat_edges() {
     assert!(l.nodes.iter().all(|r| r.y == 0), "{:?}", l.nodes);
 }
 
+/// LAYOUT-5: a flat edge runs from left to right, so the edges into and out of a node are on
+/// its two sides, and one that closes a cycle runs back.
+#[test]
+fn flat_edges_run_forward() {
+    let flat = |edges: &[(usize, usize)]| {
+        let g = Graph {
+            nodes: vec![node(5, 3); 4],
+            edges: edges.iter().map(|&(a, b)| edge(a, b)).collect(),
+            same_rank: vec![vec![0, 1, 2, 3]],
+            ..Graph::default()
+        };
+        let l = layout(&g, &CONFIG).unwrap();
+        let mut order: Vec<usize> = (0..4).collect();
+        order.sort_by_key(|&n| l.nodes[n].x);
+        let straight = l
+            .edges
+            .iter()
+            .filter(|r| r.as_ref().unwrap().points.len() == 2)
+            .count();
+        (order, straight)
+    };
+    assert_eq!(flat(&[(0, 1), (0, 2)]), (vec![0, 1, 2, 3], 1));
+    assert_eq!(flat(&[(1, 0), (0, 2)]), (vec![1, 0, 2, 3], 2));
+    assert_eq!(flat(&[(3, 2), (2, 1), (1, 0)]), (vec![3, 2, 1, 0], 3));
+    // 1 is not joined to the others, and is not left between them.
+    assert_eq!(flat(&[(0, 2), (2, 3)]), (vec![0, 2, 3, 1], 2));
+    assert_eq!(flat(&[(0, 1), (1, 2), (2, 0)]), (vec![0, 1, 2, 3], 2));
+}
+
+/// LAYOUT-4: the label of a flat edge between neighbors is on its line, and another edge between
+/// them goes over its own.
+#[test]
+fn flat_edge_labels() {
+    for direction in [Direction::TopBottom, Direction::LeftRight] {
+        let labeled = EdgeSpec {
+            label: Some(Size::new(4, 1)),
+            ..edge(0, 1)
+        };
+        let g = Graph {
+            direction,
+            nodes: vec![node(5, 3), node(5, 3)],
+            edges: vec![labeled.clone(), labeled],
+            same_rank: vec![vec![0, 1]],
+            ..Graph::default()
+        };
+        let l = layout(&g, &CONFIG).unwrap();
+        let [first, second] = [0, 1].map(|e| l.edges[e].as_ref().unwrap());
+        assert_eq!(first.points.len(), 2, "{direction:?} {first:?}");
+        let (from, to) = (first.points[0], first.points[1]);
+        let label = first.label.unwrap();
+        assert_eq!((label.w, label.h), (4, 1));
+        if direction == Direction::TopBottom {
+            assert_eq!((from.y, to.y), (label.y, label.y));
+            assert!(
+                from.x + 1 < label.x && label.right() + 1 < to.x,
+                "{first:?}"
+            );
+        } else {
+            assert_eq!(from.x, to.x);
+            assert!(label.x <= from.x && from.x <= label.right(), "{first:?}");
+            assert!(
+                from.y + 1 < label.y && label.bottom() + 1 < to.y,
+                "{first:?}"
+            );
+        }
+        // Up, across through the label, and down.
+        assert_eq!(second.points.len(), 4, "{direction:?} {second:?}");
+        let (turn, over) = (second.points[1], second.label.unwrap());
+        if direction == Direction::TopBottom {
+            assert_eq!(turn.y, over.y);
+        } else {
+            assert_eq!(turn.x, over.x + 1, "{over:?}");
+        }
+    }
+}
+
+/// LAYOUT-8: a flat edge whose label is straight above one end turns to its other end no nearer
+/// to the first than that end's arrowhead allows.
+#[test]
+fn raised_labels_leave_room_for_arrowheads() {
+    let spacing = Spacing {
+        node_gap: 20,
+        edge_gap: 6,
+        rank_gap: 20,
+        track_gap: 6,
+        port_inset: 6,
+        turn: 5,
+        ..SPACING
+    };
+    let config = Config {
+        vertical: spacing,
+        horizontal: spacing,
+    };
+    let labeled = |leads: [i32; 2]| EdgeSpec {
+        label: Some(Size::new(1, 1)),
+        leads,
+        ..edge(0, 1)
+    };
+    let cases = [[22, 0], [0, 22], [22, 22]];
+    for (leads, crowded) in cases.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        let mut edges = vec![edge(0, 1), labeled(leads)];
+        if crowded {
+            edges.push(labeled([0, 0]));
+        }
+        let g = Graph {
+            nodes: vec![node(3, 3), node(3, 3)],
+            edges,
+            same_rank: vec![vec![0, 1]],
+            ..Graph::default()
+        };
+        let l = layout(&g, &config).unwrap();
+        let points = &l.edges[1].as_ref().unwrap().points;
+        let label = l.edges[1].as_ref().unwrap().label.unwrap();
+        assert_eq!(points.len() == 4, !crowded, "{leads:?} {points:?}");
+        for (end, lead) in [0, 1].into_iter().zip(leads).filter(|(_, lead)| *lead > 0) {
+            let node = l.nodes[end];
+            let over = |p: &Point| node.x <= p.x && p.x <= node.right();
+            for w in points.windows(2).filter(|w| w[0].y == w[1].y) {
+                let near = over(&w[0]) || over(&w[1]);
+                assert!(
+                    !near || node.y - w[0].y >= lead + 5,
+                    "{leads:?} {points:?} {label:?} {node:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn empty_graph() {
     let l = layout(&Graph::default(), &CONFIG).unwrap();
