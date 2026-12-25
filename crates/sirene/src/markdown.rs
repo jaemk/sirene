@@ -285,8 +285,9 @@ fn check_directory(out: &mut Out, dir: &Path) -> bool {
     ok
 }
 
-/// Checks a Markdown file's diagram blocks, or stdin's for `-`. Returns whether it was read and
-/// they had no errors, and how many diagrams and formulas it has.
+/// Checks a Markdown file's diagram blocks, or stdin's for `-`, except those that only include a
+/// file. Returns whether it was read and they had no errors, and how many diagrams and formulas it
+/// has.
 fn check_markdown(out: &mut Out, path: &Path) -> (bool, usize) {
     let (name, src) = match crate::read(Some(path.to_path_buf())) {
         Ok(read) => read,
@@ -302,6 +303,9 @@ fn check_markdown(out: &mut Out, path: &Path) -> (bool, usize) {
     }
     let mut ok = true;
     for (_, part) in &plan.parts {
+        if matches!(part, Part::Diagram(block) if block.is_include()) {
+            continue;
+        }
         let lowered = lower(part);
         ok &= !report_to(out, &name, code(part), &lowered, |l, c| {
             position(part, l, c)

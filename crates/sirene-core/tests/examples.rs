@@ -73,7 +73,7 @@ fn docs_blocks_have_no_errors() {
         let src = std::fs::read_to_string(path).unwrap();
         for block in markdown::diagram_blocks(&src) {
             // `{{#include ...}}` pulls in a file from `examples/`, checked above.
-            if block.code.trim_start().starts_with("{{#include") {
+            if block.is_include() {
                 continue;
             }
             blocks += 1;

@@ -41,7 +41,7 @@ fn examples_and_guide() -> Vec<(String, String, Option<Lang>)> {
     for path in pages {
         let src = std::fs::read_to_string(&path).unwrap();
         for block in markdown::diagram_blocks(&src) {
-            if !block.code.trim_start().starts_with("{{#include") {
+            if !block.is_include() {
                 let name = format!("{}:{}", path.display(), block.line);
                 out.push((name, block.code, Some(block.lang)));
             }

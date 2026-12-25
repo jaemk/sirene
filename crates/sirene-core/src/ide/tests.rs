@@ -472,6 +472,9 @@ fn markdown_blocks_and_formulas() {
     assert!(!d.is_empty());
     let start = usize::from(d[0].range.start());
     assert!(start > bad.find("A -->").unwrap(), "{d:?}");
+    // A block that a site generator fills has no problems.
+    let include = "```mermaid\n{{#include a.mmd}}\n```\n";
+    assert!(markdown::diagnostics(include).is_empty());
     let spans = markdown::highlight(md);
     assert!(spans.windows(2).all(|w| w[0].0.end <= w[1].0.start));
     assert!(spans.iter().all(|(r, _)| !md[r.clone()].starts_with("> ")));

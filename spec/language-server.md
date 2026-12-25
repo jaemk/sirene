@@ -111,7 +111,7 @@ back into the Markdown past blockquote markers and list indentation. Names and r
 within their block. After an opening fence's run, completion offers the info words sirene reads
 (`mermaid`, `dot`, `graphviz`, `plantuml`, `puml`, `math`, `latex`, `tex`); elsewhere outside a
 block it offers nothing. It also gives each block's diagnostics and highlighting spans, the spans
-split at line ends. `sirene lsp` reads a document as Markdown when it is a `.md` or `.markdown`
+split at line ends; a block that only includes a file (MARKDO-1) has no diagnostics. `sirene lsp` reads a document as Markdown when it is a `.md` or `.markdown`
 file or its language id is `markdown`, unless `--lang` is given. Tests:
 `ide::tests::markdown_blocks_and_formulas`, `ide::tests::docs_markdown_at_many_offsets`,
 `crates/sirene/tests/lsp.rs`, and the `ide` fuzz target.

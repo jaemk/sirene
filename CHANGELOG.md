@@ -28,6 +28,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Graph layouts (flowcharts, state, class, ER, use case, component, and DOT diagrams) are tidier: long edges run straight instead of stepping at each rank, edges cross and overlap less, and gaps leave room for arrowheads, so a label does not cover an edge's turn or an ER marker.
 - `sirene check DIR` also checks the diagram blocks of the Markdown files under DIR. Directory scans skip `node_modules`.
+- `sirene check` and `sirene lsp` pass over Markdown blocks that only include a file (mdBook's `{{#include flow.mmd}}`, and those of Hugo, Jekyll, and Material for MkDocs); they were errors. `sirene-core` has `markdown::Block::is_include`.
 - A Mermaid Gantt task that starts with `until ID` says that `until` can only be an end; it was reported as an unreadable date.
 - The minimum Rust version of `sirene` and `sirene-gui` is 1.100, which GPUI Kit 1.1 needs. `sirene-core` stays at 1.92.
 - The window is built on GPUI Kit 1.1, and PNGs on `resvg` 0.49.

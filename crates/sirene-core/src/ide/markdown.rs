@@ -226,11 +226,13 @@ pub fn symbols(md: &str) -> Vec<Symbol> {
         .collect()
 }
 
-/// The problems found reading each block and formula, with ranges in the Markdown.
+/// The problems found reading each block and formula, with ranges in the Markdown. A block that
+/// only includes a file ([`Block::is_include`](markdown::Block::is_include)) has none.
 pub fn diagnostics(md: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for e in embeds(md) {
         let lowered = match &e.part {
+            Part::Diagram(b) if b.is_include() => continue,
             Part::Diagram(b) => diagram::lower_as(&b.code, Some(b.lang)),
             Part::Math(m) => m.lower(),
         };

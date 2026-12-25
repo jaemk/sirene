@@ -230,7 +230,9 @@ docs/guide.md:15:8: error: expected a node after the edge
 ```
 
 A Markdown file without diagrams is `NAME: no diagram blocks`, not an error, and is not mentioned
-when it is one of a directory's. Warnings do not change the exit status.
+when it is one of a directory's. A block that only includes a file, as with mdBook's
+`#include`, is passed over: check the file itself, or its directory. Warnings do not change the
+exit status.
 
 `--json` prints the diagnostics to stdout as one JSON array, for editors and CI annotations:
 
