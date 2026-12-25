@@ -5,7 +5,7 @@ use super::Theme;
 use super::packet::wrap_words;
 use super::paint::{Painter, Px};
 use super::shapes::{self, BoxF};
-use super::{Color, Element, Owner, Primitive, Pt, Scene, Stroke, TextMetrics, TextStyle};
+use super::{Color, Element, Link, Owner, Primitive, Pt, Scene, Stroke, TextMetrics, TextStyle};
 use crate::flowchart::{Delim, Span, formula};
 use crate::kanban::{Kanban, Priority};
 
@@ -320,7 +320,26 @@ pub fn kanban(board: &Kanban, metrics: &impl TextMetrics, theme: &Theme) -> Scen
             y += c.h + CARD_GAP;
         }
     }
-    Scene::new(width, height, theme.page_color(), p.elements)
+    let mut scene = Scene::new(width, height, theme.page_color(), p.elements);
+    scene.links = links(board);
+    scene
+}
+
+/// The links of the cards with a ticket, on a board with a base URL for them (DISPLA-14).
+fn links(board: &Kanban) -> Vec<Link> {
+    // A column, then its cards, as they are numbered in the drawing.
+    let items =
+        (board.columns.iter()).flat_map(|c| std::iter::once(None).chain(c.cards.iter().map(Some)));
+    items
+        .enumerate()
+        .filter_map(|(n, card)| {
+            let url = board.ticket_url(card?.ticket.as_deref()?)?;
+            Some(Link {
+                target: Some("_blank".to_owned()),
+                ..Link::new(Owner::Node(n), url)
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

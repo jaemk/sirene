@@ -137,6 +137,7 @@ fn creole_graph(
     mut diagnostics: Vec<Diagnostic>,
     root: &SyntaxNode,
 ) -> (Diagram, Vec<Diagnostic>) {
+    link::links_in_text(&mut chart);
     diagnostics.extend(creole::mark_labels(&mut chart, root));
     (Diagram::Graph(chart), diagnostics)
 }

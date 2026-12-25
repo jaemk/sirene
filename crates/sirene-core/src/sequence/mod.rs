@@ -10,6 +10,7 @@ use rowan::GreenNode;
 pub(crate) use parser::HEADERS;
 
 use crate::diagnostic::Diagnostic;
+use crate::flowchart::Click;
 use crate::scene::Color;
 use crate::syntax::SyntaxNode;
 
@@ -60,6 +61,9 @@ pub struct Participant {
     pub group: Option<usize>,
     /// The fill of its header, else the theme's (PSEQ-2).
     pub color: Option<Color>,
+    /// The link of its headers (DISPLA-14).
+    pub click: Option<Click>,
+    pub tooltip: Option<String>,
 }
 
 impl Participant {
@@ -71,6 +75,8 @@ impl Participant {
             kind,
             group: None,
             color: None,
+            click: None,
+            tooltip: None,
         }
     }
 }
@@ -243,6 +249,9 @@ pub struct Message {
     pub bar: Option<Color>,
     /// Whether it shares the row of the message or note before it.
     pub parallel: bool,
+    /// The link of its arrow and text (DISPLA-14).
+    pub click: Option<Click>,
+    pub tooltip: Option<String>,
 }
 
 impl Message {
@@ -261,6 +270,8 @@ impl Message {
             bold: false,
             bar: None,
             parallel: false,
+            click: None,
+            tooltip: None,
         }
     }
 }

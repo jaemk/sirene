@@ -94,7 +94,8 @@ reported at the call (PPRE-2).
 - `AddElementTag` and the other tag macros, `UpdateElementStyle`, `UpdateBoundaryStyle`,
   `AddRelTag`, and `UpdateRelStyle` set colors and line styles, for the calls after them.
 
-Arguments are given by position or by name (`$tags="v2"`). Icons (`$sprite`), links (`$link`), and
+Arguments are given by position or by name (`$tags="v2"`). `$link` is the link of an element,
+boundary, deployment node, or relation (PUML-7). Icons (`$sprite`) and
 shapes (`$shape`) are not drawn, nor are the properties of `AddProperty`, which is a warning. In a
 document that includes the library, an `!include` of another file is a warning: it holds icons.
 `C4_Sequence` is not built in, so including it is an error. Tests: `plantuml/c4lib.rs`, and the

@@ -27,7 +27,8 @@ PlantUML sequence diagrams lower to the same model (PUML-3). Reference:
 - Notes: `note left of A`, `note right of A`, `note over A,B`.
 - Blocks: `loop`, `alt` / `else`, `opt`, `par` / `and`, `critical` / `option`, `break`, `rect`,
   each closed by `end`, nested.
-- Comments, `title`, `accTitle`, `accDescr`; `link` and `links` are warnings (LANGS-6).
+- Comments, `title`, `accTitle`, `accDescr`; `link` and `links` (MSEQ-6); `properties` and
+  `details` are warnings (LANGS-6).
 - `$$...$$` in a participant alias, message text, note, block label (`loop`, `alt`, `opt`,
   `par`, `critical`, `break`), or section title (`else`, `and`, `option`) is a formula (LEMB-1).
   `box` and diagram titles stay text. `<br>` breaks the line of all but the diagram title, as
@@ -75,3 +76,11 @@ diagram (LANGS-2).
 `sequence::edit` takes drawing edits (WYSIWY-21): participants and messages are selected,
 participants are added, renamed, reordered, and deleted, a message is added by dragging between
 two lifelines, and message text and arrows are edited.
+
+## MSEQ-6 Links
+
+`link NAME: TEXT @ URL` and `links NAME: {"TEXT": "URL", ...}` give a participant links, adding it on
+first mention. Mermaid lists them in a menu that opens over the header. A drawing has no menu, so the
+first is the link of the participant's headers and lifeline (DISPLA-14), in a new tab, with its text
+as the tooltip; another is a warning. A statement without a name is an error, and one without a link
+a warning. Tests: `sequence_links` in `tests/links.rs`.

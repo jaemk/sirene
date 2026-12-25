@@ -65,8 +65,8 @@ like a timing diagram (PTIM).
   `->x]`) go out to the right edge; the edges are hidden participants (MSEQ-2's hidden kind)
   at the start and end. `?->` and `->?` are the same, short.
 - Read and not drawn: a slant beside the arrow (`->(10)`, `(10)<-`), an anchor before the message
-  (`{start} A -> B`), and a `[[url]]` link after a participant, a message's target, or the names
-  of a note or `ref`, or in `url of A is [[url]]`. A duration between two anchors (`{start} <-> {end} : text`) is a warning.
+  (`{start} A -> B`), and a `[[url]]` link after the names of a note or `ref`. One after a
+  participant or a message's target, and `url of A is [[url]]`, are links (PUML-7). A duration between two anchors (`{start} <-> {end} : text`) is a warning.
 - After the target, `++` activates it, `--` deactivates the source, `**` creates the target,
   `!!` destroys it, and `++` with a `--` (`++--`, in either order) does both. A `#color` after
   them fills the bar `++` opens.

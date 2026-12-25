@@ -453,7 +453,7 @@ fn statements() {
         )]
     );
     assert_eq!(
-        errors("sequenceDiagram\n  participant X@{ \"type\": \"cloud\" }\n  links A: {}\n"),
+        errors("sequenceDiagram\n  participant X@{ \"type\": \"cloud\" }\n  details A: x\n"),
         [
             (
                 Severity::Warning,
@@ -461,7 +461,7 @@ fn statements() {
             ),
             (
                 Severity::Warning,
-                "`links` is not supported in sequence diagrams; ignoring it".to_owned()
+                "`details` is not supported in sequence diagrams; ignoring it".to_owned()
             ),
         ]
     );

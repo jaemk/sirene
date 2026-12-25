@@ -166,12 +166,14 @@ flowchart LR
   click B href "https://example.com/src" _blank
 ```
 
-[Class](class.md), [state](state.md), and [Gantt](gantt.md) diagrams have links too.
+[Class](class.md), [state](state.md), [sequence](sequence.md), [Gantt](gantt.md),
+[C4](c4.md), and [kanban](kanban.md) diagrams have links too, as do
+[PlantUML](plantuml.md#links) and [DOT](dot.md#links).
 
 - A URL is relative, or starts with `http:`, `https:`, `mailto:`, or `tel:`. Any other, such as
   `javascript:`, is a warning, and the node is drawn without a link.
 - A link opens in the same tab unless its target is `_blank`. In class and state diagrams it opens
-  in a new tab unless it names another target.
+  in a new tab unless it names another target, and in sequence diagrams and kanban boards always.
 - Links work where the SVG is part of the page or opened by itself. A browser follows no links
   inside an `<img>`, and PNGs have none. PDFs have links without their target.
 - Callbacks (`click A call fn()`) are read and have no effect.

@@ -238,11 +238,12 @@ impl Lower {
         if lines::json_object(line, cursor, &mut self.d) {
             return;
         }
-        if let Some(name) = lines::url_of(t) {
-            if let Some(&i) = self.index.get(&id_of(name)) {
+        if let Some((name, url)) = lines::url_of(t) {
+            let id = id_of(name);
+            if let Some(&i) = self.index.get(&id) {
                 self.chart.nodes[i].mentions.push(line.range_of(name));
             }
-            return;
+            return self.link(&id, url, line.range_of(url));
         }
         if let Some(link) = link::link(t) {
             return self.transition(line, &link);
@@ -304,8 +305,8 @@ impl Lower {
         self.regions.insert(id);
     }
 
-    /// `state Name [as ...] [<<stereotype>>] [#color] [: description] [{]` (PSTA-1, PSTA-3,
-    /// PSTA-4).
+    /// `state Name [as ...] [<<stereotype>>] [[[url]]] [#color] [: description] [{]` (PSTA-1,
+    /// PSTA-3, PSTA-4).
     fn declare(&mut self, line: &Line) {
         let Some((id, label, mut rest)) = name(line.after_word()) else {
             return self.error(line.range, "expected a state name after `state`");
@@ -372,8 +373,10 @@ impl Lower {
                     ),
                 }
                 rest = r[end + 2..].trim_start();
-            } else if let Some(r) = rest.strip_prefix("[[") {
-                rest = r.find("]]").map_or("", |e| r[e + 2..].trim_start());
+            } else if rest.starts_with("[[") {
+                let (url, after) = link::leading_url(rest);
+                self.link(&id, url, line.range_of(url));
+                rest = after;
             } else if rest.starts_with('#') {
                 let (spec, after) = inline::split(rest);
                 let styles = inline::element(spec, line.range_of(spec), &mut self.d);
@@ -400,6 +403,18 @@ impl Lower {
                     );
                 }
             }
+        }
+    }
+
+    /// Gives the state `id` the link `[[url]]`, written at `at` (PUML-7).
+    fn link(&mut self, id: &str, url: &str, at: TextRange) {
+        let (click, tooltip) = link::click(url, at, &mut self.d);
+        if let Some(&i) = self.index.get(id) {
+            let node = &mut self.chart.nodes[i];
+            (node.click, node.tooltip) = (click, tooltip);
+        } else if let Some(&i) = self.subgraph_index.get(id) {
+            let state = &mut self.subgraphs[i];
+            (state.click, state.tooltip) = (click, tooltip);
         }
     }
 
@@ -444,6 +459,7 @@ impl Lower {
         edge.constraint = link.constraint;
         edge.styles = link.styles.clone();
         edge.label = link.label.as_deref().map(Label::plain);
+        (edge.click, edge.tooltip) = link::click(link.url, line.range_of(link.url), &mut self.d);
         self.chart.edges.push(edge);
     }
 

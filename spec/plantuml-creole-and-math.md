@@ -156,14 +156,15 @@ messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-
 - `**bold**`, `//italic//`, `<b>`, `<i>`, and `<color:c>` (also `<color c>`) are drawn: a
   `flowchart::Span` carries bold, italic, and a color. Underline, strike, monospace, `<size>`, and
   `<back>` are read and dropped, so their markers do not show. A marker with no closer later in
-  the line is text (`2 ** 3`), as is `//` after a `:`. Styles end with the line.
+  the line is text (`2 ** 3`), as is `//` after a `:`. A `~` before one of `_-"#[]*./<` is left
+  out and makes it text (`~**not bold**`). Styles end with the line.
 - In a label or a note (`creole::block`), a line `* text` or `# text` is a list item, drawn with a
   bullet (`*` in ASCII) or its number; `= text` is a bold heading; and the cells of `|a|b|` are
   set apart by bars, `|=` cells bold. A `----` rule is drawn as written. The lines of a note, and
   of a label with a list item, are aligned at their left; others are centered. In a compartment
   row these are text, since `# id` is a protected member.
 - A link (`[[url text]]`, `[[url{tooltip} text]]`, `[[url]]`) shows its text, or its URL when it
-  has none, underlined where underline is drawn. It is not a link in the output.
+  has none, underlined where underline is drawn. PUML-7 says what it links.
 - `<U+2713>` and `<:1f600:>` are characters. `<&icon>`, `<$sprite>`, `<:smile:>`, and
   `<img:...>` are left out, and a line with nothing else shows the name in the tag. A document
   with one has one warning, on the first. `sprite` definitions, on one line or several, are
@@ -172,7 +173,7 @@ messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-
 
 Tests: `creole_in_every_label`, `icons_and_sprites_are_left_out`, and
 `creole_styles_in_graph_labels` in `crates/sirene-core/tests/plantuml.rs`, and the
-`creole_labels` and `creole_sequence` fixtures, and `links_show_their_text` in
+`creole_labels` and `creole_sequence` fixtures, and `links_show_their_text` and `escapes` in
 `plantuml/creole.rs`.
 
 ## PCREO-5 Open questions

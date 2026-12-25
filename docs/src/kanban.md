@@ -31,7 +31,7 @@ item is a card (a column in an empty board), and deleting a column deletes its c
 | `@{ priority: 'High' }` | a colored stripe: `Very High`, `High`, `Low`, or `Very Low` |
 | `@{ label: 'text' }` | the text, in place of the bracketed one |
 | frontmatter `title` | the title above |
-| frontmatter `config.kanban.ticketBaseUrl` | kept in the model |
+| frontmatter `config.kanban.ticketBaseUrl` | with `#TICKET#` in it for the ticket: makes each card with a ticket a [link](syntax.md#links) |
 
 Metadata may span lines. In text, a card's details line shows its priority, ticket, and
 assignee.
@@ -43,4 +43,4 @@ an error. Other metadata keys and unknown priorities are warnings and ignored.
 
 ## Not drawn
 
-`::icon(...)` and `:::classes` are read and kept, but not drawn. Tickets are not links.
+`::icon(...)` and `:::classes` are read and kept, but not drawn.

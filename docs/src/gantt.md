@@ -28,7 +28,7 @@ START, END`.
 | START | a date, or `after ID ID...` (the latest of their ends); left out, the end of the task before |
 | END | a date, a duration (`3d`, `1.5h`, `2w`, `30m`, `10s`, `500ms`, `1M`, `1y`), or `until ID ID...` |
 
-`click ID href "https://example.com"` makes a task a [link](syntax.md#links) in SVG output, and
+`click ID href "https://example.com"` makes a task a [link](syntax.md#links) in SVG and PDF output, and
 `click a1,a2 href "..."` several.
 
 ## Settings

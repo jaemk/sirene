@@ -745,6 +745,15 @@ pub(super) fn dot_attribute(name: &str) -> Option<&'static str> {
         "headport" => "Where on its head an edge ends: a compass point such as `n` or `se`",
         "tailport" => "Where on its tail an edge starts: a compass point such as `s` or `nw`",
         "rank" => "Ranks a subgraph's nodes together: `same`, `min`, `max`, `source`, `sink`",
+        "URL" | "href" => "The link of a node, edge, or cluster, in SVG and PDF files",
+        "target" => "Where the link opens: `_self`, `_blank`, `_parent`, or `_top`",
+        "tooltip" => "Text shown when the pointer rests on a link",
+        "edgeURL" | "edgehref" => "An edge's link, when it has no `URL`",
+        "edgetarget" => "Where the `edgeURL` link opens",
+        "edgetooltip" => "Text shown when the pointer rests on the `edgeURL` link",
+        "labelURL" | "labelhref" => "An edge's link, when it has no `URL` or `edgeURL`",
+        "labeltarget" => "Where the `labelURL` link opens",
+        "labeltooltip" => "Text shown when the pointer rests on the `labelURL` link",
         _ => return None,
     })
 }

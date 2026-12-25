@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--background COLOR` for `sirene svg` and `sirene png`: what to draw on instead of the theme's or the diagram's background, such as `transparent`. The `export_background` setting (`transparent`) does the same for exports and copied images, and the `background` option for the web module.
 - `sirene pdf`, and File > Export as PDF... in the editor: a one-page PDF the size of the drawing, with embedded fonts, text that can be selected and searched, and links that work.
 - `sirene-core`: `Lowered::pdf`, `Lowered::pdf_with_font`, and `scene::pdf`, with the new `pdf` feature.
+- More links in SVG and PDF output, which were read and left out, or were a warning: `URL`, `href`, and an edge's `labelURL` and the like in DOT, with `tooltip` and `target`; `[[url{tooltip}]]` and `url of A is [[url]]` in PlantUML, and `links to [[url]]` in its Gantt charts; `$link` in C4 diagrams; `link` and `links` in Mermaid sequence diagrams; and the tickets of a kanban board with a `ticketBaseUrl`.
+- `~` before a style marker in PlantUML text makes it text, as in `~**not bold**`; it was drawn.
+- `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
 

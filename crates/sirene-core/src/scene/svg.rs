@@ -107,11 +107,9 @@ fn body(
     };
     let mut ids = Vec::new();
     let mut clips = 0usize;
-    // Each link goes around the first run of elements its item owns: a node's shape and label,
-    // and not a note on it, which is drawn later.
-    let mut links: HashMap<Owner, String> = links
+    let mut links: HashMap<Owner, (String, bool)> = links
         .iter()
-        .filter_map(|l| Some((l.owner, link_start(l)?)))
+        .filter_map(|l| Some((l.owner, (link_start(l)?, l.first_run))))
         .collect();
     let mut linked = None;
     for e in &scene.elements {
@@ -120,10 +118,13 @@ fn body(
             linked = None;
         }
         if linked.is_none()
-            && let Some(start) = links.remove(&e.owner)
+            && let Some((start, once)) = links.get(&e.owner)
         {
-            out.push_str(&start);
+            out.push_str(start);
             linked = Some(e.owner);
+            if *once {
+                links.remove(&e.owner);
+            }
         }
         match &e.primitive {
             Primitive::Path {

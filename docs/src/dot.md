@@ -44,6 +44,21 @@ drawn.
 Colors are X11 names, `#rrggbb`, `#rrggbbaa`, or `H,S,V` fractions. See
 `spec/graphviz-dot.md` for the full list of shapes and arrows.
 
+## Links
+
+`URL` or `href` makes a node, edge, or cluster a [link](syntax.md#links) in SVG and PDF output, with
+its `target` and `tooltip`:
+
+```dot
+digraph services {
+  node [URL="https://example.com/\N", tooltip="Open \N", target=_blank]
+  api -> db [label="reads", URL="https://example.com/schema"]
+}
+```
+
+An edge also reads `edgeURL` and `labelURL`, the first one given being the link of the whole edge.
+Those of its ends (`headURL`, `tailURL`), of the graph, and of table cells are left out.
+
 ## Errors
 
 Syntax errors, `->` in a `graph`, `--` in a `digraph`, and subgraphs nested more than 64 deep
@@ -57,7 +72,7 @@ out and later labels are drawn empty, with one warning for each limit.
 ## Not drawn
 
 The layout is sirene's, not Graphviz's, and so is the font. Attributes that tune Graphviz's
-(`splines`, `nodesep`, `weight`), sizes (`width`, `fontsize`), fonts, links, tooltips, page setup,
+(`splines`, `nodesep`, `weight`), sizes (`width`, `fontsize`), fonts, page setup,
 and the positions a layout run writes (`pos`, `bb`) are ignored without a warning. Images, a
 node's `xlabel`, and table ports in top-down graphs (the edge joins the node) are warned about and
 ignored. HTML labels other than node tables are drawn as their text, also with a warning.

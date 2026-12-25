@@ -496,7 +496,8 @@ pub struct Style {
 /// Ordered `@{ ... }` entries as raw string pairs (FLOWMO-7).
 pub type Metadata = Vec<(String, String)>;
 
-/// A `click` action (FLOWMO-14).
+/// What a click on an item does (FLOWMO-14): Mermaid's `click`, or the link DOT and PlantUML
+/// give a node, edge, or cluster.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Click {
@@ -619,6 +620,9 @@ pub struct Edge {
     pub curve: Option<String>,
     pub animate: bool,
     pub animation: Option<String>,
+    /// The link of its line and labels (DISPLA-14).
+    pub click: Option<Click>,
+    pub tooltip: Option<String>,
     pub metadata: Metadata,
     /// Range of the edge's stroke and label.
     pub range: TextRange,
@@ -671,6 +675,8 @@ impl Edge {
             curve: None,
             animate: false,
             animation: None,
+            click: None,
+            tooltip: None,
             metadata: Vec::new(),
             range,
         }
@@ -687,6 +693,9 @@ pub struct Subgraph {
     pub members: Vec<String>,
     pub classes: Vec<String>,
     pub styles: Vec<Style>,
+    /// The link of its box and title (DISPLA-14).
+    pub click: Option<Click>,
+    pub tooltip: Option<String>,
     pub metadata: Metadata,
     /// Range of the whole `subgraph` ... `end` block.
     pub range: TextRange,
@@ -704,6 +713,8 @@ impl Subgraph {
             members: Vec::new(),
             classes: Vec::new(),
             styles: Vec::new(),
+            click: None,
+            tooltip: None,
             metadata: Vec::new(),
             range,
             region: false,

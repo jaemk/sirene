@@ -278,6 +278,8 @@ impl Lowerer {
             curve: None,
             animate: false,
             animation: None,
+            click: None,
+            tooltip: None,
             metadata: Vec::new(),
             range: stmt.text_range(),
         });

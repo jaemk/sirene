@@ -228,7 +228,7 @@ SHOW_LEGEND()
 
 Elements, boundaries, deployment nodes, relations with a direction, `Lay_*`, `LAYOUT_*`, the legend,
 and the tag and style macros (`AddElementTag`, `UpdateRelStyle`, ...) are drawn. Icons (`$sprite`),
-links (`$link`), and properties (`AddProperty`) are left out. For C4 in Mermaid, see
+and properties (`AddProperty`) are left out. For C4 in Mermaid, see
 [C4 diagrams](c4.md).
 
 ## Gantt charts and mindmaps
@@ -314,9 +314,9 @@ colors the row.
 The text of the other diagrams (labels, messages, class members, notes, titles) reads the same
 markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents. Bold,
 italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
-monospace, size, and background are read and dropped. `[[url text]]` shows its text, and is not a
-link in the output. The `[[url]]` of an element, a link between elements, or a message is left out,
-as is `url of A is [[url]]`. `<U+2713>` and `<:1f600:>` are characters.
+monospace, size, and background are read and dropped. A `~` before a marker makes it text
+(`~**two stars~**`). `[[url text]]` shows its text (see [Links](#links)). `<U+2713>` and
+`<:1f600:>` are characters.
 Icons (`<&key>`), sprites (`<$name>`), named emoji, and `<img:...>` are left out with a warning.
 
 ```plantuml
@@ -387,6 +387,25 @@ end legend
 They work in every kind but `@startcreole`, `@startditaa`, `@startlatex`, and `@startmath`. The
 title of a `@startdot` graph is its `label`, and in `@startregex`, where any other line is an
 expression, only a one-line `title` and the forms with an `end` line are read.
+
+## Links
+
+`[[url]]` after an element, package, connection, transition, message, participant, or action makes it
+a [link](syntax.md#links) in SVG and PDF output. `[[url{tooltip}]]` also gives it a tooltip, and
+`url of A is [[url]]` does the same on a line of its own:
+
+```plantuml
+@startuml
+participant Client
+participant Shop [[https://example.com/shop{The shop's API}]]
+Client -> Shop [[https://example.com/orders]] : order
+url of Client is [[https://example.com/client]]
+@enduml
+```
+
+A `[[url text]]` in the text of an item is drawn as its text, and is the link of the whole item when
+it has no other. In a Gantt chart write `[Task] links to [[url]]`, and in C4 diagrams `$link`. Links
+in notes, titles, and class members, and in mindmaps, JSON, and YAML, are not links in the output.
 
 ## Math
 

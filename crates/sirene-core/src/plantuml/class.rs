@@ -343,9 +343,16 @@ impl Lower {
                 return;
             }
         }
-        if let Some(name) = lines::url_of(t) {
-            if let Some(&i) = self.index.get(&id_of(name)) {
-                self.chart.nodes[i].mentions.push(line.range_of(name));
+        if let Some((name, url)) = lines::url_of(t) {
+            let id = id_of(name);
+            let (click, tooltip) = link::click(url, line.range_of(url), &mut self.d);
+            if let Some(&i) = self.index.get(&id) {
+                let node = &mut self.chart.nodes[i];
+                node.mentions.push(line.range_of(name));
+                (node.click, node.tooltip) = (click, tooltip);
+            } else if let Some(&i) = self.packages.get(&id) {
+                let package = &mut self.chart.subgraphs[i];
+                (package.click, package.tooltip) = (click, tooltip);
             }
             return;
         }
@@ -457,7 +464,7 @@ impl Lower {
         }
     }
 
-    /// `package name [<<style>>] [#color] {` (PCLS-6).
+    /// `package name [<<style>>] [[[url]]] [#color] {` (PCLS-6).
     fn package_decl(&mut self, line: &Line) {
         if line.text.ends_with('{') && self.too_deep(line.range) {
             return;
@@ -481,7 +488,13 @@ impl Lower {
                 i
             }
         };
-        for part in rest.split_whitespace() {
+        let (before, rest) = rest.split_at(rest.find("[[").unwrap_or(rest.len()));
+        let (url, after) = link::leading_url(rest);
+        if !url.is_empty() {
+            let package = &mut self.chart.subgraphs[i];
+            (package.click, package.tooltip) = link::click(url, line.range_of(url), &mut self.d);
+        }
+        for part in before.split_whitespace().chain(after.split_whitespace()) {
             if part.starts_with('#') {
                 let (spec, _) = inline::split(part);
                 let styles = inline::element(spec, line.range_of(spec), &mut self.d);
@@ -538,8 +551,11 @@ impl Lower {
                     self.classes[i].stereotypes.push(s);
                 }
                 rest = r[end + 2..].trim_start();
-            } else if let Some(r) = rest.strip_prefix("[[") {
-                rest = r.find("]]").map_or("", |e| r[e + 2..].trim_start());
+            } else if rest.starts_with("[[") {
+                let (url, after) = link::leading_url(rest);
+                let node = &mut self.chart.nodes[i];
+                (node.click, node.tooltip) = link::click(url, line.range_of(url), &mut self.d);
+                rest = after;
             } else if rest.starts_with('#') {
                 let (spec, after) = inline::split(rest);
                 let styles = inline::element(spec, line.range_of(spec), &mut self.d);
@@ -767,6 +783,7 @@ impl Lower {
         edge.label = link.label.as_deref().map(Label::plain);
         edge.start_label = link.from_label.as_deref().map(Label::plain);
         edge.end_label = link.to_label.as_deref().map(Label::plain);
+        (edge.click, edge.tooltip) = link::click(link.url, line.range_of(link.url), &mut self.d);
         self.chart.edges.push(edge);
     }
 

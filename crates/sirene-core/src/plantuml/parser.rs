@@ -525,7 +525,7 @@ impl Parser<'_> {
         true
     }
 
-    /// The `[[url]]` links here, with the space after each. They are not drawn.
+    /// The `[[url]]` links here, with the space after each.
     fn links(&mut self) {
         while self.rest().starts_with("[[") {
             let r = self.rest();
@@ -633,7 +633,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `url of NAME is [[url]]`, which is not drawn.
+    /// `url of NAME is [[url]]`.
     fn url(&mut self) {
         self.start(SEQ_STMT);
         let n = word_len(self.rest());

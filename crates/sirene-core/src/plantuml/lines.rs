@@ -68,14 +68,15 @@ pub(crate) fn keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
         .then(|| s[w.len()..].trim_start())
 }
 
-/// The name in `url of NAME is [[url]]` (or with `for`, or without `is`), which gives an element
-/// a link. It is read and not drawn.
-pub(crate) fn url_of(line: &str) -> Option<&str> {
+/// The name and the `[[url]]` in `url of NAME is [[url]]` (or with `for`, or without `is`), which
+/// gives an element a link (PUML-7).
+pub(crate) fn url_of(line: &str) -> Option<(&str, &str)> {
     let rest = (["url", "urlof", "urlfor"].iter()).find_map(|kw| keyword(line, kw))?;
     let rest = (["of", "for"].iter())
         .find_map(|kw| keyword(rest, kw))
         .unwrap_or(rest);
-    let (name, url) = rest.split_once("[[")?;
+    let (name, url) = rest.split_at(rest.find("[[")?);
+    let url = url.trim_end();
     let name = match name.trim_end().rsplit_once(char::is_whitespace) {
         Some((name, is)) if is.eq_ignore_ascii_case("is") => name.trim_end(),
         _ => name.trim_end(),
@@ -84,7 +85,7 @@ pub(crate) fn url_of(line: &str) -> Option<&str> {
         .is_some_and(|n| !n.is_empty() && !n.contains('"'));
     let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
     let named = quoted || (!name.is_empty() && name.chars().all(plain));
-    (named && url.trim_end().ends_with("]]")).then_some(name)
+    (named && url.ends_with("]]")).then_some((name, url))
 }
 
 /// `s` split around its first standalone word `kw` (in any case, outside quotes, not at the
@@ -886,7 +887,8 @@ mod tests {
             ("urlof \"A b\" [[https://a.b/c]]", "\"A b\""),
             ("url is [[https://a.b/c]]", "is"),
         ] {
-            assert_eq!(url_of(line), Some(name), "{line}");
+            let url = &line[line.find("[[").unwrap()..];
+            assert_eq!(url_of(line), Some((name, url)), "{line}");
         }
         for line in [
             "url of A is https://a.b/c",

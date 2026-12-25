@@ -111,29 +111,34 @@ fn ascii_url(url: &str) -> String {
     out
 }
 
-/// Where each link is: around the first run of elements its item owns, which the SVG has the link
-/// around too.
+/// The most space between two elements of an item that are in one link's area.
+const GAP: f32 = 8.0;
+
+/// Where each link is: around the elements its item owns that the SVG has the link around, those
+/// near each other together. The line of an edge and the outline of a cluster with no fill are left
+/// out, as the rectangle around them has other items in it.
 fn areas<'a>(scene: &'a Scene, metrics: &dyn TextMetrics) -> Vec<(&'a Link, (Pt, Pt))> {
     let mut links: HashMap<Owner, &Link> = scene.links.iter().map(|l| (l.owner, l)).collect();
     let mut out: Vec<(&Link, (Pt, Pt))> = Vec::new();
     if links.is_empty() {
         return out;
     }
-    let mut run = None;
+    // The owner of the last element, its link, and whether an area of this run is in `out`.
+    let mut run: Option<(Owner, &Link, bool)> = None;
+    // The first area of each item, which its later text is usually in.
+    let mut firsts: HashMap<Owner, usize> = HashMap::new();
     for e in &scene.elements {
-        if run != Some(e.owner) {
-            run = None;
-            let Some(link) = links.remove(&e.owner) else {
-                continue;
-            };
-            run = Some(e.owner);
-            let none = (
-                Pt::new(f32::INFINITY, f32::INFINITY),
-                Pt::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
-            );
-            out.push((link, none));
+        if run.is_none_or(|(owner, ..)| owner != e.owner) {
+            run = links.get(&e.owner).map(|&l| (e.owner, l, false));
+            if run.is_some_and(|(_, l, _)| l.first_run) {
+                links.remove(&e.owner);
+            }
         }
+        let Some((_, link, started)) = &mut run else {
+            continue;
+        };
         let points = match &e.primitive {
+            Primitive::Path { fill: None, .. } if !matches!(e.owner, Owner::Node(_)) => continue,
             Primitive::Path { segments, .. } => flatten(segments),
             Primitive::Text {
                 text,
@@ -149,10 +154,39 @@ fn areas<'a>(scene: &'a Scene, metrics: &dyn TextMetrics) -> Vec<(&'a Link, (Pt,
                 ]
             }
         };
-        if let Some((_, (lo, hi))) = out.last_mut() {
-            for p in points {
-                *lo = Pt::new(lo.x.min(p.x), lo.y.min(p.y));
-                *hi = Pt::new(hi.x.max(p.x), hi.y.max(p.y));
+        let around = |(lo, hi): (Pt, Pt), p: &Pt| {
+            (
+                Pt::new(lo.x.min(p.x), lo.y.min(p.y)),
+                Pt::new(hi.x.max(p.x), hi.y.max(p.y)),
+            )
+        };
+        let Some(&first) = points.first() else {
+            continue;
+        };
+        let (lo, hi) = points.iter().fold((first, first), around);
+        // A lifeline is a line, though its item is a node.
+        if hi.x - lo.x < 1.0 || hi.y - lo.y < 1.0 {
+            continue;
+        }
+        let holds = |(a, z): (Pt, Pt), gap: f32| {
+            lo.x >= a.x - gap && lo.y >= a.y - gap && hi.x <= z.x + gap && hi.y <= z.y + gap
+        };
+        let first = *firsts.entry(e.owner).or_insert(out.len());
+        if out.get(first).is_some_and(|(_, area)| holds(*area, 0.0)) {
+            continue;
+        }
+        match out.last_mut().filter(|_| *started) {
+            Some((_, area))
+                if lo.x <= area.1.x + GAP
+                    && lo.y <= area.1.y + GAP
+                    && hi.x >= area.0.x - GAP
+                    && hi.y >= area.0.y - GAP =>
+            {
+                *area = around(around(*area, &lo), &hi);
+            }
+            _ => {
+                out.push((*link, (lo, hi)));
+                *started = true;
             }
         }
     }

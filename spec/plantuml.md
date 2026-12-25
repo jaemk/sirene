@@ -147,6 +147,17 @@ statements are not read), and `hide`, `scale`, `skinparam`, `mainframe`, `newpag
 `decor_*` and `latex_inline_decor_*` fixtures and snapshots, the unit tests in `decor.rs`,
 `plantuml/decor.rs`, and `scene/decor.rs` (typeset once).
 
+## PUML-7 Links
+
+`[[url]]`, `[[url{tooltip}]]`, or `[[url text]]` after an element, a package or container, a
+connection, a transition, a message, a participant, or an activity's action makes it a link
+(DISPLA-14), as does `url of NAME is [[url]]` (or `for`, or without `is`). Without one, the first
+`[[url text]]` in the item's own text is its link, whose text is drawn (PCREO-3). It opens in the whole
+window (`_top`), as PlantUML's do. In a Gantt chart it is `[Task] links to [[url]]`, and in the C4
+library `$link` (PPRE-1). A link in a note or title, of a class's member (`[[[url]]]`), and in
+mindmaps, JSON, and YAML is drawn as its text or left out. Tests: `plantuml_links` and the tests
+after it in `tests/links.rs`.
+
 ## PUML-5 Open questions
 
 - Resolved: the reference is the current language reference guide and plantuml.com, and the

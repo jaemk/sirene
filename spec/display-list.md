@@ -159,13 +159,17 @@ the text size and scales the line height with it. Tests: `crates/sirene-core/tes
 
 `Scene::links` lists the items that link to a URL, at most one link each: the owner (DISPLA-3), the
 URL, and optionally a target and a tooltip. They come from `click` and `link` in flowcharts
-(FLOWMO-14), class diagrams (MCLASS-6), state diagrams (MSTATE-5), and Gantt charts (MGANTT-8). A
-link of a node hidden in a collapsed subgraph is dropped.
+(FLOWMO-14), class diagrams (MCLASS-6), state diagrams (MSTATE-5), and Gantt charts (MGANTT-8);
+from `link` and `links` in sequence diagrams (MSEQ-6), `$link` in C4 diagrams (MC4-6), and the
+tickets of a kanban board (MKAN-3); from `URL` in DOT (DOT-7); and from `[[url]]` in PlantUML
+(PUML-7). A link of a node hidden in a collapsed subgraph is dropped, and the node a collapsed
+subgraph is drawn as has the subgraph's link.
 
-The SVG writer puts the first run of consecutive elements an owner draws inside `<a href="URL">`,
-so a note beside a node is outside its link. The tooltip is a `title` element in it, `target` is
-written when it is `_self`, `_blank`, `_parent`, or `_top` and otherwise dropped, and `_blank` adds
-`rel="noopener"`.
+The SVG writer puts each run of consecutive elements an owner draws inside `<a href="URL">`. With
+`Link::first_run` it does so for the first run only: the notes beside an item of a graph are drawn
+later with the item's owner, and are outside its link. The tooltip is a `title` element in the
+link, `target` is written when it is `_self`, `_blank`, `_parent`, or `_top` and otherwise dropped,
+and `_blank` adds `rel="noopener"`.
 
 A URL is written only when it is relative or its scheme is `http`, `https`, `mailto`, or `tel`, in
 any case, and it has no control characters; so a source cannot put a `javascript:` or `data:` link
@@ -202,8 +206,9 @@ Text is drawn in the fonts of DISPLA-11, or those of a chosen font (DISPLA-13) w
 has the glyphs it uses and the characters they stand for, so its text can be selected, searched, and
 copied. Text in an installed font the PDF writer cannot embed is drawn as outlines.
 
-A link (DISPLA-14) covers the bounds of the elements the SVG has inside its `a`, with the tooltip as
-the annotation's contents; its target is dropped, and the characters of the URL that are not ASCII
-are written as `%XX`. The accessible title and description (DISPLA-15) are the document's title and
+A link (DISPLA-14) covers the bounds of the elements the SVG has inside each `a`, elements within 8
+units of each other as one area, with the tooltip as the annotation's contents. The line of an edge,
+the border of a cluster, and a lifeline have no area, so an edge's link is its label and arrowheads.
+The target is dropped, and the characters of the URL that are not ASCII are written as `%XX`. The accessible title and description (DISPLA-15) are the document's title and
 subject. The same scene is the same bytes: the file has no date. A scene with no area is an error.
 Tests: unit tests in `crates/sirene-core/src/scene/pdf.rs`.

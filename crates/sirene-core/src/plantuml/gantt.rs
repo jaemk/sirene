@@ -22,7 +22,9 @@ const MAX_MARKED_DAYS: usize = 10_000;
 const STEP_BUDGET: i64 = 2_000_000;
 
 /// What a clause about a task may start with.
-const CLAUSES: &[&str] = &["lasts", "requires", "starts", "ends", "happens", "is"];
+const CLAUSES: &[&str] = &[
+    "lasts", "requires", "starts", "ends", "happens", "is", "links",
+];
 
 /// When a task starts or ends (PGANTT-3).
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +50,7 @@ struct Task {
     duration: Option<i64>,
     tags: Tags,
     deleted: bool,
+    link: Option<String>,
     colors: Option<(String, Option<String>)>,
     range: TextRange,
     /// Where `start` and `end` were written.
@@ -659,6 +662,7 @@ impl Lower {
                 "is" => {
                     ": expected `is 40% completed`, `is deleted`, or `is colored in red`".into()
                 }
+                "links" => ": expected `links to [[https://example.com]]`".into(),
                 _ => match CLAUSES.iter().find(|k| crate::words::edits(&w, k) <= 1) {
                     Some(known) if w.len() > 2 => format!("; did you mean `{known}`?"),
                     _ => String::new(),
@@ -713,7 +717,21 @@ impl Lower {
                     bad(self);
                 }
             }
-            "on" | "displays" | "links" | "pauses" | "occurs" => {
+            "links" => {
+                let url = keyword(rest, "to")
+                    .and_then(|r| r.trim().strip_prefix("[[")?.strip_suffix("]]"))
+                    .and_then(super::creole::link_parts)
+                    .map(|(url, ..)| url)
+                    .filter(|url| !url.is_empty());
+                let Some(url) = url else {
+                    return bad(self);
+                };
+                if let Some(problem) = crate::scene::url_problem(url) {
+                    self.warn(line.range_of(url), problem);
+                }
+                self.tasks[i].link = Some(url.to_owned());
+            }
+            "on" | "displays" | "pauses" | "occurs" => {
                 self.warn(
                     line.range_of(c),
                     format!("`{w}` is not drawn yet; ignoring it"),
@@ -1092,7 +1110,7 @@ impl Lower {
                 end,
                 drawn_end: end,
                 colors: task.colors.clone(),
-                link: None,
+                link: task.link.clone(),
             });
         }
         // Day numbers need a tick per day at least: the automatic ticks of a short chart are

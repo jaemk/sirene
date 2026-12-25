@@ -25,7 +25,7 @@ the like (PUML-1). The flow runs top to bottom; `left to right direction` turns 
   these names set the shape: `procedure` a framed box; `input`, `trigger`, and `load` leaning left;
   `output`, `sendSignal`, and `save` leaning right; `acceptEvent` and `objectSignal` notched at the
   left; `task`, `object`, and `continuous` a rectangle. Any other name (`timeEvent` included)
-  changes nothing. A `[[url]]` after them is not drawn.
+  changes nothing. A `[[url]]` after them is its link (PUML-7).
 - The colors go after `start`, `stop`, `end`, `if`, `elseif`, `switch`, `while`, `repeat`, `repeat
   while`, and `fork` too, and color the node of the statement. After `endif` they are not drawn.
 - `- text` and `* text` are items of a list of actions, each a rounded action.

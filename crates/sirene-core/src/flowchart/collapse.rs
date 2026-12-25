@@ -105,8 +105,8 @@ impl Flowchart {
                 record: None,
                 classes: s.classes.clone(),
                 styles: s.styles.clone(),
-                click: None,
-                tooltip: None,
+                click: s.click.clone(),
+                tooltip: s.tooltip.clone(),
                 metadata: s.metadata.clone(),
                 mentions: Vec::new(),
             }

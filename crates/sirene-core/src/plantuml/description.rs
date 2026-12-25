@@ -10,7 +10,7 @@ use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, keyword, name, stereotype};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{Edge, Flowchart, Label, Node, Note, Shape, Style, Subgraph};
+use crate::flowchart::{Click, Edge, Flowchart, Label, Node, Note, Shape, Style, Subgraph};
 use crate::lines::MAX_DEPTH;
 use crate::syntax::SyntaxNode;
 
@@ -125,12 +125,14 @@ fn alias(s: &str) -> Option<(String, &str)> {
     Some((inner.to_owned(), rest))
 }
 
-/// What follows an element's name: stereotypes, a color, a `[description]`, and a `{`.
+/// What follows an element's name: stereotypes, a color, a link, a `[description]`, and a `{`.
 #[derive(Default)]
 struct Decor {
     stereotypes: Vec<String>,
     styles: Vec<Style>,
     description: Option<String>,
+    click: Option<Click>,
+    tooltip: Option<String>,
     open: bool,
 }
 
@@ -310,9 +312,16 @@ impl Lower {
         if w == "together" && t.ends_with('{') {
             return self.open(None, line.range);
         }
-        if let Some(name) = lines::url_of(t) {
-            if let Some(&i) = self.index.get(&lines::id_of(name)) {
-                self.chart.nodes[i].mentions.push(line.range_of(name));
+        if let Some((name, url)) = lines::url_of(t) {
+            let id = lines::id_of(name);
+            let (click, tooltip) = link::click(url, line.range_of(url), &mut self.d);
+            if let Some(&i) = self.index.get(&id) {
+                let node = &mut self.chart.nodes[i];
+                node.mentions.push(line.range_of(name));
+                (node.click, node.tooltip) = (click, tooltip);
+            } else if let Some(&i) = self.containers.get(&id) {
+                let container = &mut self.chart.subgraphs[i];
+                (container.click, container.tooltip) = (click, tooltip);
             }
             return;
         }
@@ -445,7 +454,9 @@ impl Lower {
                     }
                     self.containers.insert(id.clone(), i);
                     self.last = Some(id);
-                    self.chart.subgraphs[i].styles.extend(decor.styles);
+                    let container = &mut self.chart.subgraphs[i];
+                    container.styles.extend(decor.styles);
+                    (container.click, container.tooltip) = (decor.click, decor.tooltip);
                     return self.open(Some(i), line.range);
                 }
             }
@@ -483,7 +494,11 @@ impl Lower {
                     i
                 }
             };
-            self.chart.subgraphs[i].styles.extend(decor.styles);
+            let container = &mut self.chart.subgraphs[i];
+            container.styles.extend(decor.styles);
+            if decor.click.is_some() {
+                (container.click, container.tooltip) = (decor.click, decor.tooltip);
+            }
             super::skin::tag(&styled_as(kw, shape), &self.chart.subgraphs[i].id, true);
             return self.open(Some(i), line.range);
         }
@@ -493,10 +508,13 @@ impl Lower {
         node.label = Label::plain(title);
         node.shape = shape;
         node.styles.extend(decor.styles);
+        if decor.click.is_some() {
+            (node.click, node.tooltip) = (decor.click, decor.tooltip);
+        }
         self.implicit[i] = false;
     }
 
-    /// The stereotypes, color, description, and `{` after an element's name.
+    /// The stereotypes, color, link, description, and `{` after an element's name.
     fn decor(
         &mut self,
         range: TextRange,
@@ -513,8 +531,10 @@ impl Lower {
                     decor.stereotypes.push(s);
                 }
                 rest = r[end + 2..].trim_start();
-            } else if let Some(r) = rest.strip_prefix("[[") {
-                rest = r.find("]]").map_or("", |e| r[e + 2..].trim_start());
+            } else if rest.starts_with("[[") {
+                let (url, after) = link::leading_url(rest);
+                (decor.click, decor.tooltip) = link::click(url, range_of(url), &mut self.d);
+                rest = after;
             } else if let Some(r) = rest.strip_prefix('[') {
                 // A description in place of the name: `[text]`, or lines up to `]`.
                 match r.find(']') {
@@ -591,6 +611,7 @@ impl Lower {
             .map(|l| Label::plain(l.replace("<<", "«").replace(">>", "»")));
         edge.start_label = link.from_label.as_deref().map(Label::plain);
         edge.end_label = link.to_label.as_deref().map(Label::plain);
+        (edge.click, edge.tooltip) = link::click(link.url, line.range_of(link.url), &mut self.d);
         self.chart.edges.push(edge);
     }
 
