@@ -55,6 +55,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML `set namespaceSeparator none` is read without a warning, as `set separator none` is.
 - `!theme`, `scale`, `hide`, and `skin` lines in PlantUML JSON and YAML documents are not errors that keep the data from being drawn. EBNF, regular expression, Salt, board, and wire documents read `skinparam`, `<style>`, `scale`, and `!` directives, which were drawn as part of the diagram or were errors.
 - The relations of a `C4Dynamic` diagram are numbered, as in Mermaid.
+- The glibc Linux binaries, `.rpm`, and AppImage are built on Ubuntu 22.04 and need glibc 2.35
+  instead of 2.39, so `dnf` installs the `.rpm` on RED OS 8, Debian 12, and Fedora 36 and later.
+  Packaging refuses a binary that needs a newer glibc.
 
 ### Removed
 
