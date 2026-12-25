@@ -14,7 +14,7 @@ lists with nesting, horizontal rules, tables, `<color:...>`, `<size:...>`, `<bac
 over a color, with none of its own, is black or white, whichever reads on it. The model is `Diagram::Decorated` around
 an empty drawing, the text its header. Blank lines before and after the text are dropped; those
 between are kept. An empty document draws nothing and reports nothing. Wave underline is text;
-icons, images, and `<U+XXXX>` codes are read as in labels (PCREO-4). Tests: `creole_documents` in
+links, icons, images, and `<U+XXXX>` codes are read as in labels (PCREO-4). Tests: `creole_documents` in
 `crates/sirene-core/tests/plantuml.rs`.
 
 ## PCREO-2 Math
@@ -162,6 +162,8 @@ messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-
   set apart by bars, `|=` cells bold. A `----` rule is drawn as written. The lines of a note, and
   of a label with a list item, are aligned at their left; others are centered. In a compartment
   row these are text, since `# id` is a protected member.
+- A link (`[[url text]]`, `[[url{tooltip} text]]`, `[[url]]`) shows its text, or its URL when it
+  has none, underlined where underline is drawn. It is not a link in the output.
 - `<U+2713>` and `<:1f600:>` are characters. `<&icon>`, `<$sprite>`, `<:smile:>`, and
   `<img:...>` are left out, and a line with nothing else shows the name in the tag. A document
   with one has one warning, on the first. `sprite` definitions, on one line or several, are
@@ -170,7 +172,8 @@ messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-
 
 Tests: `creole_in_every_label`, `icons_and_sprites_are_left_out`, and
 `creole_styles_in_graph_labels` in `crates/sirene-core/tests/plantuml.rs`, and the
-`creole_labels` and `creole_sequence` fixtures.
+`creole_labels` and `creole_sequence` fixtures, and `links_show_their_text` in
+`plantuml/creole.rs`.
 
 ## PCREO-5 Open questions
 

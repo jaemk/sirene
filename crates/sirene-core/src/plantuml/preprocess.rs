@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use rowan::{TextRange, TextSize};
 
+use super::c4lib;
 use crate::diagnostic::Diagnostic;
 
 /// How deep calls, define expansions, includes, and `!while` loops nest in total (PPRE-3).
@@ -251,8 +252,12 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
     {
         return None;
     }
+    let c4_document = (lines.iter())
+        .any(|l| !l.comment && included(l.text.trim()).and_then(c4lib::file).is_some());
     let mut pre = Pre {
         src,
+        c4: None,
+        c4_document,
         defines: HashMap::new(),
         functions: HashMap::new(),
         scopes: vec![HashMap::new()],
@@ -279,6 +284,14 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
     let (main, had_blocks) = pre.take_blocks(lines);
     let only_definitions = had_blocks && main.iter().all(|l| l.text.trim().is_empty());
     pre.exec(&main, None);
+    if let Some(mut c4) = pre.c4.take()
+        && !pre.stopped
+    {
+        // A document with no `@end` line.
+        for line in c4.finish() {
+            pre.emit(&line, &(src.len()..src.len()));
+        }
+    }
     pre.close_after_stop(&main);
     if !directives
         && sprite.is_none()
@@ -520,6 +533,16 @@ fn directive(t: &str) -> Option<String> {
     (n > 0).then(|| rest[..n].to_ascii_lowercase())
 }
 
+/// What an `!include`, `!includeurl`, `!include_once`, or `!include_many` line names.
+fn included(t: &str) -> Option<&str> {
+    let name = directive(t)?;
+    let include = matches!(
+        name.as_str(),
+        "include" | "includeurl" | "include_once" | "include_many"
+    );
+    include.then(|| t[1 + name.len()..].trim())
+}
+
 /// `@startdef` block ids: `@startdef ID` or `@startdef(id=ID)`.
 fn definition_id(t: &str) -> Option<String> {
     let head = t.get(.."@startdef".len())?;
@@ -540,6 +563,10 @@ fn definition_id(t: &str) -> Option<String> {
 
 struct Pre<'a> {
     src: &'a str,
+    /// The C4-PlantUML library, once the document has included it (PPRE-5).
+    c4: Option<c4lib::Library>,
+    /// Whether some line of the document includes it.
+    c4_document: bool,
     defines: HashMap<String, Define>,
     functions: HashMap<String, Function>,
     /// Variable scopes: the globals, then one per call.
@@ -986,17 +1013,18 @@ impl Pre<'_> {
                         }
                     }
                 }
-                "includedef" | "include" => {
+                "includedef" | "include" | "includeurl" | "include_once" | "include_many" => {
                     if !active {
                         continue;
                     }
-                    let id = if name == "include" {
-                        args.strip_prefix('!')
-                    } else {
-                        Some(args)
+                    let id = match name.as_str() {
+                        "includedef" => Some(args),
+                        "include" => args.strip_prefix('!'),
+                        _ => None,
                     };
                     match id {
                         Some(id) => self.include(id.trim(), &at),
+                        None if self.library(args, &at) => {}
                         None => self.text_line(line, origin),
                     }
                 }
@@ -1051,6 +1079,13 @@ impl Pre<'_> {
         if t.starts_with('\'') {
             self.emit_original(line, origin);
             return;
+        }
+        if let Some(mut c4) = self.c4.take() {
+            let done = self.c4_line(&mut c4, t, at);
+            self.c4 = Some(c4);
+            if done {
+                return;
+            }
         }
         if let Some(rest) = t.strip_prefix('$') {
             let n = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
@@ -1263,6 +1298,76 @@ impl Pre<'_> {
         }
         self.exec(&block, Some(at));
         self.depth -= 1;
+    }
+
+    /// An `!include` of the C4-PlantUML library, whose macros are read from here on (PPRE-5), or,
+    /// in a document that includes it, of another file, which holds icons. False for the rest.
+    fn library(&mut self, path: &str, at: &Range<usize>) -> bool {
+        if let Some(numbered) = c4lib::file(path) {
+            let src = self.src;
+            let c4 = self.c4.get_or_insert_with(|| c4lib::Library::new(src));
+            c4.numbered |= numbered;
+            return true;
+        }
+        if self.c4_document {
+            self.once(Diagnostic::warning(
+                range(at),
+                format!("`!include {path}` is not read; the icons of a C4 diagram are not drawn"),
+            ));
+        }
+        self.c4_document
+    }
+
+    /// Expands the C4 macro call that the line `t` is, and writes the legend before an `@end`
+    /// line. Whether the line is done with.
+    fn c4_line(&mut self, c4: &mut c4lib::Library, t: &str, at: &Range<usize>) -> bool {
+        if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("@end")) {
+            for line in c4.finish() {
+                self.emit(&line, at);
+            }
+            return false;
+        }
+        if c4lib::hides_stereotypes(t) {
+            return true;
+        }
+        let n = t.find(|c: char| !is_ident(c)).unwrap_or(t.len());
+        let name = &t[..n];
+        if !t[n..].starts_with('(') || !c4lib::is_macro(name) || self.defines.contains_key(name) {
+            return false;
+        }
+        let Some((given, end)) = parse_args(t, n) else {
+            self.error(at, format!("unclosed `(` in `{name}`"));
+            return true;
+        };
+        let (names, texts): (Vec<_>, Vec<_>) = given
+            .into_iter()
+            .map(|a| match assignment(&a) {
+                Some((name, false, value)) => (Some(name[1..].to_owned()), value.to_owned()),
+                _ => (None, a),
+            })
+            .unzip();
+        let Some((values, held)) = self.values(&texts, at) else {
+            return true;
+        };
+        self.release(held);
+        let mut args = c4lib::Args::default();
+        for (name, value) in names.into_iter().zip(values) {
+            match name {
+                Some(name) => args.named.push((name, value.into_text())),
+                None => args.positional.push(value.into_text()),
+            }
+        }
+        let drawn = c4.call(name, &args, &t[end..]);
+        for line in &drawn.lines {
+            self.emit(line, at);
+        }
+        if let Some(message) = drawn.error {
+            self.once(Diagnostic::new(range(at), message));
+        }
+        if let Some(message) = drawn.warning {
+            self.once(Diagnostic::warning(range(at), message));
+        }
+        true
     }
 
     /// Runs the function or procedure `name` on `args`; a function's value.

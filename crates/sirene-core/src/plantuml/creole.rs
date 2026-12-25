@@ -139,9 +139,10 @@ pub(crate) fn runs(line: &str) -> Vec<Span> {
 /// `line` as styled runs: the text and formula runs of [`runs`], each with the Creole style in
 /// force where it starts (PCREO-3). Read: `**bold**`, `//italic//`, `__underline__`,
 /// `--strike--`, `""monospace""`, `<b>`, `<i>`, `<u>`, `<s>`, `<color:c>`, `<size:N>`, and
-/// `<back:c>`, with their closing tags. A style carries across a formula. `bold_all` makes the
-/// whole line bold (a heading). A marker with no closing marker later in the line, or followed
-/// by a space, is text, so `A --> B` and `a__b` are not styled.
+/// `<back:c>`, with their closing tags, and the text of a link (`[[url text]]`), underlined. A
+/// style carries across a formula. `bold_all` makes the whole line bold (a heading). A marker with
+/// no closing marker later in the line, or followed by a space, is text, so `A --> B` and `a__b`
+/// are not styled.
 pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Run> {
     let mut state = State {
         bold: bold_all,
@@ -226,6 +227,33 @@ fn icon(rest: &str, before: Option<char>) -> Option<(usize, Icon<'_>)> {
     // A scale or a color may follow the name: `<$x*0.5>`, `<$x{scale=2}>`, `<$x,color=red>`.
     let options = after.is_empty() || after.starts_with(['*', '{', ',', ' ']);
     options.then_some((n, Icon::Named(name)))
+}
+
+/// The link at the start of `rest`, with its length and what it shows: the text of
+/// `[[url text]]` or `[[url{tooltip} text]]`, or the URL when it has none.
+fn link(rest: &str) -> Option<(usize, &str)> {
+    let body = rest.strip_prefix("[[")?;
+    // There is no bracket in a link, so a line of `[[` is read in linear time.
+    let end = body.find(['[', ']'])?;
+    if !body[end..].starts_with("]]") {
+        return None;
+    }
+    let inner = body[..end].trim();
+    let (url, after) = match inner.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?,
+        None => inner.split_at(
+            inner
+                .find(|c: char| c.is_whitespace() || c == '{')
+                .unwrap_or(inner.len()),
+        ),
+    };
+    let after = after.trim_start();
+    let text = match after.strip_prefix('{') {
+        Some(tooltip) => tooltip.split_once('}')?.1.trim_start(),
+        None => after,
+    };
+    let shown = if text.is_empty() { url } else { text };
+    (!shown.is_empty()).then_some((end + 4, shown))
 }
 
 /// Where the first icon of `text` that is not drawn is, `'` comments left out.
@@ -379,6 +407,14 @@ impl State {
                     continue;
                 }
                 None => {}
+            }
+            if let Some((n, shown)) = link(rest).filter(|&(n, _)| n <= text.len() - i) {
+                self.push(&mut buf, out);
+                let underline = std::mem::replace(&mut self.underline, true);
+                self.push(&mut shown.to_owned(), out);
+                self.underline = underline;
+                i += n;
+                continue;
             }
             match self.marker(rest, before, bold_all) {
                 Some((n, change)) => {
@@ -678,6 +714,46 @@ mod tests {
 
     fn found(line: &str) -> Vec<&str> {
         latex_tags(line).into_iter().map(|r| &line[r]).collect()
+    }
+
+    #[test]
+    fn links_show_their_text() {
+        let shown = |line: &str| -> Vec<(String, bool)> {
+            (styled(line, false).into_iter())
+                .map(|r| (r.span.text, r.underline))
+                .collect()
+        };
+        for (line, text) in [
+            ("[[https://a.b/c]]", "https://a.b/c"),
+            ("[[https://a.b/c the page]]", "the page"),
+            ("[[https://a.b/c{a tooltip} the page]]", "the page"),
+            ("[[https://a.b/c {a tooltip}]]", "https://a.b/c"),
+            ("[[\"a b.html\" the page]]", "the page"),
+            ("[[{a tooltip} the page]]", "the page"),
+        ] {
+            assert_eq!(shown(line), [(text.to_owned(), true)], "{line}");
+        }
+        assert_eq!(
+            shown("see [[u **docs**]], **now**"),
+            [
+                ("see ".to_owned(), false),
+                ("**docs**".to_owned(), true),
+                (", ".to_owned(), false),
+                ("now".to_owned(), false),
+            ]
+        );
+        for text in [
+            "[[1, 2], [3]]",
+            "a[[",
+            "[[ ]]",
+            "[[{only a tooltip}]]",
+            "[[a]",
+        ] {
+            assert_eq!(shown(text), [(text.to_owned(), false)]);
+        }
+        // A line of openers is read in linear time.
+        let many = "[[a ".repeat(20_000);
+        assert_eq!(shown(&many), [(many.clone(), false)]);
     }
 
     #[test]
