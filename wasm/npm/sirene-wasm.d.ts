@@ -62,6 +62,8 @@ declare namespace SireneWasm {
   interface StyleOptions {
     /** Default `light`. */
     theme?: Theme;
+    /** A CSS color to draw on, such as `transparent`, instead of the theme's or the diagram's. */
+    background?: string;
     /** A font family to name in the SVG's text. */
     font?: string;
     /** The SVG's text size in pixels, 4 to 200. */

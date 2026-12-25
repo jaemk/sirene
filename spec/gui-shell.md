@@ -148,9 +148,10 @@ While a label is being edited these keys go to its field. Tests:
 ExportPng and ExportSvg ask for a path (in the document's directory; for Untitled, the working
 directory, or the home directory when that is the filesystem root, as for an app started from
 Finder; named after the document with `.png` or `.svg`, else `diagram`) and write the drawing
-there in the window's theme, or the one the `export_theme` setting names: PNG as `sirene png` writes
+there in the window's theme, or the one the `export_theme` setting names, on its background, or on
+none with `export_background = transparent`: PNG as `sirene png` writes
 it (DISPLA-12) at the quality of the `png_quality` setting, SVG as `sirene svg` does. A path that is the document's own file is refused (`cannot export to PATH:
-it is the diagram's own file`) and left as it was. CopyImage puts the drawing, in the same theme, on the clipboard as a PNG at normal quality.
+it is the diagram's own file`) and left as it was. CopyImage puts the drawing, in the same colors, on the clipboard as a PNG at normal quality.
 The status bar shows `exported PATH`, `copied the drawing as an image`, or the error (`cannot
 write PATH: REASON`) until the document next changes; a cancelled dialog changes nothing. For a
 PNG with characters no font has, `; no installed font has U+XXXX, ...` follows (up to 8). Tests:
@@ -176,6 +177,7 @@ The keys of `settings`:
 | `line_numbers`, `wrap`, `completion` | `on`, `off`: the source pane's line numbers, wrapping, and completion while typing (LSP-7) | `on` |
 | `tab_size` | 1 to 8 | 2 |
 | `export_theme` | `window`, `light`, `dark` (GUISHE-9) | `window` |
+| `export_background` | `theme`, `transparent` (GUISHE-9) | `theme` |
 | `png_quality` | `draft`, `normal`, `fine` (GUISHE-9) | `fine` |
 
 Blank lines and lines starting with `#` are skipped. A line without `=`, an unknown key, and a bad

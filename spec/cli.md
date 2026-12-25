@@ -76,6 +76,10 @@ staging file, are left alone. Tests: `output_keeps_unrelated_staging_file` in
 (4 to 200, default 14) sets its size, which a diagram's own `fontSize` replaces. A font that
 cannot be loaded, or a size out of range, exits 2.
 
+`--background COLOR` is what the drawing is on (DISPLA-5) instead of the theme's or the diagram's own
+background: `transparent` or `none`, or a CSS color. Anything else exits 2. Test: `background` in
+`crates/sirene/tests/cli.rs`.
+
 ## CLI-6 `sirene png`
 
 `sirene png [FILE]` reads a diagram as `sirene ascii` does and writes it as a PNG
@@ -85,8 +89,8 @@ for `sirene svg`; `--quality draft|normal|fine` (default `fine`) picks the detai
 drawn at that quality's scale, shrunk to fit when the image would be too large; `--scale N` sets
 pixels per diagram unit instead, and a scale too large is an error. A `--scale` that is not a
 finite number above 0 (`0`, `-1`, `NaN`, `inf`) is a usage error, exit 2, before any input is
-read (test: `scale_is_checked_when_parsed` in `main.rs`). `--font` and `--font-size` are
-as for `sirene svg`. The PNG goes to
+read (test: `scale_is_checked_when_parsed` in `main.rs`). `--font`, `--font-size`, and `--background`
+are as for `sirene svg`. The PNG goes to
 `-o, --output PATH` (`-o -` is stdout, as for `sirene svg`); without it, to FILE with its
 extension replaced by `.png`, or to stdout when reading stdin. Writing a PNG to a terminal, or over FILE (as for `sirene svg`), is
 refused. Diagnostics and exit status follow CLI-3 and CLI-4; a write or render failure prints

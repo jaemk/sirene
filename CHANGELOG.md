@@ -16,6 +16,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Full screen (View > Full Screen, f11, ctrl-cmd-f on macOS), and a Window menu on macOS.
 - Files dropped on a window open.
 - The middle mouse button pans the drawing from anywhere, and a pinch on a trackpad zooms it.
+- `--background COLOR` for `sirene svg` and `sirene png`: what to draw on instead of the theme's or the diagram's background, such as `transparent`. The `export_background` setting (`transparent`) does the same for exports and copied images, and the `background` option for the web module.
+- `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
 
 ### Changed
@@ -33,6 +35,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Undo and Redo step through typed changes and changes made on the drawing in the order they were made, from either pane. On the drawing, Undo did nothing after typing in the source, and in the source it brought back a change undone on the drawing.
 - Rename, Delete, Deselect, Pan, and Select Next and Previous Node in the menus act on the drawing while the source pane has the keyboard; they did nothing.
 - The last items of the Edit menu, Select All to Deselect, were below its edge with nothing to show it.
+- A diagram with a transparent background (`background: transparent` in Mermaid, `skinparam backgroundColor transparent`, DOT's `bgcolor=transparent`) keeps its theme's colors. They were mixed with black, so some lines were too dark and some text too light to read.
 - The Edit menu shows the usual keys for Copy and Paste, not ctrl-insert and shift-insert, and those of Undo, Redo, and Select All from the source pane too.
 
 ## [0.13.0] - 2026-12-25

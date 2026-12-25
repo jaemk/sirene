@@ -172,7 +172,7 @@ into that block; the rest of the file is not touched. Save writes the whole file
   colors, as `sirene png` and `sirene svg` would.
 - Secondary-shift-c copies the drawing to the clipboard as a PNG.
 - The Export page of [Settings](settings.md) sets light or dark colors for both, whatever the
-  window's, and the detail of PNG files.
+  window's, a transparent background, and the detail of PNG files.
 
 ## Appearance
 

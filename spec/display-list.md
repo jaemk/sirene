@@ -43,6 +43,12 @@ count double) and is used for SVG output and tests.
 such as selection outlines. `Theme::LIGHT` follows mermaid's default theme; `Theme::DARK` is a dark
 variant.
 
+`Theme::background` is opaque: translucent fills are mixed with it, and text colors are chosen to
+read on it. `Theme::page` is what the drawing is on when that differs, and may be translucent;
+`Theme::with_page(color)` sets it, and the background too when the color is opaque. It becomes the
+scene's background, whatever background the diagram sets. Test: `page_color` in
+`crates/sirene-core/tests/png.rs`.
+
 ## DISPLA-6 Styles
 
 Node, edge, and subgraph styles apply `fill`, `stroke`, `stroke-width`, `stroke-dasharray`,
@@ -86,7 +92,8 @@ the drawing, each of its lines, at 1.2 times the text size.
 
 ## DISPLA-9 SVG
 
-`scene::svg::write` writes a scene as a standalone SVG document with a background rect, one
+`scene::svg::write` writes a scene as a standalone SVG document with a background rect (none when the
+background is transparent), one
 `path` per path element, and one `text` per text element (anchored at its center). Numbers have
 at most two decimals; translucent colors use `fill-opacity`/`stroke-opacity`; bold and italic
 runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped. The root has

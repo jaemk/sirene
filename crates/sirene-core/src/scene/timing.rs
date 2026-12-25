@@ -715,5 +715,5 @@ fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<Title>, height: f32) 
         let at = (width / 2.0, MARGIN);
         elements.splice(0..0, t.draw(p.metrics, &p.formulas, at));
     }
-    Scene::new(width, height, p.theme.background, elements)
+    Scene::new(width, height, p.theme.page_color(), elements)
 }

@@ -212,7 +212,7 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
     Scene::new(
         MARGIN * 2.0 + right,
         MARGIN * 2.0 + drawing.rows as f32 * ch,
-        theme.background,
+        theme.page_color(),
         out,
     )
 }

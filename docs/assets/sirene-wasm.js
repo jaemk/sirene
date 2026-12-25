@@ -7,7 +7,8 @@
 //   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "light" });
 //   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics, r.pages
 //   // r.diagnostics: [{ severity, line, column, message }], column in UTF-16 units from 1
-//   // options.font names a font family for the SVG's text, and options.fontSize sets its pixels.
+//   // options.font names a font family for the SVG's text, options.fontSize sets its pixels, and
+//   // options.background is a CSS color, such as "transparent", instead of the theme's.
 //   sirene.highlight(source, { lang: "mermaid" }); // [{ start, end, class }], to color source
 //   sirene.complete(source, offset, { lang: "mermaid" }); // [{ label, kind, detail, start, end }]
 //   sirene.renderAll(); // replaces each diagram block on the page with its drawing
@@ -56,6 +57,9 @@
       // `font` may grow memory, detaching an earlier `memory.buffer`: call it first.
       var fp = x.font(family.length);
       new Uint8Array(x.memory.buffer, fp, family.length).set(family);
+      var color = new TextEncoder().encode(options.background || "");
+      var cp = x.background(color.length);
+      new Uint8Array(x.memory.buffer, cp, color.length).set(color);
       x.set_font_size(size);
       status = x.render(format, lang, theme);
       pages = x.page_count();
@@ -143,8 +147,8 @@
   ].join(", ");
 
   // Replaces each diagram block under `scope` (default: the document) with an
-  // `<img class="sirene-diagram">` of its SVG, with `options.theme`, `font`, and `fontSize` as for
-  // `render`. A block sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
+  // `<img class="sirene-diagram">` of its SVG, with `options.theme`, `background`, `font`, and
+  // `fontSize` as for `render`. A block sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
   // Returns { drawn, failed: [{ element, error }] }.
   Sirene.prototype.renderAll = function (scope, options) {
     options = options || {};
@@ -160,6 +164,7 @@
         r = self.render(el.textContent, {
           lang: lang,
           theme: options.theme,
+          background: options.background,
           font: options.font,
           fontSize: options.fontSize,
         });

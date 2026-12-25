@@ -116,6 +116,13 @@ sirene svg --font "DejaVu Serif" --font-size 16 diagram.mmd
 
 An SVG only names the family, so its viewer needs it installed.
 
+`--background COLOR` draws on another color than the theme's or the diagram's: a CSS color such as
+`white` or `#1e1e1e`, or `transparent`:
+
+```
+sirene svg --theme dark --background transparent diagram.mmd
+```
+
 ## `sirene png`
 
 Writes a PNG, with text drawn in the embedded Noto Sans faces so images are the same on every
@@ -128,6 +135,7 @@ e.g. `fonts-noto-cjk`.
 |---|---|
 | `-o, --output PATH` | where to write (`-` is stdout for a single diagram); default FILE with `.png`, or stdout when reading stdin |
 | `--theme light\|dark` | the colors (default `light`) |
+| `--background COLOR` | what to draw on, as for `sirene svg` |
 | `--font FAMILY\|FILE`, `--font-size PX` | the text font and size, as for `sirene svg` |
 | `--quality draft\|normal\|fine` | the detail (default `fine`); large drawings are shrunk to fit |
 | `--scale N` | pixels per diagram unit, instead of `--quality` |

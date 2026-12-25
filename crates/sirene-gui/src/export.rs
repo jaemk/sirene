@@ -7,10 +7,10 @@ use sirene_core::{Error, Result};
 use gpui::{App, ClipboardItem, Context, Image, ImageFormat, Task, Window};
 use sirene_core::scene::font::Font;
 use sirene_core::scene::png::{self, FontMetrics, Quality};
-use sirene_core::scene::{self, Approx, Theme};
+use sirene_core::scene::{self, Approx, Color, Theme};
 
 use crate::document::Document;
-use crate::settings::{self, ExportTheme};
+use crate::settings::{self, ExportBackground, ExportTheme};
 use crate::viewer::Viewer;
 use crate::{CopyImage, ExportPng, ExportSvg};
 
@@ -141,14 +141,20 @@ impl Viewer {
         format!("{stem}.{}", format.extension())
     }
 
-    /// The theme of exports and copied images: the window's, or the one chosen for them.
+    /// The theme of exports and copied images: the window's, or the one chosen for them, on its
+    /// background or none.
     fn export_theme(&self, cx: &App) -> Theme {
-        let dark = match settings::config(cx).export_theme {
+        let config = settings::config(cx);
+        let dark = match config.export_theme {
             ExportTheme::Window => self.dark,
             ExportTheme::Light => false,
             ExportTheme::Dark => true,
         };
-        self.theme_in(dark)
+        let theme = self.theme_in(dark);
+        match config.export_background {
+            ExportBackground::Theme => theme,
+            ExportBackground::Transparent => theme.with_page(Color::rgb(0).with_alpha(0)),
+        }
     }
 
     /// Writes the drawing to `path`, reporting the outcome in the status bar.

@@ -28,6 +28,7 @@ when there is none.
 | `diagram_font` | an installed font family | the system's font |
 | `diagram_font_size` | pixels, 6 to 72 | 14 |
 | `export_theme` | `window`, `light`, `dark`: the colors of exports and copied images | `window` |
+| `export_background` | `theme`, `transparent`: what exports and copied images are drawn on | `theme` |
 | `png_quality` | `draft`, `normal`, `fine`: as `sirene png --quality` | `fine` |
 
 For example:

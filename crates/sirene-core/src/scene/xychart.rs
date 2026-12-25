@@ -395,7 +395,7 @@ pub fn xychart(chart: &XyChart, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         let c = Pt::new(plot.x + plot.w / 2.0, foot_title_y);
         text(&mut p, t, c, theme.text, fs);
     }
-    Scene::new(width, height, theme.background, p.elements)
+    Scene::new(width, height, theme.page_color(), p.elements)
 }
 
 fn rect(b: BoxF) -> Vec<Segment> {

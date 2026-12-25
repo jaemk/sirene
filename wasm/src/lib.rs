@@ -19,7 +19,8 @@
 //! 2. `render(format, lang, theme)` reads them and returns 0 when it drew the source, or 1 when it
 //!    could not, with the codes below.
 //!    Before it, `font(len)` and `set_font_size(px)` may choose the text of an SVG or PNG: a font
-//!    family to name in the SVG (an empty family, or size 0, keeps the default).
+//!    family to name in the SVG (an empty family, or size 0, keeps the default). `background(len)`
+//!    does the same for a CSS color to draw on instead of the theme's, such as `transparent`.
 //! 3. `output_ptr`/`output_len` locate the drawing (SVG or ASCII text, or PNG bytes), or the error
 //!    message after a 1. `diagnostics_ptr`/`diagnostics_len` locate a JSON array of the problems
 //!    found reading the source: `{"severity", "line", "column", "message"}`, line and column
@@ -44,7 +45,7 @@ use sirene_core::diagnostic::LineIndex;
 use sirene_core::diagram::{self, Lang, Lowered};
 use sirene_core::highlight;
 use sirene_core::ide;
-use sirene_core::scene::Theme;
+use sirene_core::scene::{Theme, parse_color};
 
 /// `render`'s `format`: an SVG document.
 pub const FORMAT_SVG: u32 = 0;
@@ -77,6 +78,8 @@ thread_local! {
     static FONT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The text size `render` draws at, or 0 for the default (`set_font_size`).
     static FONT_SIZE: Cell<f32> = const { Cell::new(0.0) };
+    /// The color `render` draws on (`background`); empty for the theme's.
+    static BACKGROUND: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The spans the last `highlight` found, as JSON.
     static HIGHLIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The items the last `complete` found, as JSON.
@@ -115,6 +118,18 @@ pub extern "C" fn font(len: usize) -> *mut u8 {
     })
 }
 
+/// Makes room for `len` bytes of CSS color, and returns where they start: what later drawings are
+/// on, until changed. A length of 0 keeps the theme's background.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn background(len: usize) -> *mut u8 {
+    BACKGROUND.with_borrow_mut(|color| {
+        color.clear();
+        color.resize(len, 0);
+        color.as_mut_ptr()
+    })
+}
+
 /// Chooses the text size, in pixels, of later drawings; 0 (or a size outside 4 to 200) keeps the
 /// default.
 #[allow(unsafe_code)]
@@ -140,9 +155,11 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn render(format: u32, lang: u32, theme: u32) -> u32 {
     let font = FONT.with_borrow(|f| String::from_utf8_lossy(f).into_owned());
+    let background = BACKGROUND.with_borrow(|c| String::from_utf8_lossy(c).into_owned());
     let style = Style {
         family: font.as_str(),
         size: FONT_SIZE.get(),
+        background: background.as_str(),
     };
     let (result, diagnostics, pages) =
         INPUT.with_borrow(|src| draw_styled(src, format, lang, theme, PAGE.get() as usize, &style));
@@ -318,12 +335,13 @@ pub fn spans_json(bytes: &[u8], lang: u32) -> Option<String> {
     Some(format!("[{}]", items.join(",")))
 }
 
-/// How an SVG or PNG's text is drawn: the font family to name (empty for the default) and the
-/// size in pixels (0 for the default).
+/// How an SVG or PNG is drawn: the font family to name (empty for the default), the text size in
+/// pixels (0 for the default), and the CSS color of the background (empty for the theme's).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Style<'a> {
     pub family: &'a str,
     pub size: f32,
+    pub background: &'a str,
 }
 
 /// Reads and draws `src`: the drawing or an error message, and the diagnostics as JSON.
@@ -344,7 +362,7 @@ pub fn draw_page(
     draw_styled(bytes, format, lang, theme, page, &Style::default())
 }
 
-/// [`draw_page`] with text in `style`.
+/// [`draw_page`] in `style`.
 pub fn draw_styled(
     bytes: &[u8],
     format: u32,
@@ -377,6 +395,11 @@ pub fn draw_styled(
         theme.with_font_size(style.size)
     } else {
         theme
+    };
+    let theme = match (style.background, parse_color(style.background)) {
+        ("", _) => theme,
+        (_, Some(color)) => theme.with_page(color),
+        (name, None) => return none(format!("unknown background color {name}")),
     };
     let family = style.family.trim();
     let lowered = if package {
@@ -621,6 +644,7 @@ mod tests {
         let style = Style {
             family: "Fira Code",
             size: 20.0,
+            ..Style::default()
         };
         let (svg, _, _) = draw_styled(src, FORMAT_SVG, LANG_MERMAID, THEME_LIGHT, 0, &style);
         let svg = text(svg);
@@ -642,6 +666,22 @@ mod tests {
             !out.contains("'Menlo'") && !out.contains("font-size=\"18\""),
             "{out}"
         );
+    }
+
+    #[test]
+    fn draws_on_a_background() {
+        let draw = |background: &str| {
+            let style = Style {
+                background,
+                ..Style::default()
+            };
+            let src = b"flowchart LR\n  a\n";
+            draw_styled(src, FORMAT_SVG, LANG_MERMAID, THEME_LIGHT, 0, &style).0
+        };
+        assert!(text(draw("")).contains("height=\"100%\" fill=\"#ffffff\""));
+        assert!(text(draw("#eee")).contains("height=\"100%\" fill=\"#eeeeee\""));
+        assert!(!text(draw("transparent")).contains("height=\"100%\""));
+        assert_eq!(draw("nope").unwrap_err(), "unknown background color nope");
     }
 
     #[test]

@@ -292,6 +292,12 @@ fn pages(families: &[Entity<Families>], cx: &App) -> Vec<(&'static str, Vec<Sett
                 )
                 .description("The colors of exported files and copied images."),
                 choice(
+                    "Background",
+                    |c| c.export_background,
+                    |c, background| c.export_background = background,
+                )
+                .description("What exported files and copied images are drawn on."),
+                choice(
                     "PNG Quality",
                     |c| c.png_quality,
                     |c, quality| c.png_quality = quality,

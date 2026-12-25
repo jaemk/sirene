@@ -158,7 +158,8 @@ line and column, the column in UTF-16 code units, as JavaScript counts a string,
 counting a leading byte order mark (`output_ptr`/`output_len`,
 `diagnostics_ptr`/`diagnostics_len`). `font(len)` and
 `set_font_size(px)` choose the font family named in a drawn SVG and its text size (empty and 0
-keep the defaults), and `highlight(lang)` writes the source's spans as a JSON array of
+keep the defaults), `background(len)` a CSS color to draw on (empty keeps the theme's), and
+`highlight(lang)` writes the source's spans as a JSON array of
 `[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`). A panic traps;
 `docs/assets/sirene-wasm.js`, the loader, then starts a new instance for the next call. The
 `wasm` cargo profile builds it small, without `png`, for the docs site and releases.
@@ -167,9 +168,9 @@ The loader is a plain script that sets `globalThis.SireneWasm`, and `module.expo
 CommonJS. `load` compiles the module from
 its bytes, a fetch `Response` (or anything with its `arrayBuffer`), or a promise of either (a
 failed fetch is an error naming the URL and status). `render(source, {format, lang, theme, page,
-font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by default;
-an unknown name or a size outside 4 to 200 throws. `renderAll(scope, {theme, font, fontSize})`
-replaces each `<pre><code class="language-X">` (X
+background, font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by
+default; an unknown name or a size outside 4 to 200 throws, and an unknown color is the `error`.
+`renderAll(scope, {theme, background, font, fontSize})` replaces each `<pre><code class="language-X">` (X
 one of `mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), `<pre class="mermaid">`, and
 `<div class="mermaid">` under `scope` with an `<img class="sirene-diagram">` of its SVG as a
 `data:` URL, theme `light` by default; a block it cannot draw stays, with the error in

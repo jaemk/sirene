@@ -591,6 +591,42 @@ fn diagram_themes() {
         .stdout(predicate::str::contains("fill=\"#cdffb2\""));
 }
 
+/// `--background` replaces what the drawing is on (CLI-5, CLI-6).
+#[test]
+fn background() {
+    let svg = |args: &[&str], src: &str| {
+        let run = (sirene().arg("svg").args(args))
+            .write_stdin(src.to_owned())
+            .assert()
+            .success();
+        String::from_utf8(run.get_output().stdout.clone()).unwrap()
+    };
+    let page = "<rect width=\"100%\"";
+    let flow = "flowchart\nA\n";
+    assert!(svg(&[], flow).contains(page));
+    assert!(!svg(&["--background", "transparent"], flow).contains(page));
+    let gray = svg(&["--background", "#eee", "--theme", "dark"], flow);
+    assert!(
+        gray.contains(&format!("{page} height=\"100%\" fill=\"#eeeeee\"")),
+        "{gray}"
+    );
+    // The diagram's own background gives way, and one that is transparent leaves its text dark.
+    let red = "%%{init: {'themeVariables': {'background': 'red'}}}%%\nflowchart\nA\n";
+    assert!(!svg(&["--background", "none"], red).contains(page));
+    let dot = "digraph { bgcolor=transparent; subgraph cluster_a { label=C; a } }\n";
+    let dot = svg(&[], dot);
+    assert!(!dot.contains(page), "{dot}");
+    assert!(dot.contains("fill=\"#333333\">C</text>"), "{dot}");
+
+    sirene()
+        .args(["png", "--background", "sort of blue"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "expected `transparent`, a color name, or #rrggbb",
+        ));
+}
+
 /// The CLI writes what `sirene_core` alone renders from the file (WORKSP-10).
 #[test]
 fn output_matches_the_library() {

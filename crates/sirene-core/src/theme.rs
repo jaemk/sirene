@@ -144,8 +144,14 @@ impl ThemeConfig {
             }
             None => None,
         };
+        // A translucent background is the page's: colors are mixed with the theme's under it. The
+        // page the caller asked for comes first.
+        let page = base
+            .page
+            .or_else(|| color("background").filter(|c| c.a < 255));
         let mut t = Theme {
-            background: p.background,
+            background: (base.page.filter(|c| c.a == 255)).unwrap_or(p.background),
+            page,
             text: p.text,
             node_fill: p.node_fill,
             node_stroke: p.node_stroke,
@@ -163,6 +169,11 @@ impl ThemeConfig {
         }
         t
     }
+}
+
+/// The `background` variable over a theme's own background, which shows through it.
+fn background(color: &dyn Fn(&str) -> Option<Color>, own: Color) -> Color {
+    color("background").map_or(own, |c| c.over(own))
 }
 
 fn font_size(v: &str) -> Option<f32> {
@@ -221,7 +232,7 @@ fn from_theme(t: &Theme) -> Classic {
 fn classic(color: &dyn Fn(&str) -> Option<Color>, c: &Classic) -> Palette {
     let v = |key: &str, default: Color| color(key).unwrap_or(default);
     Palette {
-        background: v("background", c.background),
+        background: background(color, c.background),
         text: color("nodeTextColor").unwrap_or(v("textColor", c.text)),
         node_fill: v("mainBkg", c.main_bkg),
         node_stroke: color("nodeBorder").unwrap_or(v("border1", c.border1)),
@@ -255,7 +266,7 @@ struct Seed {
 /// A `base`-style theme: every color not set is derived from `primaryColor` and `background`.
 fn derived(color: &dyn Fn(&str) -> Option<Color>, s: &Seed, dark: bool) -> Palette {
     let v = |key: &str, seed: Option<Color>| color(key).or(seed);
-    let background = v("background", s.background).unwrap_or(rgb(0xf4f4f4));
+    let background = background(color, s.background.unwrap_or(rgb(0xf4f4f4)));
     let primary = v("primaryColor", s.primary).unwrap_or(rgb(0xfff4dd));
     let primary_text = v("primaryTextColor", s.primary_text).unwrap_or(if dark {
         rgb(0xeeeeee)
@@ -1395,6 +1406,47 @@ flowchart
         assert_eq!(t.font_size, 21.0);
         assert_eq!(t.line_height, 30.0);
         assert_eq!(ThemeConfig::read("A\n").apply(&Theme::DARK), Theme::DARK);
+    }
+
+    /// Colors are mixed with an opaque background, whatever the page is (MTHEME-3).
+    #[test]
+    fn translucent_backgrounds_are_the_page() {
+        let clear = rgb(0).with_alpha(0);
+        let set = |theme: &str, color: &str| {
+            ThemeConfig::read(&format!(
+                "%%{{init: {{{theme}'themeVariables': {{'background': '{color}'}}}}}}%%\nA\n"
+            ))
+        };
+        let t = set("", "transparent").apply(&Theme::DARK);
+        assert_eq!(t, Theme::DARK.with_page(clear));
+        assert_eq!(t.background, Theme::DARK.background);
+        // A named theme's own background is under it.
+        let t = set("'theme': 'dark', ", "transparent").apply(&Theme::LIGHT);
+        assert_eq!(
+            (hex(t.background).as_str(), t.page),
+            ("#333333", Some(clear))
+        );
+        let t = set("'theme': 'base', ", "transparent").apply(&Theme::LIGHT);
+        assert_eq!(
+            (hex(t.background).as_str(), t.page),
+            ("#f4f4f4", Some(clear))
+        );
+        assert_eq!(hex(t.edge), "#0b0b0b");
+        let t = set("", "#ff000080").apply(&Theme::LIGHT);
+        assert_eq!(hex(t.background), "#ff7f7f");
+        assert_eq!(t.page, Some(rgb(0xff0000).with_alpha(0x80)));
+
+        // An opaque one is both, and the caller's page wins over the diagram's.
+        let t = set("", "red").apply(&Theme::LIGHT);
+        assert_eq!((hex(t.background).as_str(), t.page), ("#ff0000", None));
+        let t = set("", "red").apply(&Theme::LIGHT.with_page(clear));
+        assert_eq!(
+            (hex(t.background).as_str(), t.page),
+            ("#ff0000", Some(clear))
+        );
+        let blue = rgb(0x0000ff);
+        let t = set("", "transparent").apply(&Theme::LIGHT.with_page(blue));
+        assert_eq!((t.background, t.page), (blue, Some(blue)));
     }
 
     #[test]

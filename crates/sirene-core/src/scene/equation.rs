@@ -18,7 +18,7 @@ pub fn equation(equation: &Equation, metrics: &impl TextMetrics, theme: &Theme) 
     Scene::new(
         width,
         height,
-        theme.background,
+        theme.page_color(),
         vec![Element {
             owner: Owner::Diagram,
             primitive: Primitive::Text {
@@ -84,7 +84,7 @@ fn formula(equation: &Equation, theme: &Theme) -> Option<Scene> {
     let mut scene = Scene::new(
         x1 - x0 + 2.0 * MARGIN,
         y1 - y0 + 2.0 * MARGIN,
-        theme.background,
+        theme.page_color(),
         Vec::new(),
     );
     let origin = Pt::new(MARGIN - x0, MARGIN - y0 + ascent);

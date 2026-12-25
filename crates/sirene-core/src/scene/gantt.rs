@@ -460,7 +460,7 @@ fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<Title>, height: f32) 
     Scene {
         width,
         height,
-        background: p.theme.background,
+        background: p.theme.page_color(),
         elements,
         links: p.links,
         accessible: Accessible::default(),

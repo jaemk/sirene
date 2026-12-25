@@ -522,7 +522,7 @@ pub fn ishikawa(chart: &Ishikawa, metrics: &impl TextMetrics, theme: &Theme) -> 
     Scene::new(
         width,
         d.max.y - d.min.y + 2.0 * PADDING + title_h,
-        theme.background,
+        theme.page_color(),
         elements,
     )
 }

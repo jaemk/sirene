@@ -123,6 +123,22 @@ impl Named for ExportTheme {
     ];
 }
 
+/// What exports and copied images are drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportBackground {
+    /// The background of their colors, or of the diagram.
+    #[default]
+    Theme,
+    Transparent,
+}
+
+impl Named for ExportBackground {
+    const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (ExportBackground::Theme, "theme", "From Colors"),
+        (ExportBackground::Transparent, "transparent", "Transparent"),
+    ];
+}
+
 impl Named for Quality {
     const ALL: &'static [(Self, &'static str, &'static str)] = &[
         (Quality::Draft, "draft", "Draft"),
@@ -184,6 +200,7 @@ pub struct Config {
     /// The drawing's and its exports' font.
     pub diagram_font: FontChoice,
     pub export_theme: ExportTheme,
+    pub export_background: ExportBackground,
     /// The detail of exported PNGs.
     pub png_quality: Quality,
 }
@@ -200,6 +217,7 @@ impl Default for Config {
             completion: true,
             diagram_font: FontChoice::default(),
             export_theme: ExportTheme::Window,
+            export_background: ExportBackground::Theme,
             png_quality: Quality::Fine,
         }
     }
@@ -226,7 +244,7 @@ fn choose<T: Named>(to: &mut T, name: &str) -> bool {
     T::named(name).map(|v| *to = v).is_some()
 }
 
-static KEYS: [Key; 12] = [
+static KEYS: [Key; 13] = [
     Key {
         name: "appearance",
         takes: "system, light, or dark",
@@ -296,6 +314,12 @@ static KEYS: [Key; 12] = [
         takes: "window, light, or dark",
         get: |c| chosen(c.export_theme, ExportTheme::Window),
         set: |c, v| choose(&mut c.export_theme, v),
+    },
+    Key {
+        name: "export_background",
+        takes: "theme or transparent",
+        get: |c| chosen(c.export_background, ExportBackground::Theme),
+        set: |c, v| choose(&mut c.export_background, v),
     },
     Key {
         name: "png_quality",
@@ -872,6 +896,7 @@ mod tests {
                 size: Some(12.5),
             },
             export_theme: ExportTheme::Light,
+            export_background: ExportBackground::Transparent,
             png_quality: Quality::Draft,
         }
     }
@@ -893,7 +918,7 @@ mod tests {
             "appearance = dark\nscroll = zoom\neditor_font = Fira Code\neditor_font_size = 16\n\
              line_numbers = off\nwrap = off\ntab_size = 4\ncompletion = off\n\
              diagram_font = Inter\ndiagram_font_size = 12.5\nexport_theme = light\n\
-             png_quality = draft\n"
+             export_background = transparent\npng_quality = draft\n"
         );
         let read = Settings::load(files.clone());
         assert_eq!(read.config, all_changed());

@@ -977,5 +977,5 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         let at = (width / 2.0, SPACING.margin);
         elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
-    Scene::new(width, l.height, theme.background, elements)
+    Scene::new(width, l.height, theme.page_color(), elements)
 }

@@ -98,10 +98,13 @@ fn body(
     links: &[Link],
     markup: &dyn Fn(&str, TextStyle) -> String,
 ) -> (String, Vec<usize>) {
-    let mut out = format!(
-        "<rect width=\"100%\" height=\"100%\"{}/>\n",
-        paint("fill", scene.background)
-    );
+    let mut out = match scene.background.a {
+        0 => String::new(),
+        _ => format!(
+            "<rect width=\"100%\" height=\"100%\"{}/>\n",
+            paint("fill", scene.background)
+        ),
+    };
     let mut ids = Vec::new();
     let mut clips = 0usize;
     // Each link goes around the first run of elements its item owns: a node's shape and label,

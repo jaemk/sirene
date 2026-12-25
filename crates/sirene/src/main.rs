@@ -19,9 +19,9 @@ use std::time::{Duration, Instant, SystemTime};
 use clap::{Parser, Subcommand, ValueEnum};
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Lang, Lowered};
-use sirene_core::scene::Theme;
 use sirene_core::scene::font::Font;
 use sirene_core::scene::png;
+use sirene_core::scene::{Color, Theme, parse_color};
 use sirene_core::{Error, Result, source};
 
 /// Mermaid, PlantUML, and Graphviz DOT diagram editor and viewer.
@@ -145,11 +145,8 @@ enum Command {
         /// For a Markdown file: add a link to each image after its block. The blocks are kept.
         #[arg(long)]
         link: bool,
-        /// Colors to draw with.
-        #[arg(long, value_enum, default_value_t = ThemeArg::Light)]
-        theme: ThemeArg,
         #[command(flatten)]
-        text: TextFont,
+        style: StyleArgs,
         /// Write the SVG here instead of stdout (`-` is stdout); for a directory, the directory to
         /// write into.
         #[arg(short, long)]
@@ -171,11 +168,8 @@ enum Command {
         /// For a Markdown file: add a link to each image after its block. The blocks are kept.
         #[arg(long)]
         link: bool,
-        /// Colors to draw with.
-        #[arg(long, value_enum, default_value_t = ThemeArg::Light)]
-        theme: ThemeArg,
         #[command(flatten)]
-        text: TextFont,
+        style: StyleArgs,
         /// Detail: draft (1x, no anti-aliasing), normal (2x), or fine (4x, exact text outlines).
         #[arg(long, value_enum, default_value_t = QualityArg::Fine)]
         quality: QualityArg,
@@ -216,9 +210,16 @@ enum Command {
     },
 }
 
-/// The text options of `svg` and `png`.
+/// The colors and text of `svg` and `png`.
 #[derive(Debug, clap::Args)]
-struct TextFont {
+struct StyleArgs {
+    /// Colors to draw with.
+    #[arg(long, value_enum, default_value_t = ThemeArg::Light)]
+    theme: ThemeArg,
+    /// Color behind the drawing, instead of the theme's or the diagram's: `transparent`, or a CSS
+    /// color such as `white` or `#1e1e1e`.
+    #[arg(long, value_name = "COLOR", value_parser = color)]
+    background: Option<Color>,
     /// Font to draw text with: an installed family, or a .ttf, .otf, or .ttc file. An SVG only
     /// names the family, so its viewer needs it installed.
     #[arg(long, value_name = "FAMILY|FILE")]
@@ -235,6 +236,11 @@ fn font_size(s: &str) -> std::result::Result<f32, String> {
         .ok_or_else(|| "expected a size from 4 to 200".to_owned())
 }
 
+/// `--background`: a CSS color.
+fn color(s: &str) -> std::result::Result<Color, String> {
+    parse_color(s).ok_or_else(|| "expected `transparent`, a color name, or #rrggbb".to_owned())
+}
+
 /// `--scale`: a finite number above 0, refused before any input is read.
 fn scale(s: &str) -> std::result::Result<f32, String> {
     s.parse::<f32>()
@@ -243,9 +249,13 @@ fn scale(s: &str) -> std::result::Result<f32, String> {
         .ok_or_else(|| "expected a positive number".to_owned())
 }
 
-impl TextFont {
-    /// `theme` at the chosen size, and the chosen font.
-    fn load(&self, mut theme: Theme) -> sirene_core::Result<(Theme, Option<Font>)> {
+impl StyleArgs {
+    /// The chosen colors and text size, and the chosen font.
+    fn load(&self) -> sirene_core::Result<(Theme, Option<Font>)> {
+        let mut theme = self.theme.theme();
+        if let Some(color) = self.background {
+            theme = theme.with_page(color);
+        }
         if let Some(size) = self.font_size {
             theme = theme.with_font_size(size);
         }
@@ -589,8 +599,7 @@ fn run(cli: Cli) -> ExitCode {
             file,
             watch,
             link,
-            theme,
-            text,
+            style,
             output,
             page,
         }) => {
@@ -599,7 +608,7 @@ fn run(cli: Cli) -> ExitCode {
                 return ExitCode::from(2);
             }
             let _ = PAGE.set(page);
-            let (theme, font) = match text.load(theme.theme()) {
+            let (theme, font) = match style.load() {
                 Ok(loaded) => loaded,
                 Err(e) => {
                     diagnostic!("error: {}", e.report());
@@ -631,8 +640,7 @@ fn run(cli: Cli) -> ExitCode {
             file,
             watch,
             link,
-            theme,
-            text,
+            style,
             quality,
             scale,
             output,
@@ -643,7 +651,7 @@ fn run(cli: Cli) -> ExitCode {
                 return ExitCode::from(2);
             }
             let _ = PAGE.set(page);
-            let (theme, font) = match text.load(theme.theme()) {
+            let (theme, font) = match style.load() {
                 Ok(loaded) => loaded,
                 Err(e) => {
                     diagnostic!("error: {}", e.report());
