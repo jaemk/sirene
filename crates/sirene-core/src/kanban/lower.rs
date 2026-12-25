@@ -33,6 +33,9 @@ pub(crate) fn lower_statements(root: &SyntaxNode) -> (Kanban, Vec<Diagnostic>, V
             board.title = text::frontmatter_title(tok.text());
             for (k, v) in text::frontmatter_config(tok.text(), "kanban") {
                 if k == "ticketBaseUrl" && !v.is_empty() {
+                    if let Some(problem) = crate::scene::url_problem(&v) {
+                        diagnostics.push(Diagnostic::warning(tok.text_range(), problem));
+                    }
                     board.ticket_base_url = Some(v);
                 }
             }

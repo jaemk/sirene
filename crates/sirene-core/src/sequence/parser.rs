@@ -336,6 +336,21 @@ impl Parser<'_> {
                     self.token(IDENT, n);
                 }
             }
+            "link" | "links" | "properties" | "details" => {
+                self.ws();
+                let r = self.rest();
+                let line = &r[..line_len(r)];
+                if let Some(colon) = line.find(':') {
+                    let n = crate::lines::trim_end_len(line, colon);
+                    if n > 0 {
+                        self.token(IDENT, n);
+                        self.ws();
+                    }
+                    self.token(COLON, 1);
+                    self.ws();
+                }
+                self.text(TEXT);
+            }
             _ => {
                 self.ws();
                 self.text(TEXT);

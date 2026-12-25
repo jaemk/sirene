@@ -544,6 +544,8 @@ impl Lowerer {
             curve: None,
             animate: false,
             animation: None,
+            click: None,
+            tooltip: None,
             metadata: Vec::new(),
             range: edge.text_range(),
         });
@@ -584,6 +586,8 @@ impl Lowerer {
                 members: Vec::new(),
                 classes: Vec::new(),
                 styles: Vec::new(),
+                click: None,
+                tooltip: None,
                 metadata: Vec::new(),
                 range: stmt.text_range(),
                 region: false,

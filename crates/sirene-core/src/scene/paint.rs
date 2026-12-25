@@ -1,6 +1,6 @@
 //! Flowchart to scene (DISPLA-8).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::mathtext::{self, Formulas, Title, style_of};
 use super::shapes::{self, BoxF, Outline};
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Align, Arrow, Click, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
+    Align, Arrow, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
     Stroke as Line, Subgraph, formula,
 };
 use crate::layout::{self, Config, Layout, Rect, Size, Spacing};
@@ -621,17 +621,26 @@ fn corners(b: BoxF, radius: f32) -> Vec<Segment> {
     }
 }
 
-/// The links of `chart`'s nodes (DISPLA-14).
+/// The links of `chart`'s items (DISPLA-14).
 fn links(chart: &Flowchart) -> Vec<Link> {
-    let mut out = Vec::new();
-    for (i, n) in chart.nodes.iter().enumerate() {
-        if let Some(Click::Link { url, target }) = &n.click {
-            out.push(Link {
-                owner: Owner::Node(i),
-                url: url.clone(),
-                target: target.clone(),
-                tooltip: n.tooltip.as_deref().map(crate::flowchart::text::tooltip),
-            });
+    let nodes =
+        (chart.nodes.iter().enumerate()).map(|(i, n)| (Owner::Node(i), &n.click, &n.tooltip));
+    let edges =
+        (chart.edges.iter().enumerate()).map(|(i, e)| (Owner::Edge(i), &e.click, &e.tooltip));
+    let clusters = (chart.subgraphs.iter().enumerate())
+        .map(|(i, s)| (Owner::Cluster(i), &s.click, &s.tooltip));
+    let mut out: Vec<Link> = (nodes.chain(edges).chain(clusters))
+        .filter_map(|(owner, click, tooltip)| Link::of(owner, click.as_ref(), tooltip.as_deref()))
+        .collect();
+    if !out.is_empty() {
+        let noted: HashSet<Owner> = (chart.placed_notes())
+            .map(|(target, _)| match target {
+                layout::Item::Node(i) => Owner::Node(i),
+                layout::Item::Cluster(c) => Owner::Cluster(c),
+            })
+            .collect();
+        for l in &mut out {
+            l.first_run = noted.contains(&l.owner);
         }
     }
     out

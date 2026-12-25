@@ -7,7 +7,7 @@ use super::{
     ParticipantKind, Sequence, Text,
 };
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{Delim, formula, text};
+use crate::flowchart::{Click, Delim, formula, text};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::scene::parse_color;
 use crate::syntax::SyntaxKind::{self, *};
@@ -455,6 +455,17 @@ impl Lower {
                     ),
                 }
             }
+            "link" | "links" => {
+                let Some(name) = name else {
+                    let form = match kw.as_str() {
+                        "link" => "`link NAME: TEXT @ URL`",
+                        _ => "`links NAME: {\"TEXT\": \"URL\"}`",
+                    };
+                    return self.error(range, format!("expected {form}"));
+                };
+                let i = self.ensure(&name);
+                self.links(i, &kw, &label, range);
+            }
             "end" => match self.stack.pop() {
                 Some(Open::Block(..)) => self.seq.events.push(Event::End),
                 Some(Open::Group(_)) => {}
@@ -464,6 +475,54 @@ impl Lower {
                 range,
                 format!("`{kw}` is not supported in sequence diagrams; ignoring it"),
             ),
+        }
+    }
+
+    /// `link NAME: TEXT @ URL`, or `links NAME: {"TEXT": "URL", ...}` (MSEQ-6). Mermaid lists the
+    /// links in a menu; here the first is the participant's, with its text as the tooltip.
+    fn links(&mut self, i: usize, kw: &str, args: &str, range: TextRange) {
+        let mut links: Vec<(String, String)> = Vec::new();
+        if kw == "link" {
+            if let Some((text, url)) = args.split_once('@') {
+                links.push((text::decode_entities(text), url.to_owned()));
+            }
+        } else if let Some(body) = args.strip_prefix('{').and_then(|a| a.strip_suffix('}')) {
+            links.extend(text::metadata(body).0);
+        }
+        let mut links = links.into_iter().filter(|(_, url)| !url.trim().is_empty());
+        let Some((text, url)) = links.next() else {
+            let form = match kw {
+                "link" => "`TEXT @ URL`",
+                _ => "`{\"TEXT\": \"URL\"}`",
+            };
+            return self.warning(
+                range,
+                format!("expected {form} after the name; ignoring it"),
+            );
+        };
+        let p = &mut self.seq.participants[i];
+        let mut left_out = links.next().is_some();
+        if p.click.is_some() {
+            left_out = true;
+        } else {
+            let text = text.trim().trim_matches('"').trim();
+            let click = Click::Link {
+                url: url.trim().to_owned(),
+                target: Some("_blank".to_owned()),
+            };
+            let problem = click.problem();
+            p.tooltip = (!text.is_empty()).then(|| text.to_owned());
+            p.click = Some(click);
+            if let Some(problem) = problem {
+                self.warning(range, problem);
+            }
+        }
+        if left_out {
+            let id = self.seq.participants[i].id.clone();
+            self.warning(
+                range,
+                format!("only the first link of `{id}` is drawn; ignoring the others"),
+            );
         }
     }
 

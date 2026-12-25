@@ -30,8 +30,9 @@ icon, classes, and cards; a `Card` has its id, label, `assigned`, `ticket`, `pri
 A card's metadata may also set its `label` and `icon`; a column's only its `label`. Other keys, an
 unknown priority, and an entry without `:` are warnings and ignored. An unclosed `@{` is not read.
 `::icon` and `:::` apply to the last column or card; before the first node they are errors, and an
-icon is a warning that icons are not drawn. `Kanban::ticket_url` puts a ticket into the base URL
-in place of `#TICKET#`. Tests: `columns_and_cards`, `errors`.
+icon is a warning that icons are not drawn. A card with a ticket links to `Kanban::ticket_url`
+(DISPLA-14), in a new tab: the base URL with the ticket in place of `#TICKET#`. Tests:
+`columns_and_cards`, `errors`, and `kanban_links` in `tests/links.rs`.
 
 ## MKAN-3 Drawing
 
@@ -57,6 +58,5 @@ Tests: `snapshots`, `ascii_charset_snapshots`, and the renderer's unit tests.
 
 ## MKAN-5 Not drawn
 
-Icons, classes (Mermaid applies them only through CSS), and ticket links (the drawing has no
-links) are kept in the model but not drawn. Drawing edits are adding, renaming, and
-deleting columns and cards (WYSIWY-28).
+Icons and classes (Mermaid applies them only through CSS) are kept in the model but not drawn.
+Drawing edits are adding, renaming, and deleting columns and cards (WYSIWY-28).

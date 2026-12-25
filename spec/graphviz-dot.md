@@ -139,8 +139,8 @@ the two nodes `a` and `-1`, as in Graphviz.)
 Any other attribute is a warning, once per name and kind per file (LANGS-6): a name Graphviz does
 not have, and one whose loss changes what the drawing says (`image`, a node's `xlabel`, `layer`,
 `clusterrank`, `rotate`, `labelfontcolor`, ...). Attributes a drawing without them has the same
-content as are ignored without one, since other tools write them into every file: links, names,
-and tooltips (`URL`, `href`, `id`, `class`, `comment`, `tooltip`, ...), output pages and scale
+content as are ignored without one, since other tools write them into every file: names and the
+links of an edge's ends (`id`, `class`, `comment`, `headURL`, ...), output pages and scale
 (`size`, `ratio`, `page`, `dpi`, `margin`, ...), the results of a layout run (`pos`, `bb`, `lp`,
 `rects`, `_draw_`, ...), fonts and sizes (`fontname`, `fontsize`, `width`, `height`, `arrowsize`,
 ...), and what tunes Graphviz's layout (`splines`, `overlap`, `nodesep`, `weight`, `labelloc`, ...).
@@ -184,3 +184,13 @@ keep one shared value per attribute that is drawn, so a default copied to many n
 clusters is not copied in full. Tests: `expanded_node_labels_are_budgeted_before_allocation`,
 `inherited_cluster_labels_are_budgeted`, `label_bound_covers_expansion`, and
 `scope_defaults_are_shared_and_replaced` in `dot/lower.rs`, and `dot_limits.rs`.
+
+## DOT-7 Links
+
+`URL` (or `href`, which wins over it) is the link of a node, edge, or cluster (DISPLA-14), `target`
+where it opens, and `tooltip` its tooltip, each with the escapes of a label (`\N`, `\G`, `\E`, `\T`,
+`\H`). An edge without one takes that of its line (`edgeURL` or `edgehref`), else of its label
+(`labelURL` or `labelhref`), with the target and tooltip of the same name (`edgetarget`,
+`labeltooltip`) or else its own. The links of an edge's ends (`headURL`, `tailURL`), of the graph, and
+of a table's cells are not drawn. A tooltip without a link is not drawn. The text is charged to the
+label budgets (DOT-6). Tests: `dot_links` in `tests/links.rs`.

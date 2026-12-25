@@ -4,8 +4,8 @@ use super::mathtext::{self, Formulas, Title};
 use super::paint::text_on;
 use super::shapes::{self, BoxF, PAD_X, PAD_Y};
 use super::{
-    Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
-    parse_color,
+    Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle,
+    Theme, parse_color,
 };
 use crate::flowchart::{Delim, Shape, Span};
 use crate::plantuml::creole;
@@ -977,5 +977,24 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         let at = (width / 2.0, SPACING.margin);
         elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
-    Scene::new(width, l.height, theme.page_color(), elements)
+    let mut scene = Scene::new(width, l.height, theme.page_color(), elements);
+    scene.links = links(seq);
+    scene
+}
+
+/// The links of `seq`'s participants and messages (DISPLA-14).
+fn links(seq: &Sequence) -> Vec<Link> {
+    let participants =
+        (seq.participants.iter().enumerate()).map(|(i, p)| (Owner::Node(i), &p.click, &p.tooltip));
+    let messages = (seq.events.iter())
+        .filter_map(|e| match e {
+            Event::Message(m) => Some(m),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(n, m)| (Owner::Edge(n), &m.click, &m.tooltip));
+    participants
+        .chain(messages)
+        .filter_map(|(owner, click, tooltip)| Link::of(owner, click.as_ref(), tooltip.as_deref()))
+        .collect()
 }

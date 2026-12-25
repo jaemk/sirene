@@ -23,7 +23,8 @@ name, or in a section's, breaks its line. A task line is clauses joined by `and`
 - `is N% complete` (100% draws the task done, less draws it active), and `is deleted`;
 - `is colored in FILL` or `is colored in FILL/OUTLINE` (also `coloured`) colors the bar, over
   its completion's colors;
-- `on {resource}`, `displays on same row as`, `links to`, and `pauses` are warnings.
+- `links to [[url]]` is the task's link (PUML-7).
+- `on {resource}`, `displays on same row as`, and `pauses` are warnings.
 
 `then [Task] ...` starts the task at the end of the task before it. `[A] -> [B]` starts `B` at
 the end of `A`. The links between tasks are not drawn, so the look of one (`-[#red]->`, `starts at

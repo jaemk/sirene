@@ -31,6 +31,7 @@ messages, and setting message arrows. Dragging from one participant to another a
 | `box COLOR Title ... end` | a group around the participants declared inside; it holds only declarations |
 | `create participant B`, `destroy B` | a header where the participant is created, and a cross where its lifeline ends |
 | `autonumber`, `autonumber 10 5`, `autonumber off` | a numbered badge on each message (`1. ` before the label in text); up to two decimals, as in `autonumber 1.5 .1` |
+| `link A: Docs @ https://example.com`, `links A: {"Docs": "https://example.com"}` | a [link](syntax.md#links) on the participant; the first one, when it has more |
 | `title text` | the title above (frontmatter `title` too) |
 | `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 | `<br>`, `#59;` | a line break, and entity codes |
@@ -57,5 +58,5 @@ A participant still active at the end is a warning.
 
 ## Not drawn
 
-`link`, `links`, `properties`, and `details` are warnings and skipped. `wrap`, `par_over` (drawn as
+`properties` and `details` are warnings and skipped. `wrap`, `par_over` (drawn as
 `par`), and the `sequence` config options are ignored.

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{Base, Body, Boundary, C4, Colors, Element, Rel};
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{Arrow, Edge, Label, Node, Shape, Stroke, Subgraph, text};
+use crate::flowchart::{Arrow, Click, Edge, Label, Node, Shape, Stroke, Subgraph, text};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -310,6 +310,17 @@ impl Lowerer {
         Some(alias)
     }
 
+    /// The `$link` of a call, which is a warning when it is not drawn (MC4-6).
+    fn link(&mut self, c: &Call, params: &[&str]) -> Option<Click> {
+        let url = c.get(params, "link")?;
+        let click = Click::Link { url, target: None };
+        if let Some(problem) = click.problem() {
+            let at = c.node.text_range();
+            self.diagnostics.push(Diagnostic::warning(at, problem));
+        }
+        Some(click)
+    }
+
     fn element(
         &mut self,
         c: &Call,
@@ -330,6 +341,7 @@ impl Lowerer {
             Body::Db => Shape::Cylinder,
             Body::Queue => Shape::HorizontalCylinder,
         };
+        let click = self.link(c, params);
         self.c4.chart.nodes.push(Node {
             id: alias.clone(),
             label: label(&c.get(params, "label").unwrap_or_else(|| alias.clone())),
@@ -338,7 +350,7 @@ impl Lowerer {
             record: None,
             classes: Vec::new(),
             styles: Vec::new(),
-            click: None,
+            click,
             tooltip: None,
             metadata: Vec::new(),
             mentions: vec![c.node.text_range()],
@@ -362,6 +374,7 @@ impl Lowerer {
         let alias = self.alias(c, params)?;
         let g = self.c4.chart.subgraphs.len();
         self.boundaries.insert(alias.clone(), g);
+        let click = self.link(c, params);
         self.c4.chart.subgraphs.push(Subgraph {
             id: alias.clone(),
             title: label(&c.get(params, "label").unwrap_or_else(|| alias.clone())),
@@ -369,6 +382,8 @@ impl Lowerer {
             members: Vec::new(),
             classes: Vec::new(),
             styles: Vec::new(),
+            click,
+            tooltip: None,
             metadata: Vec::new(),
             range: c
                 .node
@@ -451,6 +466,7 @@ impl Lowerer {
             std::mem::swap(&mut from, &mut to);
         }
         let start = (name == "BiRel").then_some(Arrow::Point);
+        let click = self.link(c, params);
         self.c4.chart.edges.push(Edge {
             id: None,
             from,
@@ -470,6 +486,8 @@ impl Lowerer {
             curve: None,
             animate: false,
             animation: None,
+            click,
+            tooltip: None,
             metadata: Vec::new(),
             range: c.node.text_range(),
         });

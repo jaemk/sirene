@@ -1,9 +1,12 @@
 //! PlantUML links (`A <|-- B`, `A "1" *-[#red]-> "many" B : label`), shared by the class,
-//! state, and description diagrams (PUML-2).
+//! state, and description diagrams (PUML-2), and the `[[url]]` of an item (PUML-7).
 
-use crate::flowchart::{Arrow, Stroke, Style};
+use rowan::TextRange;
 
-use super::{inline, lines};
+use crate::diagnostic::Diagnostic;
+use crate::flowchart::{Arrow, Click, Flowchart, Stroke, Style};
+
+use super::{creole, inline, lines};
 
 /// A link line, with its ends in drawing order: an `up` or `left` link is turned around so
 /// that `from` ranks first.
@@ -26,8 +29,7 @@ pub(crate) struct Link<'a> {
     pub styles: Vec<Style>,
     /// The inline style after the far end, as written (PSKIN-4); empty with none.
     pub style: &'a str,
-    /// The `[[url]]` after the far end and its style, as written, which is not drawn; empty with
-    /// none.
+    /// The `[[url]]` after the far end and its style, as written; empty with none.
     pub url: &'a str,
     /// Heads and bracket options that are not drawn, for warnings.
     pub unknown: Vec<String>,
@@ -201,6 +203,70 @@ pub(crate) fn split_url(s: &str) -> (&str, &str) {
     match t.strip_suffix("]]").and_then(|b| b.rfind("[[")) {
         Some(at) if !t[at..t.len() - 2].contains(']') => (&s[..at], &t[at..]),
         _ => (s, ""),
+    }
+}
+
+/// The `[[url]]` that `s` starts with, and the text after it. All of `s` when it is not closed.
+pub(crate) fn leading_url(s: &str) -> (&str, &str) {
+    let end = s.find("]]").map_or(s.len(), |i| i + 2);
+    (&s[..end], s[end..].trim_start())
+}
+
+/// The link and tooltip that `[[url{tooltip} text]]` gives the item it is written after (PUML-7):
+/// none for other text. It opens in the whole window, as PlantUML's do. `at` is where it is, for a
+/// warning about a URL that is not drawn.
+pub(crate) fn click(
+    s: &str,
+    at: TextRange,
+    d: &mut Vec<Diagnostic>,
+) -> (Option<Click>, Option<String>) {
+    let (click, tooltip) = read_click(s);
+    if let Some(problem) = click.as_ref().and_then(Click::problem) {
+        d.push(Diagnostic::warning(at, problem));
+    }
+    (click, tooltip)
+}
+
+fn read_click(s: &str) -> (Option<Click>, Option<String>) {
+    let inner = s
+        .trim()
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"));
+    match inner.and_then(creole::link_parts) {
+        Some((url, tooltip, _)) if !url.is_empty() => {
+            let click = Click::Link {
+                url: url.to_owned(),
+                target: Some("_top".to_owned()),
+            };
+            (Some(click), tooltip.map(lines::text))
+        }
+        _ => (None, None),
+    }
+}
+
+/// The link of the first `[[url text]]` in an item's text, which the item gets when it has none of
+/// its own (PUML-7). One that is not drawn is left out.
+pub(super) fn in_text(text: &str) -> (Option<Click>, Option<String>) {
+    let (click, tooltip) = creole::first_link(text).map_or((None, None), read_click);
+    (click.filter(|c| c.problem().is_none()), tooltip)
+}
+
+/// Gives each item of `chart` with no link of its own the first one in its text.
+pub(super) fn links_in_text(chart: &mut Flowchart) {
+    for n in &mut chart.nodes {
+        if n.click.is_none() {
+            (n.click, n.tooltip) = in_text(&n.label.text);
+        }
+    }
+    for e in &mut chart.edges {
+        if e.click.is_none() {
+            (e.click, e.tooltip) = e.label.as_ref().map_or((None, None), |l| in_text(&l.text));
+        }
+    }
+    for s in &mut chart.subgraphs {
+        if s.click.is_none() {
+            (s.click, s.tooltip) = in_text(&s.title.text);
+        }
     }
 }
 

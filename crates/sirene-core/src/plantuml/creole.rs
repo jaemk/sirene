@@ -142,7 +142,7 @@ pub(crate) fn runs(line: &str) -> Vec<Span> {
 /// `<size:N>`, and `<back:c>`, with their closing tags, and the text of a link (`[[url text]]`), underlined. A
 /// style carries across a formula. `bold_all` makes the whole line bold (a heading). A marker with
 /// no closing marker later in the line, or followed by a space, is text, so `A --> B` and `a__b`
-/// are not styled.
+/// are not styled, and so is one after a `~`, which is left out.
 pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Run> {
     let mut state = State {
         bold: bold_all,
@@ -238,7 +238,14 @@ fn link(rest: &str) -> Option<(usize, &str)> {
     if !body[end..].starts_with("]]") {
         return None;
     }
-    let inner = body[..end].trim();
+    let (url, _, text) = link_parts(&body[..end])?;
+    let shown = if text.is_empty() { url } else { text };
+    (!shown.is_empty()).then_some((end + 4, shown))
+}
+
+/// The URL, tooltip, and text of what is between the brackets of a link, `url{tooltip} text`.
+pub(super) fn link_parts(inner: &str) -> Option<(&str, Option<&str>, &str)> {
+    let inner = inner.trim();
     let (url, after) = match inner.strip_prefix('"') {
         Some(quoted) => quoted.split_once('"')?,
         None => inner.split_at(
@@ -248,12 +255,29 @@ fn link(rest: &str) -> Option<(usize, &str)> {
         ),
     };
     let after = after.trim_start();
-    let text = match after.strip_prefix('{') {
-        Some(tooltip) => tooltip.split_once('}')?.1.trim_start(),
-        None => after,
-    };
-    let shown = if text.is_empty() { url } else { text };
-    (!shown.is_empty()).then_some((end + 4, shown))
+    Some(match after.strip_prefix('{') {
+        Some(rest) => {
+            let (tooltip, text) = rest.split_once('}')?;
+            (url, Some(tooltip), text.trim_start())
+        }
+        None => (url, None, after),
+    })
+}
+
+/// The first link in `text` with a URL, as written (`[[url text]]`), formulas and `~[[` left out.
+pub(super) fn first_link(text: &str) -> Option<&str> {
+    if !text.contains("[[") {
+        return None;
+    }
+    let formulas = latex_tags(text);
+    (text.match_indices("[["))
+        .filter(|(i, _)| !text[..*i].ends_with('~') && !formulas.iter().any(|r| r.contains(i)))
+        .find_map(|(i, _)| {
+            let (n, _) = link(&text[i..])?;
+            let whole = &text[i..i + n];
+            let (url, ..) = link_parts(&whole[2..n - 2])?;
+            (!url.is_empty()).then_some(whole)
+        })
 }
 
 /// Where the first icon of `text` that is not drawn is, `'` comments left out.
@@ -386,6 +410,15 @@ impl State {
         let mut i = 0;
         while i < text.len() {
             let rest = &tail[i..];
+            // PlantUML's own set.
+            if let Some(c) = rest.strip_prefix('~').and_then(|r| r.chars().next())
+                && "_-\"#[]*./<".contains(c)
+                && i + 1 < text.len()
+            {
+                buf.push(c);
+                i += 2;
+                continue;
+            }
             let before = if i == 0 {
                 None
             } else {
@@ -730,6 +763,26 @@ mod tests {
 
     fn found(line: &str) -> Vec<&str> {
         latex_tags(line).into_iter().map(|r| &line[r]).collect()
+    }
+
+    #[test]
+    fn escapes() {
+        for (line, text) in [
+            ("~**not bold~**", "**not bold**"),
+            ("~__a__", "__a__"),
+            ("a ~<b>b", "a <b>b"),
+            ("~[[https://a.b text]]", "[[https://a.b text]]"),
+            ("~* a", "* a"),
+            ("~a ~ b~", "~a ~ b~"),
+        ] {
+            assert_eq!(label_spans(line), [Span::plain(text)], "{line}");
+        }
+        let spans = label_spans("~**a** **b**");
+        assert!(spans.iter().any(|s| s.bold), "{spans:?}");
+        assert_eq!(
+            first_link("~[[https://a]] [[https://b]]"),
+            Some("[[https://b]]")
+        );
     }
 
     #[test]

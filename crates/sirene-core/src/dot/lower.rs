@@ -12,8 +12,8 @@ use crate::diagnostic::Diagnostic;
 use crate::flowchart::formula;
 use crate::flowchart::text::decode_html_entities;
 use crate::flowchart::{
-    Align, Arrow, Compass, Delim, Direction, Edge, EdgeOrder, Field as RecordField, Flowchart,
-    Label, Node, RankEnd, Record, Row, Shape, Stroke, Style, Subgraph,
+    Align, Arrow, Click, Compass, Delim, Direction, Edge, EdgeOrder, Field as RecordField,
+    Flowchart, Label, Node, RankEnd, Record, Row, Shape, Stroke, Style, Subgraph,
 };
 use crate::scene::{Color, parse_color};
 use crate::syntax::SyntaxKind::*;
@@ -70,13 +70,12 @@ fn get_text<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
 }
 
 /// Attributes ignored without a warning (DOT-3), as a drawing without them has the same content:
-/// links and names for other tools, output pages and resolution, the positions a layout run
+/// the links of an edge's ends, names for other tools, output pages and resolution, the positions a layout run
 /// writes into its output, fonts, sizes, and what tunes Graphviz's layouts.
 const QUIET_ATTRS: &[&str] = &[
     "Damping",
     "K",
     "TBbalance",
-    "URL",
     "_background",
     "area",
     "arrowsize",
@@ -113,7 +112,6 @@ const QUIET_ATTRS: &[&str] = &[
     "headtarget",
     "headtooltip",
     "height",
-    "href",
     "id",
     "imagepath",
     "imagepos",
@@ -193,8 +191,6 @@ const QUIET_ATTRS: &[&str] = &[
     "tailhref",
     "tailtarget",
     "tailtooltip",
-    "target",
-    "tooltip",
     "truecolor",
     "vertices",
     "viewport",
@@ -254,6 +250,10 @@ pub(crate) const GRAPH_ATTRS: &[&str] = &[
     "ordering",
     "peripheries",
     "cluster",
+    "URL",
+    "href",
+    "target",
+    "tooltip",
 ];
 pub(crate) const NODE_ATTRS: &[&str] = &[
     "label",
@@ -267,6 +267,10 @@ pub(crate) const NODE_ATTRS: &[&str] = &[
     "ordering",
     "group",
     "peripheries",
+    "URL",
+    "href",
+    "target",
+    "tooltip",
 ];
 pub(crate) const EDGE_ATTRS: &[&str] = &[
     "label",
@@ -286,6 +290,31 @@ pub(crate) const EDGE_ATTRS: &[&str] = &[
     "ltail",
     "headport",
     "tailport",
+    "URL",
+    "href",
+    "target",
+    "tooltip",
+    "edgeURL",
+    "edgehref",
+    "edgetarget",
+    "edgetooltip",
+    "labelURL",
+    "labelhref",
+    "labeltarget",
+    "labeltooltip",
+];
+
+/// The attributes of a link: its URL under two names, the first one winning, where it opens, and
+/// its tooltip.
+type LinkAttrs = [&'static str; 4];
+
+const LINK: LinkAttrs = ["href", "URL", "target", "tooltip"];
+/// The links an edge may have, of which it is drawn with the first: its own, its line's, and its
+/// label's.
+const EDGE_LINKS: [LinkAttrs; 3] = [
+    LINK,
+    ["edgehref", "edgeURL", "edgetarget", "edgetooltip"],
+    ["labelhref", "labelURL", "labeltarget", "labeltooltip"],
 ];
 
 /// Whether `x` is a compass point, `c` and `_` (the center) included.
@@ -383,7 +412,8 @@ struct EdgeLabelExpansion {
 impl EdgeLabelExpansion {
     fn new(attrs: &[Attr]) -> Self {
         let mut size = Self::default();
-        for key in ["label", "xlabel", "taillabel", "headlabel"] {
+        let labels = ["label", "xlabel", "taillabel", "headlabel"];
+        for key in labels.into_iter().chain(EDGE_LINKS.into_iter().flatten()) {
             let Some(attr) = get(attrs, key) else {
                 continue;
             };
@@ -1945,6 +1975,52 @@ impl Lowerer {
         }
     }
 
+    /// The link and tooltip that `attrs` give an item (DOT-7): those of the first of `links` with
+    /// a URL. For a node or cluster, `budget` is where its label is, and the text is charged to
+    /// the label budget; an edge's is charged with its labels.
+    fn link(
+        &mut self,
+        attrs: &[Attr],
+        names: &Names,
+        links: &[LinkAttrs],
+        budget: Option<TextRange>,
+    ) -> (Option<Click>, Option<String>) {
+        let given = |key: &str| get(attrs, key).filter(|a| !a.value.text.trim().is_empty());
+        let Some((url, [_, _, target, tooltip])) = (links.iter())
+            .find_map(|keys| Some((given(keys[0]).or_else(|| given(keys[1]))?, keys)))
+        else {
+            return (None, None);
+        };
+        let target = given(target).or_else(|| given(LINK[2]));
+        let tooltip = given(tooltip).or_else(|| given(LINK[3]));
+        if let Some(at) = budget {
+            let bytes = [Some(url), target, tooltip]
+                .into_iter()
+                .flatten()
+                .map(|a| label_bound(&a.value, names.graph.len(), names.node.len()))
+                .fold(0, usize::saturating_add);
+            if !self.charge_label(bytes, at) {
+                return (None, None);
+            }
+        }
+        let text = |a: &Attr| {
+            if a.value.html {
+                html_text(&a.value.text)
+            } else {
+                escape(&a.value.text, names)
+            }
+        };
+        let click = Click::Link {
+            url: text(url).trim().to_owned(),
+            target: target.map(|a| text(a).trim().to_owned()),
+        };
+        let tooltip = tooltip.map(text);
+        if let Some(problem) = click.problem() {
+            self.warn_once(&format!("url@{:?}", url.range), url.range, problem);
+        }
+        (Some(click), tooltip)
+    }
+
     /// The color `a` names. An unknown one is a warning, once however many nodes or edges
     /// the attribute applies to.
     fn color_of(&mut self, a: &Attr) -> Option<Color> {
@@ -2178,6 +2254,15 @@ impl Lowerer {
                 at,
             );
         }
+        let names = Names {
+            graph,
+            node: &id,
+            tail: "",
+            head: "",
+            directed: self.directed,
+        };
+        let at = self.mentions[i].first().copied().unwrap_or_default();
+        let (click, tooltip) = self.link(&attrs, &names, &[LINK], Some(at));
         Node {
             id,
             label: label_of(label),
@@ -2186,8 +2271,8 @@ impl Lowerer {
             record: node_record,
             classes: Vec::new(),
             styles,
-            click: None,
-            tooltip: None,
+            click,
+            tooltip,
             metadata: Vec::new(),
             mentions: std::mem::take(&mut self.mentions[i]),
         }
@@ -2412,6 +2497,8 @@ impl Lowerer {
         }
         let [label, start_label, end_label] = labels.map(|l| l.map(|(l, _)| l));
 
+        let (click, tooltip) = self.link(attrs, &names, &EDGE_LINKS, None);
+
         let words = Self::styles_of(attrs);
         self.check_styles(
             attrs,
@@ -2479,6 +2566,8 @@ impl Lowerer {
             curve: None,
             animate: false,
             animation: None,
+            click,
+            tooltip,
             metadata: Vec::new(),
             range: e.range,
         }
@@ -2512,6 +2601,15 @@ impl Lowerer {
                 value: "16px".to_owned(),
             });
         }
+        let names = Names {
+            graph: &name,
+            node: "",
+            tail: "",
+            head: "",
+            directed: self.directed,
+        };
+        let range = self.clusters[c].range;
+        let (click, tooltip) = self.link(&attrs, &names, &[LINK], Some(range));
         Subgraph {
             id: self.clusters[c].id.clone(),
             title: label_of(title),
@@ -2519,8 +2617,10 @@ impl Lowerer {
             members,
             classes: Vec::new(),
             styles,
+            click,
+            tooltip,
             metadata: Vec::new(),
-            range: self.clusters[c].range,
+            range,
             region: false,
         }
     }

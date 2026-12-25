@@ -159,6 +159,24 @@ fn color(value: &str) -> Option<String> {
     word.then(|| c.to_owned())
 }
 
+/// The `[[url]]` of an element or relation with a space after it, or nothing without a URL. What
+/// would end it, or be read as its tooltip or text, is percent-encoded.
+fn link(url: &str) -> String {
+    let mut out = String::new();
+    for c in url.chars() {
+        match c {
+            '[' | ']' | '{' | '}' | '"' | '<' | '>' => out.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_whitespace() => out.push_str("%20"),
+            c => out.push(c),
+        }
+    }
+    if out.is_empty() {
+        out
+    } else {
+        format!("[[{out}]] ")
+    }
+}
+
 /// The line `DashedLine()`, `"dotted"`, and the like name.
 fn line_style(value: &str) -> Option<&'static str> {
     let value = value.to_ascii_lowercase();
@@ -436,18 +454,28 @@ impl Library {
         if let Some(word) = boundary(name) {
             let own = name == "Boundary";
             let detail = if own { args.get(2, "type") } else { word };
-            let (tags, about) = if own { (3, 5) } else { (2, 4) };
+            let (tags, url, about) = if own { (3, 4, 5) } else { (2, 3, 4) };
             let look = Look {
                 line: Some("dashed"),
                 ..Look::default()
             };
             let look = self.look(args.get(tags, "tags"), &[name, "boundary"], &look);
-            return container(name, args, detail, args.get(about, "descr"), &look, open);
+            let url = link(args.get(url, "link"));
+            return container(
+                name,
+                args,
+                detail,
+                args.get(about, "descr"),
+                &look,
+                &url,
+                open,
+            );
         }
         if is_node(name) {
             let look = self.look(args.get(5, "tags"), &["node"], &Look::default());
             let (detail, about) = (args.get(2, "type"), args.get(3, "descr"));
-            return container(name, args, detail, about, &look, open);
+            let url = link(args.get(6, "link"));
+            return container(name, args, detail, about, &look, &url, open);
         }
         if let Some(r) = relation(name) {
             return self.relation(name, &r, args);
@@ -568,17 +596,19 @@ impl Library {
         }
         // People and systems have no technology, but may have a type.
         let plain = matches!(kind.word, "person" | "system");
-        let (detail, about, tags) = if plain {
+        let (detail, about, tags, url) = if plain {
             (
                 args.get(6, "type"),
                 args.get(2, "descr"),
                 args.get(4, "tags"),
+                args.get(5, "link"),
             )
         } else {
             (
                 args.get(2, "techn"),
                 args.get(3, "descr"),
                 args.get(5, "tags"),
+                args.get(6, "link"),
             )
         };
         let word = if external {
@@ -609,9 +639,10 @@ impl Library {
             String::new()
         };
         let line = format!(
-            "{shape} \"{}\" as {alias} {stereotype}{}{open}",
+            "{shape} \"{}\" as {alias} {stereotype}{}{}{open}",
             text(label, detail, about),
-            style.spec()
+            style.spec(),
+            link(url)
         );
         Drawn::line(line.trim_end())
     }
@@ -656,7 +687,8 @@ impl Library {
             .filter_map(|t| self.relation_tags.get(t.trim()))
             .fold(Look::default(), |look, l| look.or(l))
             .or(&self.relations);
-        let line = format!("{from} {} {to} {}", r.arrow, look.spec());
+        let url = link(args.get(i + 7, "link"));
+        let line = format!("{from} {} {to} {}{url}", r.arrow, look.spec());
         let line = line.trim_end();
         Drawn::line(if words.is_empty() {
             line.to_owned()
@@ -717,13 +749,21 @@ fn look_of(args: &Args, i: usize) -> Look {
 }
 
 /// A boundary or deployment node, which holds the elements of the braces after it.
-fn container(name: &str, args: &Args, detail: &str, about: &str, look: &Look, open: &str) -> Drawn {
+fn container(
+    name: &str,
+    args: &Args,
+    detail: &str,
+    about: &str,
+    look: &Look,
+    url: &str,
+    open: &str,
+) -> Drawn {
     let (alias, label) = (args.get(0, "alias"), args.get(1, "label"));
     if alias.is_empty() || label.is_empty() {
         return missing(name, "an alias and a label");
     }
     let line = format!(
-        "rectangle \"{}\" as {alias} {}{open}",
+        "rectangle \"{}\" as {alias} {}{url}{open}",
         text(label, detail, about),
         look.spec()
     );

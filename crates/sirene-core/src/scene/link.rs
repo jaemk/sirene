@@ -1,9 +1,10 @@
 //! Links from diagram items, and the URLs that are drawn (DISPLA-14).
 
 use super::Owner;
+use crate::flowchart::Click;
 
-/// A link from a diagram item: [`svg::write()`](super::svg::write()) puts it around what the item
-/// draws. Only `http`, `https`, `mailto`, `tel`, and relative URLs are written; a link with
+/// A link from a diagram item: [`svg::write()`](super::svg::write()) puts it around each run of
+/// elements the item owns. Only `http`, `https`, `mailto`, `tel`, and relative URLs are written; a link with
 /// another is left out.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +17,9 @@ pub struct Link {
     pub target: Option<String>,
     /// Text shown when the pointer rests on the item.
     pub tooltip: Option<String>,
+    /// Whether only the first run of the item's elements is in the link. A graph's item has its
+    /// notes drawn later, and they are not part of its link.
+    pub first_run: bool,
 }
 
 impl Link {
@@ -26,7 +30,20 @@ impl Link {
             url: url.into(),
             target: None,
             tooltip: None,
+            first_run: false,
         }
+    }
+
+    /// The link that `click` and `tooltip` of the model's item give `owner`; none for a callback.
+    pub(super) fn of(owner: Owner, click: Option<&Click>, tooltip: Option<&str>) -> Option<Link> {
+        let Some(Click::Link { url, target }) = click else {
+            return None;
+        };
+        Some(Link {
+            target: target.clone(),
+            tooltip: tooltip.map(crate::flowchart::text::tooltip),
+            ..Link::new(owner, url)
+        })
     }
 }
 

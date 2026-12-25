@@ -7,8 +7,9 @@ use rowan::{TextRange, TextSize};
 use super::creole;
 use super::decor;
 use super::lines::{Cursor, Line};
+use super::link;
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{Delim, formula};
+use crate::flowchart::{Click, Delim, formula};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::scene::{Color, parse_color};
 use crate::sequence::{
@@ -572,6 +573,14 @@ impl Lower {
         self.color(word, t.text_range())
     }
 
+    /// The link of the last `[[url]]` in `stmt` (PUML-7).
+    fn click(&mut self, stmt: &SyntaxNode) -> (Option<Click>, Option<String>) {
+        match tokens(stmt, LINK_TARGET).last() {
+            Some(t) => link::click(t.text(), t.text_range(), &mut self.diagnostics),
+            None => (None, None),
+        }
+    }
+
     fn participant(&mut self, stmt: &SyntaxNode) {
         let keywords = tokens(stmt, SEQ_KW);
         let create = keywords
@@ -622,7 +631,11 @@ impl Lower {
             .map(|s| format!("«{s}»"))
             .collect();
         text.splice(0..0, stereotypes);
+        let (click, tooltip) = self.click(stmt);
         let p = &mut self.seq.participants[i];
+        if click.is_some() {
+            (p.click, p.tooltip) = (click, tooltip);
+        }
         if keywords
             .iter()
             .any(|k| ParticipantKind::from_type(k.text()).is_some())
@@ -803,7 +816,10 @@ impl Lower {
         let text = text_of(stmt, TEXT).map_or_else(Vec::new, |t| display(&t));
         self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
         let text = numbered(before, self.fill_number(text));
+        let (click, tooltip) = self.click(stmt);
         self.seq.events.push(Event::Message(Message {
+            click,
+            tooltip,
             activate,
             deactivate,
             circles,
@@ -1144,8 +1160,13 @@ impl Lower {
             ),
             // Reported setting by setting (PSKIN-1).
             "skinparam" | "<style>" => {}
-            // Links are not drawn.
-            "url" | "urlof" | "urlfor" => {}
+            "url" | "urlof" | "urlfor" => {
+                let (click, tooltip) = self.click(stmt);
+                if let Some(i) = name().and_then(|n| self.find(&n)) {
+                    let p = &mut self.seq.participants[i];
+                    (p.click, p.tooltip) = (click, tooltip);
+                }
+            }
             _ if is_decoration(&kw) => self.decoration(stmt),
             _ => self.warning(range, format!("`{kw}` is not drawn yet; ignoring it")),
         }

@@ -7,7 +7,7 @@ use rowan::TextRange;
 
 use super::inline;
 use super::lines::{self, Common, Cursor, Line, keyword, parens};
-use super::link::split_url;
+use super::link::{self, split_url};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
     Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke, Style, Subgraph,
@@ -290,12 +290,12 @@ fn stereotypes(s: &str) -> (&str, Vec<&str>) {
 }
 
 /// The end of an action's line, split after its `;`: what may follow are stereotypes and a
-/// `[[url]]`, which is not drawn.
-fn after_action(line: &str) -> (&str, Vec<&str>) {
-    let (rest, _) = split_url(line);
+/// `[[url]]`.
+fn after_action(line: &str) -> (&str, Vec<&str>, &str) {
+    let (rest, url) = split_url(line);
     match stereotypes(rest) {
-        (before, names) if before.ends_with(';') => (before, names),
-        _ => (line.trim_end(), Vec::new()),
+        (before, names) if before.ends_with(';') => (before, names, url),
+        _ => (line.trim_end(), Vec::new(), ""),
     }
 }
 
@@ -423,7 +423,7 @@ fn ends_in_tag(body: &str) -> bool {
 
 /// Where `line` closes an action: the byte offset of its closing character and the character.
 fn action_end(line: &str) -> Option<(usize, char)> {
-    let (b, _) = after_action(line);
+    let (b, ..) = after_action(line);
     if ends_in_tag(b) {
         return None;
     }
@@ -743,6 +743,7 @@ impl Lower {
         let mut names = placed(line, &after_action(t).1);
         // Only the newest line can close the action.
         let mut end = action_end(&body);
+        let mut last = None;
         while end.is_none() {
             let Some(next) = cursor.next() else {
                 break;
@@ -753,7 +754,11 @@ impl Lower {
             body.push_str(&next.text);
             end = action_end(&next.text).map(|(i, c)| (at + i, c));
             names = placed(&next, &after_action(&next.text).1);
+            last = Some(next);
         }
+        let last = last.as_ref().unwrap_or(line);
+        let (.., url) = after_action(&last.text);
+        let (click, tooltip) = link::click(url, last.range_of(url), &mut self.d);
         let Some((at, end)) = end else {
             self.error(line.range, "unclosed action: expected `;` at its end");
             return None;
@@ -773,6 +778,9 @@ impl Lower {
             self.fill(made, color, line.range_of(color));
         }
         self.style(made, &names);
+        if let Some(node) = self.chart.nodes.get_mut(made) {
+            (node.click, node.tooltip) = (click, tooltip);
+        }
         Some(id)
     }
 
@@ -945,6 +953,8 @@ impl Lower {
             members: Vec::new(),
             classes: Vec::new(),
             styles: Vec::new(),
+            click: None,
+            tooltip: None,
             metadata: Vec::new(),
             range,
             region: false,
@@ -1877,7 +1887,7 @@ mod tests {
     }
 
     #[test]
-    fn a_url_after_an_action_is_left_out() {
+    fn a_url_after_an_action_is_its_link() {
         let (c, d) = lower_src(
             ":a; [[https://a.b/c]]\n:b\nc; <<input>> [[https://a.b/c the page]]\n:d]\n:e [[u v]];",
         );
@@ -1894,6 +1904,14 @@ mod tests {
                 ("e [[u v]]", Shape::Rounded)
             ]
         );
+        let urls: Vec<_> = (c.nodes.iter())
+            .map(|n| match &n.click {
+                Some(crate::flowchart::Click::Link { url, .. }) => url.as_str(),
+                _ => "",
+            })
+            .collect();
+        // The last one is in the action's text.
+        assert_eq!(urls, ["https://a.b/c", "https://a.b/c", "", "u"]);
     }
 
     #[test]

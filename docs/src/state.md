@@ -28,7 +28,7 @@ off.
 | `note left of s : text`, `note right of s` ... `end note` | a note beside the state, joined by a dashed line |
 | `direction TB\|BT\|LR\|RL` | the diagram's direction, or a composite state's |
 | `classDef`, `class s1,s2 name,name`, `s1:::name`, `style` | colors and strokes, as in flowcharts |
-| `click s "url"`, `click s href "url" "tip"` | a [link](syntax.md#links) in SVG output, opened in a new tab unless it names a target |
+| `click s "url"`, `click s href "url" "tip"` | a [link](syntax.md#links) in SVG and PDF output, opened in a new tab unless it names a target |
 | `hide empty description`, `scale 350 width` | nothing: Mermaid reads and ignores them too |
 | `%%` comments, frontmatter `title`, `accTitle`, `accDescr` | as in flowcharts |
 

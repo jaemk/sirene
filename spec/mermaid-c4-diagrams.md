@@ -79,5 +79,10 @@ the description wrapped at 30 columns; a cylinder for `Db`; a boundary is a box 
 
 ## MC4-5 Not drawn
 
-Tags, sprites, links, relation offsets, and relation directions are ignored; boundary styles are
+Tags, sprites, relation offsets, and relation directions are ignored; boundary styles are
 not drawn. Theme variables are ignored. Drawing edits are read-only (LANGS-5).
+
+## MC4-6 Links
+
+`$link`, the argument after the tags of an element, boundary, deployment node, or relation, is its
+link (DISPLA-14). Tests: `c4_links` in `tests/links.rs`.

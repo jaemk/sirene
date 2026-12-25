@@ -33,8 +33,8 @@ PACT-1.
   else is a warning, but an arrow with nothing after it (`class A -->`) is an error, as it is
   after a state or description element.
 - A class declared twice is one class; a later declaration adds to it.
-- `[[url]]` after a name and `url of A is [[url]]` (or `for`) are read and not drawn, as in state,
-  use case, component, and deployment diagrams. Test: `urls_of_links_and_elements_are_left_out`.
+- `[[url]]` after a name and `url of A is [[url]]` (or `for`) are the element's link (PUML-7), as in
+  state, use case, component, and deployment diagrams.
 
 ## PCLS-3 Members
 
@@ -60,7 +60,7 @@ and each further dash adds a rank. `-up->`, `-down->`, `-left->`, and `-right->`
 with `-left->` (LAYOUT-5). `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
 `bold`, `hidden`, `thickness=N`), and `norank` stops the link from ranking its ends. Quoted labels
 beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A
-`[[url]]` after the second end and its color is read and not drawn. A name
+`[[url]]` after the second end and its color is the link of the connection (PUML-7). A name
 not declared yet is a new class, but `A::member` where `A` is a class and `A::member` is not
 one joins `A`, at the row of that member in a left-right diagram. An
 association class (`(A, B) .. C`, or `C .. (A, B)`) joins a point on the last link between `A` and
