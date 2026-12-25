@@ -89,6 +89,10 @@ in a body starts another compartment. `extends` and `implements` after a name ar
 and the crow's feet `||--o{`, with quoted multiplicities beside the ends. `package` and
 `namespace` draw a frame.
 
+`hide empty members` drops the empty compartments, and `hide members`, `fields`, or `methods` all of
+them. A line can be for one class, a keyword, or a stereotype (`show Order fields`,
+`hide interface fields`, `hide <<Entity>> methods`), or for a visibility (`hide private members`).
+
 ```plantuml
 @startuml
 interface Payable {
@@ -170,6 +174,26 @@ node Backend {
 User --> web
 web --> api : HTTPS
 api --> Orders
+@enduml
+```
+
+In class diagrams too, `remove` leaves out elements with their links: by name (`remove test.*`),
+stereotype (`remove <<Draft>>`), or a `$tag` written after the name of a declaration, or those with
+no link (`remove @unlinked`). `restore` brings some back, so `remove *` and then `restore $v2` draws
+only what has the tag. `hide` and `show` do the same:
+
+```plantuml
+@startuml
+[Web app] as web $v2
+[Old API] as old $v1
+[API] as api $v2
+database Orders $v1 $v2
+web --> old
+web --> api
+old --> Orders
+api --> Orders
+remove $v1
+restore $v2
 @enduml
 ```
 

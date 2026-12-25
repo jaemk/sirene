@@ -84,19 +84,45 @@ classes with no cluster.
 
 `hide empty members` (or `fields`, `attributes`, `methods`) drops empty compartments; `hide
 members`, `hide fields`, and `hide methods` drop the compartments; `hide stereotype` drops the
-stereotypes; `show` turns each back on. `hide circle` is accepted (spots are not drawn). Other
-`hide` and `show` forms are warnings.
+stereotypes; `show` turns each back on. `hide circle` is accepted (spots are not drawn).
+
+Before these words may be what they are for: a class (`show Foo methods`), the classes of a keyword
+(`hide interface fields`, `abstract` too), or those of a stereotype (`hide <<Entity>> members`). Of
+the lines that are for a class the last one holds. `public`, `private`, `protected`, and `package`
+before `members`, `fields`, or `methods` hide the rows with that mark (`hide private members`,
+`hide Foo protected methods`). In a body with separators, whose compartments mix both, `hide fields`
+or `hide methods` alone changes nothing. Tests: `hides_parts_of_classes` in
+`crates/sirene-core/src/plantuml/hide.rs`.
 
 ## PCLS-8 Notes
 
-`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`
-(`A::member` too);
-without `of`, it attaches to the last class declared. `note "text" as N` (or `note as N` and a
-block) is a note of its own that links can name. `note on link` adds its text to the last link's
-label. A `#color` before the `:`, or after `as N`, fills the note (`Note::styles`), over
-`skinparam noteBackgroundColor`. A note on a package is a warning.
+`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`,
+a class (`A::member` too) or a package; without `of`, it attaches to the last class declared.
+`note "text" as N` (or `note as N` and a block) is a note of its own that links can name.
+`note on link` adds its text to the last link's label. A `#color` before the `:`, or after
+`as N`, fills the note (`Note::styles`), over `skinparam noteBackgroundColor`. Test:
+`notes_on_packages`.
 
 ## PCLS-9 Diagnostics
 
 A line that is not a class statement, a `}` with no open body, and an unclosed body or package
 are errors. Settings that are not drawn are warnings, as in PACT-9.
+
+## PCLS-10 Leaving out elements
+
+`hide WHAT` and `remove WHAT` leave elements out of a class, use case, component, or deployment
+diagram, with their links and notes; `show WHAT` undoes a `hide`, and `restore WHAT` a `remove`.
+WHAT is:
+
+- a name, with `*` for any text (`hide Foo`, `remove test.*`), or `*` alone for all;
+- a tag, `$tag`, which declarations take after the name (`class Foo $draft`, `[API] $v2`);
+- a stereotype, `<<Entity>>`, in any case;
+- `@unlinked`, the elements that no visible link or note joins to one that another line does not
+  leave out.
+
+Of the lines of a pair that name an element, or a container it is in, the last one holds, wherever
+the element is declared; `remove *` and then `restore $v2` draws only what has the tag. A container
+is left out when a line names it and nothing in it is restored, or when all it had is left out.
+PlantUML keeps the space of a hidden element empty; here `hide` and `remove` do the same. A name that
+no element has is a warning. At most 100 names with a `*` are read, each being tried on every
+element; past that, a warning. `plantuml/hide.rs`; tests: `leaves_out_elements` and the others there.

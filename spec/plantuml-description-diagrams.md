@@ -79,6 +79,7 @@ containers when the note has no `of` and the container was the last declaration.
 A line that is not a description statement, a declaration with no name, a `}` with no open
 container, an unclosed container or `[` description are errors. Unknown words after a name,
 link styles that are not drawn, and settings that are not drawn are warnings, as in PACT-9.
+`hide`, `show`, `remove`, `restore`, and `$tag` are read as in class diagrams (PCLS-10).
 
 ## PDSC-8 Drawing edits
 

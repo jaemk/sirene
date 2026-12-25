@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::hide::Elements;
 use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, keyword, name, stereotype};
 use super::link::{self, Link};
@@ -129,6 +130,8 @@ fn alias(s: &str) -> Option<(String, &str)> {
 #[derive(Default)]
 struct Decor {
     stereotypes: Vec<String>,
+    /// The `$tag`s that `hide` and `remove` lines name.
+    tags: Vec<String>,
     styles: Vec<Style>,
     description: Option<String>,
     click: Option<Click>,
@@ -156,6 +159,8 @@ struct Lower {
     actor: Shape,
     /// Whether stereotypes are drawn above the names.
     stereotypes: bool,
+    /// The elements that `hide` and `remove` leave out (PCLS-10).
+    elements: Elements,
     /// The container each node was created in.
     placed: HashMap<String, usize>,
     /// How many `{` deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
@@ -177,6 +182,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         last: None,
         actor: Shape::Actor,
         stereotypes: (lines.iter().rev()).find_map(stereotypes_shown) != Some(false),
+        elements: Elements::default(),
         placed: HashMap::new(),
         skip: 0,
         deep: false,
@@ -229,6 +235,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         }
         l.chart.nodes.push(node);
     }
+    l.elements.apply(&mut l.chart, &mut l.d);
     (l.chart, l.d)
 }
 
@@ -311,7 +318,7 @@ impl Lower {
         if w == "skinparam" && self.skinparam(line) {
             return;
         }
-        if stereotypes_shown(line).is_some() {
+        if stereotypes_shown(line).is_some() || self.elements.read(line, &mut self.d) {
             return;
         }
         match lines::common(line, cursor, &mut self.d) {
@@ -495,6 +502,12 @@ impl Lower {
             title = format!("{}\n{title}", s.join(" "));
         }
         self.last = Some(id.clone());
+        for tag in &decor.tags {
+            self.elements.tag(&id, tag);
+        }
+        for s in &decor.stereotypes {
+            self.elements.stereotype(&id, s);
+        }
         if decor.open {
             let i = match self.containers.get(&id) {
                 Some(&i) => i,
@@ -593,7 +606,9 @@ impl Lower {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
                 let word = &rest[..end];
                 rest = rest[end..].trim_start();
-                if rest.is_empty() && lines::is_arrow(word) {
+                if word.starts_with('$') {
+                    decor.tags.push(word.to_owned());
+                } else if rest.is_empty() && lines::is_arrow(word) {
                     self.error(range_of(word), format!("expected a name after `{word}`"));
                 } else {
                     self.warn(
