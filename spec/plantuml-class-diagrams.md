@@ -56,7 +56,8 @@ PACT-1.
 crow's feet `|o`, `||`, `}o`, `}|` (and their mirrors) draw an edge with that head at each end.
 Dots are a dotted line. Two dashes are one rank; one dash (`A -> B`) keeps both ends in a rank,
 and each further dash adds a rank. `-up->`, `-down->`, `-left->`, and `-right->` (or `u`, `d`,
-`l`, `r`) set the direction. `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
+`l`, `r`) set the direction: the target of a link in a rank is right of the source, or left of it
+with `-left->` (LAYOUT-5). `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
 `bold`, `hidden`, `thickness=N`), and `norank` stops the link from ranking its ends. Quoted labels
 beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A
 `[[url]]` after the second end and its color is read and not drawn. A name

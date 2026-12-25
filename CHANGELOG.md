@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Graph layouts (flowcharts, state, class, ER, use case, component, and DOT diagrams) are tidier: long edges run straight instead of stepping at each rank, edges cross and overlap less, and gaps leave room for arrowheads, so a label does not cover an edge's turn or an ER marker.
+- Sideways edges (PlantUML `A -> B` and `A -right-> B` in class, state, use case, component, deployment, and C4 diagrams, and DOT edges in a rank) run from left to right, so `A -left-> B` puts B on the left of A, and they are straight with their label on the line. The label was above the nodes, on a line that went up to it and down again, and either end could be on the left.
 - `sirene check DIR` also checks the diagram blocks of the Markdown files under DIR. Directory scans skip `node_modules`.
 - `sirene check` and `sirene lsp` pass over Markdown blocks that only include a file (mdBook's `{{#include flow.mmd}}`, and those of Hugo, Jekyll, and Material for MkDocs); they were errors. `sirene-core` has `markdown::Block::is_include`.
 - A Mermaid Gantt task that starts with `until ID` says that `until` can only be an end; it was reported as an unreadable date.

@@ -827,22 +827,28 @@ fn end_ranks() {
     assert!(row(&out, "b") < row(&out, "a"), "{out}");
 }
 
-/// LAYOUT-4: a flat edge between nodes that are not neighbors runs below the rank, and a
-/// labeled one goes up to its label above the rank; between clusters it passes their borders.
+/// LAYOUT-4: a flat edge between neighbors is straight, with its label on the line. One between
+/// nodes that are not runs below the rank, or above it through its label; between clusters it
+/// passes their borders.
 #[test]
 fn flat_edges() {
     let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     let out = draw("digraph { {rank=same; a; b; c} a -> c }");
+    assert_eq!(out.lines().nth(1), Some("( a ├──►( c )   ( b )"), "{out}");
+    let out = draw("digraph { {rank=same; a; b; c} a -> b -> c; a -> c }");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[1], "( a )   ( b )   ( c )", "{out}");
+    assert_eq!(lines[1], "( a ├──►( b ├──►( c )", "{out}");
     assert_eq!(lines[3], "  │               ▲", "{out}");
     assert_eq!(lines[4], "  └───────────────┘", "{out}");
-    // The label above the rank, the route reaching it.
-    let out = draw("digraph { {rank=same; a; b} a -> b [label=go] }");
+    let out = draw("digraph { {rank=same; a; b} b -> a [label=go] }");
+    assert_eq!(out.lines().nth(1), Some("( b ├──go─►( a )"), "{out}");
+    let out = draw("digraph { {rank=same; a; b; c} a -> b -> c; a -> c [label=go] }");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[0].trim(), "go", "{out}");
-    assert_eq!(lines[1].trim(), "│", "{out}");
-    assert!(lines.last().unwrap().contains("╰───╯   ╰───╯"), "{out}");
+    assert_eq!(lines[0], "  ┌──────go───────┐", "{out}");
+    assert!(
+        lines[1].starts_with("  │") && lines[1].ends_with('▼'),
+        "{out}"
+    );
     // Out of a cluster's bottom and into the other's.
     let out = draw(
         "digraph { subgraph cluster_p { a } subgraph cluster_q { b } a -> b [constraint=false] }",
@@ -852,7 +858,7 @@ fn flat_edges() {
     let out = draw(
         "digraph { subgraph cluster_p { a } subgraph cluster_q { b } a -> b [constraint=false, label=x] }",
     );
-    assert!(out.starts_with("          x\n          │\n"), "{out}");
+    assert!(out.starts_with("    ┌─────x─────┐\n"), "{out}");
     assert!(out.contains("┌───┼───┐   ┌───┼───┐"), "{out}");
 }
 
