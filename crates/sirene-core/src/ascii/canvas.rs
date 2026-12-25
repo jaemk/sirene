@@ -552,7 +552,7 @@ mod tests {
     fn clears_among_many_marks_are_linear() {
         const N: i32 = 60_000;
         let mut c = Canvas::new(N, 2);
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         for x in 0..N {
             c.text(x, 0, "e\u{301}");
             c.clear(x, 1, x, 1);

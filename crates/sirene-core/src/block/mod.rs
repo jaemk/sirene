@@ -162,7 +162,7 @@ mod tests {
         let src = format!("block-beta\n{}", "block\nend\n".repeat(n));
         let (b, _) = parse(&src).lower();
         assert_eq!(b.chart.subgraphs.len(), n);
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         for s in 0..n {
             assert_eq!(b.group_of(s), Some(s + 1));
         }

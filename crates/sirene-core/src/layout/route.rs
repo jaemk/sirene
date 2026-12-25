@@ -31,16 +31,17 @@ impl Jog {
 /// track per jog (`None` for straight ones) and the number of tracks.
 ///
 /// A jog whose upper part shares a column with another's lower part turns first, so the two do
-/// not overlap. Where possible a jog also turns before crossing another's cross-axis part.
-pub(super) fn tracks(jogs: &[Jog]) -> (Vec<Option<usize>>, usize) {
+/// not overlap; one whose upper part is within `near` of another's lower part does too where
+/// possible. Where possible a jog also turns before crossing another's cross-axis part.
+pub(super) fn tracks(jogs: &[Jog], near: i32) -> (Vec<Option<usize>>, usize) {
     let moving = (0..jogs.len())
         .filter(|&i| jogs[i].top != jogs[i].bottom)
         .count();
-    assign(jogs, moving <= PREFER_LIMIT)
+    assign(jogs, moving <= PREFER_LIMIT, near)
 }
 
 /// [`tracks`], ordered by [`preferred`] when `prefer`, else by [`Columns`] alone.
-fn assign(jogs: &[Jog], prefer: bool) -> (Vec<Option<usize>>, usize) {
+fn assign(jogs: &[Jog], prefer: bool, near: i32) -> (Vec<Option<usize>>, usize) {
     let moving: Vec<usize> = (0..jogs.len())
         .filter(|&i| jogs[i].top != jogs[i].bottom)
         .collect();
@@ -48,7 +49,7 @@ fn assign(jogs: &[Jog], prefer: bool) -> (Vec<Option<usize>>, usize) {
     // The jogs that must turn first: pairwise, or by shared column (the same relation as
     // `same_column`, which can have a number of pairs quadratic in the jogs).
     let (order, pairs, columns) = if prefer {
-        let after = preferred(jogs, &moving);
+        let after = preferred(jogs, &moving, near);
         let mut before: Vec<Vec<usize>> = vec![Vec::new(); m];
         for (a, next) in after.iter().enumerate() {
             for &b in next {
@@ -338,14 +339,27 @@ fn same_column(jogs: &[Jog], moving: &[usize]) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// [`same_column`], plus a jog turning before it crosses another's cross-axis part, unless
-/// the other must already come first.
-fn preferred(jogs: &[Jog], moving: &[usize]) -> Vec<Vec<usize>> {
+/// [`same_column`], plus a jog turning before another when its upper part is within `near` of
+/// the other's lower part, or when it would cross the other's cross-axis part, unless the other
+/// must already come first.
+fn preferred(jogs: &[Jog], moving: &[usize], near: i32) -> Vec<Vec<usize>> {
     let m = moving.len();
     let mut before = vec![vec![false; m]; m];
     for (a, next) in same_column(jogs, moving).into_iter().enumerate() {
         for b in next {
             before[a][b] = true;
+        }
+    }
+    if near > 0 {
+        for a in 0..m {
+            for b in 0..m {
+                let (ja, jb) = (jogs[moving[a]], jogs[moving[b]]);
+                let beside = |x: i32| (x - jb.bottom).abs() <= near;
+                let prefer = a != b && !jb.flat && (beside(ja.top) || ja.flat && beside(ja.bottom));
+                if prefer && !before[b][a] {
+                    before[a][b] = true;
+                }
+            }
         }
     }
     for a in 0..m {
@@ -440,26 +454,37 @@ mod tests {
             flat: true,
         };
         // Jog 1 comes down in the flat jog's second column, so the flat jog turns first.
-        let (t, _) = tracks(&[jog(9, 6), flat]);
+        let (t, _) = tracks(&[jog(9, 6), flat], 0);
         assert!(t[1] < t[0], "{t:?}");
-        let (t, _) = tracks(&[jog(3, 0), flat]);
+        let (t, _) = tracks(&[jog(3, 0), flat], 0);
         assert!(t[1] < t[0], "{t:?}");
     }
 
     #[test]
     fn straight_jogs_need_no_track() {
-        assert_eq!(tracks(&[jog(3, 3)]), (vec![None], 0));
-        assert_eq!(tracks(&[]), (vec![], 0));
+        assert_eq!(tracks(&[jog(3, 3)], 0), (vec![None], 0));
+        assert_eq!(tracks(&[], 0), (vec![], 0));
     }
 
     #[test]
     fn disjoint_jogs_share_a_track() {
-        assert_eq!(tracks(&[jog(0, 4), jog(6, 9)]), (vec![Some(0), Some(0)], 1));
+        assert_eq!(
+            tracks(&[jog(0, 4), jog(6, 9)], 0),
+            (vec![Some(0), Some(0)], 1)
+        );
+    }
+
+    #[test]
+    fn close_columns_turn_in_order() {
+        // The second jog leaves the top beside where the first one reaches the bottom.
+        let jogs = [jog(30, 10), jog(12, 24)];
+        assert_eq!(tracks(&jogs, 0).0, [Some(0), Some(1)]);
+        assert_eq!(tracks(&jogs, 5).0, [Some(1), Some(0)]);
     }
 
     #[test]
     fn overlapping_jogs_get_separate_tracks() {
-        let (t, n) = tracks(&[jog(0, 6), jog(4, 9)]);
+        let (t, n) = tracks(&[jog(0, 6), jog(4, 9)], 0);
         assert_eq!(n, 2);
         assert_ne!(t[0], t[1]);
     }
@@ -467,22 +492,22 @@ mod tests {
     #[test]
     fn shared_column_turns_first() {
         // Jog 1 ends where jog 0 starts, so jog 0 must turn above it.
-        let (t, _) = tracks(&[jog(5, 0), jog(9, 5)]);
+        let (t, _) = tracks(&[jog(5, 0), jog(9, 5)], 0);
         assert!(t[0] < t[1]);
-        let (t, _) = tracks(&[jog(9, 5), jog(5, 0)]);
+        let (t, _) = tracks(&[jog(9, 5), jog(5, 0)], 0);
         assert!(t[1] < t[0]);
     }
 
     #[test]
     fn avoids_crossing_a_stub() {
         // Both go right: jog 1 starts inside jog 0's span, so it turns first.
-        let (t, _) = tracks(&[jog(0, 4), jog(2, 8)]);
+        let (t, _) = tracks(&[jog(0, 4), jog(2, 8)], 0);
         assert!(t[1] < t[0]);
         // Both go left: jog 0 starts inside jog 1's span, so it turns first.
-        let (t, _) = tracks(&[jog(4, 0), jog(8, 2)]);
+        let (t, _) = tracks(&[jog(4, 0), jog(8, 2)], 0);
         assert!(t[0] < t[1]);
         // Jogs that must cross get no preference.
-        let (t, _) = tracks(&[jog(4, 2), jog(0, 8)]);
+        let (t, _) = tracks(&[jog(4, 2), jog(0, 8)], 0);
         assert_eq!(t, [Some(0), Some(1)]);
     }
 
@@ -560,7 +585,7 @@ mod tests {
                 .filter(|&i| jogs[i].top != jogs[i].bottom)
                 .collect();
             let after = if prefer {
-                preferred(jogs, &moving)
+                preferred(jogs, &moving, 0)
             } else {
                 same_column(jogs, &moving)
             };
@@ -613,10 +638,10 @@ mod tests {
                     flat: next(8) == 0,
                 })
                 .collect();
-            let (t, n) = tracks(&jogs);
+            let (t, n) = tracks(&jogs, 0);
             check_tracks(&jogs, &t, n);
             assert_eq!((t, n), first_fit(&jogs, true), "{jogs:?}");
-            let (t, n) = assign(&jogs, false);
+            let (t, n) = assign(&jogs, false, 0);
             check_tracks(&jogs, &t, n);
             assert_eq!((t, n), first_fit(&jogs, false), "{jogs:?}");
         }
@@ -626,12 +651,12 @@ mod tests {
     /// every node of the next) put tens of thousands of overlapping routes in one gap.
     #[test]
     fn crowded_gaps_take_near_linear_time() {
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let star: Vec<Jog> = (0..20_000)
             .map(|i| jog(100_000, i * 10))
             .chain((0..20_000).map(|i| jog(i, 300_000 + i * 7)))
             .collect();
-        let (t, n) = tracks(&star);
+        let (t, n) = tracks(&star, 0);
         check_tracks(&star, &t, n);
         // First fit: every route from the hub overlaps every other.
         assert!(n >= 20_000, "{n}");
@@ -643,7 +668,7 @@ mod tests {
                     (0..200).map(move |b| jog(a * 1_000 + b * spread, b * 1_000 + a * spread))
                 })
                 .collect();
-            let (t, n) = tracks(&product);
+            let (t, n) = tracks(&product, 0);
             check_tracks(&product, &t, n);
         }
         assert!(
@@ -656,7 +681,7 @@ mod tests {
     #[test]
     fn swapped_columns_still_get_tracks() {
         // A cycle of hard constraints: one overlap is unavoidable.
-        let (t, n) = tracks(&[jog(0, 5), jog(5, 0)]);
+        let (t, n) = tracks(&[jog(0, 5), jog(5, 0)], 0);
         assert_eq!(n, 2);
         assert!(t[0].is_some() && t[1].is_some());
     }

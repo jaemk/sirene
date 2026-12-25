@@ -1427,7 +1427,7 @@ mod tests {
     #[test]
     fn sequential_empty_splits_stay_bounded() {
         let body = ":s;\n".to_owned() + &"split\nsplit again\nend split\n".repeat(22) + ":e;";
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let (c, d) = lower_src(&body);
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(edges(&c), ["s>e"]);
@@ -1516,7 +1516,7 @@ mod tests {
     #[test]
     fn long_multiline_action_is_linear() {
         let body = ":x\n".to_owned() + &"abcdefghi\n".repeat(50_000) + "done;";
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let (c, d) = lower_src(&body);
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(c.nodes.len(), 1);

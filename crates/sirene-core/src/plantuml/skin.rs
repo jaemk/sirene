@@ -924,7 +924,7 @@ mod tests {
             "{}skinparam backgroundColor red\n",
             "note left\n".repeat(50_000)
         );
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(read(&src).len(), 1);
         assert!(start.elapsed().as_secs() < 5);
     }

@@ -1,8 +1,9 @@
 //! Regression tests for the resource bounds: hostile input is a `MathError`, never an abort, a
 //! hang, or an enormous allocation.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use cpu_time::ThreadTime;
 use proptest::prelude::*;
 
 use super::{MathStyle, typeset};
@@ -48,7 +49,7 @@ fn repeated_expandafter_is_an_error_not_an_abort() {
 
 #[test]
 fn a_long_digit_run_as_a_size_fails_quickly() {
-    let start = Instant::now();
+    let start = ThreadTime::now();
     for src in [
         format!("\\kern{}", "1".repeat(60_000)),
         format!("\\kern{{{}}}", "1".repeat(60_000)),
@@ -330,7 +331,7 @@ proptest! {
         repeat in 1_usize..40,
     ) {
         let src: String = parts.concat().repeat(repeat);
-        let start = Instant::now();
+        let start = ThreadTime::now();
         for style in [MathStyle::Display, MathStyle::Text] {
             match typeset(&src, style) {
                 Ok(f) => {

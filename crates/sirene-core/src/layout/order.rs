@@ -1,6 +1,10 @@
 //! Ordering items within ranks to reduce crossings (LAYOUT-5).
 
 const SWEEPS: usize = 12;
+/// The most times the elements of every layer are tried in each other's place after a sweep.
+const SWAPS: usize = 4;
+/// The most segments of a graph that is ordered again from other starting orders.
+const RETRY_LIMIT: usize = 2_000;
 /// How many places along an element's side a segment's end is told apart by.
 pub(super) const PORTS: usize = 32;
 
@@ -49,19 +53,37 @@ pub(super) fn order(
         }
     }
     let mut groups = vec![Vec::new(); layers.len()];
-    for g in fixed.iter().filter(|g| g.len() > 1) {
+    let mut groups_of = vec![Vec::new(); elements];
+    for (i, g) in fixed.iter().enumerate().filter(|(_, g)| g.len() > 1) {
         groups[layer_of[g[0]]].push(g.as_slice());
+        for &e in g {
+            groups_of[e].push(i);
+        }
     }
     for (layer, groups) in layers.iter_mut().zip(&groups) {
         keep(layer, groups, &mut pos);
     }
     let mut best = layers.to_vec();
     let mut best_crossings = crossings(layers, &down, &pos, scale);
-    for sweep in 0..SWEEPS {
+    // From the order given, then from the bottom up, then from the reverse of the order given:
+    // the sweeps can settle on an order with crossings another start avoids.
+    let starts = if segments.len() > RETRY_LIMIT { 1 } else { 3 };
+    let given = best.clone();
+    for (start, sweep) in (0..starts).flat_map(|start| (0..SWEEPS).map(move |s| (start, s))) {
         if best_crossings == 0 {
             break;
         }
-        if sweep % 2 == 0 {
+        if start > 0 && sweep == 0 {
+            layers.clone_from_slice(&given);
+            if start == 2 {
+                layers.iter_mut().for_each(|layer| layer.reverse());
+            }
+            index(layers, &mut pos);
+            for (layer, groups) in layers.iter_mut().zip(&groups) {
+                keep(layer, groups, &mut pos);
+            }
+        }
+        if (sweep + usize::from(start == 1)) % 2 == 0 {
             for (layer, groups) in layers.iter_mut().zip(&groups).skip(1) {
                 reorder(layer, &up, &mut pos, scale);
                 keep(layer, groups, &mut pos);
@@ -72,6 +94,19 @@ pub(super) fn order(
                 keep(layer, groups, &mut pos);
             }
         }
+        // Trying neighbors that cross as much either way in each other's place gets out of
+        // orders no single swap improves.
+        let ties = start > 0 && sweep % 4 >= 2;
+        for _ in 0..SWAPS {
+            let mut swapped = false;
+            for layer in layers.iter_mut() {
+                let links = [&mut up, &mut down].map(|l| l.as_mut_slice());
+                swapped |= swap_neighbors(layer, &groups_of, links, &mut pos, scale, ties);
+            }
+            if !swapped {
+                break;
+            }
+        }
         let c = crossings(layers, &down, &pos, scale);
         if c < best_crossings {
             best_crossings = c;
@@ -79,6 +114,61 @@ pub(super) fn order(
         }
     }
     layers.clone_from_slice(&best);
+}
+
+/// Swaps each two neighbors of `layer` whose segments cross each other less the other way
+/// round (or as much, with `ties`), except two of one group. `groups_of` has the groups each
+/// element is in, in order. Returns whether any were swapped.
+fn swap_neighbors(
+    layer: &mut [usize],
+    groups_of: &[Vec<usize>],
+    [up, down]: [&mut [Vec<Link>]; 2],
+    pos: &mut [usize],
+    scale: usize,
+    ties: bool,
+) -> bool {
+    for &e in layer.iter() {
+        for links in [&mut up[e], &mut down[e]] {
+            links.sort_unstable_by_key(|l| pos[l.to] * scale + l.there);
+        }
+    }
+    let grouped = |a: usize, b: usize| {
+        let (mut few, mut many) = (&groups_of[a], &groups_of[b]);
+        if few.len() > many.len() {
+            (few, many) = (many, few);
+        }
+        few.iter().any(|g| many.binary_search(g).is_ok())
+    };
+    let mut swapped = false;
+    for i in 1..layer.len() {
+        let (a, b) = (layer[i - 1], layer[i]);
+        let (mut now, mut then) = (0, 0);
+        for links in [&*up, &*down] {
+            now += inversions(&links[a], &links[b], pos, scale);
+            then += inversions(&links[b], &links[a], pos, scale);
+        }
+        if (then < now || (ties && then == now)) && !grouped(a, b) {
+            layer.swap(i - 1, i);
+            (pos[a], pos[b]) = (i, i - 1);
+            swapped = true;
+        }
+    }
+    swapped
+}
+
+/// How many segments of `right` cross ones of `left` on one side of the two elements, `left`'s
+/// being first. Both are in the order of their other ends.
+fn inversions(left: &[Link], right: &[Link], pos: &[usize], scale: usize) -> usize {
+    let at = |l: &Link| pos[l.to] * scale + l.there;
+    let mut passed = 0;
+    let mut total = 0;
+    for l in left {
+        while passed < right.len() && at(&right[passed]) < at(l) {
+            passed += 1;
+        }
+        total += passed;
+    }
+    total
 }
 
 fn index(layers: &[Vec<usize>], pos: &mut [usize]) {
@@ -262,6 +352,71 @@ mod tests {
         assert_eq!(layers, [vec![0], vec![2, 1]]);
         order(&mut layers, &segments, &[(0, 16), (31, 16)], 3, &[]);
         assert_eq!(layers, [vec![0], vec![1, 2]]);
+    }
+
+    /// Every order of `items`.
+    fn orders(items: &[usize]) -> Vec<Vec<usize>> {
+        if items.is_empty() {
+            return vec![Vec::new()];
+        }
+        let mut out = Vec::new();
+        for i in 0..items.len() {
+            let mut rest = items.to_vec();
+            let first = rest.remove(i);
+            for mut o in orders(&rest) {
+                o.insert(0, first);
+                out.push(o);
+            }
+        }
+        out
+    }
+
+    /// Nearly every small graph gets as few crossings as any order of its layers has.
+    #[test]
+    fn small_graphs_are_ordered_best() {
+        let mut seed = 11u64;
+        let mut missed = 0;
+        for _ in 0..200 {
+            let mut next = |m: u64| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((seed >> 33) % m) as usize
+            };
+            let given: Vec<Vec<usize>> = (0..3).map(|l| (l * 4..l * 4 + 4).collect()).collect();
+            let segments: Vec<(usize, usize)> = (0..10)
+                .map(|_| {
+                    let l = next(2);
+                    (l * 4 + next(4), l * 4 + 4 + next(4))
+                })
+                .collect();
+            let mut down = vec![Vec::new(); 12];
+            for &(u, v) in &segments {
+                down[u].push(Link {
+                    to: v,
+                    here: 0,
+                    there: 0,
+                });
+            }
+            let count = |layers: &[Vec<usize>]| {
+                let mut pos = vec![0; 12];
+                index(layers, &mut pos);
+                crossings(layers, &down, &pos, 1)
+            };
+            let all: Vec<_> = given.iter().map(|l| orders(l)).collect();
+            let mut best = usize::MAX;
+            for a in &all[0] {
+                for b in &all[1] {
+                    for c in &all[2] {
+                        best = best.min(count(&[a.clone(), b.clone(), c.clone()]));
+                    }
+                }
+            }
+            let mut layers = given;
+            order(&mut layers, &segments, &[], 12, &[]);
+            missed += usize::from(count(&layers) > best);
+        }
+        assert!(missed <= 10, "{missed} of 200 have needless crossings");
     }
 
     #[test]

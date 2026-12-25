@@ -188,7 +188,7 @@ mod tests {
     /// Tokens that differ only after their first bytes cost the same as any others.
     #[test]
     fn distinct_tokens_take_linear_time() {
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let mut b = Builder::new();
         b.start_node(ROOT.into());
         for i in 0..1_000_000 {

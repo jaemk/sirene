@@ -15,19 +15,17 @@ expression: "@startuml\nstart\n:Compute <latex>\\sqrt{x^2 + y^2}</latex>;\nif (<
       | a > 0? |
       \--+---+-/
          |   |
-       +-+   |
-       |     |
-      yes    |
-       |     |
-      ++     ++
+      +--+   ++
+      |       |
+     yes      |
       v       |
   .-------.   |
   | plain |   |
   '---+---'   |
       |       |
-      +-+     |
-        |     |
-        |     |
-        +-++--+
+      +---+   |
+          |   |
+          |   |
+          |+--+
           vv
            @

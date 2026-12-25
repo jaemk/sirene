@@ -11,10 +11,8 @@ expression: "@startuml\npackage \"Front end\" {\n  [Web app] as Web\n  [Admin]\n
 │      │            │     │
 └──────┼────────────┼─────┘
        │            │
-       └──┐       ┌─┘
-          │       │
-          │       │
-          └─┐  ┌──┘
+       └────┐  ┌────┘
+            │  │
             │  │
         ┌───┼──┼─── App server ────┐
         │   ▼  ▼                   │

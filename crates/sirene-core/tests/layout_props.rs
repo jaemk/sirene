@@ -18,6 +18,7 @@ const PIXELS: Config = Config {
         cluster_main_pad: 8,
         port_inset: 6,
         loop_size: 14,
+        turn: 5,
         loop_inset: 6,
     },
     horizontal: Spacing {
@@ -29,6 +30,7 @@ const PIXELS: Config = Config {
         cluster_main_pad: 12,
         port_inset: 6,
         loop_size: 14,
+        turn: 5,
         loop_inset: 6,
     },
 };
@@ -45,6 +47,11 @@ fn direction() -> impl Strategy<Value = Direction> {
 fn end_label() -> impl Strategy<Value = Size> {
     prop::option::weighted(0.3, (1..8i32, 1..4i32))
         .prop_map(|l| l.map_or(Size::default(), |(w, h)| Size::new(w, h)))
+}
+
+/// The straight run an arrowhead needs.
+fn lead() -> impl Strategy<Value = i32> {
+    prop::sample::select(vec![0, 0, 9, 22])
 }
 
 fn compass() -> impl Strategy<Value = Option<Compass>> {
@@ -128,20 +135,24 @@ fn graph() -> impl Strategy<Value = Graph> {
                     0..4u32,
                     prop::option::weighted(0.3, (1..8i32, 1..3i32)),
                     [end_label(), end_label()],
+                    [lead(), lead()],
                     prop::bool::weighted(0.8),
                     [compass(), compass()],
                     [anchor(), anchor()],
                 )
                     .prop_map(
-                        |(from, to, min_len, label, ends, constraint, ports, anchors)| EdgeSpec {
-                            from,
-                            to,
-                            min_len,
-                            label: label.map(|(w, h)| Size::new(w, h)),
-                            ends,
-                            constraint,
-                            ports,
-                            anchors,
+                        |(from, to, min_len, label, ends, leads, constraint, ports, anchors)| {
+                            EdgeSpec {
+                                from,
+                                to,
+                                min_len,
+                                label: label.map(|(w, h)| Size::new(w, h)),
+                                ends,
+                                leads,
+                                constraint,
+                                ports,
+                                anchors,
+                            }
                         },
                     ),
                 0..12,
@@ -263,7 +274,18 @@ fn cells(points: &[Point]) -> Vec<Point> {
     out
 }
 
-fn check(g: &Graph, l: &Layout) -> Result<(), TestCaseError> {
+/// How far a route runs straight from its first point, or `None` when it never turns.
+fn first_run(points: impl Iterator<Item = Point>) -> Option<i32> {
+    let mut points = points.collect::<Vec<_>>();
+    points.dedup();
+    let way = |a: Point, b: Point| ((b.x - a.x).signum(), (b.y - a.y).signum());
+    let first = way(points[0], points[1]);
+    let turn = points.windows(2).position(|w| way(w[0], w[1]) != first)?;
+    let (a, b) = (points[0], points[turn]);
+    Some((b.x - a.x).abs() + (b.y - a.y).abs())
+}
+
+fn check(g: &Graph, l: &Layout, turn: i32) -> Result<(), TestCaseError> {
     let bounds = Rect::new(0, 0, l.size.w, l.size.h);
     let items: Vec<Item> = (0..g.nodes.len())
         .map(Item::Node)
@@ -418,6 +440,22 @@ fn check(g: &Graph, l: &Layout) -> Result<(), TestCaseError> {
                 pts
             );
         }
+        // An edge between two nodes of one container does not turn too near an arrowhead
+        // (LAYOUT-8).
+        if let (Item::Node(a), Item::Node(b)) = (spec.from, spec.to)
+            && a != b
+            && g.nodes[a].parent == g.nodes[b].parent
+        {
+            let runs = [
+                first_run(pts.iter().copied()),
+                first_run(pts.iter().rev().copied()),
+            ];
+            for (lead, run) in spec.leads.iter().zip(runs) {
+                if let Some(run) = run.filter(|_| *lead > 0) {
+                    prop_assert!(run >= lead + turn, "edge {} turns early: {:?}", e, pts);
+                }
+            }
+        }
         prop_assert_eq!(
             route.label.is_some(),
             spec.label.is_some(),
@@ -465,12 +503,12 @@ proptest! {
     #[test]
     fn cell_layouts(g in graph()) {
         let l = layout(&g, &ascii::CONFIG).unwrap();
-        check(&g, &l)?;
+        check(&g, &l, 0)?;
         prop_assert_eq!(&l, &layout(&g, &ascii::CONFIG).unwrap(), "layout is deterministic");
     }
 
     #[test]
     fn pixel_layouts(g in graph()) {
-        check(&g, &layout(&g, &PIXELS).unwrap())?;
+        check(&g, &layout(&g, &PIXELS).unwrap(), 5)?;
     }
 }

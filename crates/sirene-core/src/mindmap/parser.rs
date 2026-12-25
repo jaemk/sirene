@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(d, ["unclosed `[`: expected `]`"]);
         assert_eq!(t.matches("NODE@").count(), 2, "{t}");
         let many = format!("mindmap\n  r\n{}", "    a[x\n".repeat(50_000));
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(tree(&many).1.len(), 50_000);
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }

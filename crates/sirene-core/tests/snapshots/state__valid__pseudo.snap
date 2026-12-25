@@ -8,19 +8,15 @@ expression: "stateDiagram-v2\n    state fork_state <<fork>>\n    [*] --> fork_st
            ▼
          ━┬━┬━
           │ │
-       ┌──┘ └──┐
-       │       │
-       │       │
-     ┌─┘       └──┐
+     ┌────┘ └─────┐
+     │            │
      ▼            ▼
 ╭────────╮   ╭────────╮
 │ State2 │   │ State3 │
 ╰────┬───╯   ╰────┬───╯
      │            │
-     └─┐       ┌──┘
-       │       │
-       │       │
-       └──┐ ┌──┘
+     └────┐ ┌─────┘
+          │ │
           ▼ ▼
          ━━┬━━
            │
@@ -32,11 +28,9 @@ expression: "stateDiagram-v2\n    state fork_state <<fork>>\n    [*] --> fork_st
            ▼
            ◇
           ││
-     ┌────┘└────┐
-     │          │
- if n < 0   if n >= 0
-     │          │
-     │          └┐
+     ┌────┘└─────┐
+     │           │
+ if n < 0    if n >= 0
      ▼           ▼
  ╭───────╮   ╭──────╮
  │ False │   │ True │

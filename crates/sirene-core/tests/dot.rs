@@ -533,12 +533,12 @@ fn ordering() {
     assert!(before(&out, "b", "c"), "{out}");
     let out = draw(&format!("digraph {{ a [ordering=out]; {src} }}"));
     assert!(before(&out, "c", "b"), "{out}");
-    // c -> a enters a left of b -> a, crossing it, since b and c keep their places.
+    // c -> a enters a left of b -> a, so c goes left of b.
     let src = "b -> x; c -> a; b -> a; c -> y";
     let out = draw(&format!("digraph {{ {src} }}"));
     assert!(before(&out, "b", "c") && !out.contains('┼'), "{out}");
     let out = draw(&format!("digraph {{ ordering=in; {src} }}"));
-    assert!(before(&out, "b", "c") && out.contains('┼'), "{out}");
+    assert!(before(&out, "c", "b") && !out.contains('┼'), "{out}");
     assert_eq!(
         lowered("digraph { ordering=up; a; b }").1,
         [(

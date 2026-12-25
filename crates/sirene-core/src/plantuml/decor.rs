@@ -493,7 +493,7 @@ mod tests {
         let root = super::super::parse(&src).syntax();
         for raw in [Raw::Regex, Raw::Json] {
             reset();
-            let start = std::time::Instant::now();
+            let start = cpu_time::ThreadTime::now();
             let claimed = claim(&root, raw);
             assert!(
                 start.elapsed().as_secs() < 5,

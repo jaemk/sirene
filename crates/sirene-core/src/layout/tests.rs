@@ -9,6 +9,7 @@ const SPACING: Spacing = Spacing {
     cluster_main_pad: 1,
     port_inset: 1,
     loop_size: 2,
+    turn: 0,
     loop_inset: 0,
 };
 
@@ -31,6 +32,7 @@ fn edge(from: usize, to: usize) -> EdgeSpec {
         min_len: 1,
         label: None,
         ends: Default::default(),
+        leads: [0, 0],
         constraint: true,
         ports: [None; 2],
         anchors: [None; 2],

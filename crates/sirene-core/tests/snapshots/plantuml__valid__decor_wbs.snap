@@ -9,10 +9,8 @@ expression: "@startwbs\nheader Draft\nfooter Page 1\ncaption Work breakdown\nleg
        │ Project │
        └──┬───┬──┘
           │   │
-        ┌─┘   └─┐
-        │       │
-        │       │
-      ┌─┘       └─┐
+      ┌───┘   └───┐
+      │           │
       │           │
  ┌────┴───┐   ┌───┴──┐
  │ Design │   │ Code │

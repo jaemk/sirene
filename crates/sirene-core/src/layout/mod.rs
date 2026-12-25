@@ -126,6 +126,9 @@ pub struct EdgeSpec {
     /// The room a label beside each end takes, with its distance from the line and the end;
     /// empty for none (LAYOUT-7, LAYOUT-8).
     pub ends: [Size; 2],
+    /// How much of the route is to be straight and clear of its label at each end, for its
+    /// arrowhead (LAYOUT-8).
+    pub leads: [i32; 2],
     /// Whether the edge ranks its ends (LAYOUT-4); when false they are ranked as if it were
     /// absent, and it may run up or along a rank.
     pub constraint: bool,
@@ -188,6 +191,9 @@ pub struct Spacing {
     pub port_inset: i32,
     /// How far a self-loop extends from its item.
     pub loop_size: i32,
+    /// How far a turn reaches into the run after it, past the straight run an edge needs at its
+    /// end (`EdgeSpec::leads`).
+    pub turn: i32,
     /// Distance of a self-loop's ends from the item's upstream and downstream sides.
     pub loop_inset: i32,
 }
@@ -1320,6 +1326,7 @@ impl<'a, 'b> Placer<'a, 'b> {
                 &inside[k],
                 self.sp.node_gap,
                 self.sp.edge_gap,
+                self.near(),
             );
             let lo = (0..members.len()).map(|i| px[i] - lane_spans[i].left).min();
             let hi = (0..members.len())
@@ -1499,6 +1506,16 @@ impl<'a, 'b> Placer<'a, 'b> {
         end.map_or(Size::default(), |end| swap_if(self.dir, spec.ends[end]))
     }
 
+    /// How much of the route of `edge` is to be straight at `e`, 0 when it only passes through.
+    fn lead(&self, e: usize, edge: usize) -> i32 {
+        let Kind::Item(item) = self.elems[e].kind else {
+            return 0;
+        };
+        let spec = &self.b.graph.edges[edge];
+        let end = [spec.from, spec.to].iter().position(|&end| end == item);
+        end.map_or(0, |end| spec.leads[end])
+    }
+
     /// Whether labels beside ends on the bottom of an element (or else its top) are after their
     /// line along the rank. They are on the left of a line that goes down from its node.
     fn label_after(&self, bottom: bool) -> bool {
@@ -1526,27 +1543,45 @@ impl<'a, 'b> Placer<'a, 'b> {
         Some(at.clamp(0, (self.elems[e].cross - 1).max(0)))
     }
 
+    /// Where the edge `edge` crosses the border of the cluster `e`, in cells from the start of
+    /// its side; `None` for another element, or when the edge ends at the cluster.
+    fn crossing(&self, e: usize, edge: usize, side: Side) -> Option<i32> {
+        let Kind::Item(Item::Cluster(c)) = self.elems[e].kind else {
+            return None;
+        };
+        let cross = self.elems[e].cross;
+        let off = self.child(c).ok()?.ports.get(&(edge, side))?;
+        Some((off + cross / 2).clamp(0, (cross - 1).max(0)))
+    }
+
     /// Where each segment's ends sit on their elements, as [`order::order`] takes them: none
-    /// when no edge has a port.
+    /// when no edge has a port or crosses a cluster's border.
     fn port_places(&self, segments: &[(usize, usize, usize)]) -> Vec<(usize, usize)> {
         let edges = &self.b.graph.edges;
         let fixed = |edge: usize| {
             let e = &edges[edge];
             e.ports.iter().any(Option::is_some) || e.anchors.iter().any(Option::is_some)
         };
-        if !segments.iter().any(|&(_, _, c)| fixed(self.chains[c].edge)) {
+        let cluster = |e: usize| matches!(self.elems[e].kind, Kind::Item(Item::Cluster(_)));
+        if !segments
+            .iter()
+            .any(|&(u, v, c)| fixed(self.chains[c].edge) || cluster(u) || cluster(v))
+        {
             return Vec::new();
         }
         let last = order::PORTS - 1;
-        let place = |e: usize, edge: usize| match self.anchor(e, edge) {
-            Some(at) => (at as usize * last) / (self.elems[e].cross - 1).max(1) as usize,
-            None => usize::from(self.bias(e, edge)) * last / 2,
+        let place = |e: usize, edge: usize, side: Side| {
+            let at = self.anchor(e, edge);
+            match at.or_else(|| self.crossing(e, edge, side)) {
+                Some(at) => (at as usize * last) / (self.elems[e].cross - 1).max(1) as usize,
+                None => usize::from(self.bias(e, edge)) * last / 2,
+            }
         };
         segments
             .iter()
             .map(|&(u, v, c)| {
                 let edge = self.chains[c].edge;
-                (place(u, edge), place(v, edge))
+                (place(u, edge, Side::Bottom), place(v, edge, Side::Top))
             })
             .collect()
     }
@@ -1667,6 +1702,11 @@ impl<'a, 'b> Placer<'a, 'b> {
                 el.cross = el.cross.max(need.unwrap_or(0));
             }
         }
+    }
+
+    /// How far apart two routes along the main axis still look like one (LAYOUT-8).
+    fn near(&self) -> i32 {
+        self.sp.track_gap / 2
     }
 
     /// The width a port takes with its end label `w` wide, the port's own cell included.
@@ -1810,6 +1850,7 @@ impl<'a, 'b> Placer<'a, 'b> {
                         || matches!(el.kind, Kind::Proxy(_))
                             && inc.down[e].is_empty()
                             && inc.up[e].is_empty(),
+                    passing: matches!(el.kind, Kind::Dummy | Kind::Label | Kind::Proxy(_)),
                 }
             })
             .collect();
@@ -1822,6 +1863,8 @@ impl<'a, 'b> Placer<'a, 'b> {
                 lower: v,
                 upper_off: uo,
                 lower_off: vo,
+                upper_lead: self.lead(u, self.chains[c].edge),
+                lower_lead: self.lead(v, self.chains[c].edge),
                 heavy: heavy.get(self.chains[c].edge).copied().unwrap_or(false),
             })
             .collect();
@@ -1842,6 +1885,7 @@ impl<'a, 'b> Placer<'a, 'b> {
                 &links,
                 self.sp.node_gap,
                 self.sp.edge_gap,
+                self.near(),
             );
             drop(phase);
 
@@ -1950,6 +1994,35 @@ impl<'a, 'b> Placer<'a, 'b> {
             let g = self.elems[self.flats[i].u].layer;
             by_gap[g].1.push(i);
         }
+        // A short item in a tall layer adds its distance from the layer's side to a straight run.
+        let short = |e: usize| (heights[self.elems[e].layer] - self.elems[e].main) / 2;
+        let turn_room = |e: usize, edge: usize| match self.lead(e, edge) {
+            0 => 0,
+            lead => lead + self.sp.turn - short(e),
+        };
+        // How far a turn of each segment is to be from the layers above and below it: what the
+        // straight run at that end of its edge needs past the layers between them.
+        let mut runs = vec![[0, 0]; segments.len()];
+        let mut first = 0;
+        for chain in &self.chains {
+            let n = chain.elems.len() - 1;
+            for (side, end) in [(0, chain.elems[0]), (1, chain.elems[n])] {
+                let mut room = turn_room(end, chain.edge);
+                for k in 0..n {
+                    let i = first + if side == 0 { k } else { n - 1 - k };
+                    if room <= 0 {
+                        break;
+                    }
+                    runs[i][side] = room;
+                    if port(i, true) != port(i, false) {
+                        break;
+                    }
+                    let next = [segments[i].1, segments[i].0][side];
+                    room -= self.sp.rank_gap + heights[self.elems[next].layer];
+                }
+            }
+            first += n;
+        }
         for ((g, gap), (segs, flats)) in gaps.iter_mut().enumerate().zip(by_gap) {
             let jogs: Vec<Jog> = segs
                 .iter()
@@ -1965,7 +2038,7 @@ impl<'a, 'b> Placer<'a, 'b> {
                 }))
                 .collect();
             let phase = Phase::start("layout.tracks");
-            let (tracks, k) = route::tracks(&jogs);
+            let (tracks, k) = route::tracks(&jogs, self.near());
             drop(phase);
             for (&i, t) in segs.iter().zip(&tracks) {
                 track_of[i] = *t;
@@ -2016,8 +2089,40 @@ impl<'a, 'b> Placer<'a, 'b> {
                     clear[side] = clear[side].max(h);
                 }
             }
-            track_start[g] = clear[0];
-            *gap = min.max(room[0] + room[1]).max(clear[0] + needed + clear[1]);
+            // Each turning route's track, with how far it is to be from the layer above and the
+            // one below.
+            let turns = (segs.iter()).filter_map(|&i| track_of[i].map(|t| (t, runs[i])));
+            let flat_turns = flats.iter().map(|&i| {
+                let f = self.flats[i];
+                let run = turn_room(f.u, f.edge).max(turn_room(f.v, f.edge));
+                (flat_track[i], [run, 0])
+            });
+            let turns: Vec<(i32, [i32; 2])> = turns
+                .chain(flat_turns)
+                .map(|(t, leads)| (self.sp.track_gap * (t as i32 + 1), leads))
+                .collect();
+            let start = (turns.iter())
+                .map(|&(at, [upper, _])| upper - at)
+                .fold(clear[0], i32::max);
+            let end = (turns.iter())
+                .map(|&(at, [_, lower])| start + at + lower)
+                .fold(start + needed + clear[1], i32::max);
+            // An arrowhead beside the edge's label, with no turn between them.
+            let beside = (segs.iter())
+                .filter(|&&i| track_of[i].is_none())
+                .map(|&i| {
+                    let (u, v, c) = segments[i];
+                    let edge = self.chains[c].edge;
+                    let label = |e: usize| self.elems[e].kind == Kind::Label;
+                    match (label(u), label(v)) {
+                        (true, _) => self.lead(v, edge) - short(v),
+                        (_, true) => self.lead(u, edge) - short(u),
+                        _ => 0,
+                    }
+                })
+                .fold(0, i32::max);
+            track_start[g] = start;
+            *gap = min.max(room[0] + room[1]).max(end).max(beside);
         }
         let total = heights.iter().sum::<i32>() + gaps.iter().sum::<i32>();
         if total < min_main && !gaps.is_empty() {

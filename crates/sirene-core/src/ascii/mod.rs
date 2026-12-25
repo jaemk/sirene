@@ -112,6 +112,7 @@ pub const CONFIG: Config = Config {
         cluster_main_pad: 1,
         port_inset: 1,
         loop_size: 2,
+        turn: 0,
         loop_inset: 0,
     },
     horizontal: Spacing {
@@ -123,6 +124,7 @@ pub const CONFIG: Config = Config {
         cluster_main_pad: 2,
         port_inset: 1,
         loop_size: 2,
+        turn: 0,
         loop_inset: 0,
     },
 };
@@ -1382,7 +1384,7 @@ mod draw_tests {
         for i in 0..12_000 {
             let _ = writeln!(src, "note right of a : n{i}");
         }
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let out = ascii(&src);
         assert!(started.elapsed().as_secs() < 10);
         assert!(out.contains("| n11999 |"));
@@ -1399,7 +1401,7 @@ mod draw_tests {
         let away = (Rect::new(-9, -9, 1, 1), false);
         let mut canvas = Canvas::new(W, 3);
         let mut pen = Pen::default();
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         for i in 0..20_000 {
             let line = [Point::new(0, 1), Point::new(W - 1 - i, 1)];
             draw_edge_in(

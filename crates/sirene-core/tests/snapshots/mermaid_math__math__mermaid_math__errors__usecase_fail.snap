@@ -7,12 +7,12 @@ expression: "usecase-beta\nactor Customer(\"Customer $$\\fooa$$\")\nBrowse(\"Bro
 5:14: error: Undefined control sequence: \fooc [\fooc]
 8:16: error: Undefined control sequence: \food [\food]
 
-                                          ╭──────────╮
-┌────────────────────┐             ┌─────►( Browse x )
-│ Customer $$\fooa$$ ├─────────────┘      ╰──────────╯
+                                         ╭──────────╮
+┌────────────────────┐ ┌────────────────►( Browse x )
+│ Customer $$\fooa$$ ├─┘                 ╰──────────╯
 │                    ├─┐
-└────────────────────┘ │             ┌─ Shop $$\foob$$ ────┐
-                       └─$$\food$$─┐ │  ╭───────────────╮  │
-                                   └─┼─►( Pay $$\fooc$$ )  │
-                                     │  ╰───────────────╯  │
-                                     └─────────────────────┘
+└────────────────────┘ │            ┌─ Shop $$\foob$$ ────┐
+                       │            │  ╭───────────────╮  │
+                       └─$$\food$$──┼─►( Pay $$\fooc$$ )  │
+                                    │  ╰───────────────╯  │
+                                    └─────────────────────┘

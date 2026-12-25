@@ -718,7 +718,7 @@ mod tests {
             src.push(' ');
         }
         src.push_str("$x$\n");
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(sources(&src), ["x"]);
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }

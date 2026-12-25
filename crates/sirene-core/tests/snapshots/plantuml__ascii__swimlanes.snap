@@ -23,19 +23,17 @@ expression: "@startuml\n|Customer|\nstart\n:Place order;\n|Shop|\n:Check payment
 |                 |      | Try charge |          |
 |                 |      '---+--------'          |
 |                 |          |     ^             |
-|                 |         ++     |             |
-|                 |         |      |             |
-|                 |         |      |             |
-|                 |         |      ++            |
+|                 |         ++     ++            |
+|                 |         |       |            |
 |                 |         v       |            |
 |                 |     .------.    |            |
 |                 |     | Wait |   yes           |
 |                 |     '---+--'    |            |
 |                 |         |       |            |
-|                 |         |      ++            |
-|                 |         |      |             |
-|                 |         |      |             |
-|                 |         ++     |             |
+|                 |         ++      |            |
+|                 |          |      |            |
+|                 |          |      |            |
+|                 |          |     ++            |
 |                 |          v     |             |
 |                 |       /--------+--\          |
 |                 |       | Declined? |          |
@@ -61,11 +59,9 @@ expression: "@startuml\n|Customer|\nstart\n:Place order;\n|Shop|\n:Check payment
 |                 |        | Region |            |
 |                 |        \--+---+-/            |
 |                 |           |   |              |
-|                 |        +--+   +-+            |
-|                 |        |        |            |
-|                 |       EU       US            |
-|                 |        |        |            |
-|                 |      +-+        +--+         |
+|                 |      +----+   +----+         |
+|                 |      |             |         |
+|                 |     EU            US         |
 |                 |      v             v         |
 |                 | .---------.   .---------.    |
 |                 | | Use DHL |   | Use UPS |    |

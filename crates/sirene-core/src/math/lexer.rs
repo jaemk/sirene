@@ -524,7 +524,7 @@ mod tests {
             .take(6000)
             .map(|c| format!("\\verb{c}"))
             .collect();
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let tokens = tokens(&src);
         assert_eq!(tokens.len(), 12_000);
         assert_eq!(tokens[0].kind, ControlWord("verb"));

@@ -2291,7 +2291,7 @@ mod tests {
     fn unclosed_calls_are_read_in_linear_time() {
         // 40,000 unclosed builtin calls on one line: each `(` is scanned once.
         let src = format!("!$x = 1\nA -> B : {}\n", "%a(".repeat(40_000));
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let e = expand(&src).unwrap();
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         assert!(e.diagnostics.is_empty(), "{:?}", e.diagnostics);
@@ -2308,7 +2308,7 @@ mod tests {
     fn nested_ifs_are_read_in_linear_time() {
         let n = 50_000;
         let src = format!("{}x\n{}", "!if 1\n".repeat(n), "!endif\n".repeat(n));
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(lines(&src), ["x"]);
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         // `!else` and `!elseif` inside an inactive branch stay inactive.
@@ -2440,7 +2440,7 @@ mod tests {
         src.push_str(&"!$b = $b + $b\n".repeat(23));
         src.push_str(&"!$t = $b\n".repeat(20_000));
         src.push_str("A -> B : %strlen($s) %strlen($t)\n");
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let e = expand(&src).unwrap();
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         assert!(e.diagnostics.is_empty(), "{:?}", e.diagnostics);

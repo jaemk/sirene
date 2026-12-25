@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(w.root.rows[0].len(), 3);
         // Many on one line stay linear.
         let src = format!("{{\n{}\n}}", "{a} x|".repeat(50_000));
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let (_, d) = parse(&src);
         assert_eq!(d.len(), 50_000);
         assert!(started.elapsed().as_secs() < 5);

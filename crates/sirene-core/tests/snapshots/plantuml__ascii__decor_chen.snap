@@ -10,20 +10,16 @@ expression: "@startchen\ntitle Rentals\nheader Draft\nfooter Page 1\ncaption Ent
            | RENTED_TO |
            \--+-----+--/
               |     |
-            +-+     +-+
-            |         |
-            1         N
-            |         |
-            |         +--+
+            +-+     +----+
+            |            |
+            1            N
             |            |
       +-----+----+   +---+--+
       | CUSTOMER |   | COPY |
       +--+----+--+   +------+
          |    |
-      +--+    ++
-      |        |
-      |        |
-     ++        +-+
+     +---+    +--+
+     |           |
      |           |
 .----+---.   .---+--.
 ( Number )   ( Name )

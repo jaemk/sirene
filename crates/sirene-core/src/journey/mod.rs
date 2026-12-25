@@ -126,7 +126,7 @@ mod tests {
             }],
             ..Journey::default()
         };
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let listed = journey.actors();
         let elapsed = started.elapsed();
         assert_eq!(listed.len(), 40_001);
