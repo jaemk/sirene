@@ -8,7 +8,7 @@ use std::path::Path;
 use sirene_core::Severity;
 use sirene_core::ascii::{self, Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lang, Lowered};
-use sirene_core::flowchart::{Arrow, Flowchart, Shape, Stroke};
+use sirene_core::flowchart::{Arrow, Flowchart, Shape, Stroke, Style};
 use sirene_core::plantuml;
 use sirene_core::scene::{Approx, Color, Primitive, Theme};
 use sirene_core::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
@@ -1278,10 +1278,8 @@ fn fill(styles: &[sirene_core::flowchart::Style]) -> Option<&str> {
 fn clean_graph(src: &str) -> sirene_core::flowchart::Flowchart {
     let lowered = diagram::lower(src);
     assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
-    let Diagram::Graph(g) = lowered.diagram else {
-        panic!("expected a graph");
-    };
-    g
+    let g = lowered.diagram.graph().expect("expected a graph");
+    g.clone()
 }
 
 #[test]
@@ -1341,6 +1339,90 @@ fn activity_colors() {
     assert_eq!(fill(&g.notes[0].styles), Some("#ff0000"));
 }
 
+/// The settings of a stereotype are for the elements that have it, over those of the kind of
+/// element and under the element's own color (PSKIN-1).
+#[test]
+fn stereotype_settings() {
+    let every =
+        "skinparam roundCorner 8\n<style>\n.ext {\n FontColor navy\n}\n</style>\n".to_owned();
+    let package = "skinparam package<<ext>>BorderColor red\n";
+    let style = |styles: &[Style], property: &str| {
+        let last = styles.iter().rev().find(|s| s.property == property);
+        last.map(|s| s.value.clone())
+    };
+    let kinds = [
+        (
+            "skinparam rectangle {\n BackgroundColor white\n BackgroundColor<<ext>> pink\n}\n",
+            "rectangle A <<ext>>\nrectangle B\nrectangle C <<Ext>> #lime\npackage P <<ext>> {\ncard D\n}",
+            "white",
+        ),
+        (
+            "skinparam classBackgroundColor<<ext>> pink\n",
+            "class A <<ext>>\nclass B\nclass C <<Ext>> #lime\npackage P <<ext>> {\nclass D\n}",
+            "",
+        ),
+    ];
+    for (own, body, plain) in kinds {
+        let g = clean_graph(&format!(
+            "@startuml\n{every}{package}{own}{body}\n@enduml\n"
+        ));
+        let of = |id: &str, property: &str| style(&g.node(id).unwrap().styles, property);
+        assert_eq!(of("A", "fill").as_deref(), Some("pink"), "{body}");
+        assert_eq!(of("A", "color").as_deref(), Some("navy"), "{body}");
+        assert_eq!(of("B", "fill").as_deref().unwrap_or(""), plain, "{body}");
+        assert_eq!(of("B", "color"), None, "{body}");
+        assert_eq!(of("B", "border-radius").as_deref(), Some("8px"), "{body}");
+        assert_eq!(of("C", "fill").as_deref(), Some("#00ff00"), "{body}");
+        let package = &g.subgraphs[0].styles;
+        assert_eq!(style(package, "stroke").as_deref(), Some("red"), "{body}");
+    }
+    let g = clean_graph(&format!(
+        "@startuml\n{every}skinparam stateBackgroundColor<<ext>> pink\n\
+         state A <<ext>>\nstate B <<ext>> {{\nstate C\n}}\n@enduml\n"
+    ));
+    let state = &g.node("A").unwrap().styles;
+    assert_eq!(style(state, "fill").as_deref(), Some("pink"));
+    assert_eq!(
+        style(&g.subgraphs[0].styles, "fill").as_deref(),
+        Some("pink")
+    );
+    let g = clean_graph(&format!(
+        "@startuml\n{every}skinparam activityBackgroundColor<<ext>> pink\n\
+         start\n:a; <<ext>>\n:b;\n@enduml\n"
+    ));
+    let fills: Vec<_> = (g.nodes.iter()).map(|n| style(&n.styles, "fill")).collect();
+    assert_eq!(fills, [None, Some("pink".to_owned()), None]);
+    // Without a setting it may be a mistyped shape.
+    let d = diags("@startuml\nstate A <<choise>>\n@enduml\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+}
+
+/// `hide stereotype` is for every element, those before it too.
+#[test]
+fn hidden_stereotypes() {
+    for (kind, name) in [("rectangle", "A"), ("class", "A")] {
+        let body = format!("{kind} A <<ext>>\npackage P <<ext>> {{\n{kind} B <<ext>>\n}}\n");
+        let drawn = |settings: &str| {
+            let src = format!("@startuml\n{body}{settings}@enduml\n");
+            let lowered = diagram::lower(&src);
+            assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+            lowered.ascii(&Options::UNICODE).unwrap()
+        };
+        assert!(drawn("").contains("«ext»"), "{kind}");
+        let hidden = drawn("hide stereotype\n");
+        assert!(!hidden.contains("ext") && hidden.contains(name), "{hidden}");
+        assert!(drawn("hide stereotypes\nshow stereotype\n").contains("«ext»"));
+    }
+}
+
+/// A `header` has no vertical position, so `header top` is a header of one line, whose text says
+/// nothing about the lines after it.
+#[test]
+fn a_header_of_a_position_word() {
+    let g = clean_graph("@startuml\nheader top\nclass A\nclass B\n@enduml\n");
+    assert_eq!(g.nodes.len(), 2);
+}
+
 /// Settings that ask for what is drawn anyway are not reported.
 #[test]
 fn settings_without_effect_are_quiet() {
@@ -1354,8 +1436,8 @@ fn settings_without_effect_are_quiet() {
     }
     let src = "@startuml\nallowmixing\nset separator none\nhide footbox\nclass a.b\n@enduml\n";
     clean_graph(src);
-    let d = diagram::lower("@startuml\nskinparam shadowing true\nclass A\n@enduml\n").diagnostics;
-    assert_eq!(d.len(), 1, "{d:?}");
+    let src = "@startuml\nskin rose\nscale 1.5\nskinparam shadowing true\nclass A\n@enduml\n";
+    clean_graph(src);
     let g = clean_graph(
         "@startuml\nnwdiag {\nnetwork n { // one\n web; // two\n // three\n}\n}\n@enduml\n",
     );
@@ -1394,16 +1476,14 @@ fn settings_in_every_body() {
 
         let src = document("!theme plain\nscale 1.5\n");
         assert_eq!(text(&src), plain, "{src}");
-        let theme = "`!theme` is not supported; ignoring the line";
-        let scale = "`scale` is not drawn yet; ignoring it";
-        let want = [theme, scale].map(|m| (Severity::Warning, m.to_owned()));
-        assert_eq!(diags(&src), want, "{src}");
+        let theme = "`!theme` is not supported; ignoring the line".to_owned();
+        assert_eq!(diags(&src), [(Severity::Warning, theme)], "{src}");
     }
     for kind in ["json", "yaml"] {
         let document = |settings: &str| format!("@start{kind}\n{settings}[1, 2]\n@end{kind}\n");
         let src = document("hide stereotype\nskin rose\n");
         let severities: Vec<Severity> = diags(&src).iter().map(|d| d.0).collect();
-        assert_eq!(severities, [Severity::Warning; 2], "{src}");
+        assert_eq!(severities, [Severity::Warning], "{src}");
         assert_eq!(text(&src), text(&document("")), "{src}");
     }
     let d = diags("@startsalt\n!include x.puml\n{\n[ok]\n}\n@endsalt\n");

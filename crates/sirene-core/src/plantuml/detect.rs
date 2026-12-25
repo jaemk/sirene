@@ -359,6 +359,7 @@ enum Body {
     Braces(usize),
 }
 
+/// The positions of a `legend`; a `header` or `footer` has only the first three.
 const POSITIONS: &[&str] = &["left", "right", "center", "top", "bottom"];
 
 /// The body a line opens: a block `note`, `legend`, `title`, `header`, `footer`,
@@ -366,9 +367,9 @@ const POSITIONS: &[&str] = &["left", "right", "center", "top", "bottom"];
 fn opens_body(line: &str) -> Option<Body> {
     let word = line[..word_len(line)].to_ascii_lowercase();
     let rest = line[word.len()..].trim_start();
-    let positions_only = |s: &str| {
-        s.split_whitespace()
-            .all(|w| POSITIONS.contains(&w.to_ascii_lowercase().as_str()))
+    let only = |positions: &[&str]| {
+        rest.split_whitespace()
+            .all(|w| positions.contains(&w.to_ascii_lowercase().as_str()))
     };
     if line
         .get(..7)
@@ -393,10 +394,10 @@ fn opens_body(line: &str) -> Option<Body> {
                 "endrnote",
             ]))
         }
-        "legend" if positions_only(rest) => Some(Body::Until(&["end legend", "endlegend"])),
+        "legend" if only(POSITIONS) => Some(Body::Until(&["end legend", "endlegend"])),
         "title" if rest.is_empty() => Some(Body::Until(&["end title", "endtitle"])),
-        "header" if positions_only(rest) => Some(Body::Until(&["end header", "endheader"])),
-        "footer" if positions_only(rest) => Some(Body::Until(&["end footer", "endfooter"])),
+        "header" if only(&POSITIONS[..3]) => Some(Body::Until(&["end header", "endheader"])),
+        "footer" if only(&POSITIONS[..3]) => Some(Body::Until(&["end footer", "endfooter"])),
         "left" | "right" | "center" => {
             let next = rest[..word_len(rest)].to_ascii_lowercase();
             let tail = rest[next.len()..].trim();

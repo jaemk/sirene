@@ -610,17 +610,19 @@ pub(crate) fn silent(name: &str) -> bool {
         .any(|n| name.eq_ignore_ascii_case(n))
 }
 
-/// Whether the setting `line` asks for what is drawn without it: a sequence diagram's footer
-/// boxes hidden in another kind, dots in names that open no packages, elements of several kinds.
+/// Whether the setting `line` asks for what is drawn without it, or for another look or size of the
+/// same: a sequence diagram's footer boxes hidden in another kind, dots in names that open no
+/// packages, elements of several kinds, `skin rose`, `scale 1.5`.
 fn no_effect(line: &Line) -> bool {
-    matches!(
-        line.squeezed().as_str(),
-        "hide footbox"
-            | "set separator none"
-            | "set namespaceseparator none"
-            | "allowmixing"
-            | "allow_mixing"
-    )
+    ["scale", "skin"].contains(&line.word().as_str())
+        || matches!(
+            line.squeezed().as_str(),
+            "hide footbox"
+                | "set separator none"
+                | "set namespaceseparator none"
+                | "allowmixing"
+                | "allow_mixing"
+        )
 }
 
 /// Whether `line` is a setting [`common`] reads in a body of text or of another language, where

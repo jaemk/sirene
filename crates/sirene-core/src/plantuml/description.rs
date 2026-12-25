@@ -154,6 +154,8 @@ struct Lower {
     last: Option<String>,
     /// The actor shape `skinparam actorStyle` picks.
     actor: Shape,
+    /// Whether stereotypes are drawn above the names.
+    stereotypes: bool,
     /// The container each node was created in.
     placed: HashMap<String, usize>,
     /// How many `{` deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
@@ -174,6 +176,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         stack: Vec::new(),
         last: None,
         actor: Shape::Actor,
+        stereotypes: (lines.iter().rev()).find_map(stereotypes_shown) != Some(false),
         placed: HashMap::new(),
         skip: 0,
         deep: false,
@@ -227,6 +230,17 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         l.chart.nodes.push(node);
     }
     (l.chart, l.d)
+}
+
+/// What `hide stereotype` or `show stereotype` says about all stereotypes, those before it too.
+fn stereotypes_shown(line: &Line) -> Option<bool> {
+    let what = lines::squeeze(line.after_word());
+    match line.word().as_str() {
+        w @ ("hide" | "show") if matches!(what.as_str(), "stereotype" | "stereotypes") => {
+            Some(w == "show")
+        }
+        _ => None,
+    }
 }
 
 /// Whether a line declares or links a use case.
@@ -295,6 +309,9 @@ impl Lower {
             return;
         }
         if w == "skinparam" && self.skinparam(line) {
+            return;
+        }
+        if stereotypes_shown(line).is_some() {
             return;
         }
         match lines::common(line, cursor, &mut self.d) {
@@ -470,12 +487,12 @@ impl Lower {
         let shape = shape.or(short).unwrap_or(Shape::Rect);
         let decor = self.decor(line.range, rest, cursor, &range_of);
         let mut title = decor.description.unwrap_or(label);
-        if !decor.stereotypes.is_empty() {
-            let s: Vec<String> = decor.stereotypes.iter().map(|s| format!("«{s}»")).collect();
-            title = format!("{}\n{title}", s.join(" "));
-        }
         if decor.open && self.too_deep(line.range) {
             return;
+        }
+        if !decor.stereotypes.is_empty() && self.stereotypes {
+            let s: Vec<String> = decor.stereotypes.iter().map(|s| format!("«{s}»")).collect();
+            title = format!("{}\n{title}", s.join(" "));
         }
         self.last = Some(id.clone());
         if decor.open {
@@ -499,11 +516,18 @@ impl Lower {
             if decor.click.is_some() {
                 (container.click, container.tooltip) = (decor.click, decor.tooltip);
             }
-            super::skin::tag(&styled_as(kw, shape), &self.chart.subgraphs[i].id, true);
+            let id = &self.chart.subgraphs[i].id;
+            super::skin::tag(&styled_as(kw, shape), id, true);
+            for s in &decor.stereotypes {
+                super::skin::stereotype(s, id, true);
+            }
             return self.open(Some(i), line.range);
         }
         let i = self.node(&id, title.clone(), shape, line.range);
         super::skin::tag(&styled_as(kw, shape), &id, false);
+        for s in &decor.stereotypes {
+            super::skin::stereotype(s, &id, false);
+        }
         let node = &mut self.chart.nodes[i];
         node.label = Label::plain(title);
         node.shape = shape;

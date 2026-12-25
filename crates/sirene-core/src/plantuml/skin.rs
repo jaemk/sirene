@@ -2,8 +2,9 @@
 //! document and mapped onto the theme variables (the whole diagram) and the styles of the
 //! elements of one kind (graph models).
 
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rowan::{TextRange, TextSize};
 
@@ -41,20 +42,84 @@ const PROPERTIES: [&str; 12] = [
 /// The `actorStyle` values the use case lowering draws (PDSC-2).
 const ACTOR_STYLES: [&str; 4] = ["awesome", "hollow", "default", "stickman"];
 
+/// The endings of settings that only change how a drawing looks, not what it says (LANGS-6), and
+/// are ignored without a warning: fonts, line widths, corners, shadows, and spacing.
+const COSMETIC_ENDINGS: [&str; 11] = [
+    "fontname",
+    "fontsize",
+    "fontstyle",
+    "roundcorner",
+    "diagonalcorner",
+    "thickness",
+    "shadowing",
+    "padding",
+    "margin",
+    "align",
+    "textalignment",
+];
+
+/// The other settings of that kind, whole: sizes, the routing of lines, and variants of a shape.
+const COSMETIC: [&str; 23] = [
+    "classattributeiconsize",
+    "componentstyle",
+    "conditionendstyle",
+    "conditionstyle",
+    "dpi",
+    "fixcirclelabeloverlapping",
+    "guillemet",
+    "handwritten",
+    "hyperlinkunderline",
+    "linetype",
+    "maxmessagesize",
+    "minclasswidth",
+    "nodesep",
+    "packagestyle",
+    "pathhovercolor",
+    "ranksep",
+    "responsemessagebelowarrow",
+    "style",
+    "svgdimensionstyle",
+    "swimlanewidth",
+    "tabsize",
+    "usebetastyle",
+    "wrapwidth",
+];
+
+/// A setting of the elements of a graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Setting {
+    /// The keyword of the elements it is for; empty for every element.
+    element: String,
+    /// The `<<stereotype>>` of the elements it is for, as [`compact`] writes it.
+    stereotype: Option<String>,
+    /// The CSS property and its value.
+    property: &'static str,
+    value: String,
+}
+
 /// What the settings of a document do.
 #[derive(Debug, Default)]
 pub(crate) struct Skin {
     /// Mermaid theme variables, in the order set.
     pub theme: Vec<(String, String)>,
-    /// `(element keyword, CSS property, value)`.
-    elements: Vec<(String, &'static str, String)>,
+    elements: Vec<Setting>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// How an element was declared.
+#[derive(Debug, Clone, Default)]
+struct Tag {
+    keyword: String,
+    /// Its stereotypes, as [`compact`] writes them.
+    stereotypes: Vec<String>,
+}
+
+/// Elements by whether a container, and id.
+type Tags = HashMap<(bool, String), Tag>;
+
 thread_local! {
-    /// The elements the lowering in progress declared, by id and whether a container, with their
-    /// keyword.
-    static TAGS: RefCell<HashMap<(bool, String), String>> = RefCell::new(HashMap::new());
+    /// The elements the lowering in progress declared.
+    static TAGS: RefCell<Tags> = RefCell::new(HashMap::new());
 }
 
 /// Starts a lowering with no elements declared.
@@ -65,12 +130,54 @@ pub(crate) fn reset() {
 /// Records that the element or container `id` was declared with `keyword`.
 pub(crate) fn tag(keyword: &str, id: &str, container: bool) {
     TAGS.with_borrow_mut(|t| {
-        t.insert((container, id.to_owned()), keyword.to_ascii_lowercase());
+        t.entry((container, id.to_owned())).or_default().keyword = keyword.to_ascii_lowercase();
     });
 }
 
-fn take_tags() -> HashMap<(bool, String), String> {
+/// Records that the element or container `id` was declared with `<<name>>`.
+pub(crate) fn stereotype(name: &str, id: &str, container: bool) {
+    TAGS.with_borrow_mut(|t| {
+        let tag = t.entry((container, id.to_owned())).or_default();
+        tag.stereotypes.push(compact(name));
+    });
+}
+
+fn take_tags() -> Tags {
     TAGS.with_borrow_mut(std::mem::take)
+}
+
+/// The stereotypes `params` have settings for, as [`compact`] writes them.
+pub(crate) fn stereotypes(params: &[Param]) -> HashSet<String> {
+    let names = params.iter().filter_map(|p| {
+        let (key, stereotype) = split_stereotype(&p.key);
+        let element = || {
+            let prop = PROPERTIES.iter().find(|q| key.ends_with(**q))?;
+            key[..key.len() - prop.len()].split_once('.')
+        };
+        match stereotype {
+            Some(s) => Some(s.to_owned()),
+            None => element().map(|(_, s)| s.to_owned()),
+        }
+    });
+    names.collect()
+}
+
+/// `key` without its `<<stereotype>>`, which is after the element or after the property, and the
+/// stereotype.
+fn split_stereotype(key: &str) -> (Cow<'_, str>, Option<&str>) {
+    let found = key.find("<<").and_then(|open| {
+        let inner = &key[open + 2..];
+        inner
+            .find(">>")
+            .map(|n| (open, &inner[..n], &inner[n + 2..]))
+    });
+    match found {
+        Some((open, name, after)) => {
+            let key = Cow::Owned(format!("{}{after}", &key[..open]));
+            (key, Some(name))
+        }
+        None => (Cow::Borrowed(key), None),
+    }
 }
 
 /// The longest element part of a key kept from nested blocks, in bytes. Real keys are a few
@@ -341,7 +448,7 @@ fn rest_starts_blank(lower: &str, word: &str) -> bool {
 }
 
 /// A key or selector as compared: lowercase, with no spaces or underscores.
-fn compact(s: &str) -> String {
+pub(crate) fn compact(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_whitespace() && *c != '_')
         .map(|c| c.to_ascii_lowercase())
@@ -556,21 +663,30 @@ fn is_element(word: &str) -> bool {
 pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
     let mut skin = Skin::default();
     for p in params {
-        let prop = PROPERTIES.iter().find(|q| p.key.ends_with(**q));
+        // A `skinparam` names a stereotype as `<<name>>`, and a `<style>` block as `.name`.
+        let (key, mut stereotype) = split_stereotype(&p.key);
+        // `defaultFontSize` and the like set the whole diagram.
+        let key = key.strip_prefix("default").unwrap_or(&key);
+        let prop = PROPERTIES.iter().find(|q| key.ends_with(**q));
         let Some(&prop) = prop else {
             // Use case diagrams draw `actorStyle` in their lowering.
-            if p.key == "actorstyle" && kind == Kind::Description {
+            if key == "actorstyle" {
                 let value = p.value.trim().to_ascii_lowercase();
                 if !ACTOR_STYLES.contains(&value.as_str()) {
                     skin.bad_value(p);
                 }
-            } else {
+            } else if !cosmetic(key) && !(key == "monochrome" && off(&p.value)) {
                 skin.unsupported(p);
             }
             continue;
         };
-        let element = &p.key[..p.key.len() - prop.len()];
-        match effect(element, prop, kind) {
+        let mut element = &key[..key.len() - prop.len()];
+        if stereotype.is_none()
+            && let Some((before, name)) = element.split_once('.')
+        {
+            (element, stereotype) = (before, Some(name));
+        }
+        match effect(element, stereotype.is_some(), prop, kind) {
             Some(Target::Theme(vars)) => {
                 let value = match prop {
                     "fontsize" => p
@@ -589,16 +705,25 @@ pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
                     None => skin.bad_value(p),
                 }
             }
-            Some(Target::Element(keyword, css)) => match element_value(css, &p.value) {
-                Some(v) => skin.elements.push((keyword.to_owned(), css, v)),
+            Some(Target::Element(element, property)) => match element_value(property, &p.value) {
+                Some(value) => skin.elements.push(Setting {
+                    element,
+                    stereotype: stereotype.map(str::to_owned),
+                    property,
+                    value,
+                }),
                 None => skin.bad_value(p),
             },
-            // Shadows are never drawn.
-            None if prop == "shadowing" && off(&p.value) => {}
+            None if cosmetic(key) => {}
             None => skin.unsupported(p),
         }
     }
     skin
+}
+
+/// Whether the setting `key` only changes how a drawing looks.
+fn cosmetic(key: &str) -> bool {
+    COSMETIC.contains(&key) || COSMETIC_ENDINGS.iter().any(|e| key.ends_with(e))
 }
 
 /// Whether a setting's value turns it off.
@@ -647,7 +772,7 @@ pub(crate) fn settings() -> Vec<String> {
             if prop == "arrowcolor" && !element.is_empty() {
                 continue;
             }
-            if kinds.iter().any(|&k| effect(element, prop, k).is_some()) {
+            if (kinds.iter()).any(|&k| effect(element, false, prop, k).is_some()) {
                 let mut head = element.chars();
                 let key = match head.next() {
                     Some(c) => format!("{}{}{name}", c.to_ascii_uppercase(), head.as_str()),
@@ -662,21 +787,31 @@ pub(crate) fn settings() -> Vec<String> {
     out
 }
 
-/// Where a setting of `element` and `prop` goes in a diagram of `kind`.
-fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
-    if prop == "arrowcolor" || (element == "arrow" && prop == "bordercolor") {
+/// Where a setting of `element` (empty for every element), of those with a stereotype when
+/// `stereotyped`, and `prop` goes in a diagram of `kind`.
+fn effect(element: &str, stereotyped: bool, prop: &str, kind: Kind) -> Option<Target> {
+    if !stereotyped && (prop == "arrowcolor" || (element == "arrow" && prop == "bordercolor")) {
         return Some(Target::Theme(&["lineColor"]));
     }
+    // The kinds whose elements have styles.
+    let styled = matches!(
+        kind,
+        Kind::Description | Kind::Class | Kind::State | Kind::Activity
+    );
+    let some = stereotyped || !element.is_empty();
     let css = match prop {
         "backgroundcolor" => "fill",
         "bordercolor" => "stroke",
         "fontcolor" => "color",
-        "fontsize" if element.is_empty() => return Some(Target::Theme(&["fontSize"])),
-        "borderthickness" if !element.is_empty() && kind != Kind::Sequence => "stroke-width",
-        "linestyle" if !element.is_empty() && kind != Kind::Sequence => "stroke-dasharray",
-        "roundcorner" if !element.is_empty() && kind != Kind::Sequence => "border-radius",
+        "fontsize" if !some => return Some(Target::Theme(&["fontSize"])),
+        "borderthickness" if some && styled => "stroke-width",
+        "linestyle" if some && styled => "stroke-dasharray",
+        "roundcorner" if styled => "border-radius",
         _ => return None,
     };
+    if element.is_empty() && (stereotyped || css == "border-radius") {
+        return styled.then(|| Target::Element(String::new(), css));
+    }
     if element.is_empty() {
         return Some(Target::Theme(match prop {
             "backgroundcolor" => &["background"],
@@ -691,13 +826,11 @@ fn effect(element: &str, prop: &str, kind: Kind) -> Option<Target> {
             "actor",
             "sequenceactor",
         ];
-        return family
-            .contains(&element)
-            .then_some(Target::Theme(match prop {
-                "backgroundcolor" => &["mainBkg"],
-                "bordercolor" => &["nodeBorder"],
-                _ => &["nodeTextColor"],
-            }));
+        return (!stereotyped && family.contains(&element)).then_some(Target::Theme(match prop {
+            "backgroundcolor" => &["mainBkg"],
+            "bordercolor" => &["nodeBorder"],
+            _ => &["nodeTextColor"],
+        }));
     }
     // The elements each kind draws; a setting for another is a warning.
     let drawn = match kind {
@@ -740,21 +873,39 @@ impl Skin {
         }
     }
 
-    fn style_graph(
-        &self,
-        chart: &mut Flowchart,
-        kind: Kind,
-        tags: &HashMap<(bool, String), String>,
-    ) {
-        let styles = |keyword: &str| -> Vec<Style> {
-            self.elements
-                .iter()
-                .filter(|(k, _, _)| k == keyword)
-                .map(|(_, property, value)| Style {
-                    property: (*property).to_owned(),
-                    value: value.clone(),
-                })
+    fn style_graph(&self, chart: &mut Flowchart, kind: Kind, tags: &Tags) {
+        // The last value of each property, by stereotype and element.
+        let mut by: HashMap<(Option<&str>, &str), Vec<Style>> = HashMap::new();
+        for s in &self.elements {
+            let styles = by.entry((s.stereotype.as_deref(), &s.element)).or_default();
+            match styles.iter_mut().find(|x| x.property == s.property) {
+                Some(old) => old.value.clone_from(&s.value),
+                None => styles.push(Style {
+                    property: s.property.to_owned(),
+                    value: s.value.clone(),
+                }),
+            }
+        }
+        let of = |stereotype: Option<&str>, element: &str| {
+            by.get(&(stereotype, element)).cloned().unwrap_or_default()
+        };
+        // The settings of a stereotype win over those of a kind of element, and these over those
+        // of every element.
+        let stereotyped = |keyword: &str, tag: Option<&Tag>| -> Vec<Style> {
+            let names = || tag.into_iter().flat_map(|t| &t.stereotypes);
+            let every = names().flat_map(|s| of(Some(s), ""));
+            every
+                .chain(names().flat_map(|s| of(Some(s), keyword)))
                 .collect()
+        };
+        let styles = |keyword: &str, tag: Option<&Tag>| -> Vec<Style> {
+            // The corner of a note is folded, not round.
+            let every = if keyword == "note" {
+                Vec::new()
+            } else {
+                of(None, "")
+            };
+            [every, of(None, keyword), stereotyped(keyword, tag)].concat()
         };
         for n in &mut chart.nodes {
             // Start and end circles, choices, and fork bars are not actions or states.
@@ -766,38 +917,36 @@ impl Skin {
                     | Shape::Diamond
                     | Shape::Fork
             );
+            let tag = tags.get(&(false, n.id.clone()));
             let keyword = if n.shape == Shape::Note {
-                Some("note".to_owned())
+                Some("note")
             } else {
                 match kind {
-                    Kind::Description => tags.get(&(false, n.id.clone())).cloned(),
-                    Kind::Class => Some(
-                        tags.get(&(false, n.id.clone()))
-                            .cloned()
-                            .unwrap_or_else(|| "class".to_owned()),
-                    ),
-                    Kind::State if !pseudo => Some("state".to_owned()),
-                    Kind::Activity if !pseudo => Some("activity".to_owned()),
+                    Kind::Description => tag.map(|t| t.keyword.as_str()),
+                    Kind::Class => Some(tag.map_or("class", |t| t.keyword.as_str())),
+                    Kind::State if !pseudo => Some("state"),
+                    Kind::Activity if !pseudo => Some("activity"),
                     _ => None,
                 }
             };
             if let Some(k) = keyword {
                 // Ahead of the element's own `#color`, which wins.
-                n.styles.splice(0..0, styles(&k));
+                n.styles.splice(0..0, styles(k, tag));
             }
         }
         for n in &mut chart.notes {
-            n.styles.splice(0..0, styles("note"));
+            n.styles.splice(0..0, styles("note", None));
         }
         for s in &mut chart.subgraphs {
-            let keyword = match kind {
-                Kind::Description => tags.get(&(true, s.id.clone())).cloned(),
-                Kind::Class => Some("package".to_owned()),
-                _ => None,
+            let tag = tags.get(&(true, s.id.clone()));
+            let own = match (kind, tag) {
+                (Kind::Description, Some(t)) => styles(&t.keyword, tag),
+                (Kind::Class, _) => styles("package", tag),
+                // The settings of `state` are for the boxes of simple states.
+                (Kind::State, Some(_)) => stereotyped("state", tag),
+                _ => Vec::new(),
             };
-            if let Some(k) = keyword {
-                s.styles.splice(0..0, styles(&k));
-            }
+            s.styles.splice(0..0, own);
         }
     }
 }
@@ -812,6 +961,20 @@ mod tests {
 
     fn p(k: &str, v: &str) -> (String, String) {
         (k.to_owned(), v.to_owned())
+    }
+
+    fn set(element: &str, property: &'static str, value: &str) -> Setting {
+        Setting {
+            element: element.to_owned(),
+            stereotype: None,
+            property,
+            value: value.to_owned(),
+        }
+    }
+
+    fn messages(src: &str, kind: Kind) -> Vec<String> {
+        let skin = resolve(&read(src), kind);
+        skin.diagnostics.into_iter().map(|d| d.message).collect()
     }
 
     #[test]
@@ -943,7 +1106,7 @@ mod tests {
     fn resolves_to_theme_and_elements() {
         let params = read(
             "skinparam backgroundColor #eee\nskinparam ArrowColor red\nskinparam FontSize 20\n\
-             skinparam rectangleBackgroundColor pink\nskinparam FontName Arial\n\
+             skinparam rectangleBackgroundColor pink\nskinparam classBorder Arial\n\
              skinparam backgroundColor bogus\nskinparam monochrome true\nskinparam actorStyle awesome\n",
         );
         let skin = resolve(&params, Kind::Description);
@@ -955,10 +1118,7 @@ mod tests {
                 p("fontSize", "20px")
             ]
         );
-        assert_eq!(
-            skin.elements,
-            [("rectangle".to_owned(), "fill", "pink".to_owned())]
-        );
+        assert_eq!(skin.elements, [set("rectangle", "fill", "pink")]);
         let messages: Vec<_> = skin
             .diagnostics
             .iter()
@@ -967,7 +1127,7 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "`fontname` is not drawn; ignoring it",
+                "`classborder` is not drawn; ignoring it",
                 "`bogus` is not a value sirene reads; ignoring it",
                 "`monochrome` is not drawn; ignoring it",
             ]
@@ -979,15 +1139,15 @@ mod tests {
         let params = read(
             "skinparam rectangleBorderThickness 3\nskinparam rectangleLineStyle dashed\n\
              skinparam nodeLineStyle 8-3\nskinparam cloudBorderThickness 99\n\
-             skinparam componentLineStyle zigzag\nskinparam BorderThickness 2\n",
+             skinparam componentLineStyle zigzag\nskinparam LineStyle dashed\n",
         );
         let skin = resolve(&params, Kind::Description);
         assert_eq!(
             skin.elements,
             [
-                ("rectangle".to_owned(), "stroke-width", "3px".to_owned()),
-                ("rectangle".to_owned(), "stroke-dasharray", "5 5".to_owned()),
-                ("node".to_owned(), "stroke-dasharray", "8 3".to_owned()),
+                set("rectangle", "stroke-width", "3px"),
+                set("rectangle", "stroke-dasharray", "5 5"),
+                set("node", "stroke-dasharray", "8 3"),
             ]
         );
         let messages: Vec<_> = skin
@@ -1000,16 +1160,13 @@ mod tests {
             [
                 "`99` is not a value sirene reads; ignoring it",
                 "`zigzag` is not a value sirene reads; ignoring it",
-                "`borderthickness` is not drawn; ignoring it",
+                "`linestyle` is not drawn; ignoring it",
             ]
         );
         // The `<style>` form reads `LineThickness`.
         let params = read("<style>\nrectangle {\n  LineThickness 4\n}\n</style>\n");
         let skin = resolve(&params, Kind::Description);
-        assert_eq!(
-            skin.elements,
-            [("rectangle".to_owned(), "stroke-width", "4px".to_owned())]
-        );
+        assert_eq!(skin.elements, [set("rectangle", "stroke-width", "4px")]);
     }
 
     #[test]
@@ -1021,15 +1178,61 @@ mod tests {
         let skin = resolve(&params, Kind::Description);
         assert_eq!(
             skin.elements,
-            [("rectangle".to_owned(), "border-radius", "12px".to_owned())]
+            [
+                set("rectangle", "border-radius", "12px"),
+                set("", "border-radius", "5px"),
+            ]
         );
-        assert_eq!(skin.diagnostics.len(), 2, "{:?}", skin.diagnostics);
+        assert_eq!(skin.diagnostics.len(), 1, "{:?}", skin.diagnostics);
+        // The corners of a sequence diagram's boxes are its own.
+        assert!(resolve(&params, Kind::Sequence).elements.is_empty());
         let params = read("<style>\nrectangle {\n  RoundCorner 0\n}\n</style>\n");
         let skin = resolve(&params, Kind::Description);
-        assert_eq!(
-            skin.elements,
-            [("rectangle".to_owned(), "border-radius", "0px".to_owned())]
-        );
+        assert_eq!(skin.elements, [set("rectangle", "border-radius", "0px")]);
+    }
+
+    #[test]
+    fn stereotypes_have_settings() {
+        let src = "skinparam rectangle<<my ext>> {\n BackgroundColor pink\n}\n\
+                   skinparam nodeBorderColor<<Int>> red\n\
+                   <style>\n.my_ext { FontColor blue }\ncard {\n .int {\n LineColor lime\n }\n}\n</style>\n";
+        let params = read(src);
+        let of = |stereotype: &str, element: &str, property, value: &str| Setting {
+            stereotype: Some(stereotype.to_owned()),
+            ..set(element, property, value)
+        };
+        let want = [
+            of("myext", "rectangle", "fill", "pink"),
+            of("int", "node", "stroke", "red"),
+            of("myext", "", "color", "blue"),
+            of("int", "card", "stroke", "lime"),
+        ];
+        let skin = resolve(&params, Kind::Description);
+        assert_eq!(skin.elements, want);
+        assert!(skin.diagnostics.is_empty(), "{:?}", skin.diagnostics);
+        let mut names: Vec<_> = stereotypes(&params).into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["int", "myext"]);
+        // A sequence diagram's boxes share one color, and arrows have no stereotype.
+        let src = "skinparam participantBackgroundColor<<a>> red\n";
+        assert_eq!(messages(src, Kind::Sequence).len(), 1);
+        let src = "skinparam ArrowColor<<a>> red\nskinparam x<<a>><<b>>FontColor red\n";
+        assert_eq!(messages(src, Kind::Class).len(), 2);
+    }
+
+    #[test]
+    fn settings_of_the_look_are_quiet() {
+        let src = "skinparam defaultFontName Arial\nskinparam classFontSize 9\nskinparam dpi 300\n\
+                   skinparam linetype ortho\nskinparam nodesep 9\nskinparam handwritten true\n\
+                   skinparam componentStyle uml2\nskinparam sequenceMessageAlign center\n\
+                   skinparam defaultTextAlignment center\nskinparam sequenceArrowThickness 2\n\
+                   skinparam monochrome false\nskinparam shadowing true\nskinparam style strictuml\n\
+                   skinparam roundCorner 9\nskinparam BoxPadding 4\nskinparam wrapWidth 90\n";
+        for kind in [Kind::Sequence, Kind::Class, Kind::State, Kind::Mindmap] {
+            assert_eq!(messages(src, kind), [""; 0], "{kind:?}");
+        }
+        let skin = resolve(&read("skinparam defaultFontSize 20\n"), Kind::Class);
+        assert_eq!(skin.theme, [p("fontSize", "20px")]);
     }
 
     #[test]
@@ -1053,31 +1256,13 @@ mod tests {
     }
 
     #[test]
-    fn linetype_and_actor_style_outside_use_cases_warn() {
-        let messages = |src: &str, kind| -> Vec<String> {
-            resolve(&read(src), kind)
-                .diagnostics
-                .into_iter()
-                .map(|d| d.message)
-                .collect()
-        };
-        let lt = "skinparam linetype ortho\nskinparam linetype polyline\n";
-        for kind in [Kind::Description, Kind::Class, Kind::Sequence] {
+    fn actor_styles() {
+        for kind in [Kind::Description, Kind::Sequence] {
+            assert_eq!(messages("skinparam actorStyle awesome\n", kind), [""; 0]);
             assert_eq!(
-                messages(lt, kind),
-                ["`linetype` is not drawn; ignoring it"; 2],
-                "{kind:?}"
+                messages("skinparam actorStyle bogus\n", kind),
+                ["`bogus` is not a value sirene reads; ignoring it"]
             );
         }
-        let actor = "skinparam actorStyle awesome\n";
-        assert!(messages(actor, Kind::Description).is_empty());
-        assert_eq!(
-            messages(actor, Kind::Sequence),
-            ["`actorstyle` is not drawn; ignoring it"]
-        );
-        assert_eq!(
-            messages("skinparam actorStyle bogus\n", Kind::Description),
-            ["`bogus` is not a value sirene reads; ignoring it"]
-        );
     }
 }

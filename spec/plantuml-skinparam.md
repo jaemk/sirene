@@ -2,13 +2,15 @@
 
 Mapping of PlantUML `skinparam`, `<style>` blocks, and `!theme` to sirene's themes and element
 styles (PUML-4), in `sirene_core::plantuml`. Reference: <https://plantuml.com/skinparam>. PSKIN-1
-lists the settings that are read; any other is a warning and is skipped.
+lists the settings that are read, and PSKIN-5 those that are ignored; any other is a warning and is
+skipped.
 
 ## PSKIN-1 Scope
 
 Read: the background, border, and font colors per element kind (`rectangleBackgroundColor`,
 `classBorderColor`, `noteFontColor`, ...), and the global `BackgroundColor`, `BorderColor`,
-`FontColor`, `FontSize`, and `ArrowColor` (`sequenceArrowColor` and the like set the same). In
+`FontColor`, `FontSize` (each also with `default` before it), and `ArrowColor`
+(`sequenceArrowColor` and the like set the same). In
 the use case, component, deployment, class, state, and activity diagrams an element setting
 becomes a `Style` (`fill`, `stroke`, `color`) ahead of the element's own `#color`, on the nodes
 and containers of that kind; in sequence diagrams the `participant` and `actor` settings set the
@@ -18,12 +20,10 @@ theme's node colors; the global settings are theme variables (`background`, `nod
 `solid` none, or `dash-gap` separated by `-`, `;`, `,` or a space) become the `stroke-width` and
 `stroke-dasharray` styles, in the same kinds as the colors and not in sequence diagrams. An
 element's `RoundCorner` (0 to 32) becomes a `border-radius` style, the corner radius in pixels
-of a node drawn as a rectangle (square when 0, at most half its shorter side). `actorStyle`
-(`awesome`, `hollow`, `default`, `stickman`) is read in use case diagrams (PDSC-2); another
-value there is a warning. `shadowing` turned off (`false`, `no`, `0`) is what is drawn. Not read,
-and a warning naming the setting: `FontName`, `shadowing` with another value,
-`monochrome`, `linetype` (edges keep their routing), `actorStyle` outside use case diagrams,
-`BorderThickness`, `LineStyle`, and `RoundCorner` with no element or in a sequence diagram, and
+of a node drawn as a rectangle (square when 0, at most half its shorter side); without an element
+it is that of every element but notes. `actorStyle` (`awesome`, `hollow`, `default`, `stickman`) is
+read in use case diagrams (PDSC-2); another value is a warning. Not read, and a warning naming the
+setting: `monochrome true`, `LineStyle` with no element or in a sequence diagram, and
 any element a kind does not draw. Class diagrams style each node by its declaration keyword
 (`class`, `interface`, `enum`, ...) and containers as `package`; state diagrams style `state`
 nodes and activity diagrams `activity` nodes, not start, end, choice, or fork shapes. Settings
@@ -41,8 +41,29 @@ documents read the settings for the theme and leave their lines out of the body 
 `skinparam x {` ... `}` (nested too) and `skinparam x y` set the same values. A `<style>` block's
 selectors for element names are read for the same subset, with `LineColor` as the border color
 and `root`, `document`, and `...Diagram` selecting no element. A selector may sit on the line
-before its `{`, `/* */` comments are skipped, and `</style>` may end a line. `!theme NAME` is a warning, as
-are stereotype selectors (`.name`) and `:hover`. Local and remote themes are not read (PUML-4).
+before its `{`, `/* */` comments are skipped, and `</style>` may end a line. `!theme NAME` is a
+warning, as are selectors such as `:hover`. Local and remote themes are not read (PUML-4).
+
+## PSKIN-5 Settings that are ignored
+
+What only changes the look of a drawing that says the same is ignored without a warning (LANGS-6):
+fonts (`...FontName`, `...FontStyle`, and the `FontSize` of an element), line widths and corners where
+PSKIN-1 does not read them, `shadowing`, padding and alignment, the routing of lines (`linetype`),
+spacing (`nodesep`, `ranksep`), sizes (`dpi`, `wrapWidth`, `maxMessageSize`, ...), the variant of a
+shape (`componentStyle`, `packageStyle`, `actorStyle` in other kinds), `handwritten`, `style`, and
+`monochrome false`. So are the statements `skin NAME` and `scale ...`. Tests:
+`settings_of_the_look_are_quiet` in `plantuml/skin.rs`.
+
+## PSKIN-6 Stereotypes
+
+A setting with `<<name>>` after its element (`skinparam rectangle<<ext>> {`) or its property
+(`rectangleBackgroundColor<<ext>>`), or under `.name` in a `<style>` block, is for the elements with
+that stereotype, compared without case, spaces, and `_`. With no element it is for every element with
+it. It wins over the setting of the kind of element, and the element's own `#color` over it. It is
+read where PSKIN-1's element settings are, on packages too, and in state diagrams on composite states.
+A state's stereotype that is no shape or color (PSTA-3) and has no setting is a warning. `hide
+stereotype` leaves stereotypes out of class, use case, component, and deployment diagrams. Tests:
+`stereotype_settings` and `hidden_stereotypes` in `tests/plantuml.rs`.
 
 ## PSKIN-4 Inline styles
 
@@ -60,4 +81,4 @@ other part are warnings, as is an unknown color. Tests: `plantuml::inline`.
 
 - Which of the roughly 150 parameters real files use most; the subset above comes from the
   language reference, not usage.
-- Whether `<style>` selectors beyond element names (`.stereotype`, `:hover`) are worth reading.
+- Resolved: `<style>` selectors for stereotypes are read (PSKIN-6). `:hover` and `:depth(n)` are not.

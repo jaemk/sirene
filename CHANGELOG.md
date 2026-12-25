@@ -20,6 +20,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sirene pdf`, and File > Export as PDF... in the editor: a one-page PDF the size of the drawing, with embedded fonts, text that can be selected and searched, and links that work.
 - `sirene-core`: `Lowered::pdf`, `Lowered::pdf_with_font`, and `scene::pdf`, with the new `pdf` feature.
 - More links in SVG and PDF output, which were read and left out, or were a warning: `URL`, `href`, and an edge's `labelURL` and the like in DOT, with `tooltip` and `target`; `[[url{tooltip}]]` and `url of A is [[url]]` in PlantUML, and `links to [[url]]` in its Gantt charts; `$link` in C4 diagrams; `link` and `links` in Mermaid sequence diagrams; and the tickets of a kanban board with a `ticketBaseUrl`.
+- PlantUML settings for the elements with a stereotype (`skinparam rectangle<<external>> { ... }`, `skinparam componentBackgroundColor<<external>> red`, and `.external { ... }` in a `<style>` block), `hide stereotype`, `RoundCorner` for the whole diagram, and `defaultFontSize`. Each was a warning.
 - `~` before a style marker in PlantUML text makes it text, as in `~**not bold**`; it was drawn.
 - `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
@@ -35,6 +36,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- PlantUML settings that only change the look (fonts, padding, `shadowing`, `linetype`, `nodesep`, `dpi`, `handwritten`, `scale`, `skin rose`, and the like) are ignored without a warning, as DOT's are.
+- `header` and `footer` with text that starts with a word such as `top` are one line of text in PlantUML, not the start of a block.
 - `sirene-core` builds on Rust 1.92 again, the minimum it names; 0.13.0 needs a newer one.
 - A new document opened with secondary-n is placed below and right of the window it was opened from; it could be over another window, or centered.
 - Several running sirenes keep each other's recent files; the last one to save replaced the others'.

@@ -447,10 +447,10 @@ call that changes its text or is reported, is drawn but not edited in the drawin
 
 `skinparam` (one line, or a `{` block, also nested) and `<style>` blocks set colors. A setting
 with no element sets the whole diagram: `BackgroundColor`, `BorderColor` (nodes), `FontColor`,
-`FontSize`, and `ArrowColor`. A setting for an element sets that kind of element:
-`rectangleBackgroundColor`, `classBorderColor`, `noteFontColor`, ... in use case, component,
-deployment, class, state, and activity diagrams, with `BackgroundColor`, `BorderColor`, and
-`FontColor`; `ParticipantBackgroundColor` and the same in sequence diagrams. In class diagrams
+`FontSize` or `defaultFontSize`, `ArrowColor`, and `RoundCorner`. A setting for an element sets that
+kind of element: `rectangleBackgroundColor`, `classBorderColor`, `noteFontColor`, ... in use case,
+component, deployment, class, state, and activity diagrams, with `BackgroundColor`, `BorderColor`,
+and `FontColor`; `ParticipantBackgroundColor` and the same in sequence diagrams. In class diagrams
 each declaration keyword (`class`, `interface`, `enum`, ...) and `package` is an element; in
 state diagrams `state`, and in activity diagrams `activity` (the actions), style no start, end,
 choice, or fork shapes. An element the diagram does not draw is a warning. Settings inside a
@@ -461,10 +461,32 @@ element. A color is a name, `#RRGGBB`, or a gradient (its first color); an eleme
 `LineStyle` (`dashed`, `dotted`, `solid`, or `dash-gap` such as `8-3`) set its border width and
 dashes, and its `RoundCorner` (0 to 32) sets the corner radius of rectangles, except in
 sequence diagrams. In use case diagrams `skinparam actorStyle awesome` or `hollow` sets the actor
-shape. Every other setting is a warning naming it (`linetype` included: edges keep sirene's
-routing), and so are `!theme`, `scale`, and `<style>` selectors other than element names. JSON,
-YAML, EBNF, regular expression, Salt, board, and wire documents read the settings of the whole
-diagram.
+shape. JSON, YAML, EBNF, regular expression, Salt, board, and wire documents read the settings of the
+whole diagram.
+
+Settings can be for the elements with a stereotype. `hide stereotype` draws the elements without the
+names of their stereotypes:
+
+```plantuml
+@startuml
+hide stereotype
+skinparam rectangle<<external>> {
+  BackgroundColor #eeeeee
+  BorderColor gray
+}
+skinparam databaseBackgroundColor<<shared>> pink
+rectangle Shop
+rectangle Payments <<external>>
+database Orders <<shared>>
+Shop --> Payments
+Shop --> Orders
+@enduml
+```
+
+In a `<style>` block these are `.external { ... }`. Settings that only change the look, not what the
+diagram says, are ignored: fonts, padding, `shadowing`, `linetype` (edges keep sirene's routing),
+`nodesep`, `dpi`, `handwritten`, `scale`, `skin rose`, and the like. Any other is a warning naming it,
+such as `monochrome true`, and so is `!theme`.
 
 ## Errors
 

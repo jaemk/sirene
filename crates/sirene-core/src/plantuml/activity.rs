@@ -804,6 +804,8 @@ impl Lower {
         for (name, at) in names {
             if let Some(spec) = inline::stereotype(name) {
                 node.styles.extend(inline::element(&spec, *at, &mut self.d));
+            } else {
+                super::skin::stereotype(name, &node.id, false);
             }
         }
     }
