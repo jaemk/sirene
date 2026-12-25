@@ -375,3 +375,37 @@ fn highlights_and_renames() {
     assert_eq!(results[5]["code"], -32803);
     assert_eq!(results[5]["message"], "the diagram already has a `B`");
 }
+
+/// A document's `!include`s are read from its directory (PPRE-6), whose name may be encoded.
+#[test]
+fn included_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("my docs");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("b.puml"), "participant Shop\n").unwrap();
+    let base = format!("file://{}/my%20docs", tmp.path().display());
+    let text = "@startuml\n!include b.puml\n!include c.puml\nA -> B\n@enduml\n";
+    let open = |name: &str, text: &str| {
+        (
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": format!("{base}/{name}"), "languageId": "x",
+                   "version": 1, "text": text}}),
+            false,
+        )
+    };
+    let markdown = format!("# A\n\n```plantuml\n{text}```\n");
+    let (_, notes, _) = session(&[
+        ("initialize", json!({"capabilities": {}}), true),
+        open("a.puml", text),
+        open("a.md", &markdown),
+        ("shutdown", Value::Null, true),
+        ("exit", Value::Null, false),
+    ]);
+    let found: Vec<(&Value, &Value)> = (notes.iter())
+        .filter(|n| n["method"] == "textDocument/publishDiagnostics")
+        .flat_map(|n| n["params"]["diagnostics"].as_array().unwrap())
+        .map(|d| (&d["message"], &d["range"]["start"]["line"]))
+        .collect();
+    let message = json!("cannot read `c.puml`: no such file");
+    assert_eq!(found, [(&message, &json!(2)), (&message, &json!(5))]);
+}

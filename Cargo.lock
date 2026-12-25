@@ -7232,6 +7232,7 @@ dependencies = [
  "rowan",
  "roxmltree",
  "serde_json",
+ "tempfile",
  "ttf-parser",
  "unicode-width",
 ]

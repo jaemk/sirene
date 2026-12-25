@@ -16,6 +16,7 @@ pub mod edit;
 mod embedded;
 mod files;
 mod gantt;
+mod include;
 mod inline;
 mod latex;
 mod lines;
@@ -31,9 +32,12 @@ mod state;
 mod timing;
 mod wire;
 
+use std::path::Path;
+
 use rowan::GreenNode;
 
 pub use detect::{Kind, kind};
+pub use include::Included;
 
 use crate::diagnostic::Diagnostic;
 use crate::diagram::Diagram;
@@ -161,6 +165,11 @@ impl Parse {
 
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// The files the document includes, those that could not be read too (PPRE-6).
+    pub fn files(&self) -> &[Included] {
+        self.expanded.as_ref().map_or(&[], |e| &e.1.files)
     }
 
     /// The document's kind (PUML-1).
@@ -352,7 +361,7 @@ impl Parse {
         if let Some(e) = &self.expanded {
             let map = &e.1;
             for d in &mut lowering {
-                d.range = map.to_source(d.range);
+                map.move_to_source(d);
             }
             // A header, legend, or the like holds the graph.
             let mut inner = &mut diagram;
@@ -380,8 +389,18 @@ impl Parse {
     }
 }
 
-/// Parses PlantUML source. Never fails; problems are reported as diagnostics.
+/// Parses PlantUML source. Never fails; problems are reported as diagnostics. An `!include` of a
+/// file is one: [`parse_in`] reads them.
 pub fn parse(src: &str) -> Parse {
+    parse_with(src, None)
+}
+
+/// [`parse`], reading the PlantUML files that `src` includes from the directory `dir` (PPRE-6).
+pub fn parse_in(src: &str, dir: &Path) -> Parse {
+    parse_with(src, Some(dir))
+}
+
+pub(crate) fn parse_with(src: &str, dir: Option<&Path>) -> Parse {
     if let Some((green, diagnostics)) = crate::lines::oversized(src) {
         return Parse {
             green,
@@ -397,7 +416,7 @@ pub fn parse(src: &str) -> Parse {
     let expansion = if raw(kind) {
         None
     } else {
-        preprocess::expand(&src)
+        preprocess::expand(&src, dir)
     };
     let Some(expansion) = expansion else {
         let (green, diagnostics) = parser::parse(&src, kind);
@@ -414,7 +433,7 @@ pub fn parse(src: &str) -> Parse {
     let mut diagnostics = expansion.diagnostics.clone();
     if !expansion.only_definitions {
         diagnostics.extend(parsed.into_iter().map(|mut d| {
-            d.range = expansion.to_source(d.range);
+            expansion.move_to_source(&mut d);
             d
         }));
     }

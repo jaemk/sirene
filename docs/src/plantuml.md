@@ -443,6 +443,36 @@ text, and `+`, comparisons, and builtins copy or compare at most 256 MiB of text
 limit expansion stops with an error. A document with preprocessor lines, or with a `%name(...)`
 call that changes its text or is reported, is drawn but not edited in the drawing.
 
+### Including files
+
+`!include style.iuml` reads another PlantUML file, named from the directory of the file it is in, or
+for a block of a Markdown file from the directory of that:
+
+```
+@startuml
+!include style.iuml
+!include parts/services.puml
+!include diagrams.puml!2
+!includesub parts/services.puml!STORES
+web --> orders
+@enduml
+```
+
+| Line | Takes |
+|---|---|
+| `!include FILE` | the first diagram of the file without its `@start` and `@end` lines, or the whole file when it has none; once, however often it is included |
+| `!include FILE!N`, `!include FILE!ID` | diagram N of the file, from 0, or the one started with `@startuml(id=ID)` |
+| `!include_many FILE` | the same, as often as it is included |
+| `!include_once FILE` | the same, and including it again is an error |
+| `!includesub FILE!NAME` | the lines between `!startsub NAME` and `!endsub` |
+
+Only `.puml`, `.plantuml`, `.iuml`, and `.pu` files are read, up to 16 MiB each. URLs are not read:
+include a copy of the file. A problem in an included file is reported at the line that includes it,
+naming the file. `--watch` and the editor draw again when an included file changes. A file made only
+to be included is best named `.iuml`, with no `@start` line: `sirene svg DIR` and `check DIR` pass
+over it. The
+[playground](playground.md) and `sirene-core`'s `lower` read no files; `lower_in` takes the directory.
+
 ## Appearance
 
 `skinparam` (one line, or a `{` block, also nested) and `<style>` blocks set colors. A setting
@@ -492,8 +522,8 @@ such as `monochrome true`, and so is `!theme`.
 
 Syntax a kind does not read is an error on its line; a construct that is read but not drawn
 (`newpage`, an unknown attribute, `manual time-axis`) is a warning.
-`!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
-errors, since sirene reads no other files (but see [C4 diagrams](#c4-diagrams)), and so are the `%` builtins that read the environment
+An `!include` of a file that cannot be read, of a URL, or of a library other than
+[C4](#c4-diagrams) is an error, and so are `!import` and the `%` builtins that read the environment
 (`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, ...) are warnings and skipped, and
 `!pragma` is skipped. A second `@start` block in a file is a warning. Blocks (packages, containers, `if`,
 `while`, partitions, Salt grids, ...) nest at most 64 deep: a deeper block is left out through its

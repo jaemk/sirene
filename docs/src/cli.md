@@ -164,8 +164,9 @@ sirene pdf --background transparent login.mmd     # without the white page
 ## Directories
 
 `sirene svg DIR`, `png DIR`, and `pdf DIR` render every diagram file (by the extensions above, in any
-case) under DIR, skipping hidden entries, `node_modules`, and symlinked directories. Each output
-is written beside its diagram, or with `-o OUTDIR` at the same relative path under OUTDIR:
+case) under DIR, skipping hidden entries, `node_modules`, symlinked directories, and `.iuml` files
+with no `@start` line, which other files include. Each output is written beside its diagram, or with
+`-o OUTDIR` at the same relative path under OUTDIR:
 
 ```
 sirene png docs/                     # docs/a.mmd -> docs/a.png
@@ -348,8 +349,8 @@ requested release or its archive exists.
 ## Watching
 
 `-w, --watch` renders, then renders again each input that changes (and in a directory, each
-diagram that appears) until interrupted. A watched Markdown file is rendered again when it
-changes:
+diagram that appears) until interrupted. A PlantUML file is also rendered again when a file it
+[includes](plantuml.md#including-files) changes, and a watched Markdown file when it changes:
 
 ```
 $ sirene png --watch docs/

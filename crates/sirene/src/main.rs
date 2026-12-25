@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use clap::{Parser, Subcommand, ValueEnum};
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Lang, Lowered};
+use sirene_core::plantuml::{self, Included};
 use sirene_core::scene::font::Font;
 use sirene_core::scene::{Color, Theme, parse_color};
 use sirene_core::scene::{Scene, pdf, png};
@@ -89,12 +90,20 @@ impl Source {
     }
 }
 
+/// The directory whose files the source read from `path` includes: its own, or the current one for
+/// stdin (PPRE-6).
+fn directory(path: Option<&Path>) -> &Path {
+    path.filter(|p| p.as_os_str() != "-")
+        .and_then(Path::parent)
+        .unwrap_or(Path::new(""))
+}
+
 /// Parses and lowers the diagram read from `path` (stdin for `None`) in its language.
 fn lower_file(path: Option<&Path>, src: &Source) -> Lowered {
     let named = lang(path.and_then(Lang::of_path));
     log::trace!("lowering {} bytes with language {named:?}", src.len());
     let lowered = match src {
-        Source::Text(s) => diagram::lower_as(s, named),
+        Source::Text(s) => diagram::lower_in(s, named, directory(path)),
         Source::Bytes(b) => diagram::lower_bytes(b, named),
     };
     log::debug!("read as a {}", lowered.kind.name());
@@ -861,7 +870,7 @@ fn markdown_watch_pass(
     clock: Instant,
 ) {
     let now = stamp(md);
-    let same = seen.as_ref().is_some_and(|entry| entry.stamp == now);
+    let same = seen.as_ref().is_some_and(|entry| entry.holds(now));
     if same
         && seen
             .as_ref()
@@ -869,7 +878,8 @@ fn markdown_watch_pass(
     {
         return;
     }
-    let retry = if run().written {
+    let done = run();
+    let retry = if done.written {
         None
     } else {
         let delay = if same {
@@ -887,6 +897,7 @@ fn markdown_watch_pass(
     };
     *seen = Some(WatchEntry {
         stamp: stamp(md),
+        included: done.included,
         missing: false,
         retry,
     });
@@ -1188,10 +1199,19 @@ type Stamp = (SystemTime, u64);
 /// The last observed stamp and the next retry for a failed render.
 struct WatchEntry {
     stamp: Option<Stamp>,
+    /// The files the input includes (PPRE-6).
+    included: Vec<Included>,
     missing: bool,
     retry: Option<(Instant, Duration)>,
 }
 type Seen = HashMap<PathBuf, WatchEntry>;
+
+impl WatchEntry {
+    /// Whether the input, which now looks like `now`, and the files it includes are as they were.
+    fn holds(&self, now: Option<Stamp>) -> bool {
+        self.stamp == now && !self.included.iter().any(Included::changed)
+    }
+}
 
 /// Renders each of `jobs` whose input changed since `seen`, and returns the status lines.
 fn watch_pass(
@@ -1225,17 +1245,19 @@ fn watch_pass_at(
         let missing = now.is_none()
             && matches!(std::fs::metadata(input), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         let prior = seen.get(input);
-        let same = prior.is_some_and(|entry| entry.stamp == now && entry.missing == missing);
+        let same = prior.is_some_and(|entry| entry.holds(now) && entry.missing == missing);
         if same && prior.is_some_and(|entry| entry.retry.is_none_or(|(at, _)| clock < at)) {
             continue;
         }
         log::debug!("{} changed", input.display());
         let done = render_one(Some(input), output.as_deref(), make_dirs, claims, render);
+        let included = done.included;
         if done.written || missing {
             seen.insert(
                 input.clone(),
                 WatchEntry {
                     stamp: now,
+                    included,
                     missing,
                     retry: None,
                 },
@@ -1256,6 +1278,7 @@ fn watch_pass_at(
                 input.clone(),
                 WatchEntry {
                     stamp: now,
+                    included,
                     missing,
                     retry: Some((clock + delay, delay)),
                 },
@@ -1366,8 +1389,17 @@ fn directory_entries(
         .collect())
 }
 
-/// The files under `dir` whose names are `wanted`. Hidden entries, `node_modules`, and
-/// symlinked directories are skipped (CLI-9).
+/// Whether a scan passes over `path` as made for other files to include: an `.iuml` file with no
+/// `@start` line. One that cannot be read is an input, whose error is reported.
+fn is_part(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("iuml"))
+        && std::fs::read(path)
+            .is_ok_and(|text| !plantuml::is_plantuml(&String::from_utf8_lossy(&text)))
+}
+
+/// The files under `dir` whose names are `wanted`. Hidden entries, `node_modules`, symlinked
+/// directories, and `.iuml` files that are no diagram are skipped (CLI-9).
 pub(crate) fn scan(dir: &Path, wanted: fn(&Path) -> bool) -> Scan {
     scan_with(dir, wanted, |d| directory_entries(d, wanted))
 }
@@ -1409,7 +1441,7 @@ fn scan_with(
             }
             match kind {
                 EntryKind::Directory => stack.push(path),
-                EntryKind::File if wanted(&path) => scan.found.push(path),
+                EntryKind::File if wanted(&path) && !is_part(&path) => scan.found.push(path),
                 _ => {}
             }
         }
@@ -1582,11 +1614,14 @@ impl<'a> Claims<'a> {
 }
 
 /// How a render went.
+#[derive(Default)]
 struct Done {
     /// The output was written.
     written: bool,
     /// The input was read and had no errors.
     clean: bool,
+    /// The files the input includes (PPRE-6), for `--watch`.
+    included: Vec<Included>,
 }
 
 /// Writes `bytes` to `output` (stdout when `None`), creating its directory first when `make_dirs`
@@ -1672,15 +1707,11 @@ fn render_one(
     claims: Option<&Claims>,
     render: &impl Fn(&Lowered) -> Result<Vec<u8>>,
 ) -> Done {
-    let failed = Done {
-        written: false,
-        clean: false,
-    };
     let (name, src) = match read_source(file.map(Path::to_path_buf)) {
         Ok(read) => read,
         Err(message) => {
             diagnostic!("error: {}", message.report());
-            return failed;
+            return Done::default();
         }
     };
     log::debug!("read {name}: {} bytes", src.len());
@@ -1688,6 +1719,10 @@ fn render_one(
     let lowered = lower_file(file.filter(|f| f.as_os_str() != "-"), &src);
     log::debug!("parsed and lowered in {:.1?}", start.elapsed());
     let errors = markdown::report_source(&name, &src, &lowered);
+    let failed = Done {
+        included: lowered.files.clone(),
+        ..Done::default()
+    };
     let start = Instant::now();
     // In a directory batch, render failures name the input they belong to (CLI-9).
     let named = |e: Error| {
@@ -1747,6 +1782,7 @@ fn render_one(
     Done {
         written: true,
         clean: !errors,
+        ..failed
     }
 }
 
@@ -2156,7 +2192,7 @@ mod tests {
             }
             Done {
                 written: attempts.get() >= 3,
-                clean: false,
+                ..Done::default()
             }
         };
         let mut seen = None;
@@ -2288,6 +2324,18 @@ mod tests {
         let packages = dir.join("x/node_modules");
         assert_eq!(found(&packages, is_diagram_file), [Path::new("p/h.mmd")]);
         assert_eq!(scan(&dir.join("missing"), is_diagram_file).errors.len(), 1);
+        // An `.iuml` file is a diagram when it has a `@start` line, else one that others include.
+        std::fs::write(dir.join("x/y/part.IUML"), "skinparam shadowing false\n").unwrap();
+        std::fs::write(
+            dir.join("x/y/whole.iuml"),
+            "' a\n@startuml\nA -> B\n@enduml\n",
+        )
+        .unwrap();
+        let y = dir.join("x/y");
+        assert_eq!(
+            found(&y, is_diagram_file),
+            ["c.mmd", "whole.iuml"].map(PathBuf::from)
+        );
 
         let output = |input: &str| output_under(Path::new("o"), dir, &dir.join(input), "png");
         assert_eq!(output("x/G.PUML"), Path::new("o/x/G.png"));

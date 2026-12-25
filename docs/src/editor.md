@@ -147,7 +147,8 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 - A file changed on disk is reloaded when there are no unsaved edits. Otherwise the status bar
   says so until the file goes back to the saved text; Reload (secondary-r) asks before
   discarding the edits, and Save asks before overwriting the newer file. Untitled documents
-  have nothing to reload.
+  have nothing to reload. A change to a file that a PlantUML diagram
+  [includes](plantuml.md#including-files) is drawn at once.
 - File > Open Recent lists the last 10 files.
 - Files dropped on a window open as with Open.
 

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lsp_types as lsp;
@@ -86,6 +86,8 @@ enum Read {
 /// An open document.
 struct Doc {
     text: String,
+    /// The directory of the file, when it is one, for the files it includes (PPRE-6).
+    dir: Option<PathBuf>,
     read: Read,
     version: i32,
 }
@@ -148,9 +150,13 @@ impl Doc {
     }
 
     fn diagnostics(&self) -> Vec<sirene_core::diagnostic::Diagnostic> {
-        match self.read {
-            Read::Diagram(lang) => diagram::lower_as(&self.text, lang).diagnostics,
-            Read::Markdown => ide::markdown::diagnostics(&self.text),
+        match (self.read, &self.dir) {
+            (Read::Diagram(lang), Some(dir)) => {
+                diagram::lower_in(&self.text, lang, dir).diagnostics
+            }
+            (Read::Diagram(lang), None) => diagram::lower_as(&self.text, lang).diagnostics,
+            (Read::Markdown, Some(dir)) => ide::markdown::diagnostics_in(&self.text, dir),
+            (Read::Markdown, None) => ide::markdown::diagnostics(&self.text),
         }
     }
 }
@@ -331,6 +337,36 @@ fn doc_read(forced: Option<Lang>, uri: &str, language_id: &str) -> Read {
                 _ => None,
             }),
     )
+}
+
+/// The directory of the file a `file:` URI names; `None` for another URI, and for a file of another
+/// machine.
+fn directory(uri: &str) -> Option<PathBuf> {
+    let path = uri.strip_prefix("file://")?;
+    let path = path.strip_prefix("localhost").unwrap_or(path);
+    let hex = |b: Option<&u8>| char::from(*b?).to_digit(16);
+    let bytes = path.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
+    while let Some(&b) = bytes.get(i) {
+        match (b, hex(bytes.get(i + 1)), hex(bytes.get(i + 2))) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            _ => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    let path = String::from_utf8(out).ok()?;
+    let path = path.starts_with('/').then_some(path)?;
+    // `/C:/a.puml` is `C:/a.puml` on Windows.
+    let path = match cfg!(windows) {
+        true => &path[1..],
+        false => &path,
+    };
+    Path::new(path).parent().map(Path::to_path_buf)
 }
 
 /// Converts between byte offsets and protocol positions in one text. Lines end at `\n`, `\r\n`,
@@ -672,6 +708,7 @@ impl<W: Write> Server<W> {
                     d.uri.as_str().to_owned(),
                     Doc {
                         text: d.text,
+                        dir: directory(d.uri.as_str()),
                         read,
                         version: d.version,
                     },
@@ -869,6 +906,21 @@ mod tests {
             text.find('\r').unwrap()
         );
         assert_eq!(utf16.offset(lsp::Position::new(9, 0)), text.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directories() {
+        let of = |uri| directory(uri).map(|d| d.display().to_string());
+        assert_eq!(of("file:///a/b%20c/d.puml").as_deref(), Some("/a/b c"));
+        assert_eq!(of("file://localhost/a/d.puml").as_deref(), Some("/a"));
+        assert_eq!(
+            of("file:///a/%C3%A9/50%/d.puml").as_deref(),
+            Some("/a/\u{e9}/50%")
+        );
+        assert_eq!(of("file:///a/%FF/d.puml"), None);
+        assert_eq!(of("file://server/a/d.puml"), None);
+        assert_eq!(of("untitled:Untitled-1"), None);
     }
 
     #[test]

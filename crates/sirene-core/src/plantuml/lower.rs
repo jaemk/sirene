@@ -1004,10 +1004,7 @@ impl Lower {
                     | "include_once"
                     | "import"
             ) {
-                self.error(
-                    range,
-                    format!("`!{directive}` reads other files and is not supported"),
-                );
+                self.error(range, super::lines::not_included(directive));
             } else if !super::lines::silent(directive) {
                 // `!$a = 1` is named by its whole first token, not an empty directive.
                 let text = stmt.text().to_string();

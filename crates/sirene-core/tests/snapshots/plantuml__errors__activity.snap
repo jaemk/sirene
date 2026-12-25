@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/plantuml.rs
 expression: "@startuml\nstart\n!include parts.puml\nskinparam ActivityBackgroundColor red\nelse\nendwhile\nbreak\n:Fine;\n-[#nosuchcolor,wavy]-> next;\n:Next;\nwhat is this\nwhile (x)\n  :Loop;\n:Unclosed action\non two lines\n@enduml\n"
 ---
-3:1: error: `!include` reads other files and is not supported
+3:1: error: `!include` reads a file, and this diagram is in no directory to read it from
 5:1: error: `else` belongs in an `if`
 6:1: error: `endwhile` without a `while` to close
 7:1: error: `break` belongs in a `while` or `repeat`

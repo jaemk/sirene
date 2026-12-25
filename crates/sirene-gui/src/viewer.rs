@@ -369,6 +369,7 @@ impl Viewer {
             Disk::Unchanged if conflicted != self.doc.disk_changed => cx.notify(),
             Disk::Unchanged => {}
             Disk::Reloaded => self.load_source(window, cx),
+            Disk::Included => self.refresh(window, cx),
             Disk::Conflict => cx.notify(),
         }
     }

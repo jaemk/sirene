@@ -1347,6 +1347,80 @@ fn watch_a_file() {
     eventually("the third drawing", || text().contains("Three"));
 }
 
+/// A PlantUML file includes the files beside it (PPRE-6), from any directory; stdin includes those
+/// of the current one, and a Markdown file's blocks those beside it.
+#[test]
+fn includes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("shop.iuml", "participant Shop\n");
+    let src = "@startuml\n!include shop.iuml\nAnn -> Shop\n@enduml\n";
+    write("a.puml", src);
+    write(
+        "bad.puml",
+        "@startuml\n!include gone.puml\nA -> B\n@enduml\n",
+    );
+    write(
+        "a.md",
+        "```plantuml\n!include shop.iuml\nAnn -> Shop\n```\n",
+    );
+    sirene()
+        .arg("text")
+        .arg(dir.join("a.puml"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Shop").and(predicate::str::contains("Ann")))
+        .stderr("");
+    sirene()
+        .arg("check")
+        .arg(dir.join("a.puml"))
+        .arg(dir.join("a.md"))
+        .assert()
+        .success()
+        .stderr("");
+    sirene()
+        .args(["check", "-"])
+        .current_dir(dir)
+        .write_stdin(src)
+        .assert()
+        .success()
+        .stderr("");
+    sirene()
+        .arg("check")
+        .arg(dir.join("bad.puml"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "bad.puml:2:1: error: cannot read `gone.puml`: no such file",
+        ));
+}
+
+/// `--watch` draws a file again when one it includes changes.
+#[test]
+fn watch_an_included_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("a.puml");
+    let out = tmp.path().join("a.svg");
+    std::fs::write(&src, "@startuml\n!include b.puml\nA -> B\n@enduml\n").unwrap();
+    let child = std::process::Command::new(assert_cmd::cargo::cargo_bin("sirene"))
+        .args(["svg", "-w"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&out)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let _child = Running(child);
+    let text = || std::fs::read_to_string(&out).unwrap_or_default();
+    // The included file is missing, added, and changed.
+    eventually("the first drawing", || text().contains("</svg>"));
+    std::fs::write(tmp.path().join("b.puml"), "participant Shop\n").unwrap();
+    eventually("the second drawing", || text().contains("Shop"));
+    std::fs::write(tmp.path().join("b.puml"), "participant Market\n").unwrap();
+    eventually("the third drawing", || text().contains("Market"));
+}
+
 /// `check` prints only diagnostics, for files, directories, Markdown blocks, and stdin, and
 /// fails when any has an error.
 #[test]

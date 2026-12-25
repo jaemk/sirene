@@ -359,9 +359,9 @@ fn errors() {
     assert_eq!(
         messages,
         [
-            "`!include` reads other files and is not supported",
-            "`!include_many` reads other files and is not supported",
-            "`!include_once` reads other files and is not supported",
+            "`!include` reads a file, and this diagram is in no directory to read it from",
+            "`!include_many` reads a file, and this diagram is in no directory to read it from",
+            "`!include_once` reads a file, and this diagram is in no directory to read it from",
             "`!theme` is not supported; ignoring the line",
             "`a` is not drawn; ignoring it",
             "unknown color `#nope`; drawing the default",

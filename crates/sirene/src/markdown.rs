@@ -200,10 +200,13 @@ impl Plan {
     }
 }
 
-/// `part` lowered, in its language.
-fn lower(part: &Part) -> Lowered {
+/// `part` of Markdown file `md` lowered, in its language.
+fn lower(part: &Part, md: &Path) -> Lowered {
     match part {
-        Part::Diagram(block) => diagram::lower_as(&block.code, crate::lang(Some(block.lang))),
+        Part::Diagram(block) => {
+            let lang = crate::lang(Some(block.lang));
+            diagram::lower_in(&block.code, lang, crate::directory(Some(md)))
+        }
         Part::Math(math) => math.lower(),
     }
 }
@@ -306,7 +309,7 @@ fn check_markdown(out: &mut Out, path: &Path) -> (bool, usize) {
         if matches!(part, Part::Diagram(block) if block.is_include()) {
             continue;
         }
-        let lowered = lower(part);
+        let lowered = lower(part, path);
         ok &= !report_to(out, &name, code(part), &lowered, |l, c| {
             position(part, l, c)
         });
@@ -503,10 +506,7 @@ pub fn print_ascii(md: &Path, charset: Charset, width: Option<usize>) -> crate::
         Ok(read) => read,
         Err(e) => {
             diagnostic!("error: {}", e.report());
-            return crate::Done {
-                written: false,
-                clean: false,
-            };
+            return crate::Done::default();
         }
     };
     let plan = Plan::new(&src, sirene_core::equation::MATH);
@@ -520,7 +520,7 @@ pub fn print_ascii(md: &Path, charset: Charset, width: Option<usize>) -> crate::
     let mut written = true;
     let mut out = String::new();
     for (i, (n, part)) in plan.parts.iter().enumerate() {
-        let lowered = lower(part);
+        let lowered = lower(part, md);
         ok &= !report(&name, code(part), &lowered, |l, c| position(part, l, c));
         if i > 0 {
             out.push('\n');
@@ -555,12 +555,15 @@ pub fn print_ascii(md: &Path, charset: Charset, width: Option<usize>) -> crate::
             "error: {}",
             Error::with_source("cannot write the drawing", e).report()
         );
-        return crate::Done {
-            written: false,
-            clean: false,
-        };
+        return crate::Done::default();
     }
-    crate::Done { written, clean: ok }
+    // Text output is not watched.
+    let included = Vec::new();
+    crate::Done {
+        written,
+        clean: ok,
+        included,
+    }
 }
 
 /// Renders each diagram block of Markdown file `md` with `render` to an image beside it (or
@@ -578,10 +581,7 @@ pub fn render(
         Ok(src) => src,
         Err(e) => {
             diagnostic!("error: {}", e.report());
-            return crate::Done {
-                written: false,
-                clean: false,
-            };
+            return crate::Done::default();
         }
     };
     if let Some(dir) = out {
@@ -590,17 +590,11 @@ pub fn render(
                 "error: {} is not a directory; a Markdown file renders one image per block into one",
                 dir.display()
             );
-            return crate::Done {
-                written: false,
-                clean: false,
-            };
+            return crate::Done::default();
         }
         if let Err(e) = std::fs::create_dir_all(dir) {
             diagnostic!("error: cannot create {}: {e}", dir.display());
-            return crate::Done {
-                written: false,
-                clean: false,
-            };
+            return crate::Done::default();
         }
     }
     let plan = Plan::new(&src, sirene_core::equation::MATH);
@@ -612,9 +606,11 @@ pub fn render(
     }
     let mut ok = true;
     let mut completed = true;
+    let mut included = Vec::new();
     let mut links = Vec::new();
     for (n, part) in plan.parts {
-        let lowered = lower(&part);
+        let mut lowered = lower(&part, md);
+        included.append(&mut lowered.files);
         ok &= !report(&name, code(&part), &lowered, |l, c| position(&part, l, c));
         let image = image_path(md, out, n, ext);
         let written = render(&lowered).and_then(|bytes| {
@@ -644,8 +640,8 @@ pub fn render(
             if let Err(e) = crate::write_file(md, linked.as_bytes(), true) {
                 diagnostic!("error: cannot write {name}: {e}");
                 return crate::Done {
-                    written: false,
-                    clean: false,
+                    included,
+                    ..Default::default()
                 };
             }
             diagnostic!("linked the images in {name}");
@@ -654,6 +650,7 @@ pub fn render(
     crate::Done {
         written: completed,
         clean: ok,
+        included,
     }
 }
 

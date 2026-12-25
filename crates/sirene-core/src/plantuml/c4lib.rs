@@ -784,7 +784,7 @@ mod tests {
     /// The lines of a C4 document after its macros are expanded, without the first and last.
     fn lines(body: &str) -> Vec<String> {
         let src = format!("@startuml\n!include <C4/C4_Container>\n{body}\n@enduml\n");
-        let e = super::super::preprocess::expand(&src).unwrap();
+        let e = super::super::preprocess::expand(&src, None).unwrap();
         assert!(e.diagnostics.is_empty(), "{body}: {:?}", e.diagnostics);
         let all: Vec<&str> = e.text.lines().collect();
         assert_eq!((all[0], all[all.len() - 1]), ("@startuml", "@enduml"));
@@ -795,7 +795,7 @@ mod tests {
     }
 
     fn messages(src: &str) -> Vec<String> {
-        let e = super::super::preprocess::expand(src).unwrap();
+        let e = super::super::preprocess::expand(src, None).unwrap();
         e.diagnostics.into_iter().map(|d| d.message).collect()
     }
 
@@ -915,7 +915,7 @@ mod tests {
         let src = "@startuml\n!include <C4/C4_Dynamic>\nRel(a, b, \"x\")\nRel(b, c, \"y\")\n\
                    RelIndex(LastIndex(), b, d, \"z\")\nsetIndex(9)\nRel(a, d, \"w\")\n\
                    RelIndex(SetIndex(5), a, b, \"v\")\nRel(a, b, \"u\")\n@enduml\n";
-        let e = super::super::preprocess::expand(src).unwrap();
+        let e = super::super::preprocess::expand(src, None).unwrap();
         let labels: Vec<&str> = e
             .text
             .lines()
@@ -983,7 +983,7 @@ mod tests {
         // A name of the library is only text when the library is not included, or after a word.
         let src = "@startuml\n!$x = 1\nSystem(a, \"A\")\n@enduml\n";
         assert!(
-            super::super::preprocess::expand(src)
+            super::super::preprocess::expand(src, None)
                 .unwrap()
                 .text
                 .contains("System(a, \"A\")")
