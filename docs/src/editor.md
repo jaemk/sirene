@@ -127,9 +127,12 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 
 ## Moving around
 
-- Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further.
-- Secondary-scroll zooms ([Settings](settings.md) can swap the two). Secondary-= and secondary--
-  zoom in and out, secondary-0 is 100%, secondary-9 fits the window, secondary-8 fits the selection.
+- Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further. The middle
+  button pans from anywhere, over a node too.
+- Secondary-scroll zooms at the pointer ([Settings](settings.md) can swap the two), and so does a
+  pinch on a trackpad.
+- Secondary-= and secondary-- zoom in and out of the middle, secondary-0 is 100%, secondary-9 fits
+  the window, secondary-8 fits the selection.
 - Tab and shift-tab step through the nodes in source order: participants, mindmap nodes,
   timeline periods, and chart items too.
 - A drawing larger than the window is zoomed to fit when it is first shown.
@@ -145,6 +148,7 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
   discarding the edits, and Save asks before overwriting the newer file. Untitled documents
   have nothing to reload.
 - File > Open Recent lists the last 10 files.
+- Files dropped on a window open as with Open.
 
 ## Markdown files
 

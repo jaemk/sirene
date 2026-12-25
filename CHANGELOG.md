@@ -14,6 +14,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Diagram menu with the items that change the drawing, which were in Edit, and the diagram's direction, which only the right-click menu had.
 - Find (secondary-f) and Find and Replace (ctrl-h, cmd-shift-f on macOS) in the Edit menu. They worked only in the source pane, and nothing named them.
 - Full screen (View > Full Screen, f11, ctrl-cmd-f on macOS), and a Window menu on macOS.
+- Files dropped on a window open.
+- The middle mouse button pans the drawing from anywhere, and a pinch on a trackpad zooms it.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
 
 ### Changed
@@ -21,6 +23,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Saving a setting changes only its line in the settings file. The whole file was rewritten, which dropped comments and unknown keys.
 - The window size, the source pane's width, and the recent files are in a `state` file (`~/.local/state/sirene/state` on Linux, beside `settings` elsewhere). They move there from `settings` by themselves.
 - The Settings window replaces the fonts panel (View > Show or Hide Fonts).
+- Scrolling to zoom keeps what is under the pointer in place, and the zoom keys what is in the middle of the drawing. Both moved it toward the drawing's own center.
 - The View menu checks the panes shown and the appearance chosen, and items that cannot do anything, such as Next Diagram in a file with one diagram, are disabled.
 
 ### Fixed

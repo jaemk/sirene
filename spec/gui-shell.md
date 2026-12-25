@@ -12,6 +12,11 @@ in new windows; a URL naming a host other than `localhost` is ignored. A file th
 already shows (compared after resolving links and `..`) brings that window forward instead of
 opening another, however it is opened. The app quits when its last window closes.
 
+Files dropped on a window are opened as Open does: an unedited Untitled window shows the first, and
+others open in new windows. The window has a border in the accent color while files are over it. A
+dropped directory is not opened, which the status bar says. Test: `dropped_files_open` in
+`crates/sirene-gui/src/window_tests/viewer.rs`.
+
 ## GUISHE-2 Viewer
 
 A window shows its diagram drawn from the display list (`display-list.md`), with labels measured
@@ -20,8 +25,12 @@ placed in a frame 16px in from each edge of the drawing area, and below the shap
 is shown (WYSIWY-15): centered when it fits, and at the frame's top left when it does not. Fit
 Window and the fit on opening (GUISHE-8) fit the frame. The window's own lines (pane and bar
 borders) are in the GPUI Kit theme's border color. Scrolling pans; scrolling with the secondary
-modifier zooms, and the `scroll` setting swaps the two (GUISHE-10). Zoom is clamped to 10%-800%.
-The window title is the file name, or `Untitled`. Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/src/window_tests/shape_bar.rs`.
+modifier zooms, and the `scroll` setting swaps the two (GUISHE-10). A pinch zooms too. Dragging empty
+space pans, and so does dragging from anywhere with the middle button. Zoom is clamped to 10%-800%.
+Zooming with the pointer keeps what is under it in place, and ZoomIn and ZoomOut keep the middle of the
+frame.
+The window title is the file name, or `Untitled`. Tests: `zooming_keeps_its_place` and
+`the_middle_button_pans` in `crates/sirene-gui/src/window_tests/navigation.rs`, and `the_bar_is_for_flowcharts` in `crates/sirene-gui/src/window_tests/shape_bar.rs`.
 
 ## GUISHE-3 Documents and reload
 
@@ -42,8 +51,8 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 
 | Action | Keys | Effect |
 |--------|------|--------|
-| ZoomIn | secondary-= or secondary-+ | zoom by 1.25 |
-| ZoomOut | secondary-- | zoom by 1/1.25 |
+| ZoomIn | secondary-= or secondary-+ | zoom by 1.25 (GUISHE-2) |
+| ZoomOut | secondary-- | zoom by 1/1.25 (GUISHE-2) |
 | ActualSize | secondary-0 | 100%, no pan |
 | FitWindow | secondary-9 | zoom so the drawing fits, no pan |
 | Reload | secondary-r | re-read the file, asking first when there are unsaved edits; nothing for Untitled (WYSIWY-5) |

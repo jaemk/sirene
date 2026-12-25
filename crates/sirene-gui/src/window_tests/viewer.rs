@@ -1,13 +1,16 @@
 //! The window's drawing in gpui's headless test platform (GUISHE-*).
 
+use std::path::Path;
+
 use super::common;
 
 use crate::document::Document;
-use crate::viewer::{MAX_ZOOM, MIN_ZOOM, POLL};
+use crate::viewer::{MAX_ZOOM, MIN_ZOOM, POLL, Viewer};
 use crate::{ActualSize, CloseWindow, FitWindow, Reload, ToggleSource};
 use common::{SECONDARY, open, texts, write};
 use gpui::{
-    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
+    ExternalPaths, FileDropEvent, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+    VisualTestContext, point, px,
 };
 use sirene_core::scene::{Primitive, Segment, Theme};
 
@@ -122,13 +125,41 @@ fn scrolling_pans_and_zooms(cx: &mut TestAppContext) {
     let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
     cx.simulate_event(scroll(secondary));
     viewer.read_with(cx, |v, _| {
-        assert_eq!(v.pan, point(px(3.0), px(-40.0)));
         assert!((v.zoom - 0.2f32.exp()).abs() < 1e-4, "{}", v.zoom);
     });
     cx.dispatch_action(ActualSize);
     viewer.read_with(cx, |v, _| {
         assert_eq!((v.zoom, v.pan), (1.0, Default::default()))
     });
+}
+
+/// Dropped files open: the first here when the window is blank, the others in new ones.
+#[gpui::test]
+fn dropped_files_open(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b] = ["a.mmd", "b.mmd"].map(|name| write(dir.path(), name, "flowchart\nA\n"));
+    let (viewer, vcx) = open(cx, Document::untitled());
+    let drop = |vcx: &mut VisualTestContext, paths: &[&Path]| {
+        // Over the source pane, which must not take the paths as text.
+        let position = point(px(200.0), px(300.0));
+        let paths = ExternalPaths(paths.iter().map(|p| p.to_path_buf()).collect());
+        vcx.simulate_event(FileDropEvent::Entered { position, paths });
+        vcx.simulate_event(FileDropEvent::Pending { position });
+        vcx.simulate_event(FileDropEvent::Submit { position });
+        vcx.run_until_parked();
+    };
+    drop(vcx, &[dir.path()]);
+    let status = viewer.read_with(vcx, |v, _| v.status());
+    assert!(status.contains("it is a directory"), "{status}");
+    assert_eq!(vcx.windows().len(), 1);
+
+    drop(vcx, &[&a, dir.path(), &b]);
+    let shown = |v: &Viewer| v.doc.path.clone();
+    assert_eq!(viewer.read_with(vcx, |v, _| shown(v)), Some(a.clone()));
+    assert_eq!(vcx.windows().len(), 2);
+    // One that a window shows already opens no other.
+    drop(vcx, &[&a, &b]);
+    assert_eq!(vcx.windows().len(), 2);
 }
 
 #[gpui::test]

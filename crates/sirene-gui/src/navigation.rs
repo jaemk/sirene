@@ -1,13 +1,16 @@
 //! Moving around the drawing: fitting on open, zooming to the selection, panning with the
 //! arrow keys, and selecting by keyboard (GUISHE-8).
 
-use gpui::{Bounds, Context, Pixels, Point, Size, Window, point, px};
+use gpui::{Context, PinchEvent, Pixels, Point, ScrollEvent, Size, Window, point, px};
 use sirene_core::scene::{Owner, Pt, Scene};
 
 use crate::drawing::Item;
-use crate::viewer::{MAX_ZOOM, MIN_ZOOM, Viewer};
-use crate::{Pan, SelectAll, SelectNext, SelectPrevious, ZoomToSelection};
+use crate::settings::{self, Scroll};
+use crate::viewer::{MAX_ZOOM, MIN_ZOOM, Viewer, place};
+use crate::{Pan, SelectAll, SelectNext, SelectPrevious, ZoomIn, ZoomOut, ZoomToSelection};
 
+/// How much one ZoomIn or ZoomOut zooms.
+const ZOOM_STEP: f32 = 1.25;
 /// Room left around the selection by ZoomToSelection, in screen pixels, inside the frame
 /// (`viewer::PAD`), so 40px in all from the edges of the drawing area.
 const MARGIN: f32 = 24.0;
@@ -18,18 +21,53 @@ pub const PAN_STEP: f32 = 40.0;
 pub const PAN_FAR: f32 = 200.0;
 
 impl Viewer {
-    /// The pan that puts scene point `c` in the middle of `view` at `zoom`.
-    fn pan_to(&mut self, c: Pt, zoom: f32, view: Bounds<Pixels>, window: &Window) -> Point<Pixels> {
+    /// The pan that puts scene point `c` at window position `at`, at `zoom`.
+    fn pan_to(&mut self, c: Pt, at: Point<Pixels>, zoom: f32, window: &Window) -> Point<Pixels> {
         let scene = self.scene(window);
-        let free = |side: Pixels, len: f32| (side - px(len * zoom)).max(px(0.0));
-        let free = point(
-            free(view.size.width, scene.width),
-            free(view.size.height, scene.height),
-        );
-        point(
-            view.size.width / 2.0 - free.x / 2.0 - px(c.x * zoom),
-            view.size.height / 2.0 - free.y / 2.0 - px(c.y * zoom),
-        )
+        at - place(&scene, zoom, Point::default(), self.frame()).map(c)
+    }
+
+    /// Zooms by `factor`, keeping what is drawn at window position `at` there (GUISHE-2).
+    pub(crate) fn zoom_by(
+        &mut self,
+        factor: f32,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        // Also when it is not a number.
+        if (zoom - self.zoom).abs() > 0.0 {
+            let c = self.placement(window).unmap(at);
+            self.pan = self.pan_to(c, at, zoom, window);
+            self.set_zoom(zoom, cx);
+        }
+    }
+
+    pub(crate) fn zoom_in(&mut self, _: &ZoomIn, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_by(ZOOM_STEP, self.frame().center(), window, cx);
+    }
+
+    pub(crate) fn zoom_out(&mut self, _: &ZoomOut, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_by(1.0 / ZOOM_STEP, self.frame().center(), window, cx);
+    }
+
+    /// Pans, or zooms at the pointer, with the secondary modifier or as the `scroll` setting says
+    /// (GUISHE-10).
+    pub(crate) fn scroll(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = e.delta.pixel_delta(px(20.0));
+        let zooms = settings::config(cx).scroll == Scroll::Zoom;
+        if e.modifiers.secondary(cx) != zooms {
+            let factor = (-f32::from(delta.y) / 200.0).exp();
+            self.zoom_by(factor, e.position, window, cx);
+        } else {
+            self.pan += delta;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pinch(&mut self, e: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_by(1.0 + e.delta, e.position, window, cx);
     }
 
     /// The scene box around everything drawn for `items`.
@@ -77,7 +115,7 @@ impl Viewer {
             .min(room(view.size.height) / (hi.y - lo.y).max(1.0))
             .clamp(MIN_ZOOM, SELECTION_ZOOM.min(MAX_ZOOM));
         let mid = Pt::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
-        self.pan = self.pan_to(mid, zoom, view, window);
+        self.pan = self.pan_to(mid, view.center(), zoom, window);
         self.set_zoom(zoom, cx);
     }
 
@@ -98,7 +136,7 @@ impl Viewer {
             return;
         };
         let mid = Pt::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
-        self.pan = self.pan_to(mid, self.zoom, view, window);
+        self.pan = self.pan_to(mid, view.center(), self.zoom, window);
         cx.notify();
     }
 

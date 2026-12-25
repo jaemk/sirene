@@ -68,3 +68,6 @@ Select All act on that text instead.
 | drag from a node to empty space | Add a node linked from it |
 | drag a node onto a subgraph | Move it into the subgraph |
 | drag empty space, or scroll | Pan |
+| drag with the middle button | Pan, from anywhere |
+| secondary-scroll, or pinch | Zoom at the pointer |
+| drop files on the window | Open them |

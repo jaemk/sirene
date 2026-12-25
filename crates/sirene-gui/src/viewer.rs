@@ -13,8 +13,8 @@ use gpui::component::menu::{AppMenuBar, ContextMenuExt};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui::component::{ActiveTheme, Theme as KitTheme, ThemeMode};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, MouseButton, Pixels, Point, PromptLevel, Render,
-    ScrollEvent, Subscription, Task, Window, WindowAppearance, canvas, div, prelude::*, px,
+    App, Bounds, Context, Entity, ExternalPaths, FocusHandle, MouseButton, Pixels, Point,
+    PromptLevel, Render, Subscription, Task, Window, WindowAppearance, canvas, div, prelude::*, px,
 };
 use sirene_core::Severity;
 use sirene_core::scene::{Scene, Theme};
@@ -23,12 +23,11 @@ use crate::document::{Disk, Document};
 use crate::drawing::{Drag, Item, LabelEdit};
 use crate::menu_bar::{self, MenuState};
 use crate::paint::{self, Metrics, Placement};
-use crate::settings::{self, Config, FontChoice, Scroll, Settings};
+use crate::settings::{self, Config, FontChoice, Settings};
 use crate::styles::StylePanel;
 use crate::{
     About, ActualSize, CloseWindow, Find, FitWindow, NextDiagram, Open, PreviousDiagram, Redo,
     Reload, Replace, Save, SaveAs, SelectAll, ToggleFullScreen, ToggleSource, ToggleStyles, Undo,
-    ZoomIn, ZoomOut,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -37,7 +36,6 @@ use gpui::component::button::{Button, ButtonVariants};
 pub const POLL: Duration = Duration::from_millis(500);
 pub const MIN_ZOOM: f32 = 0.1;
 pub const MAX_ZOOM: f32 = 8.0;
-const ZOOM_STEP: f32 = 1.25;
 /// The width of the styles panel (WYSIWY-17).
 const STYLES_WIDTH: f32 = 240.0;
 /// The status bar's height, the same with or without the diagram switcher (GUISHE-7).
@@ -555,14 +553,6 @@ impl Viewer {
         cx.notify();
     }
 
-    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_zoom(self.zoom * ZOOM_STEP, cx);
-    }
-
-    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_zoom(self.zoom / ZOOM_STEP, cx);
-    }
-
     fn actual_size(&mut self, _: &ActualSize, _: &mut Window, cx: &mut Context<Self>) {
         self.pan = Point::default();
         self.set_zoom(1.0, cx);
@@ -961,14 +951,15 @@ impl Viewer {
         crate::open_paths(rest, cx).detach();
     }
 
-    fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let delta = e.delta.pixel_delta(px(20.0));
-        let zooms = settings::config(cx).scroll == Scroll::Zoom;
-        if e.modifiers.secondary(cx) != zooms {
-            let factor = (-f32::from(delta.y) / 200.0).exp();
-            self.set_zoom(self.zoom * factor, cx);
-        } else {
-            self.pan += delta;
+    /// Opens the files dropped on the window, and says that directories are not (GUISHE-1).
+    fn drop_files(&mut self, dropped: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let (dirs, files): (Vec<_>, Vec<_>) =
+            (dropped.paths().iter().cloned()).partition(|path| path.is_dir());
+        if !files.is_empty() {
+            self.show_paths(&files, window, cx);
+        }
+        if let Some(dir) = dirs.first() {
+            self.notice = Some(format!("cannot open {}: it is a directory", dir.display()));
             cx.notify();
         }
     }
@@ -1142,12 +1133,19 @@ impl Render for Viewer {
             .flex_1()
             .h_full()
             .overflow_hidden()
+            .when(matches!(self.drag, Some(Drag::Pan { .. })), |d| {
+                d.cursor_grabbing()
+            })
             .on_scroll(cx.listener(Self::scroll))
+            .on_pinch(cx.listener(Self::pinch))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::middle_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .child(
                 canvas(
                     {
@@ -1305,6 +1303,8 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::text_undo))
             .on_action(cx.listener(Self::text_redo))
             .on_action(cx.listener(Self::text_select_all))
+            .on_drop(cx.listener(Self::drop_files))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1344,6 +1344,16 @@ impl Render for Viewer {
                             .children(self.block_switcher(cx))
                             .child(format!("{:.0}%", self.zoom * 100.0)),
                     ),
+            )
+            // A border around the window while files are dragged over it.
+            .child(
+                div()
+                    .id("drop-files")
+                    .absolute()
+                    .inset_0()
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                        style.border_2().border_color(accent)
+                    }),
             )
     }
 }
