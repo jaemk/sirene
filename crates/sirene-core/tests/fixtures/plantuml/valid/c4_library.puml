@@ -1,0 +1,27 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+AddElementTag("legacy", $bgColor="#7f7f7f", $borderColor="#555555")
+AddRelTag("async", $textColor="#b05500", $lineColor="#b05500", $lineStyle=DashedLine())
+LAYOUT_TOP_DOWN()
+
+title Container diagram for the banking system
+
+Person(customer, "Personal banking customer", "Has one or more accounts with the bank")
+System_Boundary(bank, "Internet banking") {
+  Container(spa, "Single page app", "TypeScript", "Shows the accounts in the browser")
+  Container(api, "API", "Rust, axum", "Serves account data as JSON")
+  ContainerDb(db, "Database", "Postgres", "Users, sessions, and an audit log")
+  ContainerQueue(bus, "Events", "NATS")
+}
+System_Ext(mail, "Mail service")
+System(core, "Mainframe", "Holds the accounts", $tags="legacy")
+
+Rel(customer, spa, "Uses", "HTTPS")
+Rel(spa, api, "Calls", "JSON over HTTPS")
+Rel(api, db, "Reads and writes", "SQL")
+Rel(api, bus, "Publishes", $tags="async")
+Rel(api, core, "Asks for balances")
+Rel_R(bus, mail, "Sends mail", $tags="async")
+SHOW_LEGEND()
+@enduml

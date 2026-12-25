@@ -1,0 +1,83 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\n!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml\n\nAddElementTag(\"legacy\", $bgColor=\"#7f7f7f\", $borderColor=\"#555555\")\nAddRelTag(\"async\", $textColor=\"#b05500\", $lineColor=\"#b05500\", $lineStyle=DashedLine())\nLAYOUT_TOP_DOWN()\n\ntitle Container diagram for the banking system\n\nPerson(customer, \"Personal banking customer\", \"Has one or more accounts with the bank\")\nSystem_Boundary(bank, \"Internet banking\") {\n  Container(spa, \"Single page app\", \"TypeScript\", \"Shows the accounts in the browser\")\n  Container(api, \"API\", \"Rust, axum\", \"Serves account data as JSON\")\n  ContainerDb(db, \"Database\", \"Postgres\", \"Users, sessions, and an audit log\")\n  ContainerQueue(bus, \"Events\", \"NATS\")\n}\nSystem_Ext(mail, \"Mail service\")\nSystem(core, \"Mainframe\", \"Holds the accounts\", $tags=\"legacy\")\n\nRel(customer, spa, \"Uses\", \"HTTPS\")\nRel(spa, api, \"Calls\", \"JSON over HTTPS\")\nRel(api, db, \"Reads and writes\", \"SQL\")\nRel(api, bus, \"Publishes\", $tags=\"async\")\nRel(api, core, \"Asks for balances\")\nRel_R(bus, mail, \"Sends mail\", $tags=\"async\")\nSHOW_LEGEND()\n@enduml\n"
+---
+                    Container diagram for the banking system
+
+                 +---------------------------+
+                 | Personal banking customer |
+                 |                           |
+                 | Has one or more accounts  |
+                 |       with the bank       |
+                 +-------------+-------------+
+                               |
+                             Uses                            Sends mail
+                            [HTTPS]                               :
+                               |                                  :
+                               |                        +.........+
+                               |                        :         +.....+
+                               |                        :               :
++------------------------------+--- Internet banking ---+---+           :
+|                              |        [System]        :   |           :
+|                              v                        :   |           :
+|                +---------------------------+          :   |           :
+|                |      Single page app      |          :   |           :
+|                |       [TypeScript]        |          :   |           :
+|                |                           |          :   |           :
+|                | Shows the accounts in the |          :   |           :
+|                |          browser          |          :   |           :
+|                +-------------+-------------+          :   |           :
+|                              |                        :   |           :
+|                            Calls                      :   |           :
+|                      [JSON over HTTPS]                :   |           :
+|                              v                        :   |           :
+|                 +------------------------+            :   |           :
+|                 |          API           |            :   |           :
+|                 |      [Rust, axum]      |            :   |           :
+|                 |                        |            :   |           v
+|                 | Serves account data as |            :   |   +--------------+
+|                 |          JSON          |            :   |   | Mail service |
+|                 +----+-------+-------+---+            :   |   +--------------+
+|                      |       |       :                :   |
+|              +-------+       ++      +.....+          :   |
+|              |                |            :          :   |
+|      Reads and writes         |        Publishes      :   |
+|           [SQL]               |            :          :   |
+|              |                |            :          :   |
+|              |                |            +......+   :   |
+|              v                |                   :   :   |
+| .-------------------------.   |                   v   :   |
+| +-------------------------+   |                .------+-. |
+| |        Database         |   |                +--------+ |
+| |       [Postgres]        |   |                | Events | |
+| |                         |   |                | [NATS] | |
+| | Users, sessions, and an |   |                '--------' |
+| |        audit log        |   |                           |
+| '-------------------------'   |                           |
+|                               |                           |
++-------------------------------+---------------------------+
+                                |
+                                ++
+                                 |
+                         Asks for balances
+                                 v
+                      +--------------------+
+                      |     Mainframe      |
+                      |                    |
+                      | Holds the accounts |
+                      +--------------------+
+
+                                                         +---------------------+
+                                                         | Legend              |
+                                                         | +-----------------+ |
+                                                         | | person          | |
+                                                         | +-----------------+ |
+                                                         | | container       | |
+                                                         | +-----------------+ |
+                                                         | | external system | |
+                                                         | +-----------------+ |
+                                                         | | system          | |
+                                                         | +-----------------+ |
+                                                         | | legacy          | |
+                                                         | +-----------------+ |
+                                                         +---------------------+

@@ -3,6 +3,7 @@
 
 mod activity;
 mod board;
+mod c4lib;
 mod chen;
 mod chronology;
 mod class;
@@ -352,9 +353,19 @@ impl Parse {
             for d in &mut lowering {
                 d.range = map.to_source(d.range);
             }
-            if let Diagram::Graph(chart) = &mut diagram {
-                for m in chart.nodes.iter_mut().flat_map(|n| n.mentions.iter_mut()) {
-                    *m = map.to_source(*m);
+            // A header, legend, or the like holds the graph.
+            let mut inner = &mut diagram;
+            while let Diagram::Decorated(d) = inner {
+                inner = &mut d.diagram;
+            }
+            if let Diagram::Graph(chart) = inner {
+                let ranges = (chart.nodes.iter_mut())
+                    .flat_map(|n| n.mentions.iter_mut())
+                    .chain(chart.edges.iter_mut().map(|e| &mut e.range))
+                    .chain(chart.subgraphs.iter_mut().map(|s| &mut s.range))
+                    .chain(chart.notes.iter_mut().map(|n| &mut n.range));
+                for r in ranges {
+                    *r = map.to_source(*r);
                 }
             }
         }
@@ -458,6 +469,32 @@ mod tests {
             let (s, e) = (usize::from(r.start()), usize::from(r.end()));
             assert!(e <= src.len() && s <= e, "{d:?}");
             assert!(s >= call && e <= call + "BAD(A)".len(), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn expanded_graphs_have_source_ranges() {
+        let body = "!define LINK(a, b) a --> b : a long label\nnode N {\n[A]\n}\n[B]\n\
+                    LINK(A, B)\nnote right of B : hi\n";
+        for legend in ["", "legend\nabout\nend legend\n"] {
+            let src = format!("@startuml\n{legend}{body}@enduml\n");
+            let (mut d, diagnostics) = parse(&src).lower();
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            while let Diagram::Decorated(inner) = d {
+                d = inner.diagram;
+            }
+            let Diagram::Graph(g) = d else {
+                panic!("expected a graph");
+            };
+            let text = |r: rowan::TextRange| src[std::ops::Range::<usize>::from(r)].trim();
+            assert_eq!(text(g.edges[0].range), "LINK(A, B)", "{legend}");
+            assert!(text(g.subgraphs[0].range).starts_with("node N"), "{legend}");
+            assert_eq!(text(g.notes[0].range), "note right of B : hi", "{legend}");
+            let b = g.nodes.iter().find(|n| n.id == "B").unwrap();
+            assert!(
+                b.mentions.iter().all(|&m| text(m).contains('B')),
+                "{legend}"
+            );
         }
     }
 

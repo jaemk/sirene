@@ -13,7 +13,7 @@ Evaluated: `!define NAME value` and `!define NAME(args) body`, `!definelong` ...
 `%chr`, `%ord`, `%mod`, `%dec2hex`, `%hex2dec`, `%newline`, `%n`, `%breakline`,
 `%variable_exists`, `%function_exists`). `%newline()`, `%n()`, and `%breakline()` are a line
 break inside the text around them (a written `\n`), never the end of a statement. Not evaluated, and still an error naming the directive:
-`!include` forms that read a file, the network, or a standard library (`<C4/C4_Container>`),
+`!include` forms that read a file, the network, or a standard library other than C4 (PPRE-5),
 `!import`, `!exec`, and `%getenv`, `%load_json`, `%date`, `%now`, and the other builtins that
 read the environment or the clock. Another `%name(...)` is an error in an expression, and in
 text a warning, kept as written. A `%name(...)` call in text is evaluated and reported whether
@@ -26,7 +26,9 @@ evaluated. A `@startdef` document draws nothing and has no diagnostics of its ow
 
 The parser reads the expanded text. Every diagnostic's range is in the source the user wrote: a
 problem on an expanded line is reported at the directive or call that produced it, and a line
-that came from the source keeps its own range. The syntax tree stays lossless over the source.
+that came from the source keeps its own range. So do the nodes, edges, subgraphs, and notes of a
+graph, which the editor and the language server select and rename by. The syntax tree stays
+lossless over the source.
 
 ## PPRE-3 Limits
 
@@ -58,10 +60,42 @@ to `$s` in place, so N appends cost the text they add. The fuzz targets cover th
 
 ## PPRE-4 Open questions
 
-- Open: real diagrams often `!include` a standard library (C4-PlantUML, AWS, Azure icons).
-  Evaluating `!define` does not draw them, and bundling the libraries is a separate decision.
+- Open: real diagrams also `!include` the icon libraries (AWS, Azure). Evaluating `!define` does
+  not draw them, and bundling them is a separate decision.
 - Resolved: `Parse::syntax` is the source's own tree. A document with directives also keeps the
   tree of its expanded text, which lowering reads, and a source map from expanded ranges to
   source ranges for diagnostics and node mentions. Drawing edits are refused on such a document.
   A document whose only preprocessor use is `%name(...)` calls in text that leave every line as
   written, with nothing to report (an unclosed `%f(`), has no expansion and stays editable.
+
+## PPRE-5 The C4 library
+
+`!include <C4/C4_Context>`, `C4_Container`, `C4_Component`, `C4_Deployment`, and `C4_Dynamic`, by
+that name or by the URL or path of the file (the last part of it, in any case, with or without
+`.puml`), read no file: the macros of C4-PlantUML
+(<https://github.com/plantuml-stdlib/C4-PlantUML>) are built in (`plantuml/c4lib.rs`), all of
+them whichever file is named. A call at the start of a line becomes the lines of a component
+diagram, so notes, links, `together`, and the layout work as in one, and a problem in them is
+reported at the call (PPRE-2).
+
+- `Person`, `System`, `Container`, and `Component`, with `Db`, `Queue`, and `_Ext`: a person,
+  rectangle, database, or queue in the library's colors, with its label in bold, `[technology]`
+  (`[type]` for people and systems) in italics, and its description, wrapped at 26 columns. The
+  kind is its stereotype, unless the document asks for a legend or hides stereotypes.
+- `Boundary` and the other boundaries, with a dashed border, and `Deployment_Node` and `Node`:
+  containers in the theme's colors.
+- `Rel`, `BiRel`, `RelIndex`, and their `_Back`, `_Neighbor`, `_Back_Neighbor`, and direction
+  forms: links. With `C4_Dynamic` each has a number, which `$index`, `Index()`, `LastIndex()`,
+  `SetIndex()`, `increment()`, and `setIndex()` change.
+- `Lay_*` and `Lay_Distance` are hidden links; `LAYOUT_LEFT_RIGHT`, `LAYOUT_LANDSCAPE`, and
+  `LAYOUT_TOP_DOWN` set the direction.
+- `SHOW_LEGEND`, `SHOW_FLOATING_LEGEND`, and `LAYOUT_WITH_LEGEND` add a legend of the kinds and
+  tags drawn, each in its colors, at the lower right.
+- `AddElementTag` and the other tag macros, `UpdateElementStyle`, `UpdateBoundaryStyle`,
+  `AddRelTag`, and `UpdateRelStyle` set colors and line styles, for the calls after them.
+
+Arguments are given by position or by name (`$tags="v2"`). Icons (`$sprite`), links (`$link`), and
+shapes (`$shape`) are not drawn, nor are the properties of `AddProperty`, which is a warning. In a
+document that includes the library, an `!include` of another file is a warning: it holds icons.
+`C4_Sequence` is not built in, so including it is an error. Tests: `plantuml/c4lib.rs`, and the
+`c4_library` fixture.

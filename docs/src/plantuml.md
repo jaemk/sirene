@@ -29,6 +29,7 @@ deleting elements and links; other PlantUML kinds are read-only there. Only the 
 | Class and object | `@startuml` with `class`, `interface`, `enum`, `object`, `map` |
 | State | `@startuml` with `state`, `[*]` |
 | Use case, component, and deployment | `@startuml` with `usecase`, `(Name)`, `component`, `[Name]`, `node`, `cloud`, ... |
+| C4 | `@startuml` with `!include <C4/C4_Container>` or another file of the library |
 | Timing | `@startuml` with `robust`, `concise`, `clock`, `binary`, `analog` |
 | Network | `nwdiag { ... }` in `@startuml` or `@startnwdiag` |
 | Mindmap and WBS | `@startmindmap`, `@startwbs` |
@@ -167,6 +168,34 @@ Web --> Worker #line:red;line.dashed;text:red : retries
 @enduml
 ```
 
+## C4 diagrams
+
+The macros of [C4-PlantUML](https://github.com/plantuml-stdlib/C4-PlantUML) are built in. Include
+the library as usual, by name (`!include <C4/C4_Container>`) or by its URL; nothing is downloaded.
+`C4_Context`, `C4_Container`, `C4_Component`, `C4_Deployment`, and `C4_Dynamic`, whose relations are
+numbered, are read; `C4_Sequence` is not.
+
+```plantuml
+@startuml
+!include <C4/C4_Container>
+Person(customer, "Customer", "Has an account")
+System_Boundary(bank, "Banking") {
+  Container(web, "Web app", "Rust", "Serves the pages")
+  ContainerDb(db, "Database", "Postgres", "Accounts and payments")
+}
+System_Ext(mail, "Mail service")
+Rel(customer, web, "Uses", "HTTPS")
+Rel(web, db, "Reads and writes")
+Rel_R(web, mail, "Sends mail")
+SHOW_LEGEND()
+@enduml
+```
+
+Elements, boundaries, deployment nodes, relations with a direction, `Lay_*`, `LAYOUT_*`, the legend,
+and the tag and style macros (`AddElementTag`, `UpdateRelStyle`, ...) are drawn. Icons (`$sprite`),
+links (`$link`), and properties (`AddProperty`) are left out. For C4 in Mermaid, see
+[C4 diagrams](c4.md).
+
 ## Gantt charts and mindmaps
 
 `[Task] is colored in Lavender/LightBlue` sets a bar's fill and outline.
@@ -249,7 +278,8 @@ colors the row.
 The text of the other diagrams (labels, messages, class members, notes, titles) reads the same
 markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents. Bold,
 italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
-monospace, size, and background are read and dropped. `<U+2713>` and `<:1f600:>` are characters.
+monospace, size, and background are read and dropped. `[[url text]]` shows its text, and is not a
+link in the output. `<U+2713>` and `<:1f600:>` are characters.
 Icons (`<&key>`), sprites (`<$name>`), named emoji, and `<img:...>` are left out with a warning.
 
 ```plantuml
@@ -384,7 +414,7 @@ diagram.
 Syntax a kind does not read is an error on its line; a construct that is read but not drawn
 (an `autonumber` format, an unknown attribute, `manual time-axis`) is a warning.
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
-errors, since sirene reads no other files, and so are the `%` builtins that read the environment
+errors, since sirene reads no other files (but see [C4 diagrams](#c4-diagrams)), and so are the `%` builtins that read the environment
 (`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, ...) are warnings and skipped, and
 `!pragma` is skipped. A second `@start` block in a file is a warning. Blocks (packages, containers, `if`,
 `while`, partitions, Salt grids, ...) nest at most 64 deep: a deeper block is left out through its
@@ -393,6 +423,6 @@ closer, with one error, and the rest is drawn.
 ## Not drawn
 
 Any other `@start` word is an error naming the kind. So is the older activity syntax
-(`(*) --> "First"`); use `start` and `:action;`. The standard libraries
-(`!include <C4/C4_Container>`) are not available, so the macros they define are not either. The
-layouts are sirene's, not PlantUML's.
+(`(*) --> "First"`); use `start` and `:action;`. The standard libraries other than
+[C4](#c4-diagrams) (`!include <awslib/AWSCommon>`) are not available, so the macros they define are
+not either. The layouts are sirene's, not PlantUML's.

@@ -699,6 +699,18 @@ fn renames() {
         "flowchart LR\n  x --> a-a-a\n  style a-a-a fill:#f00\n"
     );
 
+    // In a document with preprocessor lines, under a legend.
+    assert_eq!(
+        renamed(
+            "@startuml\n!$who = \"the long name of the team\"\nlegend\nabout $who\nend legend\n\
+             [|api] #pink\napi --> [db] : $who\n@enduml\n",
+            "web"
+        )
+        .unwrap(),
+        "@startuml\n!$who = \"the long name of the team\"\nlegend\nabout $who\nend legend\n\
+         [web] #pink\nweb --> [db] : $who\n@enduml\n"
+    );
+
     let (src, offset) = at_cursor("flowchart LR\n  |A[one A] --> B\n");
     assert_eq!(renamable(&src, offset, None), Some(offset..offset + 1));
     assert_eq!(renamable(&src, 3, None), None);

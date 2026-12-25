@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - PlantUML sequence `box` groups nest: a `box` inside another is drawn inside it (`sequence::Group::parent`); it was a warning, and its participants stayed in the outer one.
 - PlantUML `<<junction>>` states are drawn as a filled circle; they were plain states with a warning.
+- C4-PlantUML diagrams are drawn: `!include <C4/C4_Container>`, and the context, component, deployment, and dynamic files, by name or by URL. The macros are built in, so nothing is downloaded. The include was an error.
 - PlantUML table cells and rows have colors: `|<#pink> a | b |` and `<#pink>|a|b|`. The color was drawn as text.
 - Mermaid links are links in SVG output, with their tooltip and target: `click` in flowcharts, class, state, and Gantt diagrams, and `link` in class diagrams. Only relative, `http`, `https`, `mailto`, and `tel` URLs are written; any other is a warning. In state and Gantt diagrams `click` was a warning.
 - `sirene-core`: `scene::Scene::links`, `scene::Link`, and `gantt::Task::link`.
@@ -38,6 +39,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - PlantUML text over a `<back:yellow>` is black or white, whichever reads on it; in the dark theme it was light on light.
 - The text of a PlantUML `person` no longer touches its head.
+- Names in a PlantUML document with both preprocessor lines and a `header`, `footer`, `caption`, or `legend` could crash the language server and the editor on rename, hover, and the outline, and in one with preprocessor lines a click on a link of the drawing selected the wrong line.
+- A PlantUML link in text (`see [[https://example.com the docs]]`) shows its text, or its URL when it has none. The brackets and URL were drawn.
 - Titles and labels with several lines are drawn on several lines, each centered: the title of every kind, titles of subgraphs, clusters, packages, and composite states, and in PlantUML (`\n`) `box` titles, frame labels, `==` separators, delays, class members, map cells, Gantt names, and timing states. In Mermaid sequence diagrams `<br>` breaks the lines of `box` titles, block labels, and `else`. Their lines were joined by a space, or the `\n` or `<br>` was drawn.
 - A frontmatter `title` over several lines, or in a `|` or `>` block, is read whole.
 - A sequence diagram narrower than its title is centered under it.

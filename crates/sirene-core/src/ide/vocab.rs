@@ -852,7 +852,10 @@ pub(super) const PLANTUML_DIRECTIVES: &[Word] = &[
     ),
     ("endprocedure", "Ends a `!procedure`"),
     ("return", "Returns a function's value: `!return $x + 1`"),
-    ("include", "Includes a file: `!include other.puml`"),
+    (
+        "include",
+        "Includes the C4 library, `!include <C4/C4_Container>`, or a `@startdef` block, `!include !ID`",
+    ),
     ("includedef", "Includes only a file's definitions"),
     ("theme", "A theme: `!theme plain`"),
 ];
