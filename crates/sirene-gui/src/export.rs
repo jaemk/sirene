@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use sirene_core::{Error, Result};
 
-use gpui::{ClipboardItem, Context, Image, ImageFormat, Task, Window};
+use gpui::{App, ClipboardItem, Context, Image, ImageFormat, Task, Window};
 use sirene_core::scene::font::Font;
 use sirene_core::scene::png::{self, FontMetrics, Quality};
 use sirene_core::scene::{self, Approx, Theme};
 
 use crate::document::Document;
+use crate::settings::{self, ExportTheme};
 use crate::viewer::Viewer;
 use crate::{CopyImage, ExportPng, ExportSvg};
 
@@ -94,13 +95,14 @@ fn outcome(done: String, missing: &[char]) -> String {
     format!("{done}; no installed font has {chars}")
 }
 
-/// Writes `doc`'s diagram to `path` in `format`, at fine quality for PNG. A path that is the
+/// Writes `doc`'s diagram to `path` in `format`, at `quality` for PNG. A path that is the
 /// document's own file is refused, so an export never replaces the diagram's source.
 /// Gives the characters no font has.
 fn export_file(
     doc: &Document,
     format: Format,
     theme: &Theme,
+    quality: Quality,
     font: Option<&str>,
     path: &Path,
 ) -> Result<Vec<char>> {
@@ -114,7 +116,7 @@ fn export_file(
             path.display()
         )));
     }
-    let (bytes, missing) = format.render_with_font(doc, theme, Quality::Fine, font)?;
+    let (bytes, missing) = format.render_with_font(doc, theme, quality, font)?;
     crate::document::write_atomic(path, &bytes)
         .map_err(|e| Error::with_source(format!("cannot write {}", path.display()), e))?;
     Ok(missing)
@@ -139,13 +141,24 @@ impl Viewer {
         format!("{stem}.{}", format.extension())
     }
 
+    /// The theme of exports and copied images: the window's, or the one chosen for them.
+    fn export_theme(&self, cx: &App) -> Theme {
+        let dark = match settings::config(cx).export_theme {
+            ExportTheme::Window => self.dark,
+            ExportTheme::Light => false,
+            ExportTheme::Dark => true,
+        };
+        self.theme_in(dark)
+    }
+
     /// Writes the drawing to `path`, reporting the outcome in the status bar.
     pub fn export_to(&mut self, format: Format, path: &Path, cx: &mut Context<Self>) -> bool {
         let written = export_file(
             &self.doc,
             format,
-            &self.theme(),
-            self.diagram_font.family.as_deref(),
+            &self.export_theme(cx),
+            settings::config(cx).png_quality,
+            self.diagram_font().family.as_deref(),
             path,
         );
         let ok = written.is_ok();
@@ -214,9 +227,9 @@ impl Viewer {
         self.notice = Some(
             match Format::Png.render_with_font(
                 &self.doc,
-                &self.theme(),
+                &self.export_theme(cx),
                 Quality::Normal,
-                self.diagram_font.family.as_deref(),
+                self.diagram_font().family.as_deref(),
             ) {
                 Ok((bytes, missing)) => {
                     log::debug!("copied a {} byte PNG", bytes.len());
@@ -249,7 +262,9 @@ mod tests {
         let path = dir.path().join("a.mmd");
         std::fs::write(&path, "flowchart LR\nA --> B\n").unwrap();
         let doc = Document::open(&path);
-        let err = export_file(&doc, Format::Svg, &Theme::LIGHT, None, &path).unwrap_err();
+        let export =
+            |path| export_file(&doc, Format::Svg, &Theme::LIGHT, Quality::Fine, None, path);
+        let err = export(&path).unwrap_err();
         assert_eq!(
             err.report(),
             format!(
@@ -262,7 +277,7 @@ mod tests {
             "flowchart LR\nA --> B\n"
         );
         let svg = dir.path().join("a.svg");
-        export_file(&doc, Format::Svg, &Theme::LIGHT, None, &svg).unwrap();
+        export(&svg).unwrap();
         assert!(std::fs::read_to_string(&svg).unwrap().starts_with("<svg"));
     }
 }

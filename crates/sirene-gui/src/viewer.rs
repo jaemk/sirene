@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::base::input::{Diagnostic, DiagnosticSeverity};
 use gpui::component::input::{
-    self as text, Editor, EditorState, Escape, Input, InputEvent, Position, RopeExt,
+    self as text, Editor, EditorState, Escape, Input, InputEvent, Position, RopeExt, TabSize,
 };
 use gpui::component::menu::{AppMenuBar, ContextMenuExt};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
@@ -21,13 +21,12 @@ use sirene_core::scene::{Scene, Theme};
 
 use crate::document::{Disk, Document};
 use crate::drawing::{Drag, Item, LabelEdit};
-use crate::fonts::FontPanel;
 use crate::paint::{self, Metrics, Placement};
-use crate::settings::{self, FontChoice, Settings};
+use crate::settings::{self, Config, FontChoice, Scroll, Settings};
 use crate::styles::StylePanel;
 use crate::{
     About, ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload,
-    Save, SaveAs, SelectAll, ToggleFonts, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
+    Save, SaveAs, SelectAll, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -64,11 +63,8 @@ pub struct Viewer {
     /// The styles panel beside the drawing, and whether it is shown (WYSIWY-17).
     pub styles: Entity<StylePanel>,
     pub show_styles: bool,
-    /// The fonts panel, built when first shown (GUISHE-14).
-    pub fonts: Option<Entity<FontPanel>>,
-    pub show_fonts: bool,
-    /// The drawing's font, as the settings last had it.
-    pub(crate) diagram_font: FontChoice,
+    /// The settings, as last applied to the window.
+    config: Config,
     /// Drawing changes as (before, after) texts, for Undo and Redo (WYSIWY-13).
     pub(crate) history: Vec<(String, String)>,
     pub(crate) future: Vec<(String, String)>,
@@ -133,9 +129,28 @@ fn is_dark(a: WindowAppearance) -> bool {
 
 /// Whether `window` draws dark: the Appearance setting, or the system's appearance.
 fn effective_dark(window: &Window, cx: &App) -> bool {
-    settings::get(cx)
+    settings::config(cx)
         .appearance
         .is_dark(is_dark(window.appearance()))
+}
+
+/// Sets what the settings say of the source pane, other than its font (GUISHE-10).
+fn configure(
+    source: &mut EditorState,
+    config: &Config,
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
+    source.set_line_number(config.line_numbers, window, cx);
+    source.set_soft_wrap(config.wrap, window, cx);
+    let tab_size = config.tab_size;
+    source.set_tab_size(
+        TabSize {
+            tab_size,
+            hard_tabs: false,
+        },
+        cx,
+    );
 }
 
 impl Viewer {
@@ -147,6 +162,7 @@ impl Viewer {
             let mut state = EditorState::new(window, cx).default_value(text);
             state.set_highlighter_factory(highlighter, cx);
             crate::assist::install(&mut state, lang);
+            configure(&mut state, &settings::config(cx).clone(), window, cx);
             state
         });
         let edits = cx.subscribe_in(&source, window, |v, _, e: &InputEvent, window, cx| {
@@ -157,17 +173,13 @@ impl Viewer {
         let appearance = cx.observe_window_appearance(window, |v, window, cx| {
             v.set_dark(effective_dark(window, cx), cx);
         });
-        // The Appearance setting, and the pane, follow the app's settings (GUISHE-10).
+        // The window follows the app's settings (GUISHE-10).
         let chosen = cx.observe_global_in::<Settings>(window, |v, window, cx| {
-            v.set_dark(effective_dark(window, cx), cx);
-            let font = &settings::get(cx).diagram_font;
-            if v.diagram_font != *font {
-                v.diagram_font = font.clone();
-                v.scene = None;
+            if v.config != *settings::config(cx) {
+                v.set_config(settings::config(cx).clone(), window, cx);
             }
-            cx.notify();
             // Open Recent changed: rebuild the window's menus.
-            let recent = &settings::get(cx).recent;
+            let recent = &settings::state(cx).recent;
             if let Some(bar) = &v.menu_bar
                 && v.menu_recent != *recent
             {
@@ -196,7 +208,7 @@ impl Viewer {
         source.update(cx, |s, cx| s.focus(window, cx));
         let dark = effective_dark(window, cx);
         KitTheme::change(theme_mode(dark), Some(window), cx);
-        let remembered = settings::get(cx);
+        let remembered = settings::state(cx);
         let show_source = remembered.show_source;
         // A pane remembered from a wider window still leaves room for the drawing.
         let source_width = settings::source_width_in(
@@ -205,7 +217,7 @@ impl Viewer {
         );
         let panes = cx.new(|_| ResizableState::default());
         let menu_bar = crate::IN_WINDOW_MENUS.then(|| AppMenuBar::new(cx));
-        let menu_recent = settings::get(cx).recent.clone();
+        let menu_recent = settings::state(cx).recent.clone();
         let me = cx.entity().downgrade();
         let styles = cx.new(|cx| StylePanel::new(me, window, cx));
         let mut viewer = Self {
@@ -223,9 +235,7 @@ impl Viewer {
             menu_subgraph: None,
             styles,
             show_styles: false,
-            fonts: None,
-            show_fonts: false,
-            diagram_font: settings::get(cx).diagram_font.clone(),
+            config: settings::config(cx).clone(),
             history: Vec::new(),
             future: Vec::new(),
             fit_pending: true,
@@ -409,23 +419,46 @@ impl Viewer {
         }
     }
 
+    /// Applies changed settings: the colors, the drawing's font, and the source pane.
+    fn set_config(&mut self, config: Config, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_dark(effective_dark(window, cx), cx);
+        if self.config.diagram_font != config.diagram_font {
+            self.scene = None;
+        }
+        self.source
+            .update(cx, |s, cx| configure(s, &config, window, cx));
+        self.config = config;
+        cx.notify();
+    }
+
+    /// The font chosen for the drawing and its exports.
+    pub(crate) fn diagram_font(&self) -> &FontChoice {
+        &self.config.diagram_font
+    }
+
     /// The colors drawn with, at the default text size.
     fn colors(&self) -> Theme {
         if self.dark { Theme::DARK } else { Theme::LIGHT }
     }
 
-    /// The theme of the drawing and its exports, at the chosen text size.
+    /// The theme of the drawing, at the chosen text size.
     pub fn theme(&self) -> Theme {
-        match self.diagram_font.size {
-            Some(size) => self.colors().with_font_size(size),
-            None => self.colors(),
+        self.theme_in(self.dark)
+    }
+
+    /// The light or dark theme at the chosen text size.
+    pub(crate) fn theme_in(&self, dark: bool) -> Theme {
+        let theme = if dark { Theme::DARK } else { Theme::LIGHT };
+        match self.diagram_font().size {
+            Some(size) => theme.with_font_size(size),
+            None => theme,
         }
     }
 
     /// The font the drawing's text is measured and painted in.
     fn drawing_font(&self, window: &Window) -> gpui::Font {
         let mut font = window.text_style().font();
-        if let Some(family) = &self.diagram_font.family {
+        if let Some(family) = &self.diagram_font().family {
             font.family = family.clone().into();
         }
         font
@@ -553,7 +586,8 @@ impl Viewer {
     fn toggle_source(&mut self, _: &ToggleSource, window: &mut Window, cx: &mut Context<Self>) {
         self.show_source = !self.show_source;
         let shown = self.show_source;
-        settings::update(cx, |s| s.show_source = shown);
+        settings::remember(cx, |s| s.show_source = shown);
+        settings::save(cx);
         if self.show_source {
             self.source.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -581,21 +615,7 @@ impl Viewer {
 
     /// Shows the version, license, and home page in a dialog (GUISHE-15).
     fn about(&mut self, _: &About, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, detail) = crate::about();
-        let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &["OK"], cx);
-        // The only answer is OK.
-        cx.spawn(async move |_, _| {
-            let _ = answer.await;
-        })
-        .detach();
-    }
-
-    fn toggle_fonts(&mut self, _: &ToggleFonts, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_fonts = !self.show_fonts;
-        if self.show_fonts && self.fonts.is_none() {
-            self.fonts = Some(cx.new(|cx| FontPanel::new(window, cx)));
-        }
-        cx.notify();
+        crate::show_about(window, cx);
     }
 
     /// Saves to the file, asking for one first when there is none, and asking before replacing
@@ -871,7 +891,8 @@ impl Viewer {
 
     fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let delta = e.delta.pixel_delta(px(20.0));
-        if e.modifiers.secondary(cx) {
+        let zooms = settings::config(cx).scroll == Scroll::Zoom;
+        if e.modifiers.secondary(cx) != zooms {
             let factor = (-f32::from(delta.y) / 200.0).exp();
             self.set_zoom(self.zoom * factor, cx);
         } else {
@@ -1018,7 +1039,7 @@ impl Render for Viewer {
         let menu_viewer = this.clone();
         let font = window.text_style().font();
         let drawing_font = self.drawing_font(window);
-        let editor_font = settings::get(cx).editor_font.clone();
+        let editor_font = settings::config(cx).editor_font.clone();
         // The window's own lines are the kit theme's, not the diagram's.
         let rule = cx.theme().border;
         let accent = paint::color(theme.accent);
@@ -1141,35 +1162,21 @@ impl Render for Viewer {
                     ),
             )
             .child(
-                resizable_panel().child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .size_full()
-                        .child(drawing)
-                        .when(self.show_styles, |d| {
-                            d.child(
-                                div()
-                                    .id("styles-pane")
-                                    .w(px(STYLES_WIDTH))
-                                    .h_full()
-                                    .flex_none()
-                                    .border_l_1()
-                                    .border_color(rule)
-                                    .child(self.styles.clone()),
-                            )
-                        })
-                        .children(self.fonts.clone().filter(|_| self.show_fonts).map(|fonts| {
+                resizable_panel().child(div().flex().flex_row().size_full().child(drawing).when(
+                    self.show_styles,
+                    |d| {
+                        d.child(
                             div()
-                                .id("fonts-pane")
+                                .id("styles-pane")
                                 .w(px(STYLES_WIDTH))
                                 .h_full()
                                 .flex_none()
                                 .border_l_1()
                                 .border_color(rule)
-                                .child(fonts)
-                        })),
-                ),
+                                .child(self.styles.clone()),
+                        )
+                    },
+                )),
             );
         let body = div().flex().flex_row().flex_1().min_h_0().w_full();
         div()
@@ -1186,7 +1193,6 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reload))
             .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_styles))
-            .on_action(cx.listener(Self::toggle_fonts))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(Self::next_diagram))
             .on_action(cx.listener(Self::previous_diagram))

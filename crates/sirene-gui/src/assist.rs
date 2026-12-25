@@ -90,9 +90,10 @@ impl CompletionProvider for Assist {
             .spawn(async move { Ok(CompletionResponse::Array(items(&text, offset, lang))) })
     }
 
-    fn is_completion_trigger(&self, _offset: usize, new_text: &str, _cx: &mut App) -> bool {
+    fn is_completion_trigger(&self, _offset: usize, new_text: &str, cx: &mut App) -> bool {
         let mut chars = new_text.chars();
-        matches!((chars.next(), chars.next()), (Some(c), None) if is_trigger(c))
+        crate::settings::config(cx).completion
+            && matches!((chars.next(), chars.next()), (Some(c), None) if is_trigger(c))
     }
 }
 

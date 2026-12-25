@@ -6,6 +6,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A Settings window (sirene > Settings..., secondary-,) that edits the settings file: the appearance, fonts, and text sizes, and the new settings below. It shows the file's path and the lines it cannot use, and opens the file in a text editor.
+- Settings for the source pane (`line_numbers`, `wrap`, `tab_size`, `completion`), for scrolling to zoom (`scroll`), and for the colors of exports and copied images (`export_theme`) and the quality of exported PNGs (`png_quality`).
+- The settings file can have comments, and an edit to it is applied to open windows.
+
+### Changed
+
+- Saving a setting changes only its line in the settings file. The whole file was rewritten, which dropped comments and unknown keys.
+- The window size, the source pane's width, and the recent files are in a `state` file (`~/.local/state/sirene/state` on Linux, beside `settings` elsewhere). They move there from `settings` by themselves.
+- The Settings window replaces the fonts panel (View > Show or Hide Fonts).
+
+### Fixed
+
+- A new document opened with secondary-n is placed below and right of the window it was opened from; it could be over another window, or centered.
+- Several running sirenes keep each other's recent files; the last one to save replaced the others'.
+
 ## [0.13.0] - 2026-12-25
 
 ### Added

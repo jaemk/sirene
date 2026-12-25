@@ -2,8 +2,9 @@
 
 `sirene FILE` opens a window with the source on the left and a live drawing on the right.
 Secondary below is Cmd on macOS and Ctrl elsewhere. Every action is also in the menus: the menu
-bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all. Help
-opens these docs or the issue tracker, and sirene > About sirene shows the version.
+bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all, and
+sirene > Settings... (secondary-,) changes the [settings](settings.md). Help opens these docs or the
+issue tracker, and sirene > About sirene shows the version.
 
 ## Source and drawing
 
@@ -11,7 +12,7 @@ opens these docs or the issue tracker, and sirene > About sirene shows the versi
 - Every change to the source redraws the diagram. Errors and warnings are underlined in the
   source and the first one is shown in the status bar (red for an error, yellow for a warning),
   with the zoom. Click it to put the cursor there.
-- The source pane completes as you type (ctrl-space asks): diagram headers, keywords, the names
+- The source pane completes as you type, or when asked with ctrl-space: diagram headers, keywords, the names
   the diagram defines, shapes, `classDef` names, themes, DOT attributes and values, PlantUML
   directives and settings, colors, and TeX commands in formulas. Hovering a word describes it,
   and secondary-click on a name (or Go to Definition in the right-click menu) jumps to its first
@@ -115,7 +116,7 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 ## Moving around
 
 - Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further.
-- Secondary-scroll zooms. Secondary-= and secondary-- zoom in and out, secondary-0 is 100%,
+- Secondary-scroll zooms ([Settings](settings.md) can swap the two). Secondary-= and secondary-- zoom in and out, secondary-0 is 100%,
   secondary-9 fits the window, secondary-8 fits the selection.
 - Tab and shift-tab step through the nodes in source order: participants, mindmap nodes,
   timeline periods, and chart items too.
@@ -153,6 +154,8 @@ into that block; the rest of the file is not touched. Save writes the whole file
 - File > Export as PNG (secondary-shift-e) and Export as SVG write the drawing in the window's
   colors, as `sirene png` and `sirene svg` would.
 - Secondary-shift-c copies the drawing to the clipboard as a PNG.
+- The Export page of [Settings](settings.md) sets light or dark colors for both, whatever the
+  window's, and the detail of PNG files.
 
 ## Appearance
 
@@ -161,7 +164,7 @@ for every window. See [Settings](settings.md).
 
 ## Fonts
 
-View > Show or Hide Fonts opens a panel with a searchable list of installed families and a text
-size, for the source pane and for the diagram. The diagram's font also applies to exports and
-copied images. An exported SVG only names the family, so its viewer needs it installed. See
-[Settings](settings.md).
+The Editor and Diagram pages of [Settings](settings.md) have a searchable list of installed
+families and a text size, for the source pane and for the drawing. The diagram's font also applies
+to exports and copied images. An exported SVG only names the family, so its viewer needs it
+installed.

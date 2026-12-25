@@ -20,7 +20,7 @@ placed in a frame 16px in from each edge of the drawing area, and below the shap
 is shown (WYSIWY-15): centered when it fits, and at the frame's top left when it does not. Fit
 Window and the fit on opening (GUISHE-8) fit the frame. The window's own lines (pane and bar
 borders) are in the GPUI Kit theme's border color. Scrolling pans; scrolling with the secondary
-modifier zooms. Zoom is clamped to 10%-800%. The window title is the file name, or `Untitled`.
+modifier zooms, and the `scroll` setting swaps the two (GUISHE-10). Zoom is clamped to 10%-800%. The window title is the file name, or `Untitled`.
 Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/src/window_tests/shape_bar.rs`.
 
 ## GUISHE-3 Documents and reload
@@ -53,6 +53,7 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | SaveAs | secondary-shift-s | save to a chosen path (WYSIWY-4) |
 | CloseWindow | secondary-w | close the window (WYSIWY-6) |
 | Quit | secondary-q | quit (WYSIWY-6) |
+| OpenSettings | secondary-, | show the Settings window (GUISHE-16) |
 | ToggleSource | secondary-e | show or hide the source pane (WYSIWY-1) |
 | ToggleStyles | secondary-i | show or hide the styles panel (WYSIWY-17) |
 | NextDiagram | secondary-shift-] (bound as ctrl-} on Linux and FreeBSD, which report the symbol shift types) | a Markdown file's next diagram block (WYSIWY-20) |
@@ -131,30 +132,57 @@ While a label is being edited these keys go to its field. Tests:
 ExportPng and ExportSvg ask for a path (in the document's directory; for Untitled, the working
 directory, or the home directory when that is the filesystem root, as for an app started from
 Finder; named after the document with `.png` or `.svg`, else `diagram`) and write the drawing
-there in the window's theme: PNG as `sirene png` writes it at fine quality (DISPLA-12), SVG as
-`sirene svg` does. A path that is the document's own file is refused (`cannot export to PATH:
-it is the diagram's own file`) and left as it was. CopyImage puts the drawing on the clipboard as a PNG at normal quality.
+there in the window's theme, or the one the `export_theme` setting names: PNG as `sirene png` writes
+it (DISPLA-12) at the quality of the `png_quality` setting, SVG as `sirene svg` does. A path that is the document's own file is refused (`cannot export to PATH:
+it is the diagram's own file`) and left as it was. CopyImage puts the drawing, in the same theme, on the clipboard as a PNG at normal quality.
 The status bar shows `exported PATH`, `copied the drawing as an image`, or the error (`cannot
 write PATH: REASON`) until the document next changes; a cancelled dialog changes nothing. For a
 PNG with characters no font has, `; no installed font has U+XXXX, ...` follows (up to 8). Tests:
-`crates/sirene-gui/src/window_tests/export.rs`.
+`crates/sirene-gui/src/window_tests/export.rs`, and `exports_use_the_chosen_colors_and_quality` in
+`crates/sirene-gui/src/window_tests/preferences.rs`.
 
 ## GUISHE-10 Settings and recent files
 
-`sirene_gui::run` keeps settings in `settings` under `SIRENE_CONFIG_DIR`, else the platform's
-configuration directory (`~/Library/Application Support/sirene` on macOS, `%APPDATA%\sirene` on
-Windows, `$XDG_CONFIG_HOME/sirene` or `~/.config/sirene` elsewhere), as `key = value` lines:
-`appearance` (`system`, `light`, `dark`), `editor_font`, `editor_font_size`, `diagram_font`,
-`diagram_font_size` (GUISHE-14), `window` (`WxH`), `source` (`shown`, `hidden`),
-`source_width`, and up to 10 `recent` paths, most recent first. A missing or unreadable file gives
-the defaults; unknown keys and bad values are skipped; a file that cannot be written is skipped.
-A save writes to a unique temporary file beside it and renames it over the file, so a crash never
-leaves it half written and simultaneous saves do not share a temporary file. A symlinked settings
-file stays a symlink: its target is written, keeping its permissions; a dangling symlink is not
-replaced.
-The Appearance, the fonts, Clear Recent, and showing or hiding the source pane are saved at once; the window
-size and pane width when a window closes and on Quit. Without `run` (as in tests), settings are
-kept in memory only.
+`sirene_gui::run` keeps what the user chose in `settings`, and what the app remembers by itself in
+`state`, both as `key = value` lines. Both are under `SIRENE_CONFIG_DIR` when it is set, else in
+`~/Library/Application Support/sirene` on macOS and `%APPDATA%\sirene` on Windows. Elsewhere
+`settings` is in `$XDG_CONFIG_HOME/sirene` or `~/.config/sirene`, and `state` in
+`$XDG_STATE_HOME/sirene` or `~/.local/state/sirene`.
+
+The keys of `settings`:
+
+| Key | Values | Default |
+|-----|--------|---------|
+| `appearance` | `system`, `light`, `dark` (GUISHE-6) | `system` |
+| `scroll` | `pan`, `zoom` (GUISHE-2) | `pan` |
+| `editor_font`, `diagram_font` | a font family (GUISHE-14) | none |
+| `editor_font_size`, `diagram_font_size` | 6 to 72 (GUISHE-14) | 13, 14 |
+| `line_numbers`, `wrap`, `completion` | `on`, `off`: the source pane's line numbers, wrapping, and completion while typing (LSP-7) | `on` |
+| `tab_size` | 1 to 8 | 2 |
+| `export_theme` | `window`, `light`, `dark` (GUISHE-9) | `window` |
+| `png_quality` | `draft`, `normal`, `fine` (GUISHE-9) | `fine` |
+
+Blank lines and lines starting with `#` are skipped. A line without `=`, an unknown key, and a bad
+value are skipped and reported as `line N: WHAT` (GUISHE-16); the last good line of a key counts. A
+setting at its default has no line. A save reads the file again, changes, adds, or removes the
+lines of the settings that changed, and leaves every other line as it is, so comments, unknown
+keys, and another program's changes stay; with nothing changed nothing is written. While the app
+runs the file is read every second, and a change made to it is applied to open windows; a file that
+is missing or cannot be read then changes nothing. A file that cannot be read at launch gives the
+defaults, is reported, and is never written.
+
+The keys of `state` are `window` (`WxH`), `source` (`shown`, `hidden`), `source_width`, and up to 10
+`recent` paths, most recent first; unknown keys and bad values are skipped. Versions up to 0.13 had
+them in `settings`: they are read from there when there is no `state`, and move to it on the next
+save. A recent file is added to the list as `state` has it then, so that several running sirenes
+keep each other's.
+
+A save writes to a unique temporary file beside the file and renames it over it, so a crash never
+leaves it half written and simultaneous saves do not share a temporary file. A symlinked file stays
+a symlink: its target is written, keeping its permissions; a dangling symlink is not replaced.
+Settings, Clear Recent, and showing or hiding the source pane are saved at once; the window size and
+pane width when a window closes and on Quit. Without `run` (as in tests), all of it is kept in
+memory only.
 
 Opening a file (from the command line, Open, Open Recent, or the platform), showing one in a blank
 window, and Save As put its resolved path first in File > Open Recent, once. Open Recent opens the
@@ -166,7 +194,8 @@ the unit tests in `settings.rs`.
 New windows open at the last window size (1200x760 at first), shrunk to fit the usable area of
 the active window's display (else the primary display's), and with the source pane shown or
 hidden as it last was. The first window is centered; later ones open 28px right of and below the
-active window, or centered when that would leave its display. Tests: `new_windows_cascade` in
+active window (the newest when the Settings window is active), or centered when that would leave
+its display. Tests: `new_windows_cascade` in
 `crates/sirene-gui/src/window_tests/shell.rs`. The divider between the source pane and the drawing can be dragged; the
 pane is 480px wide at first, at least 160px, keeps its width when the window is resized, and new
 windows use the width it was last dragged to, narrowed (to no less than 160px) when that would
@@ -204,18 +233,34 @@ PlantUML statements and TeX. Link and label text is plain. The language is the d
 
 ## GUISHE-14 Fonts
 
-View > Show or Hide Fonts toggles a panel beside the drawing with a searchable list of the
-installed families, headed by `Default`, and a text size for the source pane and for the diagram.
-`-` and `+` step a size by 1px within 6 to 72, and Reset restores the default. The diagram's font
+The Settings window (GUISHE-16) has a searchable list of the installed families, headed by
+`Default`, and a text size of 6 to 72px for the source pane and for the diagram. The diagram's font
 and size apply to the drawing, its exports, and CopyImage (DISPLA-13), and leave the shape bar's
-icons alone. A saved family that is not installed makes export and copy errors. Changes apply to
-every window and are saved at once. Tests: `crates/sirene-gui/src/window_tests/fonts.rs`.
+icons alone. A saved family that is not installed makes export and copy errors. Tests:
+`text_sizes_are_applied` and `exports_use_the_diagram_font` in
+`crates/sirene-gui/src/window_tests/preferences.rs`.
 
 ## GUISHE-15 About and Help
 
 The sirene menu starts with About sirene, which shows a dialog over the window titled
 `sirene VERSION`, with short lines (the dialog does not wrap on Linux) saying what it is, the
-license, and the repository URL, and an OK button. On macOS it then has Hide sirene, Hide Others, and Show All. The Help menu opens in the
+license, and the repository URL, and an OK button. Settings... follows (GUISHE-16), and on macOS Hide sirene, Hide Others, and Show All. The Help menu opens in the
 browser: sirene Documentation (`https://jaemk.github.io/sirene/`), Keys (its
 `guide/keys.html`), and Report an Issue (`https://github.com/jaemk/sirene/issues`). Tests:
 `about_and_help` in `crates/sirene-gui/src/window_tests/shell.rs`.
+
+## GUISHE-16 Settings window
+
+sirene > Settings... opens a window with a control for every key of the settings file (GUISHE-10),
+on four pages: General (appearance, scrolling), Editor (font, text size, line numbers, wrapping, tab
+size, completion while typing), Diagram (font, text size), and Export (colors, PNG quality). It is
+built on GPUI Kit's settings view, which has a search and, on a page with a setting changed from
+its default, a button that resets the page. A change applies to every window and is saved at once.
+
+Below the pages are the settings file's path, up to 3 of the problems found in it with the number of
+others, an error saving it, and Open Settings File. That opens the file with the system's program
+for it, first writing one with every key and what it takes in comments when there is none.
+
+There is one Settings window: opening it again brings it forward. Escape and the Close Window key
+close it, and it closes with the last diagram window, so the app quits then as in GUISHE-1. Tests:
+`crates/sirene-gui/src/window_tests/preferences.rs`.

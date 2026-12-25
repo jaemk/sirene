@@ -16,12 +16,12 @@ mod assist;
 mod document;
 mod drawing;
 mod export;
-mod fonts;
 mod graph;
 mod highlight;
 mod menu;
 mod navigation;
 mod paint;
+mod preferences;
 mod refusal;
 mod sequence;
 mod settings;
@@ -33,14 +33,15 @@ use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Entity, KeyBinding, Menu, MenuItem, PathPromptOptions, QuitMode,
-    Task, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Entity, KeyBinding, Menu, MenuItem, PathPromptOptions,
+    PromptLevel, QuitMode, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*,
+    px, size,
 };
 
 use document::Document;
 use gpui::component::input as text;
 use navigation::{PAN_FAR, PAN_STEP};
-use settings::{Appearance, Settings};
+use settings::{Appearance, Files, Settings};
 use sirene_core::flowchart::{Arrow, Direction, Shape, Stroke};
 use viewer::Viewer;
 
@@ -159,14 +160,14 @@ mod action {
             MoveLater,
             /// Show or hide the styles panel.
             ToggleStyles,
-            /// Show or hide the fonts panel.
-            ToggleFonts,
             /// Show a Markdown file's next diagram block.
             NextDiagram,
             /// Show a Markdown file's previous diagram block.
             PreviousDiagram,
             /// Show the version, license, and home page.
             About,
+            /// Show the Settings window.
+            OpenSettings,
             /// Open the documentation in the browser.
             OpenDocs,
             /// Open the list of keys in the browser.
@@ -184,9 +185,10 @@ mod action {
 }
 use action::*;
 
-/// The documentation, its list of keys, and the issue tracker (GUISHE-15).
+/// The documentation, its pages on keys and settings, and the issue tracker (GUISHE-15).
 pub(crate) const DOCS_URL: &str = "https://jaemk.github.io/sirene/";
 pub(crate) const KEYS_URL: &str = "https://jaemk.github.io/sirene/guide/keys.html";
+pub(crate) const SETTINGS_URL: &str = "https://jaemk.github.io/sirene/guide/settings.html";
 pub(crate) const ISSUES_URL: &str = "https://github.com/jaemk/sirene/issues";
 
 /// The About dialog's title and text (GUISHE-15).
@@ -198,6 +200,17 @@ pub(crate) fn about() -> (String, String) {
             env!("CARGO_PKG_REPOSITORY")
         ),
     )
+}
+
+/// Shows the About dialog over `window`.
+pub(crate) fn show_about(window: &mut Window, cx: &mut App) {
+    let (title, detail) = about();
+    let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &["OK"], cx);
+    // The only answer is OK.
+    cx.spawn(async move |_| {
+        let _ = answer.await;
+    })
+    .detach();
 }
 
 /// Set the direction of the diagram, or of subgraph `subgraph` (WYSIWY-16).
@@ -383,6 +396,8 @@ pub(crate) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(previous, PreviousDiagram, None),
         KeyBinding::new(secondary!("w"), CloseWindow, None),
         KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!(","), OpenSettings, None),
+        KeyBinding::new("escape", CloseWindow, Some("Preferences")),
         KeyBinding::new(secondary!("shift-n"), AddNode, None),
         KeyBinding::new("enter", Rename, Some("Drawing")),
         KeyBinding::new("backspace", Delete, Some("Drawing")),
@@ -441,6 +456,8 @@ pub(crate) fn menus(recent: &[PathBuf]) -> Vec<Menu> {
     recent.push(MenuItem::action("Clear Recent", ClearRecent));
     let mut app = vec![
         MenuItem::action("About sirene", About),
+        MenuItem::separator(),
+        MenuItem::action("Settings...", OpenSettings),
         MenuItem::separator(),
     ];
     if cfg!(target_os = "macos") {
@@ -506,7 +523,6 @@ pub(crate) fn menus(recent: &[PathBuf]) -> Vec<Menu> {
             vec![
                 MenuItem::action("Show or Hide Source", ToggleSource),
                 MenuItem::action("Show or Hide Styles", ToggleStyles),
-                MenuItem::action("Show or Hide Fonts", ToggleFonts),
                 MenuItem::action("Next Diagram", NextDiagram),
                 MenuItem::action("Previous Diagram", PreviousDiagram),
                 MenuItem::submenu(menu(
@@ -559,15 +575,19 @@ pub(crate) fn init(cx: &mut App) {
         })
         .detach();
     });
+    // The active window can be read only once its key or menu is dealt with.
     cx.on_action(|_: &New, cx| {
-        open_or_report(Document::untitled(), cx).detach();
+        cx.defer(|cx| open_or_report(Document::untitled(), cx).detach());
     });
+    cx.on_action(|_: &OpenSettings, cx| cx.defer(preferences::open));
+    preferences::close_with_last_viewer(cx);
     cx.on_action(|_: &Open, cx| prompt_open(cx));
     cx.on_action(|a: &OpenRecent, cx| {
         open_paths(std::slice::from_ref(&a.path), cx).detach();
     });
     cx.on_action(|_: &ClearRecent, cx| {
-        settings::update(cx, |s| s.recent.clear());
+        settings::remember(cx, |s| s.recent.clear());
+        settings::save(cx);
         refresh_menus(cx);
     });
     cx.on_action(|_: &AppearanceSystem, cx| set_appearance(Appearance::System, cx));
@@ -588,7 +608,7 @@ pub(crate) const IN_WINDOW_MENUS: bool = !cfg!(target_os = "macos");
 /// Sets the menus from the current settings, for the platform and for menu bars drawn in
 /// windows.
 pub(crate) fn refresh_menus(cx: &mut App) {
-    let recent = settings::get(cx).recent.clone();
+    let recent = settings::state(cx).recent.clone();
     gpui::component::GlobalState::init(cx);
     gpui::component::GlobalState::global_mut(cx)
         .set_app_menus(menus(&recent).into_iter().map(Menu::owned).collect());
@@ -602,7 +622,7 @@ fn set_appearance(appearance: Appearance, cx: &mut App) {
 
 /// Puts `path` first in File > Open Recent.
 pub(crate) fn note_recent(path: &Path, cx: &mut App) {
-    settings::update(cx, |s| s.add_recent(path));
+    settings::add_recent(path, cx);
     refresh_menus(cx);
 }
 
@@ -611,7 +631,7 @@ pub(crate) fn open_window(
     doc: Document,
     cx: &mut App,
 ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Viewer>)>> {
-    let want = settings::get(cx).window.unwrap_or((1200.0, 760.0));
+    let want = settings::state(cx).window.unwrap_or((1200.0, 760.0));
     let (w, h) = settings::fit_window(want, screen(cx));
     let size = size(px(w), px(h));
     let bounds = cascade(size, cx).unwrap_or_else(|| Bounds::centered(None, size, cx));
@@ -646,19 +666,18 @@ fn screen(cx: &mut App) -> Option<(f32, f32)> {
 /// How far each new window is moved from the last one (GUISHE-11).
 pub(crate) const CASCADE: f32 = 28.0;
 
-/// Bounds of `size` below and right of the newest window, when they stay on its display.
+/// Bounds of `size` below and right of the newest diagram window, when they stay on its display.
 fn cascade(size: gpui::Size<gpui::Pixels>, cx: &mut App) -> Option<Bounds<gpui::Pixels>> {
-    let last = cx
-        .active_window()
-        .or_else(|| cx.windows().last().copied())?;
-    let (origin, display) = last
-        .update(cx, |_, window, cx| {
-            (
-                window.bounds().origin,
-                window.display(cx).map(|d| d.bounds()),
-            )
+    let newest = cx.windows().into_iter().rev();
+    let (origin, display) = cx.active_window().into_iter().chain(newest).find_map(|w| {
+        w.update(cx, |_, window, cx| {
+            viewer_in(window, cx)?;
+            let display = window.display(cx).map(|d| d.bounds());
+            Some((window.bounds().origin, display))
         })
-        .ok()?;
+        .ok()
+        .flatten()
+    })?;
     let bounds = Bounds::new(origin + gpui::point(px(CASCADE), px(CASCADE)), size);
     let fits = display.is_none_or(|d| {
         d.contains(&bounds.origin)
@@ -893,10 +912,11 @@ pub fn run(paths: Vec<PathBuf>) {
         let _ = tx.unbounded_send(urls);
     });
     app.run(move |cx| {
-        if let Some(file) = settings::default_file() {
-            cx.set_global(Settings::load(file));
+        if let Some(files) = Files::find() {
+            cx.set_global(Settings::load(files));
         }
         init(cx);
+        settings::watch(cx);
         log::debug!("app started; opening {paths:?}");
         let opening = if paths.is_empty() {
             open_or_report(Document::untitled(), cx)
@@ -1043,6 +1063,6 @@ mod tests {
         let names = all(&recent);
         assert_eq!(names.len(), 54 + mac);
         assert!(names.contains(&"/b/c.mmd".to_owned()));
-        assert_eq!(key_bindings().len(), 41 + mac / 3 * 2);
+        assert_eq!(key_bindings().len(), 43 + mac / 3 * 2);
     }
 }
