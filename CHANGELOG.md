@@ -28,6 +28,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `sirene-core` builds on Rust 1.92 again, the minimum it names; 0.13.0 needs a newer one.
 - A new document opened with secondary-n is placed below and right of the window it was opened from; it could be over another window, or centered.
 - Several running sirenes keep each other's recent files; the last one to save replaced the others'.
 - Undo and Redo step through typed changes and changes made on the drawing in the order they were made, from either pane. On the drawing, Undo did nothing after typing in the source, and in the source it brought back a change undone on the drawing.
