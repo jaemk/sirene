@@ -185,11 +185,14 @@ jobs:
             # The man page and completions come from a host build (bin/release-archive.sh).
             docs: host
           # The gnu legs include the GUI and link the system's X11, Wayland,
-          # and Vulkan libraries; the Homebrew formula uses them.
+          # and Vulkan libraries; the Homebrew formula uses them. They are
+          # built in a container with an older glibc (bin/linux-build.sh).
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
+            os: ubuntu-24.04-arm
+            arch: aarch64
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
+            os: ubuntu-24.04
+            arch: x86_64
           # musl legs: statically linked, glibc-version-independent binaries
           # for bin/install.sh. gpui cannot link statically, so these are built
           # without the GUI.
@@ -228,15 +231,21 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # rust-cache keys on the OS family, not its release: name the runner image so tools in
-          # ~/.cargo/bin built against a newer glibc are not restored on Ubuntu 22.04.
-          key: ${{ matrix.target }}-${{ matrix.os }}
+          # rust-cache keys on the OS family, not its release. Name the runner image, and the
+          # script with the container's, so nothing built against another glibc is restored.
+          key: ${{ matrix.target }}-${{ matrix.os }}-${{ hashFiles('bin/linux-build.sh') }}
       # Embed a dependency SBOM in the shipped binary (cargo-auditable) so
       # `cargo audit bin sirene` can scan a downloaded release against the
-      # RustSec advisory database. Pinned for a reproducible release build.
+      # RustSec advisory database. Pinned for a reproducible release build;
+      # bin/linux-build.sh installs the same version in its container.
       - name: install cargo-auditable
+        if: ${{ !matrix.arch }}
         run: cargo install cargo-auditable --version 0.7.8 --locked
+      - name: build in the container
+        if: ${{ matrix.arch }}
+        run: bash bin/linux-build.sh "${{ matrix.arch }}" "target/${{ matrix.target }}/release/sirene"
       - name: build
+        if: ${{ !matrix.arch }}
         run: >
           cargo auditable build --release --locked --package sirene
           --target ${{ matrix.target }} ${{ matrix.features }}
