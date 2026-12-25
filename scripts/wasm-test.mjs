@@ -90,6 +90,13 @@ const light = sirene.render("flowchart LR\n  a\n", { theme: "light" });
 const dark = sirene.render("flowchart LR\n  a\n", { theme: "dark" });
 check("theme", "default", plain.output === light.output && plain.output !== dark.output, plain.output);
 
+// `background` replaces the theme's, and is not kept for the next drawing.
+const clear = sirene.render("flowchart LR\n  a\n", { background: "transparent" });
+check("background", "transparent", clear.ok && !clear.output.includes('height="100%"'), clear.output);
+check("background", "reset", sirene.render("flowchart LR\n  a\n").output === plain.output, "kept");
+const wrong = sirene.render("flowchart LR\n  a\n", { background: "nope" });
+check("background", "unknown", !wrong.ok && wrong.error.includes("nope"), wrong.error);
+
 // The type declarations name every method, language, and format of the loader.
 const types = readFileSync("wasm/npm/sirene-wasm.d.ts", "utf8");
 const loader = readFileSync("docs/assets/sirene-wasm.js", "utf8");

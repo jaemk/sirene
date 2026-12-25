@@ -380,7 +380,7 @@ pub fn eventmodel(chart: &EventModel, metrics: &impl TextMetrics, theme: &Theme)
             BOLD,
         );
     }
-    Scene::new(width, height, theme.background, dr.out)
+    Scene::new(width, height, theme.page_color(), dr.out)
 }
 
 #[cfg(test)]

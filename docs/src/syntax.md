@@ -157,7 +157,7 @@ reads `interpolate`; those four are parsed but not drawn. Other keys are kept bu
 
 ## Links
 
-`click` makes a node a link in SVG output, with an optional tooltip and target:
+`click` makes a node a link in SVG and PDF output, with an optional tooltip and target:
 
 ```
 flowchart LR
@@ -173,7 +173,7 @@ flowchart LR
 - A link opens in the same tab unless its target is `_blank`. In class and state diagrams it opens
   in a new tab unless it names another target.
 - Links work where the SVG is part of the page or opened by itself. A browser follows no links
-  inside an `<img>`, and PNGs have none.
+  inside an `<img>`, and PNGs have none. PDFs have links without their target.
 - Callbacks (`click A call fn()`) are read and have no effect.
 
 ## Accessibility
@@ -190,8 +190,8 @@ flowchart LR
   Checkout --> Payment --> Receipt
 ```
 
-SVG output has them as the root's `title` and `desc`, so a browser also shows the title as a tooltip.
-They are not drawn, and a PNG has neither. In an `<img>`, screen readers read its `alt` instead:
+SVG output has them as the root's `title` and `desc`, so a browser also shows the title as a tooltip,
+and PDF output as the document's title and subject. They are not drawn, and a PNG has neither. In an `<img>`, screen readers read its `alt` instead:
 [`renderAll`](embedding.md) fills it from `accTitle`. Every Mermaid type reads both, but for
 Ishikawa, kanban, mindmap, Sankey, Venn, and ZenUML diagrams, as in Mermaid.
 

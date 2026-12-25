@@ -2,8 +2,8 @@
 
 Diagram parsing, layout, and rendering for [sirene](https://github.com/jaemk/sirene): Mermaid,
 Graphviz DOT, and PlantUML sources read into lossless syntax trees with diagnostics, diagram
-models, layouts, and output as ASCII, SVG, or (with the `png` feature) PNG. It renders files
-without the `sirene` CLI, with the same output.
+models, layouts, and output as ASCII, SVG, or (with the `png` and `pdf` features) PNG and PDF. It
+renders files without the `sirene` CLI, with the same output.
 
 ```rust
 use std::path::Path;
@@ -56,7 +56,7 @@ for block in sirene_core::markdown::diagram_blocks(md) {
 - `Lowered::scene` gives the display list for other renderers, with text measured by any
   `scene::TextMetrics`.
 - `scene::png` (feature `png`) writes PNGs with embedded Noto Sans faces, so images are the same
-  on every machine.
+  on every machine. `scene::pdf` (feature `pdf`) writes PDFs with the same fonts.
 - `flowchart::parse(src).lower()` gives a flowchart's model with the source range of each part, and
   `flowchart::edit` turns changes to the diagram into minimal source edits.
 - Rendering returns `sirene_core::Result`. Errors retain typed causes through
@@ -68,6 +68,7 @@ Features:
   drawn as its source, with a warning.
 - `png`: `Lowered::png`, `Lowered::svg_with_font`, `Lowered::png_with_font`, `scene::png`, and
   `scene::font` (fonts from files or the system).
+- `pdf`: `Lowered::pdf`, `Lowered::pdf_with_font`, and `scene::pdf`; turns on `png`.
 
 The documented API is the crate root and the `ascii`, `diagnostic`, `diagram`, `error`,
 `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules. Modules

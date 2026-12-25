@@ -19,7 +19,7 @@ gpui = { package = "gpui-kit", version = "1.1.0" }
 log = "0.4.35"
 # The editor's completion and hover types (gpui-base pins this version).
 lsp-types = "=0.97.0"
-sirene-core = { workspace = true, features = ["png"] }
+sirene-core = { workspace = true, features = ["pdf"] }
 tempfile = "3"
 
 [dev-dependencies]

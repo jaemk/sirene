@@ -258,7 +258,7 @@ pub fn journey(journey: &Journey, metrics: &impl TextMetrics, theme: &Theme) -> 
             None,
         );
     }
-    Scene::new(width, height, theme.background, p.elements)
+    Scene::new(width, height, theme.page_color(), p.elements)
 }
 
 /// A face at `c`: smiling above a score of 3, frowning below it, and level at 3.

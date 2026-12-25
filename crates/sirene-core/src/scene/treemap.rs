@@ -378,7 +378,7 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
     }
 
-    Scene::new(width, height, theme.background, p.elements)
+    Scene::new(width, height, theme.page_color(), p.elements)
 }
 
 #[cfg(test)]

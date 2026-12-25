@@ -251,7 +251,7 @@ pub fn treeview(view: &TreeView, metrics: &impl TextMetrics, theme: &Theme) -> S
     let mut elements = highlights;
     elements.append(&mut d.lines);
     elements.append(&mut d.labels);
-    Scene::new(d.width, d.height, theme.background, elements)
+    Scene::new(d.width, d.height, theme.page_color(), elements)
 }
 
 #[cfg(test)]

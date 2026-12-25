@@ -1277,6 +1277,7 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::zoom_to_selection))
             .on_action(cx.listener(Self::export_png))
             .on_action(cx.listener(Self::export_svg))
+            .on_action(cx.listener(Self::export_pdf))
             .on_action(cx.listener(Self::copy_image))
             .on_action(cx.listener(Self::reload))
             .on_action(cx.listener(Self::toggle_source))

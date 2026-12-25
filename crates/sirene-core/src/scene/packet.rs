@@ -305,7 +305,7 @@ pub fn packet(packet: &Packet, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         }
         row_top += numbers_h + row_height + ROW_GAP;
     }
-    Scene::new(width, height, theme.background, p.elements)
+    Scene::new(width, height, theme.page_color(), p.elements)
 }
 
 #[cfg(test)]

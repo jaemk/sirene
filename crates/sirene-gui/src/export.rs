@@ -1,4 +1,4 @@
-//! Exporting the drawing as PNG or SVG, and copying it as an image (GUISHE-9).
+//! Exporting the drawing as PNG, SVG, or PDF, and copying it as an image (GUISHE-9).
 
 use std::path::{Path, PathBuf};
 
@@ -7,18 +7,19 @@ use sirene_core::{Error, Result};
 use gpui::{App, ClipboardItem, Context, Image, ImageFormat, Task, Window};
 use sirene_core::scene::font::Font;
 use sirene_core::scene::png::{self, FontMetrics, Quality};
-use sirene_core::scene::{self, Approx, Theme};
+use sirene_core::scene::{Approx, Color, Theme, pdf, svg};
 
 use crate::document::Document;
-use crate::settings::{self, ExportTheme};
+use crate::settings::{self, ExportBackground, ExportTheme};
 use crate::viewer::Viewer;
-use crate::{CopyImage, ExportPng, ExportSvg};
+use crate::{CopyImage, ExportPdf, ExportPng, ExportSvg};
 
 /// A file format the drawing can be exported as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Png,
     Svg,
+    Pdf,
 }
 
 impl Format {
@@ -26,11 +27,12 @@ impl Format {
         match self {
             Format::Png => "png",
             Format::Svg => "svg",
+            Format::Pdf => "pdf",
         }
     }
 
-    /// `doc`'s diagram in this format, as `sirene png` and `sirene svg` write it, at `quality`
-    /// for PNG.
+    /// `doc`'s diagram in this format, as `sirene png`, `sirene svg`, and `sirene pdf` write it,
+    /// at `quality` for PNG.
     #[cfg(test)]
     pub fn render(self, doc: &Document, theme: &Theme, quality: Quality) -> Result<Vec<u8>> {
         let (bytes, _) = self.render_with_font(doc, theme, quality, None)?;
@@ -38,7 +40,7 @@ impl Format {
     }
 
     /// [`render`](Self::render), with text in the font family `font` when one is given, and
-    /// the characters no font has, which a PNG shows as empty boxes.
+    /// the characters no font has, which a PNG and a PDF show as empty boxes.
     pub fn render_with_font(
         self,
         doc: &Document,
@@ -46,34 +48,35 @@ impl Format {
         quality: Quality,
         font: Option<&str>,
     ) -> Result<(Vec<u8>, Vec<char>)> {
-        if let Some(font) = font.map(Font::load).transpose()? {
-            let scene = doc.scene(&font, theme)?;
-            return match self {
-                Format::Png => {
-                    let options =
-                        png::Options::new(quality).with_scale(png::fit(&scene, quality.scale()));
-                    let missing = png::missing_glyphs(&scene, Some(&font));
-                    Ok((png::write_with_font(&scene, options, &font)?, missing))
-                }
-                Format::Svg => {
-                    let svg = scene::svg::write_with_font(&scene, font.family());
-                    Ok((svg.into_bytes(), Vec::new()))
-                }
-            };
-        }
-        match self {
+        let font = font.map(Font::load).transpose()?;
+        let font = font.as_ref();
+        let scene = match (font, self) {
+            (Some(font), _) => doc.scene(font, theme)?,
+            (None, Format::Svg) => doc.scene(&Approx, theme)?,
+            (None, Format::Png | Format::Pdf) => doc.scene(&FontMetrics, theme)?,
+        };
+        let bytes = match self {
+            Format::Svg => {
+                let svg = match font {
+                    Some(font) => svg::write_with_font(&scene, font.family()),
+                    None => svg::write(&scene),
+                };
+                return Ok((svg.into_bytes(), Vec::new()));
+            }
             Format::Png => {
-                let scene = doc.scene(&FontMetrics, theme)?;
                 let options =
                     png::Options::new(quality).with_scale(png::fit(&scene, quality.scale()));
-                let missing = png::missing_glyphs(&scene, None);
-                Ok((png::write(&scene, options)?, missing))
+                match font {
+                    Some(font) => png::write_with_font(&scene, options, font)?,
+                    None => png::write(&scene, options)?,
+                }
             }
-            Format::Svg => {
-                let scene = doc.scene(&Approx, theme)?;
-                Ok((scene::svg::write(&scene).into_bytes(), Vec::new()))
-            }
-        }
+            Format::Pdf => match font {
+                Some(font) => pdf::write_with_font(&scene, font)?,
+                None => pdf::write(&scene)?,
+            },
+        };
+        Ok((bytes, png::missing_glyphs(&scene, font)))
     }
 }
 
@@ -141,14 +144,20 @@ impl Viewer {
         format!("{stem}.{}", format.extension())
     }
 
-    /// The theme of exports and copied images: the window's, or the one chosen for them.
+    /// The theme of exports and copied images: the window's, or the one chosen for them, on its
+    /// background or none.
     fn export_theme(&self, cx: &App) -> Theme {
-        let dark = match settings::config(cx).export_theme {
+        let config = settings::config(cx);
+        let dark = match config.export_theme {
             ExportTheme::Window => self.dark,
             ExportTheme::Light => false,
             ExportTheme::Dark => true,
         };
-        self.theme_in(dark)
+        let theme = self.theme_in(dark);
+        match config.export_background {
+            ExportBackground::Theme => theme,
+            ExportBackground::Transparent => theme.with_page(Color::rgb(0).with_alpha(0)),
+        }
     }
 
     /// Writes the drawing to `path`, reporting the outcome in the status bar.
@@ -220,6 +229,15 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) {
         self.export(Format::Svg, window, cx).detach();
+    }
+
+    pub(crate) fn export_pdf(
+        &mut self,
+        _: &ExportPdf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.export(Format::Pdf, window, cx).detach();
     }
 
     /// Puts the drawing on the clipboard as a PNG, at normal quality.

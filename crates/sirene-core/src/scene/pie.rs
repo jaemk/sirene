@@ -252,7 +252,7 @@ pub fn pie(pie: &Pie, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         let title = text(Owner::Diagram, t.to_owned(), at, title_size, theme.text);
         elements.insert(0, title);
     }
-    Scene::new(width, c.y + below + MARGIN, theme.background, elements)
+    Scene::new(width, c.y + below + MARGIN, theme.page_color(), elements)
 }
 
 #[cfg(test)]

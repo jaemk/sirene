@@ -9,7 +9,7 @@ The `sirene` binary. Tests: `crates/sirene/tests/cli.rs` and the unit tests in
 with a starter flowchart (WYSIWY-7) when no FILE is given (`gui-shell.md`). It exits 0 when the
 last window closes. A FILE named like a subcommand is given with a path prefix, e.g. `./ascii`.
 A first FILE that does not exist, has no `/`, `\`, or `.`, and is within one edit of a
-subcommand of four letters or fewer (`text`, `svg`, `png`, `lsp`, `help`) or two edits of a longer
+subcommand of four letters or fewer (`text`, `svg`, `png`, `pdf`, `lsp`, `help`) or two edits of a longer
 one is taken as a mistyped command: `error: no file or command named 'NAME'; did you mean
 'sirene CMD'? (to open a new file with that name, use './NAME')`, exit 2, and no window opens.
 Any other such name before more FILEs (`sirene render a.mmd`) is the same error with `see sirene
@@ -76,6 +76,10 @@ staging file, are left alone. Tests: `output_keeps_unrelated_staging_file` in
 (4 to 200, default 14) sets its size, which a diagram's own `fontSize` replaces. A font that
 cannot be loaded, or a size out of range, exits 2.
 
+`--background COLOR` is what the drawing is on (DISPLA-5) instead of the theme's or the diagram's own
+background: `transparent` or `none`, or a CSS color. Anything else exits 2. Test: `background` in
+`crates/sirene/tests/cli.rs`.
+
 ## CLI-6 `sirene png`
 
 `sirene png [FILE]` reads a diagram as `sirene ascii` does and writes it as a PNG
@@ -85,8 +89,8 @@ for `sirene svg`; `--quality draft|normal|fine` (default `fine`) picks the detai
 drawn at that quality's scale, shrunk to fit when the image would be too large; `--scale N` sets
 pixels per diagram unit instead, and a scale too large is an error. A `--scale` that is not a
 finite number above 0 (`0`, `-1`, `NaN`, `inf`) is a usage error, exit 2, before any input is
-read (test: `scale_is_checked_when_parsed` in `main.rs`). `--font` and `--font-size` are
-as for `sirene svg`. The PNG goes to
+read (test: `scale_is_checked_when_parsed` in `main.rs`). `--font`, `--font-size`, and `--background`
+are as for `sirene svg`. The PNG goes to
 `-o, --output PATH` (`-o -` is stdout, as for `sirene svg`); without it, to FILE with its
 extension replaced by `.png`, or to stdout when reading stdin. Writing a PNG to a terminal, or over FILE (as for `sirene svg`), is
 refused. Diagnostics and exit status follow CLI-3 and CLI-4; a write or render failure prints
@@ -119,12 +123,12 @@ in `crates/sirene/tests/cli.rs` and `arguments` in `crates/sirene/src/main.rs`.
 
 ## CLI-9 Directories
 
-`sirene svg DIR` and `sirene png DIR` render every diagram file under DIR (by `Lang::of_path`:
+`sirene svg DIR`, `sirene png DIR`, and `sirene pdf DIR` render every diagram file under DIR (by `Lang::of_path`:
 `.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`, `.pu`, `.iuml`, and `.vsdx`, in any case; `.tex` and `.latex` files are not picked up, LEMB-3), recursing
 into subdirectories but skipping hidden entries, `node_modules`, and symlinked directories, in path
 order. Markdown files are drawn only when named (CLI-12). Scanning
 does not resolve unrelated symlinks; an unresolvable diagram-file symlink is reported. Each is
-written as `.svg` or `.png` beside it, or with `-o OUTDIR` to the same relative path under OUTDIR
+written as `.svg`, `.png`, or `.pdf` beside it, or with `-o OUTDIR` to the same relative path under OUTDIR
 (directories are created as needed). Diagnostics follow CLI-3 for each file; one file's errors
 fail the run without stopping the others. A file that reads but cannot be drawn (a `--page` out
 of range, an image too large, several pages without `--page`) prints
@@ -151,7 +155,7 @@ cannot be listed (`error: cannot read DIR: REASON`), an OUTDIR that exists and i
 
 ## CLI-10 Watching
 
-`-w, --watch` on `ascii`, `text`, `svg`, and `png` renders as usual, then keeps running until interrupted:
+`-w, --watch` on `ascii`, `text`, `svg`, `png`, and `pdf` renders as usual, then keeps running until interrupted:
 every 500ms it renders again each input whose modification time or length changed, and in a
 directory, each diagram that appeared. It prints `watching PATH (Ctrl-C to stop)` to stderr at
 start, then `wrote OUTPUT` (or `printed FILE` for stdout) after each render, along with any
@@ -179,8 +183,8 @@ or has an error, else 0. A mistyped `check` is suggested as in CLI-1. Tests: `ch
 
 ## CLI-12 Markdown files
 
-`sirene svg FILE.md` and `sirene png FILE.md` (or `.markdown`) write each diagram block
-(MARKDO-1) of the file as its own image, `STEM-N.svg` or `STEM-N.png` beside it, where N counts
+`sirene svg FILE.md`, `sirene png FILE.md`, and `sirene pdf FILE.md` (or `.markdown`) write each
+diagram block (MARKDO-1) of the file as its own image, `STEM-N.EXT` beside it, where N counts
 the file's diagram blocks from 1; `-o DIR` writes them into DIR instead (created as needed; an
 existing file there is `error: DIR is not a directory; a Markdown file renders one image per
 block into one`). Each image written is reported as `wrote PATH`; a file with no diagram blocks
@@ -221,7 +225,7 @@ filename backslashes as percent escapes, keeping directory separators, so a file
 
 `--lang mermaid|dot|plantuml|latex|visio` (`graphviz`, `puml`, `tex`, and `vsdx` are aliases of
 `dot`, `plantuml`, `latex`, and `visio`), a global option given before or after the command,
-reads every diagram `check`, `ascii`, `text`, `svg`, and `png` read (files, directory entries, Markdown blocks, and stdin)
+reads every diagram `check`, `ascii`, `text`, `svg`, `png`, and `pdf` read (files, directory entries, Markdown blocks, and stdin)
 as that language. Without it, a file's extension or a block's info string picks the language,
 and other sources are detected (LANGS-1, DOT-5). Tests: `forced_languages` in
 `crates/sirene/tests/cli.rs`.
@@ -254,8 +258,8 @@ without `--json`. Test: `check_json` in `crates/sirene/tests/cli.rs`.
 ## CLI-17 Visio drawings
 
 A `.vsdx` file, or any input starting with the ZIP magic `PK\x03\x04`, or any input under
-`--lang visio` (alias `vsdx`), is read as bytes and drawn as a Visio package (VISIO-12). `svg` and
-`png` take `--page N` (from 1) to write one page. Without it a drawing of several pages needs
+`--lang visio` (alias `vsdx`), is read as bytes and drawn as a Visio package (VISIO-12). `svg`,
+`png`, and `pdf` take `--page N` (from 1) to write one page. Without it a drawing of several pages needs
 `--output`, and writes `STEM-N.EXT` beside it; to stdout it is `error: the drawing has N pages;
 ...`. A page past the last is `error: --page N is out of range; ...`. A page path that is
 the input itself is refused as in CLI-5. `ascii` and `text`, which have no `--page` or
@@ -290,3 +294,11 @@ option and refers to no other page. Each release tarball carries `sirene.1` and 
 by `bin/release-archive.sh`, and `Formula/sirene.rb` installs them. Tests: `prints_the_man_page`
 in `crates/sirene/tests/cli.rs`, `man_page_documents_subcommand_options` in `main.rs`; the archive and formula tests in
 `xtask/tests/release_scripts.rs`.
+
+## CLI-21 `sirene pdf`
+
+`sirene pdf [FILE]` writes a diagram as a one-page PDF (DISPLA-16). It takes the options of `sirene
+png` (CLI-6) but `--quality` and `--scale`, which a PDF has no use for, reads the same inputs, and
+picks the output the same way, with the extension `.pdf`. The warning about characters no font has,
+the refusal to write to a terminal, and the exit status are those of `sirene png`. Tests:
+`pdf_files` and `output_matches_the_library` in `crates/sirene/tests/cli.rs`.

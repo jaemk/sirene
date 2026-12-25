@@ -133,6 +133,8 @@ mod action {
             ExportPng,
             /// Write the drawing to a chosen SVG file.
             ExportSvg,
+            /// Write the drawing to a chosen PDF file.
+            ExportPdf,
             /// Put the drawing on the clipboard as an image.
             CopyImage,
             /// Draw light or dark as the system does.

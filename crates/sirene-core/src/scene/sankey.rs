@@ -202,7 +202,7 @@ pub fn sankey(sankey: &Sankey, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         text(&mut p, &label, Pt::new(x, (a.y + b.y) / 2.0), small);
     }
 
-    Scene::new(width, height, theme.background, p.elements)
+    Scene::new(width, height, theme.page_color(), p.elements)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 [package]
 name = "sirene-core"
-description = "Mermaid, PlantUML, and Graphviz DOT parsing, layout, and ASCII/SVG/PNG rendering for sirene"
+description = "Mermaid, PlantUML, and Graphviz DOT parsing, layout, and ASCII/SVG/PNG/PDF rendering for sirene"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -26,8 +26,11 @@ default = ["math"]
 math = ["dep:ttf-parser"]
 ## PNG output (`scene::png`) with an embedded font, and chosen fonts (`scene::font`).
 png = ["dep:resvg", "dep:ttf-parser"]
+## PDF output (`scene::pdf`), with the fonts of `png`.
+pdf = ["png", "dep:krilla"]
 
 [dependencies]
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"], optional = true }
 log = "0.4.35"
 resvg = { version = "0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }

@@ -108,6 +108,47 @@ fn image_size_and_background() {
     assert_eq!((c.red(), c.green(), c.blue()), (bg.r, bg.g, bg.b));
 }
 
+/// Every kind of diagram is drawn on the theme's page (DISPLA-5).
+#[test]
+fn page_color() {
+    use sirene_core::diagram::{self, Lang};
+    use std::path::Path;
+
+    let clear = Color::rgb(0).with_alpha(0);
+    let theme = Theme::LIGHT.with_page(clear);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![root.join("tests/fixtures"), root.join("../../examples")];
+    let mut drawn = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let Some(lang) = Lang::of_path(&path) else {
+                continue;
+            };
+            let lowered = diagram::lower_bytes(&std::fs::read(&path).unwrap(), Some(lang));
+            // An empty drawing has no scene.
+            let Ok(scene) = lowered.scene(&Approx, &theme) else {
+                continue;
+            };
+            assert_eq!(scene.background, clear, "{}", path.display());
+            // The rest is drawn as on the theme's background.
+            let plain = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+            assert!(scene.elements == plain.elements, "{}", path.display());
+            drawn += 1;
+        }
+    }
+    assert!(drawn > 200, "{drawn}");
+
+    let p = Pixmap::decode_png(&write(&scene_of("flowchart\nA\n", &theme), 1.0).unwrap()).unwrap();
+    assert_eq!(p.pixel(0, 0).unwrap().alpha(), 0);
+    let gray = Color::rgb(0x808080);
+    assert_eq!(Theme::DARK.with_page(gray).background, gray);
+}
+
 #[test]
 fn text_is_drawn() {
     // One node and no edges: the only dark pixels are its label.

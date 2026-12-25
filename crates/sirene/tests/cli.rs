@@ -591,6 +591,42 @@ fn diagram_themes() {
         .stdout(predicate::str::contains("fill=\"#cdffb2\""));
 }
 
+/// `--background` replaces what the drawing is on (CLI-5, CLI-6).
+#[test]
+fn background() {
+    let svg = |args: &[&str], src: &str| {
+        let run = (sirene().arg("svg").args(args))
+            .write_stdin(src.to_owned())
+            .assert()
+            .success();
+        String::from_utf8(run.get_output().stdout.clone()).unwrap()
+    };
+    let page = "<rect width=\"100%\"";
+    let flow = "flowchart\nA\n";
+    assert!(svg(&[], flow).contains(page));
+    assert!(!svg(&["--background", "transparent"], flow).contains(page));
+    let gray = svg(&["--background", "#eee", "--theme", "dark"], flow);
+    assert!(
+        gray.contains(&format!("{page} height=\"100%\" fill=\"#eeeeee\"")),
+        "{gray}"
+    );
+    // The diagram's own background gives way, and one that is transparent leaves its text dark.
+    let red = "%%{init: {'themeVariables': {'background': 'red'}}}%%\nflowchart\nA\n";
+    assert!(!svg(&["--background", "none"], red).contains(page));
+    let dot = "digraph { bgcolor=transparent; subgraph cluster_a { label=C; a } }\n";
+    let dot = svg(&[], dot);
+    assert!(!dot.contains(page), "{dot}");
+    assert!(dot.contains("fill=\"#333333\">C</text>"), "{dot}");
+
+    sirene()
+        .args(["png", "--background", "sort of blue"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "expected `transparent`, a color name, or #rrggbb",
+        ));
+}
+
 /// The CLI writes what `sirene_core` alone renders from the file (WORKSP-10).
 #[test]
 fn output_matches_the_library() {
@@ -633,6 +669,10 @@ fn output_matches_the_library() {
         assert_eq!(
             out(&["png", "--quality", "draft", file, "-o", "-"]),
             lowered.png(&Theme::LIGHT, Quality::Draft, None).unwrap(),
+            "{name}"
+        );
+        assert!(
+            out(&["pdf", file, "-o", "-"]) == lowered.pdf(&Theme::LIGHT).unwrap(),
             "{name}"
         );
     }
@@ -764,6 +804,33 @@ fn png_quality() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("best"));
+}
+
+/// CLI-21: one PDF per diagram, beside it.
+#[test]
+fn pdf_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |name: &str| tmp.path().join(name);
+    let is_pdf = |name: &str| std::fs::read(file(name)).unwrap().starts_with(b"%PDF-");
+    std::fs::write(file("a.mmd"), "flowchart LR\nA --> B\n").unwrap();
+    std::fs::write(file("b.md"), "```mermaid\npie\n\"x\": 1\n```\n").unwrap();
+    let run = |args: &[&str], said: &'static str| {
+        let run = (sirene().current_dir(tmp.path()).args(args)).assert();
+        run.success().stdout("").stderr(said);
+    };
+    run(&["pdf", "a.mmd"], "");
+    assert!(is_pdf("a.pdf"));
+    run(
+        &["pdf", "--link", "b.md"],
+        "wrote b-1.pdf\nlinked the images in b.md\n",
+    );
+    assert!(is_pdf("b-1.pdf"));
+    let md = std::fs::read_to_string(file("b.md")).unwrap();
+    assert!(md.ends_with("```\n![diagram 1](b-1.pdf)\n"), "{md}");
+    run(&["pdf", ".", "-o", "out"], "");
+    assert!(is_pdf("out/a.pdf"));
+    let run = (sirene().arg("pdf").write_stdin("flowchart\nA\n")).assert();
+    assert!(run.success().get_output().stdout.starts_with(b"%PDF-"));
 }
 
 #[test]

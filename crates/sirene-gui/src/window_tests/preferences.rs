@@ -8,7 +8,9 @@ use std::path::Path;
 use crate::document::Document;
 use crate::export::Format;
 use crate::preferences::{Preferences, tests::shown};
-use crate::settings::{self, Appearance, Config, ExportTheme, Files, FontChoice, Scroll, Settings};
+use crate::settings::{
+    self, Appearance, Config, ExportBackground, ExportTheme, Files, FontChoice, Scroll, Settings,
+};
 use crate::viewer::Viewer;
 use crate::{CloseWindow, OpenSettings};
 use common::{SECONDARY, open, open_another};
@@ -106,7 +108,7 @@ fn every_setting_can_be_reset(cx: &mut TestAppContext) {
             resettable.collect::<Vec<_>>()
         })
     };
-    assert_eq!(resettable(scx), [false; 12]);
+    assert_eq!(resettable(scx), [false; 13]);
     let font = || FontChoice {
         family: Some("Fira Code".to_owned()),
         size: Some(16.5),
@@ -122,12 +124,13 @@ fn every_setting_can_be_reset(cx: &mut TestAppContext) {
             completion: false,
             diagram_font: font(),
             export_theme: ExportTheme::Light,
+            export_background: ExportBackground::Transparent,
             png_quality: Quality::Draft,
         }
     });
-    assert_eq!(resettable(scx), [true; 12]);
+    assert_eq!(resettable(scx), [true; 13]);
     let saved = std::fs::read_to_string(&files.settings).unwrap();
-    assert_eq!(saved.lines().count(), 12);
+    assert_eq!(saved.lines().count(), 13);
     scx.update(|window, cx| {
         for item in view.read(cx).items(cx) {
             if let SettingItem::Item { field, .. } = item {
@@ -136,7 +139,7 @@ fn every_setting_can_be_reset(cx: &mut TestAppContext) {
         }
     });
     scx.run_until_parked();
-    assert_eq!(resettable(scx), [false; 12]);
+    assert_eq!(resettable(scx), [false; 13]);
     assert_eq!(std::fs::read_to_string(&files.settings).unwrap(), "");
 }
 
@@ -318,6 +321,11 @@ fn exports_use_the_chosen_colors_and_quality(cx: &mut TestAppContext) {
         c.export_theme = ExportTheme::Dark;
     });
     assert_eq!(export(vcx, Format::Svg), dark);
+    configure(vcx, |c| c.export_background = ExportBackground::Transparent);
+    let clear = String::from_utf8(export(vcx, Format::Svg)).unwrap();
+    let dark = String::from_utf8(dark).unwrap();
+    let page = "<rect width=\"100%\" height=\"100%\" fill=\"#1e1e1e\"/>\n";
+    assert_eq!(clear, dark.replacen(page, "", 1));
 
     /// A PNG's width, from its header.
     fn width(png: &[u8]) -> u32 {

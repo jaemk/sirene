@@ -212,10 +212,12 @@ bytes.
 | `lang` | `detect` (default, from the source's header), `mermaid`, `plantuml` or `puml`, `dot` or `graphviz`, `latex` or `tex` (one formula), `visio` or `vsdx` (a `.vsdx` package, given as bytes; also detected by its `PK` magic) |
 | `page` | For a Visio drawing, the page to draw, from 0 (default 0) |
 | `theme` | `light` (default), `dark`; a diagram's own `theme` setting applies over it |
+| `background` | A CSS color to draw on, such as `transparent`, instead of the theme's or the diagram's |
 | `font` | A font family to name in the SVG's text, e.g. `"Fira Code"`; the browser draws it from installed fonts (default: sirene's) |
 | `fontSize` | The SVG's text size in pixels, 4 to 200 (default: the theme's) |
 
 An unknown value for `format`, `lang`, or `theme`, or a `fontSize` out of range, throws.
+A `background` that is not a color gives `ok: false`.
 
 | Result | |
 | --- | --- |
@@ -238,7 +240,7 @@ the item, or `null`. The docs' editors use it; see [Editor integration](language
 other editors.
 
 `renderAll(scope, options)` draws the blocks under `scope` (default `document`), with
-`theme`, `font`, and `fontSize` as for `render`.
+`theme`, `background`, `font`, and `fontSize` as for `render`.
 
 A source that crashes the module returns `ok: false` and the next call starts a fresh instance.
 `format: "png"` exists only in a module built with the `png` feature (`cargo build -p sirene-wasm

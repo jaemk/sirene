@@ -256,10 +256,10 @@ picks one.
 - `diagram::lower_bytes(&[u8], Option<Lang>) -> Lowered` is the bytes entry point; the string
   entry points never return Visio. A `Lowered` has `diagnostics` with empty ranges (a Visio
   file has no source text); a package error is one error diagnostic and an empty drawing.
-- `sirene svg` and `sirene png` write each page; `sirene check` reads the package and prints
+- `sirene svg`, `sirene png`, and `sirene pdf` write each page; `sirene check` reads the package and prints
   diagnostics as `FILE: error: MESSAGE` (no line or column); `sirene ascii` fails with `error:
   a Visio drawing has no text form` and exit 1 (free-form drawings have no text layout).
-  `--page N` is an option of `svg` and `png`. Directory scans pick up `.vsdx` files.
+  `--page N` is an option of `svg`, `png`, and `pdf`. Directory scans pick up `.vsdx` files.
 - wasm: `render` reads its input as a package when `lang` is `LANG_VISIO` (5), or `LANG_DETECT`
   and the bytes start with `PK\x03\x04`. The diagnostics have line and column 1. `set_page(n)`
   (from 0, kept until changed) picks the page and `page_count()` returns the pages of the last

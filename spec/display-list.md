@@ -43,6 +43,12 @@ count double) and is used for SVG output and tests.
 such as selection outlines. `Theme::LIGHT` follows mermaid's default theme; `Theme::DARK` is a dark
 variant.
 
+`Theme::background` is opaque: translucent fills are mixed with it, and text colors are chosen to
+read on it. `Theme::page` is what the drawing is on when that differs, and may be translucent;
+`Theme::with_page(color)` sets it, and the background too when the color is opaque. It becomes the
+scene's background, whatever background the diagram sets. Test: `page_color` in
+`crates/sirene-core/tests/png.rs`.
+
 ## DISPLA-6 Styles
 
 Node, edge, and subgraph styles apply `fill`, `stroke`, `stroke-width`, `stroke-dasharray`,
@@ -86,7 +92,8 @@ the drawing, each of its lines, at 1.2 times the text size.
 
 ## DISPLA-9 SVG
 
-`scene::svg::write` writes a scene as a standalone SVG document with a background rect, one
+`scene::svg::write` writes a scene as a standalone SVG document with a background rect (none when the
+background is transparent), one
 `path` per path element, and one `text` per text element (anchored at its center). Numbers have
 at most two decimals; translucent colors use `fill-opacity`/`stroke-opacity`; bold and italic
 runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped. The root has
@@ -163,8 +170,8 @@ written when it is `_self`, `_blank`, `_parent`, or `_top` and otherwise dropped
 A URL is written only when it is relative or its scheme is `http`, `https`, `mailto`, or `tel`, in
 any case, and it has no control characters; so a source cannot put a `javascript:` or `data:` link
 in a page. The writer checks this itself, also for scenes built by hand. Lowering warns about a URL
-that is not written, and the item is drawn without a link; `Scene::links` keeps it. A PNG has no
-links. Tests:
+that is not written, and the item is drawn without a link; `Scene::links` keeps it. A PDF has the
+same links (DISPLA-16), a PNG none. Tests:
 `crates/sirene-core/tests/links.rs`, and unit tests in `crates/sirene-core/src/scene/link.rs`.
 
 ## DISPLA-15 Accessible title and description
@@ -177,7 +184,26 @@ for its exports. The other languages have none.
 
 The SVG writer writes them as `title` and `desc`, the root's first children, and gives a root with
 either one `role="graphics-document document"`, as Mermaid does, so its text can still be read. An
-SVG without them has no role. PNGs and text drawings have neither. The web loader's `renderAll` uses
+SVG without them has no role. A PDF has them too (DISPLA-16); PNGs and text drawings have neither. The web loader's `renderAll` uses
 the title as its image's `alt`, or else the language and "diagram". Tests:
 `crates/sirene-core/tests/accessible.rs`, `accessible_text_is_exported` in
 `crates/sirene-gui/src/document.rs`, and `scripts/wasm-test.mjs`.
+
+## DISPLA-16 PDF
+
+With the `pdf` feature, which turns on `png`, `scene::pdf::write(scene)` draws a scene's SVG
+(DISPLA-9) into a PDF of one page the size of the scene, at 0.75 points (`pdf::POINTS`) a unit: a
+unit is a CSS pixel, as in a browser's print. A page is at most 14,400 points (200 inches,
+`pdf::MAX_SIDE`) on a side, the most PDF readers open; a larger drawing is shrunk to that. There is
+no background when it is transparent.
+
+Text is drawn in the fonts of DISPLA-11, or those of a chosen font (DISPLA-13) with
+`pdf::write_with_font`, so the scene is measured with `png::FontMetrics` or the `Font`. The file
+has the glyphs it uses and the characters they stand for, so its text can be selected, searched, and
+copied. Text in an installed font the PDF writer cannot embed is drawn as outlines.
+
+A link (DISPLA-14) covers the bounds of the elements the SVG has inside its `a`, with the tooltip as
+the annotation's contents; its target is dropped, and the characters of the URL that are not ASCII
+are written as `%XX`. The accessible title and description (DISPLA-15) are the document's title and
+subject. The same scene is the same bytes: the file has no date. A scene with no area is an error.
+Tests: unit tests in `crates/sirene-core/src/scene/pdf.rs`.

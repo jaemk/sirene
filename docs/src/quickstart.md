@@ -14,7 +14,7 @@ Save it as `diagram.mmd`, then:
 ```
 sirene text diagram.mmd      # print it in the terminal (`sirene ascii` for plain ASCII)
 sirene svg diagram.mmd -o diagram.svg
-sirene png diagram.mmd       # writes diagram.png
+sirene png diagram.mmd       # writes diagram.png (`sirene pdf` writes diagram.pdf)
 sirene diagram.mmd           # open it in the editor
 ```
 
@@ -60,8 +60,8 @@ sirene text hello.puml
 printf 'digraph { a -> b -> c }\n' | sirene text
 ```
 
-See [PlantUML](plantuml.md) and [Graphviz DOT](dot.md). A Visio `.vsdx` drawing renders to SVG
-and PNG too (`sirene png plan.vsdx`); see [Visio drawings](visio.md).
+See [PlantUML](plantuml.md) and [Graphviz DOT](dot.md). A Visio `.vsdx` drawing renders to SVG,
+PNG, and PDF too (`sirene png plan.vsdx`); see [Visio drawings](visio.md).
 
 ## From JavaScript
 

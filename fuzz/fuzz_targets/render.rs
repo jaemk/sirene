@@ -1,8 +1,8 @@
 #![no_main]
 
-//! Draws a document as `sirene svg`, `sirene text`, and `sirene png` do: lowering, layout, the
-//! scene, its SVG, the text drawing, and the PNG. A drawing that fails is fine; a panic, a hang, or a scene of non-finite
-//! size is not.
+//! Draws a document as `sirene svg`, `text`, `png`, and `pdf` do: lowering, layout, the scene, its
+//! SVG, the text drawing, the PNG, and the PDF. A drawing that fails is fine; a panic, a hang, or a
+//! scene of non-finite size is not.
 
 use libfuzzer_sys::fuzz_target;
 use sirene_core::ascii::Options;
@@ -42,9 +42,18 @@ fuzz_target!(|data: &[u8]| {
     let _ = lowered.ascii(&Options::UNICODE);
     // As `sirene png` does: PNG font metrics lay out differently, then resvg rasterizes. Draft
     // quality, on a quarter of the inputs, keeps runs fast.
-    if data[0] & 0x60 == 0x60
-        && let Ok(png) = lowered.png(&theme, Quality::Draft, None)
-    {
-        assert!(png.starts_with(b"\x89PNG"), "{src:?}");
+    match data[0] & 0x60 {
+        0x60 => {
+            if let Ok(png) = lowered.png(&theme, Quality::Draft, None) {
+                assert!(png.starts_with(b"\x89PNG"), "{src:?}");
+            }
+        }
+        // As `sirene pdf` does, on another quarter.
+        0x40 => {
+            if let Ok(pdf) = lowered.pdf(&theme) {
+                assert!(pdf.starts_with(b"%PDF-"), "{src:?}");
+            }
+        }
+        _ => {}
     }
 });

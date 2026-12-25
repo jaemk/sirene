@@ -1,12 +1,13 @@
 # Visio drawings
 
-sirene draws Microsoft Visio `.vsdx` drawings as SVG and PNG. A drawing is read-only: the editor
+sirene draws Microsoft Visio `.vsdx` drawings as SVG, PNG, and PDF. A drawing is read-only: the editor
 opens it as a picture, and `sirene ascii` and `sirene text` have no text form for it.
 
 ```
 sirene svg plan.vsdx                 print or write the SVG of a one-page drawing
 sirene png plan.vsdx --page 2        write page 2 only
 sirene png plan.vsdx                 write plan-1.png, plan-2.png, ... for several pages
+sirene pdf plan.vsdx                 write plan-1.pdf, plan-2.pdf, ... the same way
 sirene check plan.vsdx               print diagnostics only
 ```
 

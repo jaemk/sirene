@@ -5,7 +5,7 @@ use super::common;
 use crate::document::Document;
 use crate::export::Format;
 use crate::viewer::POLL;
-use crate::{CopyImage, ExportPng, ExportSvg};
+use crate::{CopyImage, ExportPdf, ExportPng, ExportSvg};
 use common::{SECONDARY, open, write};
 use gpui::{ClipboardEntry, ImageFormat, TestAppContext};
 use sirene_core::scene::png::Quality;
@@ -13,13 +13,14 @@ use sirene_core::scene::png::Quality;
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 #[gpui::test]
-fn export_png_and_svg(cx: &mut TestAppContext) {
+fn export_each_format(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let src = write(dir.path(), "a.mmd", "flowchart LR\nA[Hello] --> B[World]\n");
     let (viewer, vcx) = open(cx, Document::open(&src));
     viewer.read_with(vcx, |v, _| {
         assert_eq!(v.export_name(Format::Png), "a.png");
         assert_eq!(v.export_name(Format::Svg), "a.svg");
+        assert_eq!(v.export_name(Format::Pdf), "a.pdf");
     });
 
     vcx.dispatch_action(ExportPng);
@@ -56,6 +57,18 @@ fn export_png_and_svg(cx: &mut TestAppContext) {
         text.starts_with("<svg") && text.contains("fill=\"#1e1e1e\""),
         "{text}"
     );
+
+    viewer.update(vcx, |v, cx| v.set_dark(false, cx));
+    vcx.dispatch_action(ExportPdf);
+    vcx.run_until_parked();
+    let pdf = dir.path().join("out.pdf");
+    let chosen = pdf.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    let light = sirene_core::diagram::lower(&doc.source)
+        .pdf(&sirene_core::scene::Theme::LIGHT)
+        .unwrap();
+    assert!(std::fs::read(&pdf).unwrap() == light);
 
     // The notice lasts until the document changes.
     write(dir.path(), "a.mmd", "flowchart LR\nA --> C\n");
@@ -129,7 +142,7 @@ fn missing_characters_are_named(cx: &mut TestAppContext) {
 fn invalid_graph_exports_return_errors() {
     let mut doc = Document::from_source(None, "flowchart\nA --> B\n".into());
     doc.chart.nodes.clear();
-    for format in [Format::Png, Format::Svg] {
+    for format in [Format::Png, Format::Svg, Format::Pdf] {
         let error = format
             .render(&doc, &sirene_core::scene::Theme::LIGHT, Quality::Normal)
             .unwrap_err();

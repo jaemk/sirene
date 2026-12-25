@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>sirene - Mermaid, PlantUML, and DOT diagram editor</title>
-  <meta name="description" content="A local WYSIWYG editor and viewer for Mermaid, PlantUML, and Graphviz DOT diagrams, with SVG, PNG, and terminal ASCII output, and a JavaScript library (WebAssembly) for browsers and Node." />
+  <meta name="description" content="A local WYSIWYG editor and viewer for Mermaid, PlantUML, and Graphviz DOT diagrams, with SVG, PNG, PDF, and terminal ASCII output, and a JavaScript library (WebAssembly) for browsers and Node." />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -32,7 +32,7 @@
       <p class="tagline">
         A local editor and viewer for Mermaid, PlantUML, and Graphviz DOT diagrams. Edit the
         source or the drawing, and
-        render SVG, PNG, or text from the command line. One binary, no browser. Also a
+        render SVG, PNG, PDF, or text from the command line. One binary, no browser. Also a
         JavaScript library: the same renderer, compiled to WebAssembly, for web pages and Node.
       </p>
       <div class="actions">
@@ -108,9 +108,9 @@ brew install sirene">Copy</button>
       </article>
       <article class="card">
         <h3>Render anywhere</h3>
-        <p><code>sirene svg</code>, <code>png</code>, <code>text</code>, and <code>ascii</code> render a file,
-           stdin, or a whole directory, and <code>--watch</code> keeps the images current. PNGs
-           use embedded fonts, so they are the same on every machine.</p>
+        <p><code>sirene svg</code>, <code>png</code>, <code>pdf</code>, <code>text</code>, and
+           <code>ascii</code> render a file or stdin, the first three a whole directory, and
+           <code>--watch</code> keeps the images current. PNGs and PDFs use embedded fonts, so they are the same on every machine.</p>
         <a href="guide/cli.html">Command line</a>
       </article>
       <article class="card">

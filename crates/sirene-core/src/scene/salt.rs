@@ -484,7 +484,7 @@ pub fn salt(wireframe: &Wireframe, metrics: &impl TextMetrics, theme: &Theme) ->
     Scene::new(
         dim.w + MARGIN * 2.0,
         dim.h + MARGIN * 2.0,
-        theme.background,
+        theme.page_color(),
         d.out,
     )
 }

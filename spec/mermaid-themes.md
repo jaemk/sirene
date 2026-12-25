@@ -36,7 +36,10 @@ value and leaves the application's theme in place.
 Mermaid (e.g. `primaryColor` on `base` recolors nodes, borders, and subgraphs). Variables
 without a theme name apply to the application's theme. Values that are not colors are ignored.
 `fontSize` (a number, optionally with `px`, from 1 to 200) sets the font size and scales the
-line height.
+line height. A translucent or `transparent` `background`, which PlantUML's `backgroundColor` and
+DOT's `bgcolor` also set, is the page's (DISPLA-5); the theme's own background stays under it for
+the colors mixed with it. Test: `translucent_backgrounds_are_the_page` in
+`crates/sirene-core/src/theme.rs`.
 
 ## MTHEME-4 Chart colors
 

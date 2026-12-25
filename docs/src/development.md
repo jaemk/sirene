@@ -4,7 +4,7 @@ The workspace has four crates:
 
 | Crate | What |
 |---|---|
-| `sirene-core` | the parser, model, edits, layout, and SVG, PNG, and ASCII renderers; no GUI |
+| `sirene-core` | the parser, model, edits, layout, and SVG, PNG, PDF, and ASCII renderers; no GUI |
 | `sirene-gui` | the editor, on gpui and GPUI Kit |
 | `sirene` | the binary; the `gui` feature (on by default) links `sirene-gui` |
 | `xtask` | packaging and release-signing tasks; not published |

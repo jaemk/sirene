@@ -464,7 +464,7 @@ pub fn git_graph(graph: &GitGraph, metrics: &impl TextMetrics, theme: &Theme) ->
             },
         );
     }
-    Scene::new(width, height, theme.background, elements)
+    Scene::new(width, height, theme.page_color(), elements)
 }
 
 #[cfg(test)]

@@ -946,7 +946,7 @@ pub(super) fn draw_with(
         Scene {
             width,
             height,
-            background: theme.background,
+            background: theme.page_color(),
             elements,
             links: links(chart),
             accessible: Accessible::default(),

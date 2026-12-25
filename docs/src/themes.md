@@ -42,6 +42,10 @@ Themes: `default`, `base`, `dark`, `forest`, `neutral`, `neo`, `neo-dark`, `redu
 `edgeLabelBackground` feed the colors the theme derives. With no `theme`, the variables apply to
 the application's theme.
 
+`background: transparent` draws no background, as `--background transparent` and the editor's Export
+settings do for any diagram. PlantUML's `skinparam backgroundColor transparent` and DOT's
+`bgcolor=transparent` do the same.
+
 A theme also colors pie slices (`pie1` to `pie12`) and the sections of mindmaps, timelines,
 radar charts, and treemaps (`cScale0` to `cScale11`); set one of those variables to change a
 single color.

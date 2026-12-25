@@ -138,9 +138,9 @@ installing a nested `sirene/sirene`.
 most 64 MiB (`source::MAX_INPUT`), naming UTF-16 or the first invalid byte otherwise; the CLI
 and the editor read files and stdin through it. `diagram::lower_as` reads a source, with
 `Lang::of_path` picking DOT or PlantUML from a file extension. `Lowered::ascii`, `Lowered::svg`,
-and `Lowered::png` (feature `png`) apply the diagram's own theme settings over the given theme
-and return what `sirene text`, `sirene svg`, and `sirene png` write for the same file and
-options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
+`Lowered::png` (feature `png`), and `Lowered::pdf` (feature `pdf`) apply the diagram's own theme
+settings over the given theme and return what `sirene text`, `sirene svg`, `sirene png`, and
+`sirene pdf` write for the same file and options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
 each lowered with `lower_as(&block.code, Some(block.lang))`. Choosing output paths and
 Markdown image links stay in the CLI.
 
@@ -159,7 +159,8 @@ line and column, the column in UTF-16 code units, as JavaScript counts a string,
 counting a leading byte order mark (`output_ptr`/`output_len`,
 `diagnostics_ptr`/`diagnostics_len`). `font(len)` and
 `set_font_size(px)` choose the font family named in a drawn SVG and its text size (empty and 0
-keep the defaults), and `highlight(lang)` writes the source's spans as a JSON array of
+keep the defaults), `background(len)` a CSS color to draw on (empty keeps the theme's), and
+`highlight(lang)` writes the source's spans as a JSON array of
 `[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`). A panic traps;
 `docs/assets/sirene-wasm.js`, the loader, then starts a new instance for the next call. The
 `wasm` cargo profile builds it small, without `png`, for the docs site and releases.
@@ -168,9 +169,9 @@ The loader is a plain script that sets `globalThis.SireneWasm`, and `module.expo
 CommonJS. `load` compiles the module from
 its bytes, a fetch `Response` (or anything with its `arrayBuffer`), or a promise of either (a
 failed fetch is an error naming the URL and status). `render(source, {format, lang, theme, page,
-font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by default;
-an unknown name or a size outside 4 to 200 throws. `renderAll(scope, {theme, font, fontSize})`
-replaces each `<pre><code class="language-X">` (X
+background, font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by
+default; an unknown name or a size outside 4 to 200 throws, and an unknown color is the `error`.
+`renderAll(scope, {theme, background, font, fontSize})` replaces each `<pre><code class="language-X">` (X
 one of `mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), `<pre class="mermaid">`, and
 `<div class="mermaid">` under `scope` with an `<img class="sirene-diagram">` of its SVG as a
 `data:` URL, theme `light` by default; a block it cannot draw stays, with the error in
@@ -209,7 +210,7 @@ The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `sce
 per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
 tests, and outside the semver check. docs.rs builds the reference with all features
 (`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
-names the `math` and `png` features. Items of the documented modules that only sirene's other
+names the `math`, `png`, and `pdf` features. Items of the documented modules that only sirene's other
 crates use, or whose types come from a crate before 1.0 (`flowchart::Parse::syntax`), are hidden
 the same way.
 

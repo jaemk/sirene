@@ -242,7 +242,7 @@ pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
     Scene::new(
         extent.hi.x + shift.x + MARGIN,
         extent.hi.y + shift.y + MARGIN,
-        theme.background,
+        theme.page_color(),
         out,
     )
 }

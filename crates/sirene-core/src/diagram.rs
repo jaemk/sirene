@@ -593,7 +593,7 @@ impl Lowered {
     }
 
     /// The drawing in `theme` with the diagram's own theme settings applied over it, as
-    /// `sirene svg` and `sirene png` draw it.
+    /// `sirene svg`, `sirene png`, and `sirene pdf` draw it.
     pub fn scene(&self, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Scene> {
         let mut scene = self.diagram.scene(metrics, &self.theme.apply(theme))?;
         scene.accessible = self.accessible.clone();
@@ -655,6 +655,18 @@ impl Lowered {
         let scene = self.scene(font, theme)?;
         let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
         scene::png::write_with_font(&scene, scene::png::Options { scale, quality }, font)
+    }
+
+    /// A one-page PDF drawn with the embedded font, as `sirene pdf` writes it.
+    #[cfg(feature = "pdf")]
+    pub fn pdf(&self, theme: &Theme) -> crate::Result<Vec<u8>> {
+        scene::pdf::write(&self.scene(&scene::png::FontMetrics, theme)?)
+    }
+
+    /// [`pdf`](Self::pdf), laid out and drawn in `font`.
+    #[cfg(feature = "pdf")]
+    pub fn pdf_with_font(&self, theme: &Theme, font: &scene::font::Font) -> crate::Result<Vec<u8>> {
+        scene::pdf::write_with_font(&self.scene(font, theme)?, font)
     }
 }
 

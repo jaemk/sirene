@@ -25,6 +25,8 @@ mod mathtext;
 mod mindmap;
 mod packet;
 mod paint;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 mod pie;
 #[cfg(feature = "png")]
 pub mod png;
@@ -439,7 +441,11 @@ impl TextMetrics for Approx {
 pub struct Theme {
     pub font_size: f32,
     pub line_height: f32,
+    /// What colors are mixed with and chosen to read on: opaque.
     pub background: Color,
+    /// What the drawing is on, when that is not `background`; it may be translucent, or
+    /// transparent ([`with_page`](Self::with_page)).
+    pub page: Option<Color>,
     pub text: Color,
     pub node_fill: Color,
     pub node_stroke: Color,
@@ -469,10 +475,26 @@ impl Theme {
         self
     }
 
+    /// This theme on a page of `color`, such as a transparent one, whatever background a diagram
+    /// sets. An opaque color is the theme's background too.
+    pub fn with_page(mut self, color: Color) -> Theme {
+        self.page = Some(color);
+        if color.a == 255 {
+            self.background = color;
+        }
+        self
+    }
+
+    /// What the drawing is on: the page's color, or else the background.
+    pub(crate) fn page_color(&self) -> Color {
+        self.page.unwrap_or(self.background)
+    }
+
     pub const LIGHT: Theme = Theme {
         font_size: 14.0,
         line_height: 20.0,
         background: Color::rgb(0xffffff),
+        page: None,
         text: Color::rgb(0x333333),
         node_fill: Color::rgb(0xececff),
         node_stroke: Color::rgb(0x9370db),
@@ -489,6 +511,7 @@ impl Theme {
         font_size: 14.0,
         line_height: 20.0,
         background: Color::rgb(0x1e1e1e),
+        page: None,
         text: Color::rgb(0xe0e0e0),
         node_fill: Color::rgb(0x2b3245),
         node_stroke: Color::rgb(0x81b1db),
