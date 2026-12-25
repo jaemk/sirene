@@ -72,7 +72,8 @@ tagged commit):
 2. `ci` (Linux) and `ci-macos` run `scripts/ci.sh`; `audit` runs the RustSec scan, with the
    advisories `.cargo/audit.toml` ignores and why.
 3. `build`, after all three: one `sirene-X.Y.Z-TARGET.tar.gz` (holding `sirene`) per target,
-   built with `cargo auditable` and the pinned toolchain (WORKSP-9). The macOS and gnu legs also
+   built with `cargo auditable` and the pinned toolchain (WORKSP-9), the gnu ones in a container
+   with an older glibc (`bin/linux-build.sh`, LINUXP-6). The macOS and gnu legs also
    run `cargo package --workspace`, which build-checks each crate against the packaged crates
    before it. `sign`, in the `signing` environment, builds `xtask` in a step without the key,
    then signs each tarball with `target/release/xtask sign` (UPDATE-5; the key is never in the
@@ -114,7 +115,7 @@ The repository is a Homebrew tap. `Formula/sirene.rb` installs the macOS and gnu
 with the man page and the bash, zsh, and fish completions each tarball carries (CLI-20);
 `Casks/sirene.rb` installs `Sirene.app` (MACOSP-5). The gnu binaries are also packed as an
 `.rpm` and an AppImage for each architecture. Both packages use the same GNU executable
-and require glibc 2.39 or later (`spec/linux-packaging.md`).
+and require glibc 2.35 or later (`spec/linux-packaging.md`).
 
 `bin/install.sh` installs the binary for the host into `SIRENE_INSTALL_DIR` (default
 `~/.local/bin`): the latest release unless `SIRENE_VERSION` is set (a leading `v` is dropped),

@@ -47,8 +47,8 @@ first launch.
 ## RPM packages
 
 The editor RPM is available for x86_64 and aarch64. It requires glibc 2.35 or later, which
-Fedora 36, RHEL 10, and RED OS 8 provide. `dnf` installs it from the release URL and pulls in the required
-X11, Wayland, and Vulkan libraries.
+Fedora, RHEL 10, and RED OS 8 provide. `dnf` installs it from the release URL and pulls in the
+required X11, Wayland, and Vulkan libraries.
 
 ```
 sudo dnf install https://github.com/jaemk/sirene/releases/download/vX.Y.Z/sirene-X.Y.Z-1.x86_64.rpm
@@ -61,7 +61,8 @@ RPM URL.
 ## AppImage
 
 Download `Sirene-X.Y.Z-x86_64.AppImage` or the `aarch64` variant for your system. The editor
-requires glibc 2.35 or later and uses the system's X11 or Wayland and Vulkan libraries.
+requires glibc 2.35 or later (Ubuntu 22.04 and Debian 12 have it) and uses the system's X11 or
+Wayland and Vulkan libraries.
 
 ```
 chmod +x Sirene-X.Y.Z-x86_64.AppImage

@@ -51,9 +51,9 @@ writes `sirene-X.Y.Z-1.ARCH.rpm`.
 
 RPM's `find-requires` derives dependencies from the executable's linked libraries, including
 its glibc floor. `bin/linux-package.sh` refuses an executable that needs a glibc newer than
-2.35, the floor of the Ubuntu 22.04 runners that build it (LINUXP-6). The metadata also declares `libvulkan.so.1` and
-`libwayland-client.so.0`, which gpui loads at run time. Use `find-requires` from the `rpm`
-package because cargo-generate-rpm's built-in scanner can emit glibc `[WEAK]` symbol
+2.35, that of the container it is built in (LINUXP-6). The metadata also declares
+`libvulkan.so.1` and `libwayland-client.so.0`, which gpui loads at run time. Use `find-requires`
+from the `rpm` package because cargo-generate-rpm's built-in scanner can emit glibc `[WEAK]` symbol
 requirements that packages do not provide.
 
 A stable version packages as is. For a `-dev` build, use
@@ -79,8 +79,13 @@ to launch from a temporary extraction.
 
 ## LINUXP-6 Release build
 
-The `build` job compiles the GNU executables on native Ubuntu 22.04 runners, whose glibc 2.35
-sets the packages' floor (LINUXP-4).
+`bin/linux-build.sh ARCH OUT` compiles the GNU executable with `cargo auditable` in a pinned
+Ubuntu 22.04 Docker image, whose glibc 2.35 sets the packages' floor (LINUXP-4), and writes it to
+OUT. The container has the development packages and uses the host's Rust toolchain and crate
+downloads; its target directory is `target/linux-build`. The script runs on Linux of the same
+architecture, and runs the executable in the container before it copies it. The `build` job of
+the release calls it for the GNU targets.
+
 The `linux` job of `.github/workflows/release.yml` (WORKSP-8) runs on native Ubuntu 24.04
 runners for `x86_64` and `aarch64` after `build`. It extracts `sirene` from the GNU tarball and
 calls `bin/linux-package.sh ARCH VERSION BINARY OUT`. This writes the AppDir (LINUXP-1) and
@@ -91,8 +96,9 @@ The Linux packages use attestations for provenance and their own update process 
 ## LINUXP-7 Package verification
 
 `.github/workflows/linux-packaging.yml` runs on both native architectures on pull requests
-and pushes to branches. It builds a stable-version GNU binary, packs and extracts it with the
-same archive script as the release, and calls the release packaging script, then runs `bin/linux-package-smoke.sh ARCH VERSION BINARY DIST`. The checks compare each packaged
+and pushes to `main`. It builds a stable-version GNU binary with `bin/linux-build.sh`, packs and
+extracts it with the same archive script as the release, and calls the release packaging script,
+then runs `bin/linux-package-smoke.sh ARCH VERSION BINARY DIST`. The checks compare each packaged
 executable to the build input, render a diagram from each package, exercise AppImage
 extraction and the updater guard, relink the AppImage runtime from the shipped materials, and
 install, upgrade, and remove the RPM on Fedora 43. A final job downloads both architectures’

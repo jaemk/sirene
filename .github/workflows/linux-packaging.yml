@@ -27,18 +27,17 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            os: ubuntu-22.04
+            os: ubuntu-24.04
           - arch: aarch64
-            os: ubuntu-22.04-arm
+            os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: install build and package tools
+      - name: install the package tools and the editor's libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libfontconfig1-dev libfreetype-dev libvulkan-dev \
+          sudo apt-get install -y libxcb1 libxkbcommon0 libxkbcommon-x11-0 \
             squashfs-tools rpm desktop-file-utils
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, pinned commit
         with:
@@ -46,13 +45,11 @@ jobs:
           targets: ${{ matrix.arch }}-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # rust-cache keys on the OS family, not its release: name the runner image so tools in
-          # ~/.cargo/bin built against a newer glibc are not restored on Ubuntu 22.04.
-          key: linux-packaging-${{ matrix.arch }}-${{ matrix.os }}
-      - name: install the release tools
-        run: |
-          cargo install cargo-auditable --version 0.7.8 --locked
-          cargo install cargo-generate-rpm --version 0.21.1 --locked
+          # rust-cache keys on the OS family, not its release. Name the runner image, and the
+          # script with the container's, so nothing built against another glibc is restored.
+          key: linux-packaging-${{ matrix.arch }}-${{ matrix.os }}-${{ hashFiles('bin/linux-build.sh') }}
+      - name: install cargo-generate-rpm
+        run: cargo install cargo-generate-rpm --version 0.21.1 --locked
       # Exercise a stable release version in an isolated CI checkout.
       - name: prepare a stable version
         run: |
@@ -72,7 +69,9 @@ jobs:
           cargo update --workspace
           bash bin/check-versions.sh
       - name: build the GNU editor
-        run: cargo auditable build --release --locked --package sirene --target "${{ matrix.arch }}-unknown-linux-gnu"
+        run: >
+          bash bin/linux-build.sh "${{ matrix.arch }}"
+          "target/${{ matrix.arch }}-unknown-linux-gnu/release/sirene"
       - name: package and smoke test
         run: |
           set -euo pipefail

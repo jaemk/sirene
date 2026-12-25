@@ -926,19 +926,30 @@ fn the_release_carries_the_linux_packages() {
     assert!(checks.contains("bash bin/release-archive.sh extract "));
     assert!(checks.contains("bash bin/release-checksums.sh "));
     assert!(checks.contains("merge-multiple: true"));
-    // The GNU binaries link Ubuntu 22.04's glibc 2.35, and packaging refuses a newer floor.
-    for (arch, os) in [("x86_64", "ubuntu-22.04"), ("aarch64", "ubuntu-22.04-arm")] {
+    // Both build the GNU binaries in the container, whose Ubuntu 22.04 has glibc 2.35, and
+    // packaging refuses a newer floor.
+    for (arch, os) in [("x86_64", "ubuntu-24.04"), ("aarch64", "ubuntu-24.04-arm")] {
         assert!(workflow.contains(&format!(
-            "          - target: {arch}-unknown-linux-gnu\n            os: {os}\n"
+            "          - target: {arch}-unknown-linux-gnu\n            os: {os}\n            \
+             arch: {arch}\n"
         )));
         assert!(checks.contains(&format!("          - arch: {arch}\n            os: {os}\n")));
     }
+    for job in [&workflow, &checks] {
+        assert!(job.contains("bash bin/linux-build.sh \"${{ matrix.arch }}\""));
+        // A cache from another image would restore build scripts linked with its glibc.
+        assert!(job.contains("-${{ matrix.os }}-${{ hashFiles('bin/linux-build.sh') }}\n"));
+    }
+    let build = read(&repo_root().join("bin/linux-build.sh"));
+    assert!(build.contains("\nbase=ubuntu:22.04@sha256:"));
     assert!(read(&repo_root().join("bin/linux-package.sh")).contains("glibc_floor=\"2.35\""));
-    // A cache saved on another Ubuntu release would restore tools linked against its glibc.
-    assert!(workflow.contains("          key: ${{ matrix.target }}-${{ matrix.os }}\n"));
-    assert!(
-        checks.contains("          key: linux-packaging-${{ matrix.arch }}-${{ matrix.os }}\n")
-    );
+    // The container builds with the cargo-auditable of the other targets.
+    let install = "cargo install cargo-auditable --version ";
+    let version = |text: &str| {
+        let rest = &text[text.find(install).expect(install) + install.len()..];
+        rest[..rest.find(' ').unwrap()].to_owned()
+    };
+    assert_eq!(version(&build), version(&workflow));
     assert_eq!(
         workflow
             .matches(
@@ -1099,6 +1110,35 @@ fn release_archive_takes_the_docs_from_sirene_docs_bin() {
         archived(&archive, "completions/_sirene"),
         "host: completions zsh\n"
     );
+}
+
+#[test]
+fn linux_build_refuses_bad_arguments_before_docker() {
+    let dir = scratch_dir();
+    let built = dir.path().join("sirene");
+    let built = built.to_str().unwrap();
+    let out = run("linux-build.sh", &["x86_64"]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    let out = run("linux-build.sh", &["riscv64", built]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("unsupported Linux package architecture: riscv64"),
+        "{}",
+        stderr(&out)
+    );
+    // The host's toolchain runs in the container, so the architecture is the host's.
+    let other = match std::env::consts::ARCH {
+        "x86_64" => "aarch64",
+        _ => "x86_64",
+    };
+    let out = run("linux-build.sh", &[other, built]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains(&format!("build the {other} binary on {other} Linux")),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!Path::new(built).exists());
 }
 
 #[test]
