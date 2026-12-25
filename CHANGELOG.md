@@ -12,14 +12,25 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML `<<junction>>` states are drawn as a filled circle; they were plain states with a warning.
 - Mermaid links are links in SVG output, with their tooltip and target: `click` in flowcharts, class, state, and Gantt diagrams, and `link` in class diagrams. Only relative, `http`, `https`, `mailto`, and `tel` URLs are written; any other is a warning. In state and Gantt diagrams `click` was a warning.
 - `sirene-core`: `scene::Scene::links`, `scene::Link`, and `gantt::Task::link`.
+- PlantUML `title` in JSON, YAML, EBNF, regular expression, file tree, Salt, board, and wire documents; `header`, `legend`, and the like in the last three. In JSON, YAML, and wire a `title` was an error, in Salt and boards part of the drawing, and in the others left out.
 
 ### Changed
 
 - Graph layouts (flowcharts, state, class, ER, use case, component, and DOT diagrams) are tidier: long edges run straight instead of stepping at each rank, edges cross and overlap less, and gaps leave room for arrowheads, so a label does not cover an edge's turn or an ER marker.
+- `sirene check DIR` also checks the diagram blocks of the Markdown files under DIR. Directory scans skip `node_modules`.
 - A Mermaid Gantt task that starts with `until ID` says that `until` can only be an end; it was reported as an unreadable date.
 - The minimum Rust version of `sirene` and `sirene-gui` is 1.100, which GPUI Kit 1.1 needs. `sirene-core` stays at 1.92.
 - The window is built on GPUI Kit 1.1, and PNGs on `resvg` 0.49.
 - A Mermaid class link without a target has the target `_blank`, as in Mermaid, and `click A "url"` is a link; it was a callback.
+- `sirene render a.mmd`, or any other unknown word before files, is an error; it opened a new file named `render`. `sirene FILE` in a build without the GUI names the commands that draw.
+
+### Fixed
+
+- Titles and labels with several lines are drawn on several lines, each centered: the title of every kind, titles of subgraphs, clusters, packages, and composite states, and in PlantUML (`\n`) `box` titles, frame labels, `==` separators, delays, class members, map cells, Gantt names, and timing states. In Mermaid sequence diagrams `<br>` breaks the lines of `box` titles, block labels, and `else`. Their lines were joined by a space, or the `\n` or `<br>` was drawn.
+- A frontmatter `title` over several lines, or in a `|` or `>` block, is read whole.
+- A sequence diagram narrower than its title is centered under it.
+- PlantUML `set namespaceSeparator none` is read without a warning, as `set separator none` is.
+- `!theme`, `scale`, `hide`, and `skin` lines in PlantUML JSON and YAML documents are not errors that keep the data from being drawn. EBNF, regular expression, Salt, board, and wire documents read `skinparam`, `<style>`, `scale`, and `!` directives, which were drawn as part of the diagram or were errors.
 
 ### Removed
 

@@ -3,7 +3,8 @@
 PlantUML `@startwire` (wire or block diagrams) and `@startboard` (board or story map) documents
 (PUML-2). Both are beta in PlantUML and have no page in its reference: the grammar is in its
 Java sources (`net.sourceforge.plantuml.wire` and `net.sourceforge.plantuml.board`) and in the
-unofficial wiki. Both are drawn.
+unofficial wiki. Both are drawn, with `title`, `header`, and the other decorations around them
+(PCOM-1) and the settings of the whole diagram read (PUML-4).
 
 ## PWIRE-1 Board grammar
 
@@ -64,11 +65,10 @@ from the start for `->`, 4 px from the end for `<-`, and centered otherwise. A b
 from the start point to 10 px across it, heads 15 px long; a line has 5 px heads.
 
 sirene follows this, with these differences: PlantUML builds the label of a down link but never
-draws it, and sirene draws it beside the line; a wire diagram has no `skinparam`; and the scene
-grows to hold text, spots, links, and link labels that fall past the last component, and moves
-everything right or down when a label (one wider than a backward or centered link) would start
-left of or above the scene. The text form is the
-same layout on a grid of 8 by 16 pixel cells, with a link's label on the row above it.
+draws it, and sirene draws it beside the line; and the scene grows to hold text, spots, links, and
+link labels that fall past the last component, and moves everything right or down when a label
+(one wider than a backward or centered link) would start left of or above the scene. The text form
+is the same layout on a grid of 8 by 16 pixel cells, with a link's label on the row above it.
 
 A component that exists already, a name no component has, a level with no component to enter,
 a size that is not a number from 0 to 20000, and any other line are errors on that line. A link

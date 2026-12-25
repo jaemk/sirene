@@ -83,17 +83,17 @@ whose tag picks the language per run (`Span::is_asciimath`). Drawn in:
 A row has no range of its own, so a failing formula in one is found by its tags in the whole
 source, after the labels have taken the places they are written in; it is on its place when
 the text is written once there, and each of several equal formulas gets its own place in
-order. A subgraph title is one line (its lines joined by spaces) in the scene and the rows of
-its formulas in the text renderer, the first on the border.
+order. A subgraph title is its lines, each as tall as its formulas; in the text renderer the
+first row is on the border.
 
 - the document `title` of a graph kind (the chart's `title_delim` is `Delim::Latex`; the title
-  is one line of runs set at 1.2 times the text size, centered, and as tall as its formulas,
-  and in the text renderer as many rows as its formulas) and of a sequence (`Sequence::math`).
+  is its lines set at 1.2 times the text size, each centered and as tall as its formulas, and in
+  the text renderer as many rows as its formulas) and of a sequence (`Sequence::math`).
   Its formulas have no range of their own in a graph, so a failing one is found by its tags in
   the whole source, as a row's is;
 - sequence group (`box`) titles, the tab and label of a frame (`alt`, `opt`, `loop`, `par`,
   `break`, `critical`, `group`), the label of `else`, the text of `==` separators and `...`
-  delays. Each is one line of runs; its row is as tall as its tallest formula (a group's
+  delays. Each is its lines; its row is as tall as they and their formulas are (a group's
   title row, a frame's tab, a divider, a separator, a delay), and in the text renderer as many
   rows as that, the first on the border or rule. The lowering checks each on its own line;
 - JSON and YAML keys and values (they are rows of compartments, read as a class's are);
@@ -102,7 +102,8 @@ its formulas in the text renderer, the first on the border.
   signal names, state labels, change notes, notes, constraint and highlight labels, and message
   labels (see below).
   `Gantt::tags`, `Timeline::tags`, and `Timing::tags` (set by the PlantUML lowering) say the tags
-  are formulas, and Mermaid's Gantt and timeline draw them as text. A Gantt row is as tall as its
+  are formulas, and Mermaid's Gantt and timeline draw them as text. A name, label, or title may
+  have several lines (`\n`). A Gantt row is as tall as its
   tallest name (never under the plain row), a chronology box wraps its text by words with a
   formula as one piece, and the title is as tall as its formulas. In the text renderer a Gantt
   name is as many lines as its formula, the bar on the baseline line; a chronology text with a
@@ -146,7 +147,7 @@ typeset-once count.
 
 ## PCREO-4 Creole in labels
 
-The text of every kind but Salt, wire, board, files, and the embedded languages is Creole:
+The text of every kind but Salt, wire, board, files, regexes, and the embedded languages is Creole:
 node, edge, and note labels, compartment titles and rows, subgraph titles, sequence participants,
 messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-3 lists.
 

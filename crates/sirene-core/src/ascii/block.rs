@@ -3,8 +3,8 @@
 
 use super::canvas::{Canvas, Line, glyph};
 use super::mathtext::Rows;
-use super::{CellsIn, Options, clean, draw_box, draw_lines, draw_node_frame, draw_node_text_in};
-use super::{lines_in, title as subgraph_title, title_rows, width};
+use super::{CellsIn, Options, draw_box, draw_lines, draw_node_frame, draw_node_text_in};
+use super::{draw_title, lines_in, title_over, title_rows, width};
 use crate::block::layout::{self, Sizes};
 use crate::block::{Block, Heading};
 use crate::flowchart::{Arrow, Edge, Measure, Stroke};
@@ -29,7 +29,7 @@ pub fn render(b: &Block, options: &Options) -> String {
             None => (f64::from(s.w), f64::from(s.h)),
         }
     };
-    // A title with a formula is as many rows as the formula has.
+    // A title takes a row for each line, and as many as a line's formula has.
     let title = |g: usize| -> f64 {
         match b.groups[g].subgraph {
             _ if g == 0 => 0.0,
@@ -86,23 +86,15 @@ pub fn render(b: &Block, options: &Options) -> String {
     for (g, group) in b.groups.iter().enumerate().skip(1) {
         let Some(s) = group.subgraph else { continue };
         let r = rect(placed.groups[g]);
-        if chart.subgraphs[s].title.has_formula() {
-            for (i, row) in title_rows(&rows, &chart.subgraphs[s]).iter().enumerate() {
-                canvas.text(r.x + 2, r.y + i as i32, &format!(" {row} "));
-            }
-            continue;
-        }
-        let t = subgraph_title(&chart.subgraphs[s]);
-        if !t.is_empty() {
-            canvas.text(r.x + 2, r.y, &format!(" {t} "));
-        }
+        let t = title_rows(&rows, &chart.subgraphs[s]);
+        draw_title(&mut canvas, &t, r.x + 2, r.y);
     }
 
     let mut out = String::new();
-    if let Some(t) = &chart.title {
-        let t = clean(t);
-        let pad = ((canvas.width() - width(&t)).max(0) / 2) as usize;
-        out.push_str(&format!("{}{t}\n\n", " ".repeat(pad)));
+    let delim = chart.title_formulas();
+    if let Some(t) = title_over(&rows, chart.title.as_deref(), delim, canvas.width()) {
+        out.push_str(&t);
+        out.push('\n');
     }
     out.push_str(&canvas.render(options.charset));
     let edges: Vec<String> = chart

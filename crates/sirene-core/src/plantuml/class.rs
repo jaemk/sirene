@@ -190,6 +190,27 @@ fn member(raw: &str) -> (bool, Row) {
     )
 }
 
+/// `row` as the rows of its lines, which `\n` breaks outside a formula: a cell of fewer lines
+/// than another is empty on the last ones.
+fn row_lines(row: &Row) -> Vec<Row> {
+    let cells: Vec<Vec<String>> = (row.cells.iter())
+        .map(|c| {
+            lines::text(c)
+                .split('\n')
+                .map(|l| l.trim().to_owned())
+                .collect()
+        })
+        .collect();
+    let count = cells.iter().map(Vec::len).max().unwrap_or(1);
+    let line = |i: usize| Row {
+        cells: (cells.iter())
+            .map(|c| c.get(i).cloned().unwrap_or_default())
+            .collect(),
+        ..row.clone()
+    };
+    (0..count).map(line).collect()
+}
+
 /// The names of an `extends` or `implements` list: split on the commas outside `<...>`.
 fn parents(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -601,23 +622,25 @@ impl Lower {
             let t = row.text.as_str();
             if kw == "map" {
                 if let Some((key, target)) = t.split_once("*->") {
-                    let key = key.trim().to_owned();
+                    let rows = row_lines(&Row {
+                        cells: vec![key.to_owned()],
+                        ..Row::default()
+                    });
                     let target = self.end(target.trim(), row.range);
                     let from = self.chart.nodes[i].id.clone();
                     let mut edge = Edge::new(from, target, row.range);
                     edge.start = Some(Arrow::Circle);
-                    self.row_links.push((self.chart.edges.len(), key.clone()));
+                    // The link starts at the key's first line.
+                    let key = rows[0].cells[0].clone();
+                    self.row_links.push((self.chart.edges.len(), key));
                     self.chart.edges.push(edge);
-                    self.classes[i].fields.push(Row {
-                        cells: vec![key],
-                        ..Row::default()
-                    });
+                    self.classes[i].fields.extend(rows);
                 } else {
                     let (k, v) = t.split_once("=>").unwrap_or((t, ""));
-                    self.classes[i].fields.push(Row {
-                        cells: vec![k.trim().to_owned(), v.trim().to_owned()],
+                    self.classes[i].fields.extend(row_lines(&Row {
+                        cells: vec![k.to_owned(), v.to_owned()],
                         ..Row::default()
-                    });
+                    }));
                 }
                 continue;
             }
@@ -633,15 +656,14 @@ impl Lower {
                         vec![first]
                     }
                 });
-                let mut next = Vec::new();
-                if let Some(title) = title {
-                    next.push(Row {
+                let title = title.map(|title| {
+                    row_lines(&Row {
                         cells: vec![title],
                         italic: true,
                         underline: false,
-                    });
-                }
-                sections.push(next);
+                    })
+                });
+                sections.push(title.unwrap_or_default());
                 continue;
             }
             self.add_member(i, t);
@@ -654,15 +676,16 @@ impl Lower {
             return;
         }
         let (method, row) = member(raw);
+        let rows = row_lines(&row);
         let class = &mut self.classes[i];
         if let Some(sections) = &mut class.sections {
             if let Some(last) = sections.last_mut() {
-                last.push(row);
+                last.extend(rows);
             }
         } else if method && !class.fields_only {
-            class.methods.push(row);
+            class.methods.extend(rows);
         } else {
-            class.fields.push(row);
+            class.fields.extend(rows);
         }
     }
 

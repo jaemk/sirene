@@ -3,7 +3,7 @@
 
 use rowan::{TextRange, TextSize};
 
-use super::lines::{self, Common, Cursor, Line};
+use super::lines::{self, Line};
 use crate::diagnostic::Diagnostic;
 use crate::lines::MAX_DEPTH;
 use crate::railroad::{Expr, Railroad, Rule};
@@ -329,28 +329,12 @@ fn range(line: &Line, start: usize, end: usize) -> TextRange {
 pub(crate) fn lower(root: &SyntaxNode) -> (Railroad, Vec<Diagnostic>) {
     let mut d = Vec::new();
     let mut chart = Railroad::default();
-    // Every line is a regex, so only a `header`, `footer`, or `legend` block with its closer is
-    // a decoration (PCOM-1).
-    let claimed = super::decor::claim(root, super::decor::Raw::Regex);
-    let mut lines = lines::read(root);
-    lines.retain(|l| !claimed.contains(&l.range.start()));
-    let mut cursor = Cursor::new(lines);
-    while let Some(line) = cursor.next() {
-        // Only `title TEXT` and `skinparam ...` are settings; any other line is a regex, even
-        // one starting `set`, `page`, `<style>`, or `!`.
-        let word = line.word();
-        let setting = matches!(word.as_str(), "title" | "skinparam")
-            && line.text[word.len()..].starts_with(char::is_whitespace)
-            && !line.text[word.len()..].trim().is_empty();
-        if setting {
-            match lines::common(&line, &mut cursor, &mut d) {
-                Common::No => {}
-                Common::Title(t) => {
-                    chart.title = Some(t);
-                    continue;
-                }
-                Common::Done | Common::Direction(_) => continue,
-            }
+    // Every line is a regex but for a `title`, a block with its closer (PCOM-1), and the settings
+    // that make no sense as one (PREGEX-1).
+    let claimed = super::decor::claim(root, super::decor::Raw::Regex, &mut d);
+    for line in lines::read(root) {
+        if claimed.contains(&line.range.start()) {
+            continue;
         }
         let (definition, error, warnings) = regex(&line.text);
         for (s, e, message) in warnings {
@@ -471,11 +455,14 @@ mod tests {
     fn setting_words_are_regexes() {
         let src = "@startregex\ntitle Words\nset|get\npage\\d+\n<style>\ntitle\n@endregex\n";
         let (diagram, d) = super::super::parse(src).lower();
-        let crate::diagram::Diagram::Railroad(r) = diagram else {
-            panic!("not a railroad")
+        let crate::diagram::Diagram::Decorated(decorated) = diagram else {
+            panic!("no title")
         };
         assert!(d.is_empty(), "{d:?}");
-        assert_eq!(r.title.as_deref(), Some("Words"));
+        assert_eq!(decorated.decor.title.unwrap().lines, ["Words"]);
+        let crate::diagram::Diagram::Railroad(r) = decorated.diagram else {
+            panic!("not a railroad")
+        };
         assert_eq!(r.rules.len(), 4);
     }
 

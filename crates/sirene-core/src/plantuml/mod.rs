@@ -261,14 +261,18 @@ impl Parse {
                 (Diagram::default(), Vec::new())
             }
             Kind::Other("salt") => {
-                // `'` comments and preprocessor lines are not cells.
+                // The decorations, `'` comments, and preprocessor lines are not cells.
+                let mut read = Vec::new();
+                let claimed = decor::claim(&root, decor::Raw::Salt, &mut read);
                 let body = lines::body(&root, |l| {
                     let t = l.text.trim_start();
-                    !(t.starts_with('\'')
+                    !(claimed.contains(&l.range.start())
+                        || t.starts_with('\'')
                         || t.strip_prefix('!')
                             .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic())))
                 });
-                let (w, d) = crate::salt::parse(&body);
+                let (w, mut d) = crate::salt::parse(&body);
+                d.extend(read);
                 (Diagram::Wireframe(w), d)
             }
             Kind::Other("wire") => {
@@ -311,13 +315,19 @@ impl Parse {
         };
         let mut diagram = diagram;
         let mut theme = ThemeConfig::default();
-        if !raw(self.kind) {
-            let data = match self.kind {
-                Kind::Json => Some(false),
-                Kind::Yaml => Some(true),
-                _ => None,
+        // Where another reader reads the body, the settings are the lines `decor::claim` took.
+        let apart = matches!(
+            self.kind,
+            Kind::Json | Kind::Yaml | Kind::Other("ebnf" | "regex" | "salt" | "board" | "wire")
+        );
+        if apart || !raw(self.kind) {
+            let settings = if apart {
+                let claimed = decor::take_settings();
+                lines::body(&root, |l| claimed.contains(&l.range.start()))
+            } else {
+                root.to_string()
             };
-            let params = skin::read_in(&root.to_string(), data);
+            let params = skin::read(&settings);
             let skin = skin::resolve(&params, self.kind);
             skin.apply(&mut diagram, self.kind);
             lowering.extend(skin.diagnostics);

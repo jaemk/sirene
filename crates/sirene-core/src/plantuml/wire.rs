@@ -8,7 +8,7 @@ use crate::Diagnostic;
 use crate::syntax::SyntaxNode;
 use crate::wire::{Wire, WireBox, WireLink, WireSpot, WireText};
 
-use super::lines;
+use super::{decor, lines};
 
 /// The cursor starts here in every component, and components sit this far from each other.
 const GAP: f32 = 10.0;
@@ -220,8 +220,9 @@ fn range(from: usize, to: usize) -> TextRange {
 }
 
 pub(super) fn lower(root: &SyntaxNode) -> (Wire, Vec<Diagnostic>) {
-    let body = lines::body(root, |_| true);
     let mut d = Vec::new();
+    let claimed = decor::claim(root, decor::Raw::Wire, &mut d);
+    let body = lines::body(root, |line| !claimed.contains(&line.range.start()));
     let mut top = Block::new("");
     let mut pending = Vec::new();
     let (mut components, mut items) = (0, 0);

@@ -585,11 +585,19 @@ pub(crate) fn callback_args(s: &str) -> Vec<String> {
 }
 
 /// The top-level `title:` value of a frontmatter block, including its `---` lines (FLOWMO-3).
+/// A value over several lines, a `|` or `>` block among them, is one line, as Mermaid draws it.
 pub(crate) fn frontmatter_title(block: &str) -> Option<String> {
-    crate::lines::frontmatter_lines(block).find_map(|line| {
-        let value = strip_yaml_comment(line.strip_prefix("title:")?);
-        Some(yaml_scalar(value.trim())).filter(|t| !t.is_empty())
-    })
+    let mut lines = crate::lines::frontmatter_lines(block).skip_while(|l| !l.starts_with("title:"));
+    let mut value = strip_yaml_comment(lines.next()?.strip_prefix("title:")?)
+        .trim()
+        .to_owned();
+    for line in lines.take_while(|l| l.trim().is_empty() || l.starts_with([' ', '\t'])) {
+        value.push('\n');
+        value.push_str(line);
+    }
+    let title = yaml_value(&value);
+    let words: Vec<&str> = title.lines().map(str::trim).collect();
+    Some(words.join(" ").trim().to_owned()).filter(|t| !t.is_empty())
 }
 
 /// The `key: value` lines under `config:` and then `section:` (such as `gantt:`) in a

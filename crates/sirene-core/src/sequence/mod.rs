@@ -81,6 +81,7 @@ impl Participant {
 pub struct Group {
     /// The CSS color it was given, as written.
     pub color: Option<String>,
+    /// Its lines are separated by `\n`, as are those of a block's or divider's label.
     pub title: Option<String>,
     /// Index in [`Sequence::groups`] of the group around this one, always a lower index.
     /// Only PlantUML nests them.
@@ -301,6 +302,7 @@ impl Note {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     pub kind: BlockKind,
+    /// Its lines, separated by `\n`.
     pub label: String,
     /// The fill of its tab, and of its body up to the first divider (PSEQ-4).
     pub tab: Option<Color>,
@@ -322,6 +324,7 @@ impl Block {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Divider {
+    /// Its lines, separated by `\n`.
     pub label: String,
     /// The fill of the part of the block below it.
     pub fill: Option<Color>,
@@ -409,9 +412,10 @@ pub enum Event {
     Create(usize),
     /// `destroy`: the participant's lifeline ends at its next message, or here.
     Destroy(usize),
-    /// PlantUML's `== text ==`: a rule across the diagram with the text in the middle.
+    /// PlantUML's `== text ==`: a rule across the diagram with the text, whose lines `\n`
+    /// separates, in the middle.
     Separator(String),
-    /// PlantUML's `...` or `... text ...`: a gap with dotted lifelines.
+    /// PlantUML's `...` or `... text ...`: a gap with dotted lifelines, and the text as above.
     Delay(Option<String>),
     /// PlantUML's `|||` (`None`, a blank row) or `||N||` (`N` pixels).
     Space(Option<u32>),

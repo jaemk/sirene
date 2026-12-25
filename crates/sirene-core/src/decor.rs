@@ -1,5 +1,6 @@
 //! The page decorations of a PlantUML diagram (PCOM-1): `header`, `footer`, `caption`, and
-//! `legend`, drawn around a diagram of any kind.
+//! `legend`, drawn around a diagram of any kind, and `title` around the kinds whose drawing has
+//! none.
 //!
 //! The text is Creole as far as sirene reads it (PCREO-1): `**bold**`, `//italic//`, `<b>`,
 //! `<i>`, `<color:...>`, `== heading` lines, bullet and numbered lists, and `<latex>` and
@@ -26,7 +27,7 @@ pub enum VAlign {
     Bottom,
 }
 
-/// A `header`, `footer`, or `caption`: lines of Creole text and where they sit.
+/// A `title`, `header`, `footer`, or `caption`: lines of Creole text and where they sit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Banner {
     pub lines: Vec<String>,
@@ -44,6 +45,8 @@ pub struct Legend {
 /// The decorations a document has. The last of each kind in the document is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Decorations {
+    /// The title of a kind that does not draw one itself.
+    pub title: Option<Banner>,
     pub header: Option<Banner>,
     pub footer: Option<Banner>,
     pub caption: Option<Banner>,
@@ -52,7 +55,8 @@ pub struct Decorations {
 
 impl Decorations {
     pub fn is_empty(&self) -> bool {
-        self.header.is_none()
+        self.title.is_none()
+            && self.header.is_none()
             && self.footer.is_none()
             && self.caption.is_none()
             && self.legend.is_none()

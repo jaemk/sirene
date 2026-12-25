@@ -73,12 +73,22 @@ other files or the network and are not followed: each is an error naming it. `!d
 `!startsub`, and `!endsub` change nothing that is drawn and are skipped; another directive is
 skipped with a warning naming it (`` `!foo` is not supported; ignoring the line ``). `skinparam`
 and `<style>` settings are read as `plantuml-skinparam.md` says (PSKIN-1); the others, and
-`!theme`, are a warning. `allowmixing`, `set separator none`, and `hide footbox` outside sequence
-diagrams ask for what is drawn anyway and are not reported. Tests: `common_preprocessor_lines` in
-`crates/sirene-core/src/plantuml/lines.rs` and `settings_without_effect_are_quiet` in
-`crates/sirene-core/tests/plantuml.rs`.
+`!theme`, are a warning. `allowmixing`, `set separator none`, `set namespaceSeparator none`, and
+`hide footbox` outside sequence diagrams ask for what is drawn anyway and are not reported.
 
-## PCOM-1 Header, footer, caption, legend
+The body of a JSON, YAML, EBNF, regex, Salt, board, or wire document is read by another reader,
+and any word may start one of its lines, so there a setting is only `skinparam NAME VALUE` (or its
+`{` block), a `<style>` block, `scale` with a size (`1.5`, `2/3`, `200*100`, `max 1024 width`),
+`!theme`, `!assume`, and the directives above; in JSON and YAML also `hide` and `skin`, as in
+PlantUML. In YAML a setting is unindented and no key (no `: ` and no trailing `:`), in EBNF it is
+outside a rule and a comment, and in Salt it has no `|`. A `@startdot` body has none.
+`plantuml/decor.rs` `claim` reads them with the decorations (PCOM-1).
+
+Tests: `common_preprocessor_lines` and `settings_in_a_body_of_text` in
+`crates/sirene-core/src/plantuml/lines.rs`, and `settings_without_effect_are_quiet` and
+`settings_in_every_body` in `crates/sirene-core/tests/plantuml.rs`.
+
+## PCOM-1 Title, header, footer, caption, legend
 
 Status: done. The statements are read where a kind reads its shared statements
 (`plantuml/lines.rs` `common`, and the sequence parser) by `plantuml/decor.rs`; the lowered
@@ -86,6 +96,10 @@ diagram of any kind is then wrapped as `Diagram::Decorated` (`decor::Decorated`,
 `decor::Decorations`), and drawn by `scene/decor.rs` and `ascii/decor.rs` around the diagram's
 own drawing. A diagram with none is not wrapped. Of each kind the last statement is kept.
 
+- `title text`, and the block `title` up to `end title` or `endtitle`. The kinds that draw their
+  title themselves keep it in their model. In JSON, YAML, EBNF, regex, file tree, Salt, board,
+  and wire documents it is one of these decorations, centered over the diagram at 1.2 times the
+  text size.
 - `header text`, `header: text`, `left|right|center header text`, and the block `header` (or
   `header left|right|center`, or `left|right|center header`) up to `end header` or `endheader`;
   the same for `footer`. Default position: header right, footer center.
@@ -103,7 +117,8 @@ own drawing. A diagram with none is not wrapped. Of each kind the last statement
   normal font (a scene text has no font family), icons and images are left out (PCREO-4), and
   `<font>`, `~~wave~~`, and
   `<#color>` table cells are text.
-- From the top: header, a top legend, the diagram, a bottom legend, caption, footer; each is
+- From the top: header, title, a top legend, the diagram, a bottom legend, caption, footer
+  (a title the diagram draws itself is under a top legend); each is
   set apart by 8 px (a blank row in text). The scene draws underline and strike as lines, a
   background as a filled rectangle, a size as the font size (the row grows with it), a rule as a
   line across the block, and a table as bordered cells. In text, bold, italic, color, size,
@@ -115,18 +130,20 @@ own drawing. A diagram with none is not wrapped. Of each kind the last statement
 
 Drawn for every kind that reads the shared statements: sequence, activity, class, state,
 description (use case, component, deployment), mindmap, WBS, Gantt, timing, Chen, nwdiag, files,
-and chronology; and for JSON, YAML, DOT, and EBNF, whose bodies are read by another reader:
-`plantuml/decor.rs` `claim` reads the statements first and blanks their lines, so the reader
-sees only its own syntax. A line that is that syntax is not a statement: in YAML `header: x` is
-a mapping and an indented line continues a value, in DOT a line with a brace, bracket, `;`,
-`=`, or `->` is a graph's, and in EBNF `header = ...` is a rule. A regex document reads only a
-block (`header` or `legend` to its closer, which must be present), because every other line,
-`header x` and `caption x` included, is a valid regex and a regex has no way to tell the two
-apart. Not drawn: `@startlatex` and `@startmath` (PlantUML draws neither, and every line there
+and chronology; and for JSON, YAML, DOT, EBNF, Salt, board, and wire, whose bodies are read by
+another reader: `plantuml/decor.rs` `claim` reads the statements first and blanks their lines, so
+the reader sees only its own syntax. A line that is that syntax is not a statement: in YAML
+`header: x` is a mapping and an indented line continues a value, in DOT a line with a brace,
+bracket, `;`, `=`, or `->` is a graph's and `title` a node (a graph's title is its `label`), in
+EBNF `header = ...` is a rule, and in Salt a line with a `|` is a row of cells. A regex document
+reads only `title text` and a block (`title`, `header`, `footer`, or `legend` to its closer,
+which must be present), because every other line, `header x` and `caption x` included, is a valid
+regex and a regex has no way to tell the two apart. Not drawn: `@startlatex` and `@startmath` (PlantUML draws neither, and every line there
 is TeX or AsciiMath, so `header x` is formula text; the model could wrap an equation but the
 statements are not read), and `hide`, `scale`, `skinparam`, `mainframe`, `newpage`
 (warnings). Tests:
 `crates/sirene-core/tests/plantuml_decor.rs` (parser, scene, text, and formula tests),
+`crates/sirene-core/tests/titles.rs`,
 `decor_*` and `latex_inline_decor_*` fixtures and snapshots, the unit tests in `decor.rs`,
 `plantuml/decor.rs`, and `scene/decor.rs` (typeset once).
 

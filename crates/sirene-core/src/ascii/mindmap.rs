@@ -1,7 +1,8 @@
 //! Mindmaps as text (MMIND-4): an outline of the tree, each node in its shape's delimiters.
 
 use super::mathtext::Rows;
-use super::{Charset, Options, lines_in, width};
+use super::{Charset, Options, lines_in, title_over, width};
+use crate::flowchart::Delim;
 use crate::mindmap::{Mindmap, Node};
 
 /// The branch, last branch, continuing, and blank prefixes.
@@ -74,17 +75,12 @@ pub fn render(mindmap: &Mindmap, options: &Options) -> String {
         }
     }
     let mut out = String::new();
-    if let Some(t) = mindmap
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        let w = rows.iter().map(|r| width(r)).max().unwrap_or(0);
-        let pad = (w - width(t)).max(0) / 2;
-        out.push_str(&" ".repeat(pad as usize));
-        out.push_str(t);
-        out.push('\n');
+    let w = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+    // PlantUML's nodes and title are both Creole.
+    let plantuml = (mindmap.nodes.first()).is_some_and(|n| n.label.delim == Delim::Latex);
+    let delim = plantuml.then_some(Delim::Latex);
+    if let Some(t) = title_over(&formulas, mindmap.title.as_deref(), delim, w) {
+        out.push_str(&t);
         if !rows.is_empty() {
             out.push('\n');
         }

@@ -49,7 +49,11 @@ pub(crate) fn lower_with_messages(
             MESSAGE_STMT => l.message(&stmt),
             NOTE_STMT => l.note(&stmt),
             SEQ_STMT => l.keyword(&stmt),
-            TITLE_STMT => l.title = text_of(&stmt, TEXT).filter(|s| !s.is_empty()),
+            TITLE_STMT => {
+                l.title = text_of(&stmt, TEXT)
+                    .map(|t| text::decode_entities(&t))
+                    .filter(|s| !s.is_empty());
+            }
             ACC_TITLE_STMT => l.seq.acc_title = text_of(&stmt, ACC_TEXT),
             ACC_DESCR_STMT => l.seq.acc_descr = text_of(&stmt, ACC_TEXT),
             _ => {}
@@ -135,10 +139,10 @@ fn group(s: &str) -> Group {
             0
         }
     };
-    let title = s[color_len..].trim();
+    let title = display(s[color_len..].trim()).join("\n");
     Group {
         color: (color_len > 0).then(|| s[..color_len].to_owned()),
-        title: (!title.is_empty()).then(|| title.to_owned()),
+        title: (!title.is_empty()).then_some(title),
         parent: None,
     }
 }
@@ -159,6 +163,14 @@ impl Lower {
     fn check_math(&mut self, token: Option<&SyntaxToken>, text: &[String], fallback: TextRange) {
         let found = formula::check_text(token, text, fallback, Delim::DollarRaw);
         self.diagnostics.extend(found);
+    }
+
+    /// The label of the block or divider `stmt` as the model keeps it, its lines separated by
+    /// `\n`, with the formulas in it checked.
+    fn label(&mut self, stmt: &SyntaxNode, label: &str) -> String {
+        let text = display(label);
+        self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
+        text.join("\n")
     }
 
     fn find(&self, id: &str) -> Option<usize> {
@@ -389,10 +401,10 @@ impl Lower {
             }
             self.stack.push(Open::Block(kind, range));
             // A `rect` label is a color, not text.
-            if kind != BlockKind::Rect {
-                let source = token(stmt, TEXT);
-                self.check_math(source.as_ref(), std::slice::from_ref(&label), range);
-            }
+            let label = match kind {
+                BlockKind::Rect => label,
+                _ => self.label(stmt, &label),
+            };
             self.seq.events.push(Event::Start(Block::new(kind, label)));
             return;
         }
@@ -434,8 +446,7 @@ impl Lower {
                 };
                 match self.stack.last() {
                     Some(Open::Block(k, _)) if *k == owner => {
-                        let source = token(stmt, TEXT);
-                        self.check_math(source.as_ref(), std::slice::from_ref(&label), range);
+                        let label = self.label(stmt, &label);
                         self.seq.events.push(Event::Divider(Divider::new(label)));
                     }
                     _ => self.error(

@@ -1,7 +1,7 @@
 //! Sequence diagrams as text (MSEQ-4).
 
 use super::canvas::{Canvas, DOWN, Glyph, Line, UP, glyph};
-use super::{Charset, Options, draw_box, draw_lines, mathtext, width};
+use super::{Charset, Options, draw_box, draw_lines, mathtext, padding, title_over, width};
 use crate::flowchart::Delim;
 use crate::layout::Rect;
 use crate::sequence::layout::{self, Placed, Sizes, Spacing};
@@ -54,14 +54,29 @@ fn label(m: &Message) -> Vec<String> {
     lines
 }
 
+/// `text` after `lead`, its other lines as far in as its first.
+fn hang(lead: &str, text: &str) -> Vec<String> {
+    let indent = padding(0, width(lead));
+    text.split('\n')
+        .enumerate()
+        .map(|(i, l)| format!("{}{l}", if i == 0 { lead } else { &indent }))
+        .collect()
+}
+
 /// A block's tab: its keyword and label; none for `rect`.
-fn tab(kind: BlockKind, label: &str) -> String {
+fn tab(kind: BlockKind, label: &str) -> Vec<String> {
     if kind == BlockKind::Rect {
-        return String::new();
+        return Vec::new();
     }
     match kind.tab(label) {
-        (name, after) if after.is_empty() => name,
-        (name, after) => format!("{name} {after}"),
+        (name, after) if after.is_empty() => hang("", &name),
+        (name, after) => {
+            // The label goes on after the name's last line.
+            let mut lines = hang("", &name);
+            let last = lines.pop().unwrap_or_default();
+            lines.extend(hang(&format!("{last} "), &after));
+            lines
+        }
     }
 }
 
@@ -70,11 +85,11 @@ fn space_rows(px: Option<u32>) -> i32 {
     px.map_or(1, |n| (n.saturating_add(10) / 20).max(1) as i32)
 }
 
-fn divider(label: &str) -> String {
+fn divider(label: &str) -> Vec<String> {
     if label.is_empty() {
-        String::new()
+        Vec::new()
     } else {
-        format!("[{label}]")
+        hang("[", &format!("{label}]"))
     }
 }
 
@@ -157,11 +172,14 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
     };
     // A block's tab and a divider read the diagram's delimiters. The positions only PlantUML has
     // (a separator, a delay, a group's title) read its formula tags and no other delimiters.
-    let one = |text: &str| match seq.math {
-        Some(Delim::Latex) => {
-            mathtext::text_rows(&[text.to_owned()], Delim::Latex, options.charset)
+    let tags = seq.math.filter(|d| *d == Delim::Latex);
+    // The lines of `text`, each with a space on both sides.
+    let spaced = |text: &str| -> Vec<String> {
+        let lines: Vec<String> = text.split('\n').map(|l| format!(" {l} ")).collect();
+        match tags {
+            Some(delim) => mathtext::text_rows(&lines, delim, options.charset),
+            None => lines,
         }
-        _ => vec![text.to_owned()],
     };
     // A stereotype (`«service»`) is written `<<service>>` in plain ASCII.
     let plain = |l: &String| match options.charset {
@@ -188,18 +206,18 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
                 mathtext::note_rows(&n.text, options.charset)
             }
             Event::Note(n) => rows(&n.text),
-            Event::Start(b) => rows(&[tab(b.kind, &b.label)]),
-            Event::Divider(d) => rows(&[divider(&d.label)]),
+            Event::Start(b) => rows(&tab(b.kind, &b.label)),
+            Event::Divider(d) => rows(&divider(&d.label)),
             Event::Ref { text, .. } => rows(text),
-            Event::Separator(t) if !t.is_empty() => one(&format!(" {t} ")),
-            Event::Delay(Some(t)) if !t.is_empty() => one(&format!(" {t} ")),
+            Event::Separator(t) if !t.is_empty() => spaced(t),
+            Event::Delay(Some(t)) if !t.is_empty() => spaced(t),
             _ => Vec::new(),
         })
         .collect();
     let titles: Vec<Option<Vec<String>>> = seq
         .groups
         .iter()
-        .map(|g| g.title.as_deref().map(|t| one(&format!(" {t} "))))
+        .map(|g| g.title.as_deref().map(spaced))
         .collect();
     let sizes = Sizes {
         headers: headers.iter().map(|&(w, h)| (w as f32, h as f32)).collect(),
@@ -493,19 +511,9 @@ pub fn render(seq: &Sequence, options: &Options) -> String {
     let phase = crate::profile::Phase::start("ascii.sequence.text");
     let body = canvas.render(options.charset);
     drop(phase);
-    match seq
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        Some(t) => {
-            let rows = one(t);
-            let tw = text_w(&rows);
-            let pad = " ".repeat(((c(l.width) + 1 - tw).max(0) / 2) as usize);
-            let head: String = rows.iter().map(|r| format!("{pad}{r}\n")).collect();
-            format!("{head}\n{body}")
-        }
+    let cache = mathtext::Rows::new(options.charset);
+    match title_over(&cache, seq.title.as_deref(), tags, c(l.width) + 1) {
+        Some(title) => format!("{title}\n{body}"),
         None => body,
     }
 }
@@ -529,9 +537,16 @@ mod tests {
         assert_eq!(label(&m(&["hi"], three)), ["3. hi"]);
         assert_eq!(label(&m(&[], three)), ["3."]);
         assert!(label(&m(&[""], None)).is_empty());
-        assert_eq!(tab(BlockKind::Loop, ""), "loop");
-        assert_eq!(tab(BlockKind::Alt, "ok"), "alt [ok]");
-        assert_eq!(tab(BlockKind::Rect, "red"), "");
+        assert_eq!(tab(BlockKind::Loop, ""), ["loop"]);
+        assert_eq!(tab(BlockKind::Alt, "ok"), ["alt [ok]"]);
+        assert_eq!(tab(BlockKind::Alt, "one\ntwo"), ["alt [one", "    two]"]);
+        assert_eq!(
+            tab(BlockKind::Group, "a\nbc [d\ne]"),
+            ["a", "bc [d", "   e]"]
+        );
+        assert!(tab(BlockKind::Rect, "red").is_empty());
+        assert!(divider("").is_empty());
+        assert_eq!(divider("one\ntwo"), ["[one", " two]"]);
         assert_eq!(
             header_size(ParticipantKind::Participant, &["ab".to_owned()]),
             (7, 3)

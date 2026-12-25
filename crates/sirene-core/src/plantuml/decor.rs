@@ -1,6 +1,7 @@
 //! `header`, `footer`, `caption`, and `legend` statements (PCOM-1), read by every kind that
-//! reads the shared statements and by the sequence kind, and the diagnostics for their
-//! formulas.
+//! reads the shared statements and by the sequence kind, the `title` of the kinds whose drawing
+//! has none, the statements among the lines of the kinds whose body another reader reads, and
+//! the diagnostics for the formulas.
 //!
 //! A statement is read where it is found and recorded in a list kept for the lowering in
 //! progress; [`apply`] then wraps the lowered diagram in them. The lowering runs on one thread
@@ -11,7 +12,7 @@ use std::collections::HashSet;
 
 use rowan::{TextRange, TextSize};
 
-use super::lines::{Cursor, Line, word};
+use super::lines::{self, Common, Cursor, Line, word};
 use crate::decor::{Banner, Decorated, Decorations, HAlign, Legend, VAlign};
 use crate::diagnostic::Diagnostic;
 use crate::diagram::Diagram;
@@ -21,6 +22,8 @@ use crate::syntax::SyntaxNode;
 /// Which decoration a statement is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
+    /// The title of a kind that does not draw one itself.
+    Title,
     Header,
     Footer,
     Caption,
@@ -39,16 +42,35 @@ pub(crate) struct Item {
 
 thread_local! {
     static READ: RefCell<Vec<Item>> = const { RefCell::new(Vec::new()) };
+    /// The start of each line [`claim`] read as a setting.
+    static SETTINGS: RefCell<HashSet<TextSize>> = RefCell::default();
 }
 
-/// Starts a lowering with no decorations read.
+/// Starts a lowering with no decorations or settings read.
 pub(crate) fn reset() {
     READ.with_borrow_mut(Vec::clear);
+    SETTINGS.with_borrow_mut(HashSet::clear);
+}
+
+/// The start of each line [`claim`] read as a setting since [`reset`], for `skin` to read.
+pub(crate) fn take_settings() -> HashSet<TextSize> {
+    SETTINGS.with_borrow_mut(std::mem::take)
 }
 
 /// Records a statement read.
 pub(crate) fn record(item: Item) {
     READ.with_borrow_mut(|items| items.push(item));
+}
+
+/// Records the title `text`, read from `range` with its lines separated by `\n`, of a kind
+/// that does not draw one itself.
+pub(crate) fn title(text: &str, range: TextRange) {
+    record(Item {
+        slot: Slot::Title,
+        lines: text.split('\n').map(|l| (l.to_owned(), range)).collect(),
+        horizontal: HAlign::Center,
+        vertical: VAlign::Top,
+    });
 }
 
 /// The statements read since [`reset`].
@@ -83,6 +105,7 @@ fn positions(rest: &str) -> Option<(Option<HAlign>, Option<VAlign>)> {
 /// The closers of a block `slot` opens.
 fn closers(slot: Slot) -> Option<[&'static str; 2]> {
     match slot {
+        Slot::Title => Some(["end title", "endtitle"]),
         Slot::Header => Some(["end header", "endheader"]),
         Slot::Footer => Some(["end footer", "endfooter"]),
         Slot::Legend => Some(["end legend", "endlegend"]),
@@ -92,6 +115,7 @@ fn closers(slot: Slot) -> Option<[&'static str; 2]> {
 
 fn name(slot: Slot) -> &'static str {
     match slot {
+        Slot::Title => "title",
         Slot::Header => "header",
         Slot::Footer => "footer",
         Slot::Caption => "caption",
@@ -99,9 +123,10 @@ fn name(slot: Slot) -> &'static str {
     }
 }
 
-/// Reads the statement at `line` when it is a `header`, `footer`, `caption`, or `legend` that
-/// is drawn, with its block. The forms:
+/// Reads the statement at `line` when it is a `title`, `header`, `footer`, `caption`, or
+/// `legend` that is drawn, with its block. The forms:
 ///
+/// - `title text`, or `title` and the lines up to `end title`;
 /// - `header text`, `header: text`, `left|right|center header text`;
 /// - `header`, `header left|right|center`, `left|right|center header`, and the lines up to
 ///   `end header` (the same for `footer`);
@@ -115,6 +140,7 @@ pub(crate) fn statement(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic
     let first = word(t);
     let rest = t[first.len()..].trim_start();
     let (prefix, slot, rest) = match first.to_ascii_lowercase().as_str() {
+        "title" => (None, Slot::Title, rest),
         "header" => (None, Slot::Header, rest),
         "footer" => (None, Slot::Footer, rest),
         "caption" => (None, Slot::Caption, rest),
@@ -144,7 +170,8 @@ pub(crate) fn statement(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic
     // A block: nothing, or only positions, after the keyword. A header or footer has no
     // vertical position, and one with a position before its keyword takes none after it.
     let pos = positions(rest).filter(|(_, v)| slot == Slot::Legend || v.is_none());
-    let block = if slot == Slot::Caption || (prefix.is_some() && !rest.is_empty()) {
+    let bare = slot == Slot::Title || prefix.is_some();
+    let block = if slot == Slot::Caption || (bare && !rest.is_empty()) {
         None
     } else {
         pos
@@ -188,7 +215,8 @@ pub(crate) fn statement(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic
     Some(item)
 }
 
-/// A kind whose body another reader reads, and so what in its lines can be a decoration.
+/// A kind whose body another reader reads, and so what in its lines can be a statement that the
+/// kinds share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Raw {
     Json,
@@ -196,91 +224,156 @@ pub(crate) enum Raw {
     Dot,
     Ebnf,
     Regex,
+    Salt,
+    Board,
+    Wire,
 }
 
-/// Whether `line` (a block or not) can be a decoration in a `raw` body, and not that body's own
-/// syntax.
-fn claimable(raw: Raw, line: &Line, block: bool, src: &str) -> bool {
-    let rest = line.text[word(&line.text).len()..].trim_start();
+/// Whether `line` starts at the start of its line in `src`.
+fn unindented(line: &Line, src: &str) -> bool {
+    let at = usize::from(line.range.start());
+    at == 0 || src.as_bytes().get(at - 1) == Some(&b'\n')
+}
+
+/// Whether `line`, which starts an `item` (a block or not), can be a decoration in a `raw` body,
+/// and not that body's own syntax.
+fn claimable(raw: Raw, line: &Line, (item, block): (&Item, bool), src: &str) -> bool {
+    let after = &line.text[word(&line.text).len()..];
+    // `title-case` and `header, x` are the body's.
+    if !(after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || c == ':')) {
+        return false;
+    }
+    let rest = after.trim_start();
     match raw {
-        Raw::Json => true,
-        // A line of a graph has an edge, a bracket, a brace, an assignment, or a semicolon.
+        Raw::Json | Raw::Board | Raw::Wire => true,
+        // A line of a graph has an edge, a bracket, a brace, an assignment, or a semicolon. Its
+        // title is its `label`.
         Raw::Dot => {
-            !line.text.contains(['{', '}', '[', ']', ';', '=']) && !line.text.contains("->")
+            item.slot != Slot::Title
+                && !line.text.contains(['{', '}', '[', ']', ';', '='])
+                && !line.text.contains("->")
         }
+        // `Title | "name"` is a row of cells.
+        Raw::Salt => block || !line.text.contains('|'),
         // `header = "x";` is a rule.
-        Raw::Ebnf => !rest.starts_with('='),
+        Raw::Ebnf => !["=", ":=", "::="].iter().any(|d| rest.starts_with(d)),
         // `header: x` is a mapping, and an indented line may continue a value.
-        Raw::Yaml => {
-            let at = usize::from(line.range.start());
-            !rest.starts_with(':') && (at == 0 || src.as_bytes().get(at - 1) == Some(&b'\n'))
-        }
-        // Every line is a regex, `header x` included: only a block with its closer is not.
-        Raw::Regex => block,
+        Raw::Yaml => !rest.starts_with(':') && unindented(line, src),
+        // Every line is a regex, `header x` included: only `title x` and a block with its closer
+        // are not.
+        Raw::Regex => block || item.slot == Slot::Title,
     }
 }
 
-/// Reads the decoration statements of a `raw` kind's body, records them, and gives the start of
-/// each line they use, for [`lines::body`](super::lines::body) to blank. A block with no closer
-/// is left to the body's reader.
-pub(crate) fn claim(root: &SyntaxNode, raw: Raw) -> HashSet<TextSize> {
-    let src = root.text().to_string();
-    let mut claimed = HashSet::new();
-    let lines = super::lines::read(root);
-    // The index of each closer line, per slot with a block, so a block is found without
-    // copying the lines after it (linear time).
-    let closer_at = |slot: Slot| -> Vec<usize> {
-        let Some(closers) = closers(slot) else {
-            return Vec::new();
-        };
-        let squeezed = lines.iter().map(Line::squeezed);
-        squeezed
-            .enumerate()
-            .filter(|(_, s)| closers.contains(&s.as_str()))
-            .map(|(i, _)| i)
-            .collect()
-    };
-    let ends = [
-        (Slot::Header, closer_at(Slot::Header)),
-        (Slot::Footer, closer_at(Slot::Footer)),
-        (Slot::Legend, closer_at(Slot::Legend)),
-    ];
-    let mut i = 0;
-    while let Some(line) = lines.get(i) {
-        i += 1;
-        // A first read with no lines after it tells a block (which reads one line) from a
-        // one-line statement (which reads none).
-        let mut empty = Cursor::new(Vec::new());
-        let Some(item) = statement(line, &mut empty, &mut Vec::new()) else {
-            continue;
-        };
-        let block = empty.position() != 0;
-        if !claimable(raw, line, block, &src) {
-            continue;
+/// Whether `line` is a setting in a `raw` body, for [`lines::common`] to read.
+fn is_setting(raw: Raw, line: &Line, src: &str) -> bool {
+    // No line of data starts with a bare word, so what PlantUML passes over there is a setting.
+    let in_data = || lines::is_setting(line) || ["hide", "scale", "skin"].contains(&&*line.word());
+    match raw {
+        Raw::Dot => false,
+        Raw::Json => in_data(),
+        // `skinparam x: 1` is a mapping.
+        Raw::Yaml => {
+            let key = line.text.contains(": ") || line.text.ends_with(':');
+            in_data() && !key && unindented(line, src)
         }
-        let item = if block {
-            // The block runs to the first closer of its kind after it; with none it is left to
-            // the body's reader.
-            let after = ends
-                .iter()
-                .find(|(s, _)| *s == item.slot)
-                .and_then(|(_, at)| at.get(at.partition_point(|&j| j < i)).copied());
-            let Some(end) = after else { continue };
-            let Some(body) = lines.get(i..=end) else {
-                continue;
+        Raw::Salt => lines::is_setting(line) && !line.text.contains('|'),
+        Raw::Ebnf | Raw::Regex | Raw::Board | Raw::Wire => lines::is_setting(line),
+    }
+}
+
+/// Whether an EBNF body is in a rule or a `(* comment *)`, whose lines are all its own, after the
+/// lines read so far.
+#[derive(Default)]
+struct Rules {
+    rule: bool,
+    comment: bool,
+}
+
+impl Rules {
+    fn read(&mut self, line: &str) {
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            let n = if self.comment {
+                let end = rest.find("*)");
+                self.comment = end.is_none();
+                end.map_or(rest.len(), |n| n + 2)
+            } else if rest.starts_with("(*") {
+                self.comment = true;
+                2
+            } else {
+                if !c.is_whitespace() {
+                    self.rule = c != ';';
+                }
+                // A quoted text and a `? special ?` may hold a `;`.
+                let end = if matches!(c, '"' | '\'' | '?') {
+                    rest[1..].find(c)
+                } else {
+                    None
+                };
+                end.map_or(c.len_utf8(), |n| n + 2)
             };
-            let mut cursor = Cursor::new(body.to_vec());
-            let Some(item) = statement(line, &mut cursor, &mut Vec::new()) else {
-                continue;
-            };
-            claimed.extend(cursor.ranges_since(0).iter().map(|r| r.start()));
-            i = end + 1;
-            item
-        } else {
-            item
+            rest = &rest[n..];
+        }
+    }
+}
+
+/// Reads the decorations and settings among the lines of a `raw` kind's body, records them, and
+/// gives the start of each line they use, for [`lines::body`] to blank. A block with no closer is
+/// left to the body's reader.
+pub(crate) fn claim(root: &SyntaxNode, raw: Raw, d: &mut Vec<Diagnostic>) -> HashSet<TextSize> {
+    let src = root.text().to_string();
+    let all = lines::read(root);
+    // The last closer of each block, so that whether a block ends is known without reading the
+    // lines after it (linear time).
+    let last = |is: &dyn Fn(&Line) -> bool| all.iter().rposition(is).map_or(0, |i| i + 1);
+    let ends = [Slot::Title, Slot::Header, Slot::Footer, Slot::Legend].map(|slot| {
+        let closers = closers(slot).unwrap_or_default();
+        (slot, last(&|l| closers.contains(&l.squeezed().as_str())))
+    });
+    let style_end = last(&|l| l.text.to_ascii_lowercase().contains("</style>"));
+    let mut claimed = HashSet::new();
+    let mut rules = Rules::default();
+    let mut cursor = Cursor::new(all);
+    while let Some(line) = cursor.next() {
+        let at = cursor.position();
+        let mut setting = false;
+        let read = !(rules.rule || rules.comment) && {
+            // A first read with no lines after it tells a block (which reads one line) from a
+            // one-line statement (which reads none).
+            let mut empty = Cursor::new(Vec::new());
+            let item = statement(&line, &mut empty, &mut Vec::new());
+            let block = empty.position() != 0;
+            let item = item.filter(|item| {
+                let closed = ends.iter().any(|(s, end)| *s == item.slot && *end > at);
+                (!block || closed) && claimable(raw, &line, (item, block), &src)
+            });
+            match item {
+                Some(_) if block => statement(&line, &mut cursor, d).map(record).is_some(),
+                Some(item) => {
+                    record(item);
+                    true
+                }
+                None => {
+                    // An open `<style>` is a regex.
+                    let open = raw == Raw::Regex && line.text.starts_with('<') && style_end < at;
+                    setting = !open
+                        && is_setting(raw, &line, &src)
+                        && !matches!(lines::common(&line, &mut cursor, d), Common::No);
+                    setting
+                }
+            }
         };
-        claimed.insert(line.range.start());
-        record(item);
+        if read {
+            let block = cursor.ranges_since(at);
+            let lines = || block.iter().chain([&line.range]).map(|r| r.start());
+            if setting {
+                SETTINGS.with_borrow_mut(|s| s.extend(lines()));
+            }
+            claimed.extend(lines());
+        } else if raw == Raw::Ebnf {
+            rules.read(&line.text);
+        }
     }
     claimed
 }
@@ -312,6 +405,10 @@ pub(crate) fn apply(
             align: item.horizontal,
         };
         match item.slot {
+            Slot::Title => {
+                let written = item.lines.iter().any(|(l, _)| !l.trim().is_empty());
+                decor.title = written.then(banner);
+            }
             Slot::Header => decor.header = Some(banner()),
             Slot::Footer => decor.footer = Some(banner()),
             Slot::Caption => decor.caption = Some(banner()),
@@ -341,6 +438,7 @@ fn diagnose(items: &[Item], decor: &Decorations, root: &SyntaxNode) -> Vec<Diagn
     // The statements that were not replaced by a later one of their kind.
     let last = |slot: Slot| items.iter().rev().find(|i| i.slot == slot);
     let kept = [
+        (Slot::Title, decor.title.is_some()),
         (Slot::Header, decor.header.is_some()),
         (Slot::Footer, decor.footer.is_some()),
         (Slot::Caption, decor.caption.is_some()),
@@ -399,6 +497,26 @@ mod tests {
         assert_eq!(texts(&f), ["the end"]);
         let (c, ..) = read("caption Figure 1", &[]);
         assert_eq!(c.unwrap().horizontal, HAlign::Center);
+    }
+
+    #[test]
+    fn a_title_is_a_line_or_a_block() {
+        for (src, want) in [
+            ("title Page 1", vec!["Page 1"]),
+            ("title: a\\nb", vec!["a", "b"]),
+            // Positions are text for a title.
+            ("title left", vec!["left"]),
+        ] {
+            let (item, _, next) = read(src, &["x"]);
+            let item = item.unwrap();
+            assert_eq!((item.slot, item.horizontal), (Slot::Title, HAlign::Center));
+            assert_eq!(texts(&item), want, "{src}");
+            assert_eq!(next.as_deref(), Some("x"));
+        }
+        let (item, msgs, next) = read("Title", &["a", "b", "endtitle", "after"]);
+        assert_eq!(texts(&item.unwrap()), ["a", "b"]);
+        assert!(msgs.is_empty());
+        assert_eq!(next.as_deref(), Some("after"));
     }
 
     #[test]
@@ -494,7 +612,7 @@ mod tests {
         for raw in [Raw::Regex, Raw::Json] {
             reset();
             let start = cpu_time::ThreadTime::now();
-            let claimed = claim(&root, raw);
+            let claimed = claim(&root, raw, &mut Vec::new());
             assert!(
                 start.elapsed().as_secs() < 5,
                 "{raw:?}: {:?}",
@@ -516,7 +634,7 @@ mod tests {
             "@startjson\nheader x\nlegend\na\nend legend\n[1]\nlegend\nb\nendlegend\n@endjson\n";
         let root = super::super::parse(src).syntax();
         reset();
-        let claimed = claim(&root, Raw::Json);
+        let claimed = claim(&root, Raw::Json, &mut Vec::new());
         let items = take();
         let lines: Vec<Vec<&str>> = items.iter().map(texts).collect();
         assert_eq!(lines, [vec!["x"], vec!["a"], vec!["b"]]);
@@ -525,7 +643,7 @@ mod tests {
 
     #[test]
     fn other_statements_are_not_read() {
-        for s in ["title x", "left x", "note left", "headers x", "caption"] {
+        for s in ["titles x", "left x", "note left", "headers x", "caption"] {
             assert!(read(s, &[]).0.is_none(), "{s}");
         }
         assert!(read("left header", &["x", "end header"]).0.is_some());

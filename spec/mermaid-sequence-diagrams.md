@@ -30,7 +30,8 @@ PlantUML sequence diagrams lower to the same model (PUML-3). Reference:
 - Comments, `title`, `accTitle`, `accDescr`; `link` and `links` are warnings (LANGS-6).
 - `$$...$$` in a participant alias, message text, note, block label (`loop`, `alt`, `opt`,
   `par`, `critical`, `break`), or section title (`else`, `and`, `option`) is a formula (LEMB-1).
-  `box` and diagram titles stay text. `\\` is kept as written. The model keeps the source in
+  `box` and diagram titles stay text. `<br>` breaks the line of all but the diagram title, as
+  Mermaid does it. `\\` is kept as written. The model keeps the source in
   `Text`; `Sequence::math` is set by this lowering.
 
 ## MSEQ-2 Model

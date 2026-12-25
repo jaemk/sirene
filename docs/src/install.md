@@ -20,8 +20,8 @@ copy keeps the existing binary; a symlink at `sirene` is replaced without changi
 A directory at that path, including a symlink to a directory, is refused.
 
 On Linux the default is the static musl build, which runs on any distribution but has no GUI.
-A release without a musl build gets the glibc build instead. For the editor, install the glibc build, which needs the system's X11 or Wayland and Vulkan
-libraries:
+A release without a musl build gets the glibc build instead. For the editor, install the glibc
+build, which needs the system's X11 or Wayland and Vulkan libraries:
 
 ```
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/sirene/main/bin/install.sh | SIRENE_TARGET=x86_64-unknown-linux-gnu sh
@@ -88,8 +88,8 @@ sudo apt-get install libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwaylan
   libfontconfig1-dev libfreetype-dev libvulkan-dev
 ```
 
-A build without the default `gui` feature does not link any of these; `sirene` with no command
-then prints `error: built without the GUI; see sirene --help`.
+A build without the default `gui` feature does not link any of these. It has every command, and
+`sirene FILE` is an error that names the ones that draw.
 
 ## Agent skill
 

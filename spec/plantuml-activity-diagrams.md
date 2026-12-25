@@ -74,6 +74,5 @@ block to `end note`; `floating note` does the same. A `#color` after the side fi
 `else`, `endif`, `endwhile`, `break`, and the other closers outside their block are errors, as is
 a block left open at the end ("unclosed `while`: expected `endwhile`") and any line that is not
 an activity statement. The legacy syntax (`(*)`, `-->` between quoted labels) is an error.
-Settings and decoration that are not drawn (`skinparam`, `header`, `footer`, `legend`,
-`caption`, `scale`, `hide`, and the like) are warnings; `!include` and the other file-reading
-directives are errors (PUML-4).
+Settings that are not drawn (`scale`, `hide`, and the like) are warnings; `!include` and the other
+file-reading directives are errors (PUML-4).

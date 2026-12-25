@@ -5,7 +5,7 @@ use rowan::{TextRange, TextSize};
 use crate::Diagnostic;
 use crate::salt::{Grid, Lines, Widget, Wireframe};
 
-use super::lines;
+use super::{decor, lines};
 use crate::syntax::SyntaxNode;
 
 /// The most `+` a card may have, so the grid's rows stay few.
@@ -48,8 +48,9 @@ impl Column {
 }
 
 pub(super) fn lower(root: &SyntaxNode) -> (Wireframe, Vec<Diagnostic>) {
-    let body = lines::body(root, |_| true);
     let mut d = Vec::new();
+    let claimed = decor::claim(root, decor::Raw::Board, &mut d);
+    let body = lines::body(root, |line| !claimed.contains(&line.range.start()));
     let mut columns: Vec<Column> = Vec::new();
     let mut at = 0;
     for line in body.split('\n') {

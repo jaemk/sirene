@@ -113,14 +113,7 @@ fn range(start: usize, len: usize) -> TextRange {
 }
 
 /// The `skinparam` and `<style>` settings of `text`, in source order.
-#[cfg(test)]
 pub(crate) fn read(text: &str) -> Vec<Param> {
-    read_in(text, None)
-}
-
-/// [`read`], where in a data document (`Some(yaml)`: JSON or YAML) a setting is a line
-/// [`is_statement`] accepts, and no block is skipped.
-pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
     let mut params = Vec::new();
     let mut at = 0;
     let lines: Vec<(usize, &str)> = text
@@ -131,24 +124,20 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
             (start, l.trim_end_matches(['\n', '\r']))
         })
         .collect();
-    let blocks = (data.is_none()).then(|| Blocks::new(&lines));
+    let blocks = Blocks::new(&lines);
     let mut i = 0;
     while i < lines.len() {
-        let (offset, raw) = lines[i];
+        let (offset, line) = lines[i];
         i += 1;
-        let t = raw.trim();
+        let t = line.trim();
         let lower = t.to_ascii_lowercase();
         // The body of a note, legend, header, footer, title, or ref block is text.
-        if let Some(end) = blocks.as_ref().and_then(|b| b.end(i - 1)) {
+        if let Some(end) = blocks.end(i - 1) {
             i = end + 1;
             continue;
         }
-        let setting = match data {
-            Some(yaml) => is_statement(raw, yaml),
-            None => rest_starts_blank(&lower, "skinparam") && !is_message(&lower),
-        };
-        if setting {
-            let lead = raw.len() - raw.trim_start().len();
+        if rest_starts_blank(&lower, "skinparam") && !is_message(&lower) {
+            let lead = line.len() - line.trim_start().len();
             let body = &t["skinparam".len()..];
             let rest = body.trim_start();
             let at = offset + lead + "skinparam".len() + (body.len() - rest.len());
@@ -185,8 +174,8 @@ pub(crate) fn read_in(text: &str, data: Option<bool>) -> Vec<Param> {
             let mut body = String::new();
             let mut starts = Vec::new();
             let mut closed = lower.contains("</style>");
-            let first = &raw[raw.to_ascii_lowercase().find("<style>").unwrap_or(0) + 7..];
-            let base = offset + (raw.len() - first.len());
+            let first = &line[line.to_ascii_lowercase().find("<style>").unwrap_or(0) + 7..];
+            let base = offset + (line.len() - first.len());
             push_style_line(first, base, &mut body, &mut starts);
             while !closed && i < lines.len() {
                 let (o, l) = lines[i];
@@ -320,18 +309,6 @@ fn is_message(lower: &str) -> bool {
             || w.starts_with(['-', '.', '<', '|', '*'])
             || ["->", "<-", "--", ".."].iter().any(|a| w.contains(a))
     })
-}
-
-/// Whether `line` is a `skinparam` statement in a JSON or YAML document. In YAML it is at the
-/// start of the line and is no key (`skinparam x: 1`, `skinparam-mode: on`): no `: ` and no
-/// trailing `:`, so URLs in values still read. In JSON indentation does not matter.
-pub(crate) fn is_statement(line: &str, yaml: bool) -> bool {
-    let line = if yaml { line } else { line.trim_start() };
-    let lower = line.trim_end().to_ascii_lowercase();
-    if !rest_starts_blank(&lower, "skinparam") {
-        return false;
-    }
-    !yaml || (!lower.contains(": ") && !lower.ends_with(':'))
 }
 
 /// Whether a line has a `:` label: a `:` outside quotes and `[[...]]` links that is not part

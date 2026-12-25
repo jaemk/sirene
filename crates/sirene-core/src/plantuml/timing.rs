@@ -321,7 +321,7 @@ impl Lower {
             "{hidden}" => Value::Hidden,
             "{-}" => Value::Undefined,
             v if v.starts_with('{') && v.ends_with('}') => Value::Undefined,
-            v => Value::State(lines::unquote(v).trim().to_owned()),
+            v => Value::State(lines::text(lines::unquote(v).trim())),
         };
         if let Value::State(s) = &v
             && s.is_empty()
@@ -528,11 +528,11 @@ impl Lower {
             .filter(|p| !p.is_empty())
         {
             let (label, name) = match lines::keyword_split(part, "as") {
-                Some((l, n)) => (lines::unquote(l.trim()).to_owned(), n.trim().to_owned()),
-                None => (
-                    lines::unquote(part).to_owned(),
-                    lines::unquote(part).to_owned(),
-                ),
+                Some((l, n)) => (lines::text(lines::unquote(l.trim())), n.trim().to_owned()),
+                None => {
+                    let name = lines::text(lines::unquote(part));
+                    (name.clone(), name)
+                }
             };
             states.push((name, label));
         }

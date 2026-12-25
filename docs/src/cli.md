@@ -40,7 +40,8 @@ only; with a Markdown file it is a usage error.
 
 `sirene a.mmd b.mmd` opens a window for each file; `sirene` alone opens a new document with a
 starter flowchart. A FILE named like a command needs a path prefix (`sirene ./ascii`). A FILE that
-does not exist and looks like a mistyped command is refused:
+does not exist and looks like a mistyped command, or is a bare word before other files, is
+refused:
 
 ```
 $ sirene acsii
@@ -139,12 +140,18 @@ Markdown inputs refuse `-o -` with exit status 2. `--scale` takes a finite numbe
 ## Directories
 
 `sirene svg DIR` and `sirene png DIR` render every diagram file (by the extensions above, in any
-case) under DIR, skipping hidden entries and symlinked directories. Each output is written beside its diagram, or with
-`-o OUTDIR` at the same relative path under OUTDIR:
+case) under DIR, skipping hidden entries, `node_modules`, and symlinked directories. Each output
+is written beside its diagram, or with `-o OUTDIR` at the same relative path under OUTDIR:
 
 ```
 sirene png docs/                     # docs/a.mmd -> docs/a.png
 sirene svg docs/ -o site/diagrams/   # docs/x/b.mmd -> site/diagrams/x/b.svg
+```
+
+Markdown files under DIR are left alone: name each one to draw its diagrams, e.g:
+
+```
+find docs -name '*.md' -exec sirene svg {} \;
 ```
 
 One file's errors fail the run without stopping the others. When two diagrams would write the
@@ -213,14 +220,17 @@ diagram's label, gets one warning naming them.
 
 ## `sirene check`
 
-Prints diagnostics without rendering, for diagram files, directories (every diagram file under
-them), Markdown files (each diagram block), or stdin. It checks every
-FILE and exits 1 if any has an error, so it fits a pre-commit hook or a CI step:
+Prints diagnostics without rendering, for diagram files, Markdown files (each diagram block),
+directories (every diagram and Markdown file under them), or stdin. It checks every FILE and exits
+1 if any has an error:
 
 ```
-$ sirene check guide.md docs/
-guide.md:15:8: error: expected a node after the edge
+$ sirene check README.md docs/
+docs/guide.md:15:8: error: expected a node after the edge
 ```
+
+A Markdown file without diagrams is `NAME: no diagram blocks`, not an error, and is not mentioned
+when it is one of a directory's. Warnings do not change the exit status.
 
 `--json` prints the diagnostics to stdout as one JSON array, for editors and CI annotations:
 
@@ -234,9 +244,40 @@ $ sirene check --json guide.md
 `line` and `column` are `null` for a problem with no place in the text: a file that cannot be
 read, a Visio drawing, or a Markdown file without diagrams.
 
-A directory's Markdown files are not checked; name them, as above.
-
 `--markdown` reads stdin and files of any name as Markdown.
+
+### In CI and commit hooks
+
+A GitHub Actions workflow that fails when a diagram has an error, e.g.
+`.github/workflows/diagrams.yml`:
+
+```yaml
+name: diagrams
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/sirene/main/bin/install.sh | sh
+      - run: ~/.local/bin/sirene check README.md docs/
+```
+
+When images are committed beside their diagrams, a step that draws them again catches one that is
+out of date. Pin the version (`SIRENE_VERSION=X.Y.Z sh` in the install step), as another release
+may draw a diagram differently:
+
+```yaml
+      - run: ~/.local/bin/sirene svg docs/
+      - run: git diff --exit-code
+```
+
+As a git hook, in an executable `.git/hooks/pre-commit`:
+
+```sh
+#!/bin/sh
+exec sirene check .
+```
 
 ## `sirene lsp`
 

@@ -1,8 +1,8 @@
-//! A diagram with its `header`, `footer`, `caption`, and `legend` as text (PCOM-1): the diagram's
-//! own drawing with the decorations in rows around it.
+//! A diagram with its `header`, `title`, `footer`, `caption`, and `legend` as text (PCOM-1): the
+//! diagram's own drawing with the decorations in rows around it.
 //!
-//! From the top: the header, a top legend, the diagram, a bottom legend, the caption, the
-//! footer, each set apart from the next by a blank row. Bold, italic, and color are not
+//! From the top: the header, the title, a top legend, the diagram, a bottom legend, the caption,
+//! the footer, each set apart from the next by a blank row. Bold, italic, and color are not
 //! drawn; formulas are rows (LEMB-4).
 
 use super::mathtext::run_rows;
@@ -39,16 +39,12 @@ pub fn decorated(d: &Decorated, options: &Options) -> crate::Result<String> {
         .legend
         .as_ref()
         .is_some_and(|l| l.vertical == VAlign::Top);
+    let (header, title) = (banner(&d.decor.header), banner(&d.decor.title));
+    let (caption, footer) = (banner(&d.decor.caption), banner(&d.decor.footer));
     let (above, below) = if top_legend {
-        (
-            vec![banner(&d.decor.header), legend],
-            vec![banner(&d.decor.caption), banner(&d.decor.footer)],
-        )
+        (vec![header, title, legend], vec![caption, footer])
     } else {
-        (
-            vec![banner(&d.decor.header)],
-            vec![legend, banner(&d.decor.caption), banner(&d.decor.footer)],
-        )
+        (vec![header, title], vec![legend, caption, footer])
     };
     let above: Vec<Part> = above.into_iter().flatten().collect();
     let below: Vec<Part> = below.into_iter().flatten().collect();

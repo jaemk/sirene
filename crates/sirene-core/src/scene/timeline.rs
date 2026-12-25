@@ -1,14 +1,12 @@
 //! Timeline to scene (TIMELI-3).
 
 use super::git::{ink, scale_color};
-use super::mathtext::{
-    Formulas, block_size, draw_lines, span_width, tag_runs, title_elements, title_extent,
-};
+use super::mathtext::{Formulas, Title, block_size, draw_lines, span_width, tag_runs};
 use super::shapes::{self, BoxF};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
 };
-use crate::flowchart::Span;
+use crate::flowchart::{Delim, Span};
 use crate::timeline::{Direction, Text, Timeline};
 
 const MARGIN: f32 = 16.0;
@@ -289,7 +287,6 @@ pub fn timeline(timeline: &Timeline, metrics: &impl TextMetrics, theme: &Theme) 
         tags: timeline.tags,
         formulas: Formulas::default(),
     };
-    let lh = theme.line_height;
     // The index of each period's first event, in event order.
     let first_event: Vec<usize> = timeline
         .periods()
@@ -299,16 +296,14 @@ pub fn timeline(timeline: &Timeline, metrics: &impl TextMetrics, theme: &Theme) 
             Some(first)
         })
         .collect();
-    let title = timeline
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let title_h = title.map_or(0.0, |t| {
-        let h = title_extent(metrics, &p.formulas, theme, t, timeline.tags).map_or(lh, |e| e.1);
-        h + 16.0
-    });
-    let top = MARGIN + title_h;
+    let title = Title::new(
+        timeline.title.as_deref(),
+        timeline.tags.then_some(Delim::Latex),
+        metrics,
+        &p.formulas,
+        theme,
+    );
+    let top = MARGIN + title.as_ref().map_or(0.0, |t| t.h + 16.0);
     let named = timeline.has_named_sections();
     // Each period: its section, color, label block, and event blocks.
     let periods: Vec<(usize, usize, Block, Vec<Block>)> = timeline
@@ -534,41 +529,18 @@ pub fn timeline(timeline: &Timeline, metrics: &impl TextMetrics, theme: &Theme) 
         width = right + MARGIN;
         height = bottom + 2.0 * HEAD + MARGIN;
     }
-    let width = width.max(
-        title.map_or(0.0, |t| {
-            title_extent(metrics, &p.formulas, theme, t, timeline.tags).map_or_else(
-                || metrics.styled_width(t, theme.font_size * 1.2, TextStyle::default()),
-                |e| e.0,
-            )
-        }) + 2.0 * MARGIN,
-    );
-    let formula_title = title.and_then(|t| {
-        title_elements(
-            metrics,
-            &p.formulas,
-            theme,
-            t,
-            timeline.tags,
-            (width / 2.0, MARGIN),
-        )
-    });
+    let title_w = title.as_ref().map_or(0.0, |t| t.w + 2.0 * MARGIN);
     let mut elements = p.elements;
-    if let Some(drawn) = formula_title {
-        elements.splice(0..0, drawn);
-    } else if let Some(t) = title {
-        elements.insert(
-            0,
-            Element {
-                owner: Owner::Diagram,
-                primitive: Primitive::Text {
-                    text: t.to_owned(),
-                    center: Pt::new(width / 2.0, MARGIN + lh / 2.0),
-                    size: theme.font_size * 1.2,
-                    color: theme.text,
-                    style: TextStyle::default(),
-                },
-            },
-        );
+    // Under a title wider than the diagram, the diagram is centered.
+    if title_w > width {
+        for e in &mut elements {
+            e.primitive.translate(Pt::new((title_w - width) / 2.0, 0.0));
+        }
+    }
+    let width = width.max(title_w);
+    if let Some(t) = title {
+        let at = (width / 2.0, MARGIN);
+        elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
     Scene {
         width,

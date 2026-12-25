@@ -22,6 +22,7 @@ pub use collapse::{Collapsed, Origin};
 pub use graph::Measure;
 #[doc(hidden)]
 pub use model::clean;
+pub(crate) use model::trim_lines;
 pub use model::{
     Arrow, ClassDef, Click, Compass, Delim, Direction, Edge, EdgeOrder, Flowchart, Label, Metadata,
     Node, Note, NoteSide, RankEnd, Row, Shape, Span, Stroke, Style, Subgraph,

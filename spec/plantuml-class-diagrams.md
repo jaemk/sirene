@@ -34,13 +34,15 @@ PACT-1.
 
 ## PCLS-3 Members
 
-- A body to `}` holds one member per line; `A : member` adds one from outside.
+- A body to `}` holds one member per line; `A : member` adds one from outside. A `\n` in a
+  member, a map's cell, or a separator's title starts another row, in the same style. Test:
+  `rows_of_a_class_have_lines` in `crates/sirene-core/tests/titles.rs`.
 - A member with `(` is a method unless marked `{field}`; `{method}` marks a method. With no
   separators, fields and methods are two compartments.
 - `{static}` and `{classifier}` underline a member, `{abstract}` sets it in italics. The
   visibility marks `+ - # ~` stay as written.
 - Separator lines `--`, `..`, `==`, and `__` start a new compartment in written order; a title
-  between them (`.. Getters ..`) is its first row.
+  between them (`.. Getters ..`) is its first row, or rows.
 - `class A {}` and `class A { x }` on one line are accepted.
 
 ## PCLS-4 Links

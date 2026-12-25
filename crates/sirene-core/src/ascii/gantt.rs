@@ -3,7 +3,8 @@
 use unicode_width::UnicodeWidthChar;
 
 use super::mathtext::{Rows, tag_rows};
-use super::{Charset, MAX_ALIGNMENT_PADDING, Options, padding, width};
+use super::{Charset, MAX_ALIGNMENT_PADDING, Options, padding, title_over, width};
+use crate::flowchart::Delim;
 use crate::gantt::time::DAY;
 use crate::gantt::{Gantt, Time};
 
@@ -107,9 +108,11 @@ struct Labeled {
     cells: Option<Cells>,
 }
 
-/// `text` as label lines and the line its baseline is on: the rows of its formulas, or the text.
+/// `text` as label lines and the line its baseline is on: the rows of its formulas, or the text's
+/// lines.
 fn label_rows(rows: &Rows, gantt: &Gantt, text: &str) -> (Vec<String>, usize) {
-    tag_rows(rows, text, gantt.tags).unwrap_or_else(|| (vec![text.to_owned()], 0))
+    tag_rows(rows, text, gantt.tags)
+        .unwrap_or_else(|| (text.split('\n').map(str::to_owned).collect(), 0))
 }
 
 /// `label` with `prefix` on its baseline line and the same width of spaces on the others.
@@ -129,16 +132,12 @@ pub fn render(gantt: &Gantt, options: &Options) -> String {
     let unicode = options.charset != Charset::Ascii;
     let g = |u: &str, a: &str| if unicode { u.to_owned() } else { a.to_owned() };
     let formulas = Rows::new(options.charset);
-    let title = gantt
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let title_rows = title.map(|t| label_rows(&formulas, gantt, t).0);
+    let title = |w: i32| {
+        let delim = gantt.tags.then_some(Delim::Latex);
+        title_over(&formulas, gantt.title.as_deref(), delim, w)
+    };
     let Some((t0, t1)) = gantt.range() else {
-        return title_rows.map_or_else(String::new, |r| {
-            r.iter().map(|l| format!("{l}\n")).collect::<String>()
-        });
+        return title(0).unwrap_or_default();
     };
     let span = (t1 - t0) as f64;
     let col = |t: Time| {
@@ -313,13 +312,8 @@ pub fn render(gantt: &Gantt, options: &Options) -> String {
     lines.push(labels);
     let mut out = String::new();
     let total = lines.iter().map(|l| width(l.trim_end())).max().unwrap_or(0);
-    if let Some(rows) = title_rows {
-        for t in rows {
-            let pad = (total - width(&t)).max(0) / 2;
-            out.push_str(&" ".repeat(pad as usize));
-            out.push_str(t.trim_end());
-            out.push('\n');
-        }
+    if let Some(t) = title(total) {
+        out.push_str(&t);
         out.push('\n');
     }
     for l in lines {
