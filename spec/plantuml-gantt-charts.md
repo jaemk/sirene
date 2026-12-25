@@ -18,7 +18,7 @@ line is `Project starts ...` or `[Task] lasts|requires|starts|ends|happens ...` 
 `[Name]` names a task, created at its first mention; `[Name] as [N]` gives it an alias. `\n` in a
 name, or in a section's, breaks its line. A task line is clauses joined by `and`:
 
-- `lasts N days` or `requires N weeks` (a week is 7 days);
+- `lasts N days`, `requires N weeks` (a week is 7 days), or both (`lasts 1 week and 2 days`);
 - `starts WHEN`, `ends WHEN`, and `happens WHEN` (a milestone, which takes no days);
 - `is N% complete` (100% draws the task done, less draws it active), and `is deleted`;
 - `is colored in FILL` or `is colored in FILL/OUTLINE` (also `coloured`) colors the bar, over
@@ -26,12 +26,15 @@ name, or in a section's, breaks its line. A task line is clauses joined by `and`
 - `on {resource}`, `displays on same row as`, `links to`, and `pauses` are warnings.
 
 `then [Task] ...` starts the task at the end of the task before it. `[A] -> [B]` starts `B` at
-the end of `A`. `-- Name --` starts a section.
+the end of `A`. The links between tasks are not drawn, so the look of one (`-[#red]->`, `starts at
+[A]'s end with blue dotted link`) is read and dropped. `-- Name --` starts a section. `note bottom`
+... `end note` and `Label on first column` are warnings.
 
 ## PGANTT-3 Placing
 
-`WHEN` is a date (`2026-01-05` or `2026/01/05`, with an optional `at`, `on`, or `the`; a
-year alone, a year and month, or a time of day is a bad date),
+`WHEN` is a date (`2026-01-05`, `2026/01/05`, `the 5th of january 2026`, `5 jan 2026`, or
+`january 5th, 2026`, with an optional `at`, `on`, or `the`; a month is its name or three letters
+or more of it, and a year alone, a year and month, or a time of day is a bad date),
 `D+N` (days after the project's start), `[X]'s start` or `[X]'s end`, or
 `N days after|before [X]'s end|start`. An `ends` date is the task's last day. A task with a
 start and a duration ends that many open days later, a task with an end and a duration starts

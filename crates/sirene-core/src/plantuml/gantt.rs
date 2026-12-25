@@ -116,9 +116,70 @@ fn clauses(s: &str) -> Vec<&str> {
     out
 }
 
-/// A `YYYY-MM-DD` (or `YYYY/MM/DD`) date at the start of `s`, and the rest.
+/// The first word of `s` without a comma after it, and the rest.
+fn split_word(s: &str) -> (&str, &str) {
+    let s = s.trim_start();
+    let end = s
+        .find(|c: char| c.is_whitespace() || c == ',')
+        .unwrap_or(s.len());
+    let rest = s[end..].trim_start();
+    (
+        &s[..end],
+        rest.strip_prefix(',').unwrap_or(rest).trim_start(),
+    )
+}
+
+/// `the 20th of september 2026`, `20 sep 2026`, or `september 20th, 2026` at the start of `s`, and
+/// the rest.
+fn written_date(s: &str) -> Option<(Time, &str)> {
+    let s = keyword(s, "the").unwrap_or(s);
+    let day = |w: &str| {
+        let digits = w.len() - w.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let suffix = w[digits..].to_ascii_lowercase();
+        let known = ["", "st", "nd", "rd", "th"].contains(&suffix.as_str());
+        (known && (1..=2).contains(&digits))
+            .then(|| w[..digits].parse::<u32>().ok())
+            .flatten()
+    };
+    let (first, rest) = split_word(s);
+    let (month, day, rest) = if let Some(d) = day(first) {
+        let (month, rest) = split_word(keyword(rest, "of").unwrap_or(rest));
+        (time::month_of(month)?, d, rest)
+    } else {
+        let month = time::month_of(first)?;
+        let (d, rest) = split_word(rest);
+        (month, day(d)?, rest)
+    };
+    let (year, rest) = split_word(rest);
+    if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((
+        time::parse_iso(&format!("{year}-{month:02}-{day:02}"))?,
+        rest,
+    ))
+}
+
+/// `s` without the look of the link it makes, which is not drawn: `with blue dotted link` at its
+/// end.
+fn without_link(s: &str) -> &str {
+    match s.rsplit_once(" with ") {
+        Some((before, look))
+            if !look.contains(']') && look.trim().to_ascii_lowercase().ends_with("link") =>
+        {
+            before.trim_end()
+        }
+        _ => s,
+    }
+}
+
+/// A `YYYY-MM-DD` (or `YYYY/MM/DD`) date, or one with its month's name, at the start of `s`, and
+/// the rest.
 fn date(s: &str) -> Option<(Time, &str)> {
     let s = s.trim_start();
+    if let Some(found) = written_date(s) {
+        return Some(found);
+    }
     let end = s.find(char::is_whitespace).unwrap_or(s.len());
     let iso = s[..end].replace('/', "-");
     // A whole day: no year-only or year-month form, and no time.
@@ -360,8 +421,15 @@ impl Lower {
         {
             return self.closed(line, head, false);
         }
+        if keyword(t, "note").is_some() {
+            if cursor.until(&["end note", "endnote"]).1.is_none() {
+                self.error(line.range, "unclosed `note`: expected `end note`");
+            }
+            return self.warn(line.range, "notes are not drawn yet; ignoring it");
+        }
         if keyword(t, "separator").is_some()
             || keyword(t, "language").is_some()
+            || squeezed.starts_with("label on ")
             || keyword(t, "saturday").is_some() && squeezed.contains("named")
         {
             return self.warn(line.range, format!("`{t}` is not drawn yet; ignoring it"));
@@ -509,11 +577,15 @@ impl Lower {
         }
     }
 
-    /// `[A] -> [B] -> [C]`: each task starts at the end of the one before it.
+    /// `[A] -> [B] -> [C]`: each task starts at the end of the one before it. The links are not
+    /// drawn, nor the color or line of one (`-[#red,dashed]->`).
     fn arrows(&mut self, line: &Line) {
         let mut previous: Option<usize> = None;
         for part in line.text.split("->") {
-            let Some((name, "")) = bracket(part.trim_end_matches('-')) else {
+            let (name, shaft) = bracket(part).unwrap_or_default();
+            let shaft = shaft.trim().trim_matches('-');
+            let look = shaft.is_empty() || shaft.starts_with('[') && shaft.ends_with(']');
+            let Some(name) = Some(name).filter(|n| look && !n.is_empty()) else {
                 return self.error(line.range, "expected `[Task] -> [Task]`");
             };
             let i = self.task(name, line.range);
@@ -554,11 +626,20 @@ impl Lower {
             });
             self.tasks[i].start_range = line.range;
         }
+        let mut length = false;
         for clause in clauses(rest)
             .into_iter()
             .map(str::trim)
             .filter(|c| !c.is_empty())
         {
+            // `lasts 1 week and 4 days` is one length.
+            if length && let Some((n, "")) = days(clause) {
+                let duration = &mut self.tasks[i].duration;
+                *duration = duration.map(|d| (d + n).min(MAX_DAYS));
+                continue;
+            }
+            let w = lines::word(clause).to_ascii_lowercase();
+            length = matches!(w.as_str(), "lasts" | "requires");
             self.clause(line, i, clause);
         }
     }
@@ -591,7 +672,7 @@ impl Lower {
                 _ => bad(self),
             },
             "starts" | "ends" | "happens" => {
-                let Some(at) = when(rest) else {
+                let Some(at) = when(without_link(rest)) else {
                     return bad(self);
                 };
                 let range = line.range_of(c);
@@ -1106,6 +1187,72 @@ mod tests {
             })
         );
         assert_eq!(when("soon"), None);
+    }
+
+    #[test]
+    fn written_dates() {
+        for s in [
+            "the 20th of september 2026",
+            "20 Sep 2026",
+            "September 20th, 2026",
+            "sept 20 2026",
+            "2026/09/20",
+        ] {
+            assert_eq!(date(s), Some((day("2026-09-20"), "")), "{s}");
+        }
+        assert_eq!(
+            date("may 1st, 2026 to x"),
+            Some((day("2026-05-01"), "to x"))
+        );
+        for s in [
+            "20",
+            "20 days",
+            "20 xx 2026",
+            "may 2026",
+            "31 june 2026",
+            "se 1 2026",
+        ] {
+            assert_eq!(date(s), None, "{s}");
+        }
+        let (g, d) = lower_src(
+            "Project starts the 20th of september 2026\n[A] lasts 2 days\n\
+             september 22nd, 2026 to september 23rd, 2026 are closed\nthen [B] lasts 1 day",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(spans(&g)[1], s("B", "2026-09-24", "2026-09-24"));
+    }
+
+    #[test]
+    fn guide_forms() {
+        let (g, d) = lower_src(
+            "Project starts 2026-01-05\n[A] requires 1 week and 4 days\n\
+             [B] lasts 3 days and starts at [A]'s end with blue dotted link\n\
+             [C] lasts 1 week and 1 day and is 40% complete\n[B] -[#red]-> [C]\n[D] lasts 1 day\n\
+             [C] --> [D]",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            spans(&g),
+            [
+                s("A", "2026-01-05", "2026-01-15"),
+                s("B", "2026-01-16", "2026-01-18"),
+                s("C", "2026-01-19", "2026-01-26"),
+                s("D", "2026-01-27", "2026-01-27"),
+            ]
+        );
+        let (_, d) = lower_src(
+            "[A] lasts 1 day\nnote bottom\n[X] is text\nend note\n\
+             Label on first column and right aligned\n[A] -x-> [A]\n4 days",
+        );
+        assert_eq!(
+            d,
+            [
+                "notes are not drawn yet; ignoring it",
+                "`Label on first column and right aligned` is not drawn yet; ignoring it",
+                "expected `[Task] -> [Task]`",
+                STATEMENT,
+            ]
+        );
     }
 
     #[test]

@@ -138,8 +138,8 @@ pub(crate) fn runs(line: &str) -> Vec<Span> {
 
 /// `line` as styled runs: the text and formula runs of [`runs`], each with the Creole style in
 /// force where it starts (PCREO-3). Read: `**bold**`, `//italic//`, `__underline__`,
-/// `--strike--`, `""monospace""`, `<b>`, `<i>`, `<u>`, `<s>`, `<color:c>`, `<size:N>`, and
-/// `<back:c>`, with their closing tags, and the text of a link (`[[url text]]`), underlined. A
+/// `--strike--`, `""monospace""`, `<b>`, `<i>`, `<u>`, `<s>`, `<color:c>`, `<font color=c>`,
+/// `<size:N>`, and `<back:c>`, with their closing tags, and the text of a link (`[[url text]]`), underlined. A
 /// style carries across a formula. `bold_all` makes the whole line bold (a heading). A marker with
 /// no closing marker later in the line, or followed by a space, is text, so `A --> B` and `a__b`
 /// are not styled.
@@ -499,7 +499,7 @@ impl State {
         if let Some(n) = tag("</s>").or_else(|| tag("</del>")) {
             return Some((n, Change::Strike(false)));
         }
-        if let Some(n) = tag("</color>") {
+        if let Some(n) = tag("</color>").or_else(|| tag("</font>")) {
             return Some((n, Change::Color(None)));
         }
         if let Some(n) = tag("</size>") {
@@ -507,6 +507,20 @@ impl State {
         }
         if let Some(n) = tag("</back>") {
             return Some((n, Change::Back(None)));
+        }
+        // `<font color=red>`: its color, and a tag with none (`<font:courier>`) dropped.
+        if lower.starts_with("<font") && rest[5..].starts_with([' ', ':', '>']) {
+            let close = rest
+                .char_indices()
+                .take(MAX_TAG)
+                .find_map(|(i, c)| (c == '>').then_some(i))?;
+            let inner = &rest[5..close];
+            let color = (inner.to_ascii_lowercase().find("color="))
+                .and_then(|i| inner[i + 6..].split_whitespace().next())
+                .map(|c| c.trim_matches(['"', '\'']).trim_start_matches('#'))
+                .filter(|c| !c.is_empty());
+            let change = color.map_or(Change::Nothing, |c| Change::Color(Some(c.to_owned())));
+            return Some((close + 1, change));
         }
         // `<color:red>`, `<size:14>`, `<back:#ff0>`: the tag, a colon or a space, the value, a
         // `>`. The value is short, so only so far is searched, and a line of unclosed tags stays
@@ -545,6 +559,7 @@ impl State {
             Change::Color(c) => self.color = c,
             Change::Size(s) => self.size = s,
             Change::Back(c) => self.back = c,
+            Change::Nothing => {}
         }
     }
 
@@ -578,6 +593,7 @@ enum Change {
     Color(Option<String>),
     Size(Option<u32>),
     Back(Option<String>),
+    Nothing,
 }
 
 /// `s` with each literal `\n` made a line break, except inside a formula: `\neq` and `\nu` are
@@ -900,6 +916,30 @@ mod tests {
         assert!(r[1].is_asciimath());
         assert!(!r[3].is_asciimath());
         assert!(r[1].typeset().unwrap().is_ok());
+    }
+
+    #[test]
+    fn font_tags() {
+        let shown = |line: &str| -> Vec<(String, Option<String>)> {
+            (styled(line, false).into_iter())
+                .map(|r| (r.span.text, r.color))
+                .collect()
+        };
+        for tag in [
+            "<font color=red>",
+            "<FONT COLOR=\"red\">",
+            "<font size=3 color='red'>",
+        ] {
+            assert_eq!(
+                shown(&format!("{tag}a</font> b")),
+                [
+                    ("a".to_owned(), Some("red".to_owned())),
+                    (" b".to_owned(), None)
+                ]
+            );
+        }
+        assert_eq!(shown("<font:courier>a</font>"), [("a".to_owned(), None)]);
+        assert_eq!(shown("<fonts>a"), [("<fonts>a".to_owned(), None)]);
     }
 
     #[test]

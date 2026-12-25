@@ -235,6 +235,15 @@ impl Lower {
         if w == "state" {
             return self.declare(line);
         }
+        if lines::json_object(line, cursor, &mut self.d) {
+            return;
+        }
+        if let Some(name) = lines::url_of(t) {
+            if let Some(&i) = self.index.get(&id_of(name)) {
+                self.chart.nodes[i].mentions.push(line.range_of(name));
+            }
+            return;
+        }
         if let Some(link) = link::link(t) {
             return self.transition(line, &link);
         }
@@ -345,7 +354,12 @@ impl Lower {
             if let Some(r) = rest.strip_prefix("<<") {
                 let Some(end) = r.find(">>") else { break };
                 let s = lines::stereotype(&r[..end]);
+                let at = line.range_of(&rest[..end + 4]);
                 match stereotype_shape(&s, &label) {
+                    None if let Some(spec) = inline::stereotype(&s) => {
+                        let styles = inline::element(&spec, at, &mut self.d);
+                        self.style(&id, styles);
+                    }
                     Some((shape, l)) if !composite => {
                         if let Some(&i) = self.index.get(&id) {
                             self.chart.nodes[i].shape = shape;
@@ -353,7 +367,7 @@ impl Lower {
                         }
                     }
                     _ => self.warn(
-                        line.range_of(&rest[..end + 4]),
+                        at,
                         format!("`<<{s}>>` states are not supported; drawing a plain state"),
                     ),
                 }
@@ -657,6 +671,26 @@ mod tests {
                 "`--` separates regions only inside a composite state",
             ]
         );
+    }
+
+    #[test]
+    fn stereotypes_color_states() {
+        let (g, d) = lower_src(
+            "state A <<#pink;line:red>> : text\nstate \"Long\" as B <<##[dashed]blue>>\n\
+             state C <<###green>> <<choice>>\nstate D <<#lightblue>> {\n  state E\n}",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let styles = |s: &[Style]| {
+            (s.iter())
+                .map(|s| format!("{}:{}", s.property, s.value))
+                .collect::<Vec<_>>()
+        };
+        let node = |id: &str| styles(&g.node(id).unwrap().styles);
+        assert_eq!(node("A"), ["fill:#ffc0cb", "stroke:#ff0000"]);
+        assert_eq!(node("B"), ["stroke:#0000ff", "stroke-dasharray:5 5"]);
+        assert_eq!(node("C"), ["color:#008000"]);
+        assert_eq!(g.node("C").unwrap().shape, Shape::Diamond);
+        assert_eq!(styles(&g.subgraphs[0].styles), ["fill:#add8e6"]);
     }
 
     #[test]

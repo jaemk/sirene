@@ -35,7 +35,8 @@ drawn plain.
 
 `Name : text` and `state Name : text` add a line below the state's name, in a compartment;
 each further one adds a line. On a composite state the text adds a line to its title. `#color`
-after the name fills the state, and `##[style]color` sets its border (PSKIN-4).
+after the name fills the state, and `##[style]color` sets its border (PSKIN-4). The same in a
+stereotype (`<<#pink>>`) is read as after an action (PACT-2).
 
 ## PSTA-5 Composite states and regions
 

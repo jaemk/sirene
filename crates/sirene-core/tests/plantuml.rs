@@ -1467,3 +1467,62 @@ fn latex_without_math_support() {
         "\\frac{a}{b}\n"
     );
 }
+
+/// PCLS-2, PCLS-4: the `[[url]]` after a link's end and `url of A is [[url]]` add no element.
+#[test]
+fn urls_of_links_and_elements_are_left_out() {
+    for first in ["class A", "[A]", "state A", ":A:"] {
+        let src = format!(
+            "@startuml\n{first}\nA --> B [[https://a.b/c]] : x\nurl of A is [[https://a.b/c]]\n\
+             B --> A [[https://a.b/c the page]]\nurl for B is [[https://a.b/c{{a tip}}]]\n@enduml\n"
+        );
+        let lowered = diagram::lower_as(&src, Some(Lang::PlantUml));
+        assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+        let diagram::Diagram::Graph(chart) = &lowered.diagram else {
+            panic!("not a graph: {first}");
+        };
+        let ids: Vec<&str> = chart.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["A", "B"], "{first}");
+        let links: Vec<_> = (chart.edges.iter())
+            .map(|e| {
+                let label = e.label.as_ref().map(|l| l.text.as_str());
+                (e.from.as_str(), e.to.as_str(), label)
+            })
+            .collect();
+        assert_eq!(links, [("A", "B", Some("x")), ("B", "A", None)], "{first}");
+    }
+}
+
+/// PCLS-2, PDSC-3, PSTA-1: `json` objects are left out through their last bracket, and `()` and
+/// `<>` are a circle and a diamond in a class diagram.
+#[test]
+fn json_objects_and_short_forms() {
+    let json = "json \"The data\" as J {\n  \"a\": { \"b\": [1, \"}\"] },\n  \"c\": {\n    \"d\": 1\n  }\n}\n";
+    for before in ["class A\n", "component A\n", "state A\n"] {
+        let src = format!("@startuml\n{before}{json}A --> B\n@enduml\n");
+        let lowered = diagram::lower_as(&src, Some(Lang::PlantUml));
+        let messages: Vec<&str> = (lowered.diagnostics.iter())
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            ["`json` objects are not drawn yet; ignoring it"],
+            "{before}"
+        );
+        let diagram::Diagram::Graph(chart) = &lowered.diagram else {
+            panic!("not a graph: {before}");
+        };
+        let ids: Vec<&str> = chart.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["A", "B"]);
+    }
+    let src = "@startuml\nclass A\n() \"A port\" as p\n<> d\nA -- p\nA -- d\n@enduml\n";
+    let lowered = diagram::lower_as(src, Some(Lang::PlantUml));
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let diagram::Diagram::Graph(chart) = &lowered.diagram else {
+        panic!("not a graph");
+    };
+    let shapes: Vec<_> = (chart.nodes.iter())
+        .map(|n| (n.id.as_str(), n.shape))
+        .collect();
+    assert_eq!(shapes[1..], [("p", Shape::Circle), ("d", Shape::Diamond)]);
+}

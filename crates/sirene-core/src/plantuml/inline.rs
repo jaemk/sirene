@@ -126,6 +126,33 @@ fn read(spec: &str, main: &str) -> Inline {
     out
 }
 
+/// The inline style that the `<<name>>` after an activity or a state stands for: `#pink;line:red`, `##[dashed]blue` for the
+/// border, `###red` for the text, or properties (`FontColor:red;BackGroundColor:blue`).
+pub(crate) fn stereotype(name: &str) -> Option<String> {
+    if let Some(text) = name.strip_prefix("###") {
+        return Some(format!("#text:{text}"));
+    }
+    if name.starts_with('#') {
+        return Some(name.to_owned());
+    }
+    let part = |p: &str| {
+        let (key, value) = p.split_once(':')?;
+        let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
+        let key = match key.as_str() {
+            "backgroundcolor" => "back",
+            "fontcolor" => "text",
+            "linecolor" | "bordercolor" => "line",
+            k => k,
+        };
+        Some(format!("{key}:{value}"))
+    };
+    let parts: Vec<String> = (name.split(';').map(str::trim))
+        .filter(|p| !p.is_empty())
+        .map(part)
+        .collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| format!("#{}", parts.join(";")))
+}
+
 /// The styles that `spec` gives an element, container, or note, with a warning at `at` for each
 /// part that is not drawn.
 pub(crate) fn element(spec: &str, at: TextRange, d: &mut Vec<Diagnostic>) -> Vec<Style> {

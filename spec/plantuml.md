@@ -102,7 +102,8 @@ own drawing. A diagram with none is not wrapped. Of each kind the last statement
   text size.
 - `header text`, `header: text`, `left|right|center header text`, and the block `header` (or
   `header left|right|center`, or `left|right|center header`) up to `end header` or `endheader`;
-  the same for `footer`. Default position: header right, footer center.
+  the same for `footer`. Default position: header right, footer center. In both, `%page%` and
+  `%lastpage%` are `1`: a document is drawn as one page.
 - `caption text` (or `caption: text`): centered under the diagram, above the footer.
 - `legend [top|bottom] [left|right|center]` and the lines up to `end legend` or `endlegend`: a
   bordered box at that edge or corner of the diagram, default bottom center. The text in the box
@@ -110,13 +111,12 @@ own drawing. A diagram with none is not wrapped. Of each kind the last statement
 - `\n` in a line breaks it, except inside a `<latex>` or `<math>` tag. Text is Creole as far as
   `decor::lines` reads it, with the run reader in `plantuml/creole.rs` (`creole::styled`):
   `**bold**`, `//italic//`, `__underline__` (`<u>`), `--strike--` (`<s>`), `""monospace""`,
-  `<b>`, `<i>`, `<color:...>`, `<size:N>`, `<back:color>`, `== heading` (bold), bullet (`*`,
+  `<b>`, `<i>`, `<color:...>` (or `<font color=...>`), `<size:N>`, `<back:color>`, `== heading` (bold), bullet (`*`,
   `**`) and numbered (`#`, `##`) lists, `----` (`====`, `____`, `....`) rules, `|a|b|` tables
   (`|= x` is a bold heading cell), and formulas (LEMB-2). A marker with no closing marker later
   in the line, or followed by a space, is text (`A --> B`). Monospace is read but drawn in the
   normal font (a scene text has no font family), icons and images are left out (PCREO-4), and
-  `<font>`, `~~wave~~`, and
-  `<#color>` table cells are text.
+  `~~wave~~` is text.
 - From the top: header, title, a top legend, the diagram, a bottom legend, caption, footer
   (a title the diagram draws itself is under a top legend); each is
   set apart by 8 px (a blank row in text). The scene draws underline and strike as lines, a

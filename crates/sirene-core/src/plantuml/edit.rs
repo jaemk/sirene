@@ -211,8 +211,10 @@ pub fn set_edge_label(src: &str, i: usize, text: &str) -> Option<TextEdit> {
             .map(|at| at + s.len())
     };
     let mut to_end = end_of(l.from)?.max(end_of(l.to)?);
-    if !l.style.is_empty() {
-        to_end = to_end.max(end_of(l.style)?);
+    for after in [l.style, l.url] {
+        if !after.is_empty() {
+            to_end = to_end.max(end_of(after)?);
+        }
     }
     if to_end > t.len() {
         return None;
@@ -438,13 +440,20 @@ mod tests {
         }
     }
 
-    /// PSKIN-4: the inline style of a link or an element stays when its label changes.
+    /// PSKIN-4: the inline style of a link or an element, and a link's URL, stay when its label
+    /// changes.
     #[test]
-    fn inline_styles_stay() {
+    fn inline_styles_and_urls_stay() {
         let doc = |body: &str| format!("@startuml\n{body}\n@enduml\n");
-        for arrow in ["-->", "<-left-"] {
-            let src = doc(&format!("(A) {arrow} (B) #line:red;line.dashed;text:red"));
-            let named = format!("(A) {arrow} (B) #line:red;line.dashed;text:red : x");
+        for (arrow, after) in [
+            ("-->", "#line:red;line.dashed;text:red"),
+            ("<-left-", "#line:red;line.dashed;text:red"),
+            ("-->", "[[https://a.b/c]]"),
+            ("<-left-", "[[https://a.b/c]]"),
+            ("-->", "#red [[https://a.b/c]]"),
+        ] {
+            let src = doc(&format!("(A) {arrow} (B) {after}"));
+            let named = format!("(A) {arrow} (B) {after} : x");
             assert_eq!(apply(&src, set_edge_label(&src, 0, "x")), doc(&named));
             assert_eq!(
                 apply(&doc(&named), set_edge_label(&doc(&named), 0, "")),

@@ -9,9 +9,10 @@ return nothing
 else stray
 end
 deactivate A
-autonumber "<b>[000]"
+autonumber 1.a
+{a} <-> {b} : a while
 newpage
-hide unlinked
+hide circle
 alt open
 A -> B
 hello there

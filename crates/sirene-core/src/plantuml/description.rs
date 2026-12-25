@@ -310,6 +310,12 @@ impl Lower {
         if w == "together" && t.ends_with('{') {
             return self.open(None, line.range);
         }
+        if let Some(name) = lines::url_of(t) {
+            if let Some(&i) = self.index.get(&lines::id_of(name)) {
+                self.chart.nodes[i].mentions.push(line.range_of(name));
+            }
+            return;
+        }
         let link = link::link(t);
         // `Card --> X` links an element named like a keyword. The arrow (or a multiplicity)
         // must follow the word directly: in `node x.y` the `x.` is part of a name.
@@ -328,6 +334,9 @@ impl Lower {
             let rest = line.after_word();
             let rest = rest.strip_prefix('/').unwrap_or(rest);
             return self.declare(line, rest, kw, Some(shape), cursor);
+        }
+        if !named_like_keyword && lines::json_object(line, cursor, &mut self.d) {
+            return;
         }
         if let Some(link) = link {
             return self.link(line, &link);

@@ -124,6 +124,17 @@ fn table_cells_have_colors() {
     );
 }
 
+/// PCOM-1: a diagram is one page.
+#[test]
+fn page_numbers_are_one() {
+    let d = decor(&wrap(
+        "header\n%page%\nend header\nfooter Page %page% of %lastpage%, 5%\ncaption %page%",
+    ));
+    assert_eq!(d.header, banner(&["1"], HAlign::Right));
+    assert_eq!(d.footer, banner(&["Page 1 of 1, 5%"], HAlign::Center));
+    assert_eq!(d.caption, banner(&["%page%"], HAlign::Center));
+}
+
 #[test]
 fn a_colon_after_the_keyword_is_not_part_of_the_text() {
     let d = decor(&wrap("header: H\nfooter : F\ncaption: C"));

@@ -277,18 +277,30 @@ pub(crate) fn marker<'a>(line: &'a str, numbers: &mut Vec<usize>) -> (Marker, &'
     (Marker::None, line)
 }
 
-/// `= text`, `== text ==`, ... as its text, and whether it was a heading.
+/// `= text`, `=text`, `== text ==`, ... as its text, and whether it was a heading. `=> text` and
+/// the like are text.
 pub(crate) fn heading(line: &str) -> (&str, bool) {
-    let eq = line.chars().take_while(|&c| c == '=').count();
-    match line[eq..].strip_prefix(' ') {
-        Some(rest) if eq >= 1 => (rest.trim_end().trim_end_matches('=').trim_end(), true),
-        _ => (line, false),
+    let rest = line.trim_start_matches('=');
+    if rest.len() < line.len() && rest.starts_with(|c: char| c == ' ' || c.is_alphanumeric()) {
+        (rest.trim().trim_end_matches('=').trim_end(), true)
+    } else {
+        (line, false)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headings() {
+        for line in ["= a b", "=a b", "== a b ==", "====a b"] {
+            assert_eq!(heading(line), ("a b", true), "{line}");
+        }
+        for line in ["a = b", "=> a", "==", "=", "=*a", ""] {
+            assert_eq!(heading(line), (line, false));
+        }
+    }
 
     fn one(src: &str) -> Vec<(String, bool, bool, Option<String>, bool)> {
         lines(&[src.to_owned()])[0]
