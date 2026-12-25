@@ -21,12 +21,14 @@ use sirene_core::scene::{Scene, Theme};
 
 use crate::document::{Disk, Document};
 use crate::drawing::{Drag, Item, LabelEdit};
+use crate::menu_bar::{self, MenuState};
 use crate::paint::{self, Metrics, Placement};
 use crate::settings::{self, Config, FontChoice, Scroll, Settings};
 use crate::styles::StylePanel;
 use crate::{
-    About, ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload,
-    Save, SaveAs, SelectAll, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
+    About, ActualSize, CloseWindow, Find, FitWindow, NextDiagram, Open, PreviousDiagram, Redo,
+    Reload, Replace, Save, SaveAs, SelectAll, ToggleFullScreen, ToggleSource, ToggleStyles, Undo,
+    ZoomIn, ZoomOut,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -75,8 +77,8 @@ pub struct Viewer {
     pub notice: Option<String>,
     /// The menus drawn in the window, where the platform has no menu bar (GUISHE-12).
     pub menu_bar: Option<Entity<AppMenuBar>>,
-    /// The recent files the menu bar was last built with.
-    menu_recent: Vec<PathBuf>,
+    /// What the menus last showed of this window.
+    pub(crate) menu_state: MenuState,
     scene: Option<Rc<Scene>>,
     /// The shape bar's icons, in the current theme (WYSIWY-15).
     icons: Option<Rc<Vec<Scene>>>,
@@ -178,19 +180,25 @@ impl Viewer {
             if v.config != *settings::config(cx) {
                 v.set_config(settings::config(cx).clone(), window, cx);
             }
-            // Open Recent changed: rebuild the window's menus.
-            let recent = &settings::state(cx).recent;
-            if let Some(bar) = &v.menu_bar
-                && v.menu_recent != *recent
-            {
-                v.menu_recent = recent.clone();
-                bar.update(cx, |bar, cx| bar.reload(cx));
-            }
+            v.sync_menus(window, cx);
         });
-        let resized = cx.observe_window_bounds(window, |_, window, cx| {
+        let resized = cx.observe_window_bounds(window, |v, window, cx| {
             let size = window.window_bounds().get_bounds().size;
             let size = (f32::from(size.width), f32::from(size.height));
             settings::remember(cx, |s| s.window = Some(size));
+            v.sync_menus(window, cx);
+        });
+        // The menus follow the window, and the platform's the last window used (GUISHE-12).
+        let me = cx.entity();
+        let changed = cx.observe_in(&me, window, |v, _, window, cx| v.sync_menus(window, cx));
+        let activated = cx.observe_window_activation(window, |v, window, cx| {
+            if window.is_window_active() {
+                menu_bar::set_front(cx.entity_id(), cx);
+                // A window's own bar shows its state already, and may have a menu open.
+                if v.menu_bar.is_none() {
+                    v.set_menus(cx);
+                }
+            }
         });
         let watch = cx.spawn_in(window, async move |this, cx| {
             while this
@@ -216,8 +224,6 @@ impl Viewer {
             f32::from(window.viewport_size().width),
         );
         let panes = cx.new(|_| ResizableState::default());
-        let menu_bar = crate::IN_WINDOW_MENUS.then(|| AppMenuBar::new(cx));
-        let menu_recent = settings::state(cx).recent.clone();
         let me = cx.entity().downgrade();
         let styles = cx.new(|cx| StylePanel::new(me, window, cx));
         let mut viewer = Self {
@@ -240,18 +246,56 @@ impl Viewer {
             future: Vec::new(),
             fit_pending: true,
             notice: None,
-            menu_bar,
-            menu_recent,
+            menu_bar: None,
+            menu_state: MenuState::default(),
             scene: None,
             icons: None,
             viewport: Rc::default(),
             focus: cx.focus_handle(),
             drawing_focus: cx.focus_handle(),
             _watch: watch,
-            _subscriptions: vec![edits, appearance, chosen, resized],
+            _subscriptions: vec![edits, appearance, chosen, resized, changed, activated],
         };
         viewer.refresh(window, cx);
+        // A new window is the one in front. Its bar is built with the menus set for it.
+        menu_bar::set_front(cx.entity_id(), cx);
+        viewer.menu_state = viewer.menus_now(window, cx);
+        viewer.set_menus(cx);
+        viewer.menu_bar = menu_bar::IN_WINDOW_MENUS.then(|| AppMenuBar::new(cx));
         viewer
+    }
+
+    /// What the menus are to show of this window (GUISHE-12).
+    fn menus_now(&self, window: &Window, cx: &App) -> MenuState {
+        // Asked at every change of the view, so nothing here may parse the document.
+        let flowchart = self.doc.takes_shapes();
+        MenuState {
+            source: self.show_source,
+            styles: self.show_styles,
+            full_screen: window.is_fullscreen(),
+            more_diagrams: self.doc.block_info().is_some_and(|(_, count, _)| count > 1),
+            direction: flowchart.then_some(self.doc.chart.direction),
+            ..MenuState::of_settings(cx)
+        }
+    }
+
+    /// Updates the menus when what they show of this window has changed.
+    fn sync_menus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = self.menus_now(window, cx);
+        if self.menu_state != now {
+            self.menu_state = now;
+            self.set_menus(cx);
+        }
+    }
+
+    /// Sets this window's menu bar, or the platform's when it follows this window.
+    fn set_menus(&self, cx: &mut Context<Self>) {
+        if menu_bar::IN_WINDOW_MENUS || menu_bar::is_front(cx.entity_id(), cx) {
+            menu_bar::set(&self.menu_state, cx);
+        }
+        if let Some(bar) = &self.menu_bar {
+            bar.update(cx, |bar, cx| bar.reload(cx));
+        }
     }
 
     /// Takes the editor's text after an edit (WYSIWY-2).
@@ -613,6 +657,34 @@ impl Viewer {
         cx.notify();
     }
 
+    fn toggle_full_screen(
+        &mut self,
+        _: &ToggleFullScreen,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        window.toggle_fullscreen();
+    }
+
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.search(false, window, cx);
+    }
+
+    fn replace(&mut self, _: &Replace, window: &mut Window, cx: &mut Context<Self>) {
+        self.search(true, window, cx);
+    }
+
+    /// Opens the source pane's search, showing the pane first when it is hidden (GUISHE-12).
+    fn search(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_source {
+            self.toggle_source(&ToggleSource, window, cx);
+        }
+        self.source.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.open_search(replace, cx);
+        });
+    }
+
     /// Shows the version, license, and home page in a dialog (GUISHE-15).
     fn about(&mut self, _: &About, window: &mut Window, cx: &mut Context<Self>) {
         crate::show_about(window, cx);
@@ -765,7 +837,7 @@ impl Viewer {
                     .save_as_confirmed(path.clone(), conflict.as_ref())
                     .is_ok();
                 if saved {
-                    crate::note_recent(&path, cx);
+                    settings::add_recent(&path, cx);
                 }
                 v.refresh(window, cx);
                 saved
@@ -880,7 +952,7 @@ impl Viewer {
     pub fn show_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let rest = match paths.split_first() {
             Some((first, rest)) if self.is_blank() && !crate::focus_existing(first, cx) => {
-                crate::note_recent(first, cx);
+                settings::add_recent(first, cx);
                 self.set_document(Document::open(first), window, cx);
                 rest
             }
@@ -1063,15 +1135,9 @@ impl Render for Viewer {
             .id("drawing")
             .track_focus(&self.drawing_focus)
             .key_context("Drawing")
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::rename))
-            .on_action(cx.listener(Self::deselect))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
-            .on_action(cx.listener(Self::pan_action))
             .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_previous))
             .relative()
             .flex_1()
             .h_full()
@@ -1193,6 +1259,9 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reload))
             .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_styles))
+            .on_action(cx.listener(Self::toggle_full_screen))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(Self::replace))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(Self::next_diagram))
             .on_action(cx.listener(Self::previous_diagram))
@@ -1225,6 +1294,14 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reverse_edge))
             .on_action(cx.listener(Self::connect_to))
             .on_action(cx.listener(Self::connect_from))
+            // From the menus these act on the drawing whatever has the keyboard. Their keys are
+            // the drawing's (GUISHE-12).
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::rename))
+            .on_action(cx.listener(Self::deselect))
+            .on_action(cx.listener(Self::pan_action))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::text_undo))
             .on_action(cx.listener(Self::text_redo))
             .on_action(cx.listener(Self::text_select_all))

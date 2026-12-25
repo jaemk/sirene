@@ -19,6 +19,7 @@ mod export;
 mod graph;
 mod highlight;
 mod menu;
+mod menu_bar;
 mod navigation;
 mod paint;
 mod preferences;
@@ -33,13 +34,13 @@ use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Entity, KeyBinding, Menu, MenuItem, PathPromptOptions,
-    PromptLevel, QuitMode, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*,
-    px, size,
+    AnyWindowHandle, App, Bounds, Entity, KeyBinding, PathPromptOptions, PromptLevel, QuitMode,
+    Task, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 
 use document::Document;
 use gpui::component::input as text;
+use menu_bar::MenuState;
 use navigation::{PAN_FAR, PAN_STEP};
 use settings::{Appearance, Files, Settings};
 use sirene_core::flowchart::{Arrow, Direction, Shape, Stroke};
@@ -160,6 +161,12 @@ mod action {
             MoveLater,
             /// Show or hide the styles panel.
             ToggleStyles,
+            /// Fill the screen with the window, or stop.
+            ToggleFullScreen,
+            /// Find text in the source.
+            Find,
+            /// Find and replace text in the source.
+            Replace,
             /// Show a Markdown file's next diagram block.
             NextDiagram,
             /// Show a Markdown file's previous diagram block.
@@ -180,6 +187,10 @@ mod action {
             HideOthers,
             /// Show every app (macOS).
             ShowAll,
+            /// Put the window in the Dock (macOS).
+            Minimize,
+            /// Make the window as large as fits, or as it was (macOS).
+            ZoomWindow,
         ]
     );
 }
@@ -379,6 +390,12 @@ const fn next_previous_keys() -> (&'static str, &'static str) {
 /// Key bindings (GUISHE-5).
 pub(crate) fn key_bindings() -> Vec<KeyBinding> {
     let (next, previous) = next_previous_keys();
+    // Replace has the kit's own keys for the source pane. `cmd-h` hides the app on macOS.
+    let (full_screen, replace) = if cfg!(target_os = "macos") {
+        ("ctrl-cmd-f", "cmd-shift-f")
+    } else {
+        ("f11", "ctrl-h")
+    };
     vec![
         KeyBinding::new(secondary!("="), ZoomIn, None),
         KeyBinding::new(secondary!("+"), ZoomIn, None),
@@ -392,6 +409,9 @@ pub(crate) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary!("shift-s"), SaveAs, None),
         KeyBinding::new(secondary!("e"), ToggleSource, None),
         KeyBinding::new(secondary!("i"), ToggleStyles, None),
+        KeyBinding::new(full_screen, ToggleFullScreen, None),
+        KeyBinding::new(secondary!("f"), Find, None),
+        KeyBinding::new(replace, Replace, None),
         KeyBinding::new(next, NextDiagram, None),
         KeyBinding::new(previous, PreviousDiagram, None),
         KeyBinding::new(secondary!("w"), CloseWindow, None),
@@ -403,8 +423,19 @@ pub(crate) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("backspace", Delete, Some("Drawing")),
         KeyBinding::new("delete", Delete, Some("Drawing")),
         KeyBinding::new("escape", Deselect, Some("Drawing")),
-        KeyBinding::new(secondary!("z"), Undo, Some("Drawing")),
-        KeyBinding::new(secondary!("shift-z"), Redo, Some("Drawing")),
+        // Text fields have these keys too, and theirs win. Bound everywhere, the menus show them
+        // whatever has the keyboard.
+        KeyBinding::new(secondary!("z"), Undo, None),
+        // Redo has two usual keys off macOS. The kit's text fields have only `ctrl-y`.
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-y", Redo, None),
+        KeyBinding::new(secondary!("shift-z"), Redo, None),
+        // The kit binds these to `ctrl-insert` and `shift-insert` last, and a menu shows an
+        // action's last key.
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-c", text::Copy, Some("Input")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-v", text::Paste, Some("Input")),
         KeyBinding::new(secondary!("8"), ZoomToSelection, None),
         KeyBinding::new("left", Pan::new(PAN_STEP, 0.0), Some("Drawing")),
         KeyBinding::new("shift-left", Pan::new(PAN_FAR, 0.0), Some("Drawing")),
@@ -414,7 +445,7 @@ pub(crate) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-up", Pan::new(0.0, PAN_FAR), Some("Drawing")),
         KeyBinding::new("down", Pan::new(0.0, -PAN_STEP), Some("Drawing")),
         KeyBinding::new("shift-down", Pan::new(0.0, -PAN_FAR), Some("Drawing")),
-        KeyBinding::new(secondary!("a"), SelectAll, Some("Drawing")),
+        KeyBinding::new(secondary!("a"), SelectAll, None),
         KeyBinding::new("tab", SelectNext, Some("Drawing")),
         KeyBinding::new("shift-tab", SelectPrevious, Some("Drawing")),
         KeyBinding::new(secondary!("g"), Group, Some("Drawing")),
@@ -427,6 +458,8 @@ pub(crate) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-h", Hide, None),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-alt-h", HideOthers, None),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-m", Minimize, None),
         // Completion on request in the source pane (LSP-7).
         KeyBinding::new(
             "ctrl-space",
@@ -436,132 +469,11 @@ pub(crate) fn key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
-fn menu(name: &str, items: Vec<MenuItem>) -> Menu {
-    Menu {
-        name: name.to_owned().into(),
-        items,
-        disabled: false,
-    }
-}
-
-/// The app menus, with `recent` under File > Open Recent (GUISHE-10).
-pub(crate) fn menus(recent: &[PathBuf]) -> Vec<Menu> {
-    let mut recent: Vec<MenuItem> = recent
-        .iter()
-        .map(|p| MenuItem::action(p.display().to_string(), OpenRecent { path: p.clone() }))
-        .collect();
-    if !recent.is_empty() {
-        recent.push(MenuItem::separator());
-    }
-    recent.push(MenuItem::action("Clear Recent", ClearRecent));
-    let mut app = vec![
-        MenuItem::action("About sirene", About),
-        MenuItem::separator(),
-        MenuItem::action("Settings...", OpenSettings),
-        MenuItem::separator(),
-    ];
-    if cfg!(target_os = "macos") {
-        app.extend([
-            MenuItem::action("Hide sirene", Hide),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
-            MenuItem::separator(),
-        ]);
-    }
-    app.push(MenuItem::action("Quit sirene", Quit));
-    vec![
-        menu("sirene", app),
-        menu(
-            "File",
-            vec![
-                MenuItem::action("New", New),
-                MenuItem::action("Open...", Open),
-                MenuItem::submenu(menu("Open Recent", recent)),
-                MenuItem::separator(),
-                MenuItem::action("Save", Save),
-                MenuItem::action("Save As...", SaveAs),
-                MenuItem::action("Reload", Reload),
-                MenuItem::separator(),
-                MenuItem::action("Export as PNG...", ExportPng),
-                MenuItem::action("Export as SVG...", ExportSvg),
-                MenuItem::separator(),
-                MenuItem::action("Close Window", CloseWindow),
-            ],
-        ),
-        menu(
-            "Edit",
-            vec![
-                MenuItem::action("Undo", Undo),
-                MenuItem::action("Redo", Redo),
-                MenuItem::separator(),
-                MenuItem::action("Cut", text::Cut),
-                MenuItem::action("Copy", text::Copy),
-                MenuItem::action("Paste", text::Paste),
-                MenuItem::action("Copy Image", CopyImage),
-                MenuItem::separator(),
-                MenuItem::action("Add Node", AddNode),
-                MenuItem::action("Add Node Before", AddNodeBefore),
-                MenuItem::action("Rename", Rename),
-                MenuItem::action("Reverse Edge", ReverseEdge),
-                MenuItem::action("Longer Edge", LongerEdge),
-                MenuItem::action("Shorter Edge", ShorterEdge),
-                MenuItem::action("Delete", Delete),
-                MenuItem::separator(),
-                MenuItem::action("Group", Group),
-                MenuItem::action("Keep Together", KeepTogether),
-                MenuItem::action("Move Earlier", MoveEarlier),
-                MenuItem::action("Move Later", MoveLater),
-                MenuItem::separator(),
-                MenuItem::action("Select All", SelectAll),
-                MenuItem::action("Select Next Node", SelectNext),
-                MenuItem::action("Select Previous Node", SelectPrevious),
-                MenuItem::action("Deselect", Deselect),
-            ],
-        ),
-        menu(
-            "View",
-            vec![
-                MenuItem::action("Show or Hide Source", ToggleSource),
-                MenuItem::action("Show or Hide Styles", ToggleStyles),
-                MenuItem::action("Next Diagram", NextDiagram),
-                MenuItem::action("Previous Diagram", PreviousDiagram),
-                MenuItem::submenu(menu(
-                    "Appearance",
-                    vec![
-                        MenuItem::action("Follow System", AppearanceSystem),
-                        MenuItem::action("Light", AppearanceLight),
-                        MenuItem::action("Dark", AppearanceDark),
-                    ],
-                )),
-                MenuItem::separator(),
-                MenuItem::action("Zoom In", ZoomIn),
-                MenuItem::action("Zoom Out", ZoomOut),
-                MenuItem::action("Actual Size", ActualSize),
-                MenuItem::action("Fit Window", FitWindow),
-                MenuItem::action("Zoom to Selection", ZoomToSelection),
-                MenuItem::separator(),
-                MenuItem::action("Pan Left", Pan::new(PAN_STEP, 0.0)),
-                MenuItem::action("Pan Right", Pan::new(-PAN_STEP, 0.0)),
-                MenuItem::action("Pan Up", Pan::new(0.0, PAN_STEP)),
-                MenuItem::action("Pan Down", Pan::new(0.0, -PAN_STEP)),
-            ],
-        ),
-        menu(
-            "Help",
-            vec![
-                MenuItem::action("sirene Documentation", OpenDocs),
-                MenuItem::action("Keys", OpenKeys),
-                MenuItem::action("Report an Issue", ReportIssue),
-            ],
-        ),
-    ]
-}
-
 /// Initializes GPUI Kit and registers key bindings, menus, and app-wide actions.
 pub(crate) fn init(cx: &mut App) {
     gpui::init(cx);
     cx.bind_keys(key_bindings());
-    refresh_menus(cx);
+    menu_bar::set(&MenuState::of_settings(cx), cx);
     cx.on_action(|_: &Quit, cx| {
         let quit = confirm_quit(cx);
         cx.spawn(async move |cx| {
@@ -588,7 +500,6 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &ClearRecent, cx| {
         settings::remember(cx, |s| s.recent.clear());
         settings::save(cx);
-        refresh_menus(cx);
     });
     cx.on_action(|_: &AppearanceSystem, cx| set_appearance(Appearance::System, cx));
     cx.on_action(|_: &AppearanceLight, cx| set_appearance(Appearance::Light, cx));
@@ -599,31 +510,23 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Minimize, cx| in_active_window(cx, Window::minimize_window));
+    cx.on_action(|_: &ZoomWindow, cx| in_active_window(cx, Window::zoom_window));
 }
 
-/// Whether windows draw the app menus themselves: everywhere but macOS, whose menu bar is the
-/// only one gpui shows (GUISHE-12).
-pub(crate) const IN_WINDOW_MENUS: bool = !cfg!(target_os = "macos");
-
-/// Sets the menus from the current settings, for the platform and for menu bars drawn in
-/// windows.
-pub(crate) fn refresh_menus(cx: &mut App) {
-    let recent = settings::state(cx).recent.clone();
-    gpui::component::GlobalState::init(cx);
-    gpui::component::GlobalState::global_mut(cx)
-        .set_app_menus(menus(&recent).into_iter().map(Menu::owned).collect());
-    cx.set_menus(menus(&recent));
+/// Calls `f` on the active window, once the key or menu that asked for it is dealt with.
+fn in_active_window(cx: &mut App, f: fn(&Window)) {
+    cx.defer(move |cx| {
+        if let Some(window) = cx.active_window() {
+            // An error means that it closed meanwhile.
+            let _ = window.update(cx, |_, window, _| f(window));
+        }
+    });
 }
 
 fn set_appearance(appearance: Appearance, cx: &mut App) {
     log::debug!("appearance: {appearance:?}");
     settings::update(cx, |s| s.appearance = appearance);
-}
-
-/// Puts `path` first in File > Open Recent.
-pub(crate) fn note_recent(path: &Path, cx: &mut App) {
-    settings::add_recent(path, cx);
-    refresh_menus(cx);
 }
 
 /// Opens a window showing `doc`, at the last window size.
@@ -696,7 +599,7 @@ impl gpui::Global for Opening {}
 /// Opens a window showing `doc`; the task ends once it is open.
 fn open_or_report(doc: Document, cx: &mut App) -> Task<()> {
     if let Some(p) = &doc.path {
-        note_recent(p, cx);
+        settings::add_recent(p, cx);
     }
     let name = doc.name();
     let file = (doc.path.as_deref()).and_then(|p| std::fs::canonicalize(p).ok());
@@ -1035,34 +938,5 @@ mod tests {
         assert_eq!(dialog_dir_from(None, None, home), p("/home/me"));
         assert_eq!(dialog_dir_from(None, None, None), p(""));
         assert!(dialog_dir(None).is_absolute());
-    }
-
-    #[test]
-    fn every_action_has_a_menu_item_and_key() {
-        /// The actions in `items`, in submenus too.
-        fn actions(items: &[MenuItem]) -> Vec<String> {
-            items
-                .iter()
-                .flat_map(|i| match i {
-                    MenuItem::Action { name, .. } => vec![name.to_string()],
-                    MenuItem::Submenu(m) => actions(&m.items),
-                    _ => Vec::new(),
-                })
-                .collect()
-        }
-        let all = |recent: &[PathBuf]| -> Vec<String> {
-            menus(recent)
-                .iter()
-                .flat_map(|m| actions(&m.items))
-                .collect()
-        };
-        // macOS adds Hide sirene, Hide Others, and Show All, and keys for the first two.
-        let mac = if cfg!(target_os = "macos") { 3 } else { 0 };
-        assert_eq!(all(&[]).len(), 52 + mac);
-        let recent = [PathBuf::from("/a.mmd"), PathBuf::from("/b/c.mmd")];
-        let names = all(&recent);
-        assert_eq!(names.len(), 54 + mac);
-        assert!(names.contains(&"/b/c.mmd".to_owned()));
-        assert_eq!(key_bindings().len(), 43 + mac / 3 * 2);
     }
 }

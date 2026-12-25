@@ -20,8 +20,8 @@ placed in a frame 16px in from each edge of the drawing area, and below the shap
 is shown (WYSIWY-15): centered when it fits, and at the frame's top left when it does not. Fit
 Window and the fit on opening (GUISHE-8) fit the frame. The window's own lines (pane and bar
 borders) are in the GPUI Kit theme's border color. Scrolling pans; scrolling with the secondary
-modifier zooms, and the `scroll` setting swaps the two (GUISHE-10). Zoom is clamped to 10%-800%. The window title is the file name, or `Untitled`.
-Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/src/window_tests/shape_bar.rs`.
+modifier zooms, and the `scroll` setting swaps the two (GUISHE-10). Zoom is clamped to 10%-800%.
+The window title is the file name, or `Untitled`. Tests: `the_bar_is_for_flowcharts` in `crates/sirene-gui/src/window_tests/shape_bar.rs`.
 
 ## GUISHE-3 Documents and reload
 
@@ -62,12 +62,15 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | Rename | enter on the drawing | edit the selected item's label (WYSIWY-10) |
 | Delete | backspace or delete on the drawing | delete the selection (WYSIWY-12) |
 | Deselect | escape on the drawing | clear the selection (WYSIWY-9) |
-| Undo | secondary-z on the drawing | undo a drawing change (WYSIWY-13), or text (GUISHE-12) |
-| Redo | secondary-shift-z on the drawing | redo a drawing change (WYSIWY-13), or text (GUISHE-12) |
+| ToggleFullScreen | f11, ctrl-cmd-f on macOS | fill the screen with the window, or stop |
+| Undo | secondary-z | undo a drawing change (WYSIWY-13), or text (GUISHE-12) |
+| Redo | secondary-shift-z, and ctrl-y except on macOS | redo a drawing change (WYSIWY-13), or text (GUISHE-12) |
 | Cut, Copy, Paste | the text field's own keys | edit the focused text (GUISHE-12) |
+| Find | secondary-f | find text in the source (GUISHE-12) |
+| Replace | ctrl-h, cmd-shift-f on macOS | find and replace text in the source (GUISHE-12) |
 | ZoomToSelection | secondary-8 | fit the selection (GUISHE-8) |
 | Pan | arrow keys on the drawing, shift for further | move the drawing (GUISHE-8) |
-| SelectAll | secondary-a on the drawing | select every node and edge (GUISHE-8), or text (GUISHE-12) |
+| SelectAll | secondary-a | select every node and edge (GUISHE-8), or text (GUISHE-12) |
 | SelectNext, SelectPrevious | tab, shift-tab on the drawing | select the next or previous node (GUISHE-8) |
 | ExportPng | secondary-shift-e | export as PNG (GUISHE-9) |
 | ExportSvg | (menu) | export as SVG (GUISHE-9) |
@@ -79,16 +82,20 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | Group | secondary-g on the drawing | put the selected nodes in a new subgraph (WYSIWY-16) |
 | KeepTogether | (menu) | add an invisible edge between the two selected nodes (WYSIWY-16) |
 | MoveEarlier, MoveLater | alt-up, alt-down on the drawing | swap the selected item's statement with its neighbor (WYSIWY-16) |
-| SetDirection, Ungroup, MoveTo | (right-click menu) | set a direction, remove a subgraph, move nodes in or out of subgraphs (WYSIWY-16) |
+| SetDirection | (menu) | set the direction of a flowchart, or from the right-click menu of a subgraph (WYSIWY-16) |
+| Ungroup, MoveTo | (right-click menu) | remove a subgraph, move nodes in or out of subgraphs (WYSIWY-16) |
 | ReverseEdge, LongerEdge, ShorterEdge | (menu) | reverse, lengthen, or shorten the selected edges (WYSIWY-14) |
 | SetShape, SetStroke, SetArrows | (right-click menu) | set the selected nodes' shape or edges' line (WYSIWY-14) |
 | ConnectTo, ConnectFrom | (right-click menu) | add edges to or from a node (WYSIWY-14) |
 | About | (menu) | show the version, license, and home page (GUISHE-15) |
 | OpenDocs, OpenKeys, ReportIssue | (menu) | open the docs, the keys page, or the issue tracker (GUISHE-15) |
 | Hide, HideOthers, ShowAll | cmd-h, cmd-alt-h, (menu) | hide sirene, hide the other apps, show them (macOS only) |
+| Minimize, ZoomWindow | cmd-m, (menu) | put the window in the Dock, or make it as large as fits (macOS only) |
 
-The same actions are in the app menus (sirene, File, Edit, View, Help; GUISHE-12). The window is built on GPUI Kit
-(`gpui-kit`: gpui-pre, gpui-base, gpui-component), whose light or dark theme follows GUISHE-6.
+Every action has a key, or is in the app menus (GUISHE-12) or the drawing's right-click menu
+(WYSIWY-14). The window is built on GPUI Kit (`gpui-kit`: gpui-pre, gpui-base, gpui-component), whose
+light or dark theme follows GUISHE-6. Tests: `every_action_can_be_reached` in
+`crates/sirene-gui/src/window_tests/shell.rs`.
 
 ## GUISHE-6 Appearance
 
@@ -209,9 +216,24 @@ gets no second one. Test: `a_file_asked_for_while_it_opens_has_one_window` in
 
 ## GUISHE-12 Menus, text editing, and focus
 
-On macOS the menus are the system menu bar. Elsewhere, where gpui shows no menu bar, each window
-draws the same menus (GPUI Kit's `AppMenuBar`) in a 30px bar above the panes, rebuilt when
-File > Open Recent changes; a menu item acts on whatever had the keyboard before the menu opened.
+The menus are sirene, File, Edit, View, Diagram, and Help, with a Window menu before Help on macOS,
+which lists the open windows in it. On macOS they are the system menu bar, and follow the diagram
+window used last. Elsewhere, where gpui shows no menu bar, each window draws its own (GPUI Kit's
+`AppMenuBar`) in a 30px bar above the panes. No menu has more than 20 items, as GPUI Kit scrolls a
+longer one with nothing to show it.
+
+The menus show the window's state as it changes. In View, Source Pane, Styles Panel, Full Screen
+(macOS adds its own item for that), and the Appearance setting are checked while they are on. In
+Diagram, the direction of a flowchart is checked, and the directions of any other diagram and Next and
+Previous Diagram in a file with one diagram are disabled. So is Clear Recent with no recent files. In a
+bar drawn by the window, an item shows its key where the key would do the same at that moment.
+
+A menu item acts on whatever had the keyboard before the menu opened. Delete, Rename, Deselect,
+Select Next and Previous Node, and Pan act on the drawing from anywhere in the window, though their
+keys do so only from the drawing.
+
+Find and Replace open the search bar of the source pane, from the drawing too, showing the pane when
+it is hidden.
 
 Edit > Undo, Redo, and Select All act on the drawing while it has the keyboard (WYSIWY-13,
 GUISHE-8). While the source pane or a label field has it, they act on that text, as the field's
@@ -244,8 +266,8 @@ icons alone. A saved family that is not installed makes export and copy errors. 
 
 The sirene menu starts with About sirene, which shows a dialog over the window titled
 `sirene VERSION`, with short lines (the dialog does not wrap on Linux) saying what it is, the
-license, and the repository URL, and an OK button. Settings... follows (GUISHE-16), and on macOS Hide sirene, Hide Others, and Show All. The Help menu opens in the
-browser: sirene Documentation (`https://jaemk.github.io/sirene/`), Keys (its
+license, and the repository URL, and an OK button. Settings... follows (GUISHE-16), and on macOS Hide
+sirene, Hide Others, and Show All. The Help menu opens in the browser: sirene Documentation (`https://jaemk.github.io/sirene/`), Keys (its
 `guide/keys.html`), and Report an Issue (`https://github.com/jaemk/sirene/issues`). Tests:
 `about_and_help` in `crates/sirene-gui/src/window_tests/shell.rs`.
 

@@ -237,7 +237,7 @@ Styling from the drawing writes classes, not one-off `style` statements:
   left empty, and removes their `:::NAME` shorthands.
 - `fresh_class_name`: the first `styleN` not used.
 
-ToggleStyles (View > Show or Hide Styles, secondary-i) shows a 240px panel right of the drawing.
+ToggleStyles (View > Styles Panel, secondary-i) shows a 240px panel right of the drawing.
 It lists the document's classes, each with a checkbox (checked when every selected node has the
 class; checking applies it to the selected nodes, unchecking removes it), a swatch of its fill
 and stroke, and Edit. New Class defines `styleN` with `fill:#e8f1fb,stroke:#3b6ea5`, applies it
@@ -291,7 +291,7 @@ document is edited while the whole file differs from the text last read or saved
 the whole file, and disk changes and Reload work on the whole file, keeping the block shown.
 
 - The status bar has previous and next buttons around `Diagram N of M (line L)`, L being the
-  block's first code line. View > Next Diagram (secondary-shift-]) and Previous Diagram
+  block's first code line. Diagram > Next Diagram (secondary-shift-]) and Previous Diagram
   (secondary-shift-[) do the same, wrapping around. Showing another block clears the selection
   and the drawing's undo history, and fits the drawing.
 - A file with no diagram blocks shows an empty source and says so in the status bar; the first
