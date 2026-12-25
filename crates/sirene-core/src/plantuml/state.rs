@@ -355,12 +355,12 @@ impl Lower {
                 let Some(end) = r.find(">>") else { break };
                 let s = lines::stereotype(&r[..end]);
                 let at = line.range_of(&rest[..end + 4]);
-                match stereotype_shape(&s, &label) {
-                    None if let Some(spec) = inline::stereotype(&s) => {
+                match (stereotype_shape(&s, &label), inline::stereotype(&s)) {
+                    (None, Some(spec)) => {
                         let styles = inline::element(&spec, at, &mut self.d);
                         self.style(&id, styles);
                     }
-                    Some((shape, l)) if !composite => {
+                    (Some((shape, l)), _) if !composite => {
                         if let Some(&i) = self.index.get(&id) {
                             self.chart.nodes[i].shape = shape;
                             self.chart.nodes[i].label = l;

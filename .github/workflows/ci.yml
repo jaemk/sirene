@@ -55,6 +55,21 @@ jobs:
       - run: cargo build -p sirene-wasm --features png --target wasm32-unknown-unknown --locked
       - run: node scripts/wasm-test.mjs
 
+  # sirene-core on the minimum Rust version its manifest names (WORKSP-4). The other jobs use the
+  # pinned toolchain, which reads syntax that version does not.
+  rust-version:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "sirene-core").rust_version')
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" check -p sirene-core --all-features --locked
+
   # sirene-core's API against its latest crates.io release (WORKSP-12). A breaking change
   # needs the workspace version bumped to the next minor `-dev` in the same change.
   semver:
