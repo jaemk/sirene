@@ -15,7 +15,7 @@ Covered:
 - `SireneWasm.load`, and `render`, `renderAll`, `highlight`, and `complete` with the options and
   results in the [JavaScript reference](embedding.md#reference).
 - The file extensions and Markdown block names each language is read from.
-- The keys of the [settings file](settings.md).
+- The keys of the [settings file](settings.md) and the values they take.
 
 Not covered, and can change in any release:
 
@@ -28,5 +28,6 @@ Not covered, and can change in any release:
   and the `sirene-gui` crate, which only the binary uses.
 - The exports of `sirene.wasm` itself, which the JavaScript library calls.
 - Log output (`-v`, `SIRENE_LOG`), and the text of `--help`.
+- The editor's menus, keys, and window, and its [state file](settings.md#state).
 
 A higher minimum Rust version (`rust-version` in `Cargo.toml`) is a minor release.

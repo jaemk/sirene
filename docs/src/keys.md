@@ -17,6 +17,7 @@ Select All act on that text instead.
 | secondary-shift-c | Copy the drawing as an image |
 | secondary-w | Close the window |
 | secondary-q | Quit |
+| secondary-, | Settings |
 | cmd-h, cmd-alt-h | Hide sirene, hide the other apps (macOS) |
 | secondary-e | Show or hide the source pane |
 | secondary-i | Show or hide the styles panel |
@@ -50,7 +51,7 @@ Select All act on that text instead.
 | secondary-9 | Fit the window |
 | secondary-8 | Fit the selection |
 | arrows (drawing) | Pan; shift for further |
-| secondary-scroll | Zoom |
+| secondary-scroll | Zoom, or pan when scrolling zooms ([Settings](settings.md)) |
 
 ## Mouse
 

@@ -95,6 +95,7 @@ fn about_and_help(cx: &mut TestAppContext) {
     assert_eq!(menus, ["sirene", "File", "Edit", "View", "Help"]);
     assert!(crate::DOCS_URL.starts_with("https://"));
     assert!(crate::KEYS_URL.starts_with(crate::DOCS_URL));
+    assert!(crate::SETTINGS_URL.starts_with(crate::DOCS_URL));
 }
 
 #[gpui::test]
@@ -152,4 +153,16 @@ fn new_windows_cascade(cx: &mut TestAppContext) {
     let b = second.update(|window, _| window.bounds());
     assert_eq!(b.size, a.size);
     assert_eq!(b.origin, a.origin + point(px(CASCADE), px(CASCADE)));
+
+    // So does one opened with the window's own key, over a Settings window opened since.
+    second.update(|window, _| window.activate_window());
+    cx.update(|cx| cx.dispatch_action(&crate::OpenSettings));
+    cx.run_until_parked();
+    second.update(|window, _| window.activate_window());
+    second.simulate_keystrokes(&format!("{}-n", common::SECONDARY));
+    second.run_until_parked();
+    let newest = *cx.windows().last().expect("a window opened");
+    let c = cx.update(|cx| newest.update(cx, |_, window, _| window.bounds()));
+    let c = c.unwrap();
+    assert_eq!(c.origin, b.origin + point(px(CASCADE), px(CASCADE)));
 }
