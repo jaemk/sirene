@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn description_link_is_linear() {
         let line = format!("a -> {}", "( ".repeat(20_000));
-        let t = std::time::Instant::now();
+        let t = cpu_time::ThreadTime::now();
         assert!(!description_link(&line));
         assert!(t.elapsed() < std::time::Duration::from_millis(500));
         assert!(description_link("a -> (b)"));

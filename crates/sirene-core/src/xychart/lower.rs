@@ -253,7 +253,7 @@ mod tests {
             src.push_str("  line [1, 2, 3, 4, 5]\n");
         }
         src.push_str("  line [1, 200, 3]\n");
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let (c, diagnostics) = crate::xychart::parse(&src).lower();
         let elapsed = started.elapsed();
         assert_eq!(c.series.len(), 40_001);

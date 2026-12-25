@@ -593,7 +593,7 @@ mod tests {
             src.push_str(&"+-+".repeat(n));
             src.push('\n');
         }
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let d = read(&src);
         assert!(d.boxes.len() >= n * n, "{}", d.boxes.len());
         assert_eq!(d.texts.len(), n * n);
@@ -607,7 +607,7 @@ mod tests {
             "\n".repeat(200_000),
             "\n".repeat(200_000)
         );
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let (d, _) = parse(&src, "", 0);
         assert_eq!(d.boxes.len(), 1);
         assert!(started.elapsed().as_secs() < 5);

@@ -485,7 +485,7 @@ mod tests {
             ["expected a quoted note"]
         );
         let many = format!("classDiagram\n{}", "note \"a\n".repeat(50_001));
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(parse(&many).len(), 50_001);
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }

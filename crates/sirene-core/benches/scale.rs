@@ -206,6 +206,7 @@ fn layout_scale(c: &mut Criterion) {
                     min_len: 1,
                     label: None,
                     ends: Default::default(),
+                    leads: [0, 0],
                     constraint: true,
                     ports: [None; 2],
                     anchors: [None; 2],
@@ -236,7 +237,7 @@ fn route_scale(c: &mut Criterion) {
             })
             .collect();
         group.bench_with_input(BenchmarkId::new("disjoint", n), &disjoint, |b, jogs| {
-            b.iter(|| route::tracks(black_box(jogs)))
+            b.iter(|| route::tracks(black_box(jogs), 0))
         });
         let overlapping: Vec<_> = (0..n)
             .map(|i| route::Jog {
@@ -248,7 +249,7 @@ fn route_scale(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("overlapping", n),
             &overlapping,
-            |b, jogs| b.iter(|| route::tracks(black_box(jogs))),
+            |b, jogs| b.iter(|| route::tracks(black_box(jogs), 0)),
         );
     }
     group.finish();

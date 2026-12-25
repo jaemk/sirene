@@ -27,6 +27,7 @@ pub const CONFIG: Config = Config {
         cluster_main_pad: 12,
         port_inset: 10,
         loop_size: 20,
+        turn: SWING as i32,
         loop_inset: 8,
     },
     horizontal: Spacing {
@@ -38,6 +39,7 @@ pub const CONFIG: Config = Config {
         cluster_main_pad: 16,
         port_inset: 8,
         loop_size: 20,
+        turn: SWING as i32,
         loop_inset: 8,
     },
 };
@@ -272,6 +274,11 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
             return Size::default();
         }
         Size::new(cells(w + END_ROOM.x), cells(h + END_ROOM.y))
+    }
+
+    fn leads(&self, edge: &Edge) -> [i32; 2] {
+        let scale = arrow_scale(line_style(edge.stroke).0);
+        [edge.start, edge.end].map(|a| a.map_or(0, |a| cells(cap_len(a, scale) + LEAD)))
     }
 
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
@@ -1463,11 +1470,7 @@ impl Painter<'_> {
         if points.len() < 2 {
             return;
         }
-        let (width, dash) = match e.stroke {
-            Line::Thick => (3.5, None),
-            Line::Dotted => (2.0, Some((3.0, 3.0))),
-            _ => (1.5, None),
-        };
+        let (width, dash) = line_style(e.stroke);
         let line = stroke(s, self.theme.edge, width, dash);
         let n = points.len();
         points[0] = clip(points[1], points[0], from);
@@ -1670,6 +1673,15 @@ fn make_room(points: &mut Vec<Pt>, at_end: bool, need: f32) {
     }
 }
 
+/// The width and dashes of an edge without a style of its own.
+fn line_style(line: Line) -> (f32, Option<(f32, f32)>) {
+    match line {
+        Line::Thick => (3.5, None),
+        Line::Dotted => (2.0, Some((3.0, 3.0))),
+        _ => (1.5, None),
+    }
+}
+
 /// How much an edge's arrowheads grow with its width.
 fn arrow_scale(width: f32) -> f32 {
     1.0 + (width - 1.5).max(0.0) / 4.0
@@ -1698,7 +1710,7 @@ const CROW: f32 = 22.0;
 /// `NUDGE` to `MAX_NUDGE`.
 const NUDGE_SHARE: f32 = 0.1;
 const NUDGE: f32 = 2.0;
-const MAX_NUDGE: f32 = 6.0;
+const MAX_NUDGE: f32 = 10.0;
 
 /// Moves the end `end` of the segment from `prev` along its direction onto `boundary`.
 fn clip(prev: Pt, end: Pt, boundary: &[Pt]) -> Pt {
@@ -1892,7 +1904,7 @@ mod tests {
         let theme = Theme::default();
         let px = Px::new(&Approx, &theme);
         let words: Vec<String> = (0..100_000).map(|i| format!("word{i}")).collect();
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let lines = px.wrap(&[vec![Span::plain(words.join(" "))]], WRAP);
         assert!(lines.len() > 1_000, "{}", lines.len());
         assert!(

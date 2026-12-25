@@ -757,8 +757,8 @@ mod tests {
     /// took over two minutes). The bound is generous; the quadratic scan misses it by far.
     #[test]
     fn many_unclosed_tags_are_scanned_in_linear_time() {
-        use std::time::{Duration, Instant};
-        let start = Instant::now();
+        use std::time::Duration;
+        let start = cpu_time::ThreadTime::now();
         assert!(found(&"<latex>x ".repeat(50_000)).is_empty());
         assert!(found(&"<math>x ".repeat(50_000)).is_empty());
         assert!(found(&"<latex>a <math>b ".repeat(50_000)).is_empty());
@@ -884,7 +884,7 @@ mod tests {
         );
         // One pass over a long line.
         let long = vec!["a"; 200_000].join(",");
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(split_outside(&long, ',').len(), 200_000);
         assert_eq!(
             find_outside(&long.replace(',', "<math>,</math>"), ","),

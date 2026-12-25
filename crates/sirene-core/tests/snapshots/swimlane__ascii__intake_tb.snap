@@ -9,10 +9,8 @@ expression: "swimlane-beta TB\n  accTitle: Request intake\n  accDescr: A request
 |        | Collect request | |                        |                   |
 |        +----+------------+ |                        |                   |
 |             |       ^      |                        |                   |
-|            ++       +--+   |                        |                   |
-|            |           |   |                        |                   |
-|            |           |   |                        |                   |
-|           ++           |   |                        |                   |
+|           +-+       +--+   |                        |                   |
+|           |            |   |                        |                   |
 |           v            |   |                        |                   |
 | +------------------+   |   |                        |                   |
 | | Validate details |   |   |                        |                   |
@@ -27,10 +25,10 @@ expression: "swimlane-beta TB\n  accTitle: Request intake\n  accDescr: A request
 |                            | | Review request |   | |                   |
 |                            | +--------+-------+   | |                   |
 |                            |          |           | |                   |
-|                            |          +--+        | |                   |
-|                            |             |        | |                   |
-|                            |             |        | |                   |
-|                            |             +-+   +--+ |                   |
+|                            |          +----+      | |                   |
+|                            |               |      | |                   |
+|                            |               |      | |                   |
+|                            |               |   +--+ |                   |
 |                            |               v   |    |                   |
 |                            |            /------+-\  |                   |
 |                            |            | Ready? |  |                   |

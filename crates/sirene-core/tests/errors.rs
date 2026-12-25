@@ -79,6 +79,7 @@ fn invalid_layout_endpoint_is_an_error() {
             min_len: 1,
             label: None,
             ends: Default::default(),
+            leads: [0, 0],
             constraint: true,
             ports: [None; 2],
             anchors: [None; 2],

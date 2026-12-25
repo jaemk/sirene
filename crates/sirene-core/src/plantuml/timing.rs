@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn has_with_many_states_is_linear() {
         let states = vec!["a"; 64_000].join(",");
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let (t, d) = lower_src(&format!("concise R\nR has {states},b\n@0\nR is a"));
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         assert!(d.is_empty(), "{d:?}");

@@ -70,7 +70,11 @@ Long edges get a dummy per intermediate rank. The dummies of all edges, in every
 at most 500,000 (an edge label counts as one); past that, layout fails with an error rather than
 spend time and memory on the product of long edges and their spans (LANGS-8). Test:
 `dummy_budget` in `src/layout`. Items in each rank are ordered by barycenter
-sweeps, keeping the order with the fewest crossings, counted in O(E log V) per gap. A node with
+sweeps, each followed by swapping neighbors whose edges then cross less, keeping the order with
+the fewest crossings, counted in O(E log V) per gap. A graph of up to 2,000 edge pieces that still
+has crossings is ordered again from the bottom up and from the reversed order, where every other
+two sweeps also swap neighbors whose edges cross as much either way. Test:
+`small_graphs_are_ordered_best` in `src/layout/order.rs`. A node with
 an `ordering` keeps the first elements of its edges leaving downward (`Out`), or the last of
 its edges entering from above (`In`), in edge input order along their rank; edges whose ends
 the ranks swapped are not ordered. Layout is deterministic.
@@ -80,7 +84,12 @@ the ranks swapped are not ordered. Layout is deterministic.
 Items in a rank do not overlap and are separated by the node gap (the edge gap between two edge
 dummies). Items are pulled toward the ports of their neighbors so edges run straight where
 possible; the edges between two nodes of one of `groups` pull a hundred times harder, so they
-run straight before others. A rank is as tall as its tallest item, and shorter items are
+run straight before others. The dummies of a long edge are then put on one line where the items
+beside them leave room, in line with the port at the end that is to be straight for longer
+(`EdgeSpec::leads`, LAYOUT-8), or else the lower end; an item with at most one edge on each side
+moves in line with one of them. Of two edges that trade places between two ranks, each arriving
+where the other leaves, one is moved aside when there is room, since they would share a line
+whichever turns first. Tests: `long_edges_are_straight`, `edges_do_not_trade_places`. A rank is as tall as its tallest item, and shorter items are
 centered in it.
 
 ## LAYOUT-7 Ports
@@ -93,7 +102,8 @@ before or after the ends without one. An end anchored to a part of a node (a rec
 table row) joins that part's middle, kept on the side: its height in a left-right or right-left
 container, its distance along the side in a top-down one. A table row anchors only the first.
 The order of a rank (LAYOUT-5) counts where on a node such ends and compass points are, so
-edges of one node do not cross for having ports. A node grows along the rank when its ports
+edges of one node do not cross for having ports, and where on a cluster the edges to its insides
+cross its border. A node grows along the rank when its ports
 would not fit. An edge reaching a node inside a cluster, or the cluster itself, crosses the
 cluster border at its own port on the corresponding side. A narrow cluster side reduces the
 requested port inset to make room for its ports.
@@ -108,7 +118,10 @@ not grow for them. Test: `end_labels_are_clear` in `scene/tests.rs`.
 
 Routes are orthogonal. Between two ranks a route runs along the main axis and turns at most once
 onto a cross-axis track in the gap; gaps grow to fit their tracks. Tracks are ordered so a route
-does not run along another route's segment. A gap is at least as tall as the end labels in it, and
+does not run along another route's segment, nor, in a gap of up to 1,000 turning routes and where
+it can, within half a track of one. An edge asks for a straight run at each end
+(`EdgeSpec::leads`), for its arrowhead: a turn is at least that far from the end, plus
+`Spacing::turn`, and so is a label (without `turn`), and gaps grow to fit. A gap is at least as tall as the end labels in it, and
 its tracks start past those a route's cross-axis part would run over. In a gap of up to 1,000 turning routes a route also
 turns before crossing another's cross-axis part where it can; past that, only shared columns
 order the tracks. A route takes the lowest free track that order allows, or a new track once 64

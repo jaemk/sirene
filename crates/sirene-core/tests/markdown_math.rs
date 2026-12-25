@@ -187,7 +187,7 @@ fn unmatched_dollar_signs_are_read_in_linear_time() {
     // bytes took 10 seconds that way.
     for unit in ["$a ", "$`a "] {
         let src = unit.repeat(40_000);
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert!(math(&src).is_empty());
         assert!(
             start.elapsed() < std::time::Duration::from_secs(5),

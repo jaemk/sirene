@@ -12,10 +12,8 @@ expression: "@startuml\nstate Job {\n  state in1 <<inputPin>>\n  state ex <<expa
 │ │ in1 │   │ ex │ │
 │ └──┬──┘   └──┬─┘ │
 │    │         │   │
-│    └─┐     ┌─┘   │
-│      │     │     │
-│      │     │     │
-│      └┐  ┌─┘     │
+│    └──┐  ┌───┘   │
+│       │  │       │
 │       ▼  ▼       │
 │     ╭──────╮     │
 │     │ Work │     │

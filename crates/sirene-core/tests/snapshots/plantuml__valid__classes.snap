@@ -16,11 +16,9 @@ expression: "@startuml\ntitle Shop\npackage shop {\n  abstract class Product {\n
                        │ -recalc()        │
                        └─────────────┬────┘
                             ◆1       │
-                      ┌─────┘        │
-                      │              │
-                 contains >          │
-                      │              │
-                ┌─────┘              │
+                ┌───────────┘        │
+                │                    │
+           contains >                │
                 │                    │
 ┌───────────────┼────────────────────┼─── shop ─┐
 │               │many                ▼          │

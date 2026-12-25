@@ -5,8 +5,8 @@ expression: "usecase-beta\nactor SalesAgent(\"Sales agent\")@{ business: true } 
 +--------------+
 | <<Employee>> |
 | Sales agent  +-+
-+--------------+ +--+ .---------------.    +---------------+
-                    +>(   <<Core>>    )    |  <<Record>>   |
-   +--------+    +--->( Prepare quote +--->| Archive quote |
-   | Broker +----+    '---------------'    +---------------+
++--------------+ |   .---------------.    +---------------+
+                 +-->(   <<Core>>    )    |  <<Record>>   |
+   +--------+    +-->( Prepare quote +--->| Archive quote |
+   | Broker +----+   '---------------'    +---------------+
    +--------+

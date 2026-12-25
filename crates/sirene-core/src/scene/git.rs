@@ -528,7 +528,7 @@ mod tests {
         }
         let (graph, _) = crate::git::parse(&src).lower();
         assert_eq!(graph.commits.len(), 40_001);
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         git_graph(&graph, &crate::scene::Approx, &Theme::LIGHT);
         assert!(started.elapsed().as_secs() < 10);
     }

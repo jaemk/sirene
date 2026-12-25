@@ -478,7 +478,7 @@ mod tests {
             "gantt\n  dateFormat YYYY-MM-DD\n  excludes {}\n  section A\n  Long : a1, 2000-01-01, 1000000d\n",
             dates.join(" ")
         );
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let (g, diagnostics) = parse(&src).lower_at(0);
         let elapsed = started.elapsed();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");

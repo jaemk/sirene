@@ -708,7 +708,7 @@ mod tests {
             s
         };
         let src = format!("classDiagram\n{}{}{}", block("A"), block("A"), block("B"));
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let c = crate::class::parse(&src).lower().flowchart;
         let elapsed = started.elapsed();
         assert_eq!(c.subgraphs[0].members.len(), 0);

@@ -1139,7 +1139,7 @@ mod tests {
             "{a: ".repeat(20_000),
             "}".repeat(20_000)
         );
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(ThemeConfig::read(&deep).unread_frontmatter.len(), 1);
         let quotes = format!("---\nconfig: {{a: '{}}}\n---\npie\n", "\\'".repeat(50_000));
         assert_eq!(ThemeConfig::read(&quotes).unread_frontmatter.len(), 1);

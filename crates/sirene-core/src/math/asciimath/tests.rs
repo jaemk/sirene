@@ -264,7 +264,7 @@ fn deep_nesting_is_an_error() {
 /// so the translation stops in time linear in the source.
 #[test]
 fn a_long_run_read_again_at_every_retry_is_bounded() {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let long = "a".repeat(30_000);
     let bars = "|,(".repeat(18);
     for run in [
@@ -274,7 +274,7 @@ fn a_long_run_read_again_at_every_retry_is_bounded() {
         format!("{}x", " ".repeat(30_000)),
     ] {
         let src = format!("{bars}{run}");
-        let started = Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let result = translate(&src);
         let took = started.elapsed();
         assert!(took < Duration::from_secs(5), "{:.20}: {took:?}", run);
@@ -467,7 +467,7 @@ fn symbol_lookup_matches_a_scan_of_the_table() {
 #[test]
 fn seeds_and_long_inputs_translate_and_typeset_in_bounded_time_and_size() {
     use crate::math::formula::MathStyle;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/asciimath");
     let mut inputs: Vec<(String, String)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
@@ -480,7 +480,7 @@ fn seeds_and_long_inputs_translate_and_typeset_in_bounded_time_and_size() {
     assert!(inputs.len() >= 5, "{} seeds", inputs.len());
     inputs.push(("2000 sums".to_owned(), "sum_(i=1)^n ".repeat(2000)));
     for (name, src) in &inputs {
-        let started = Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let t = translate(src).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(
             t.tex.len() <= 64 * src.len() + 4096,

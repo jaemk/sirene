@@ -473,7 +473,7 @@ mod tests {
         let mut line = "|x".repeat(20_000);
         line.push('|');
         line.push_str(&"<math>x</math>".repeat(20_000));
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         assert_eq!(table_row(&line).map(|r| r.len()), Some(20_001));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }

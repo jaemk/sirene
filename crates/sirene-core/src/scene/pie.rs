@@ -230,7 +230,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let scene = pie(&many, &Approx, &Theme::LIGHT);
         assert!(started.elapsed().as_secs() < 10);
         assert!(scene.elements.len() > 100_000);

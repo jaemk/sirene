@@ -1313,7 +1313,7 @@ mod tests {
         src.push_str("@enduml\n");
         // Time only the lowering, not the parse.
         let tree = crate::plantuml::parse(&src).syntax();
-        let t = std::time::Instant::now();
+        let t = cpu_time::ThreadTime::now();
         let (seq, d) = lower(&tree);
         assert!(d.is_empty());
         assert_eq!(seq.participants.len(), 100_001);
@@ -1548,7 +1548,7 @@ mod tests {
         }
         src.push_str("return r\n@enduml\n");
         let tree = crate::plantuml::parse(&src).syntax();
-        let t = std::time::Instant::now();
+        let t = cpu_time::ThreadTime::now();
         let (seq, _) = lower(&tree);
         assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
         let Some(Event::Message(m)) = seq

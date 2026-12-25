@@ -24,19 +24,17 @@ expression: "@startuml\n|Customer|\nstart\n:Place order;\n|Shop|\n:Check payment
 │                 │      │ Try charge │          │
 │                 │      ╰───┬────────╯          │
 │                 │          │     ▲             │
-│                 │         ┌┘     │             │
-│                 │         │      │             │
-│                 │         │      │             │
-│                 │         │      └┐            │
+│                 │         ┌┘     └┐            │
+│                 │         │       │            │
 │                 │         ▼       │            │
 │                 │     ╭──────╮    │            │
 │                 │     │ Wait │   yes           │
 │                 │     ╰───┬──╯    │            │
 │                 │         │       │            │
-│                 │         │      ┌┘            │
-│                 │         │      │             │
-│                 │         │      │             │
-│                 │         └┐     │             │
+│                 │         └┐      │            │
+│                 │          │      │            │
+│                 │          │      │            │
+│                 │          │     ┌┘            │
 │                 │          ▼     │             │
 │                 │       ╱────────┴──╲          │
 │                 │       │ Declined? │          │
@@ -62,11 +60,9 @@ expression: "@startuml\n|Customer|\nstart\n:Place order;\n|Shop|\n:Check payment
 │                 │        │ Region │            │
 │                 │        ╲──┬───┬─╱            │
 │                 │           │   │              │
-│                 │        ┌──┘   └─┐            │
-│                 │        │        │            │
-│                 │       EU       US            │
-│                 │        │        │            │
-│                 │      ┌─┘        └──┐         │
+│                 │      ┌────┘   └────┐         │
+│                 │      │             │         │
+│                 │     EU            US         │
 │                 │      ▼             ▼         │
 │                 │ ╭─────────╮   ╭─────────╮    │
 │                 │ │ Use DHL │   │ Use UPS │    │

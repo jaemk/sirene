@@ -1192,7 +1192,7 @@ mod tests {
             unit: Unit::Week,
             step: 1_000_000_000,
         };
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let t = ticks(-8_000_000_000_000_000, 8_000_000_000_000_000, i, 0);
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert!(t.len() <= 1);

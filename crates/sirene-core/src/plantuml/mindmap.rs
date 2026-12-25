@@ -620,7 +620,7 @@ mod tests {
             src.push_str(&format!("({i}) -> (0)\n"));
         }
         src.push_str("@endwbs\n");
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let (_, d) = lower(&src);
         assert!(d.is_empty(), "{d:?}");
         assert!(start.elapsed().as_secs() < 20);

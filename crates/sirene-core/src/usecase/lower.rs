@@ -1030,7 +1030,7 @@ mod tests {
         src.push_str("end\n");
         // Time only the lowering, not the parse.
         let parsed = crate::usecase::parse(&src);
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let lowered = parsed.lower();
         let elapsed = started.elapsed();
         let members = &lowered.flowchart.subgraphs[0].members;

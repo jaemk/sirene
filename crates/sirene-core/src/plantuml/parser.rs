@@ -1075,7 +1075,7 @@ mod tests {
     #[test]
     fn repeated_style_openers_are_linear() {
         let line = format!("A -{}", "[-".repeat(20_000));
-        let t = std::time::Instant::now();
+        let t = cpu_time::ThreadTime::now();
         assert_eq!(find_arrow(&line), None);
         assert!(t.elapsed().as_secs() < 2);
     }

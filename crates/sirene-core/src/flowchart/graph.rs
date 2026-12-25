@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::model::{Direction, Flowchart, Label, Node, Note, NoteSide, Shape, Subgraph};
+use super::model::{Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Subgraph};
 use crate::layout::{ClusterSpec, EdgeSpec, Graph, Item, NodeSpec, NoteSpec, Size};
 
 /// Sizes of flowchart elements in layout cells.
@@ -15,6 +15,11 @@ pub trait Measure {
     fn end_label(&self, label: &Label) -> Size {
         let _ = label;
         Size::default()
+    }
+    /// How much of an edge's route is to be straight at each end, for its arrowheads.
+    fn leads(&self, edge: &Edge) -> [i32; 2] {
+        let _ = edge;
+        [0, 0]
     }
     /// The size of a subgraph's title, starting on its top border; empty for no title.
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size;
@@ -207,6 +212,7 @@ impl Flowchart {
                         label: e.label.as_ref().and_then(|l| measure.edge_label(l)),
                         ends: [&e.start_label, &e.end_label]
                             .map(|l| l.as_ref().map_or(Size::default(), |l| measure.end_label(l))),
+                        leads: measure.leads(e),
                         constraint: e.constraint,
                         ports: e.ports,
                         anchors: [anchor(from, e.rows[0]), anchor(to, e.rows[1])],
@@ -325,7 +331,7 @@ mod tests {
     #[test]
     fn many_row_anchors_draw_quickly() {
         let lowered = crate::diagram::lower(&json_fan(8_000));
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let svg = lowered.svg(&crate::Theme::default()).expect("svg");
         assert!(svg.contains("k7999"));
         assert!(

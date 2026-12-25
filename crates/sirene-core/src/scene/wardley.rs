@@ -630,7 +630,7 @@ mod tests {
             src.push_str("Q -> P\n");
         }
         let (map, _) = crate::wardley::parse(&src).lower();
-        let started = std::time::Instant::now();
+        let started = cpu_time::ThreadTime::now();
         let s = wardley(&map, &Approx, &Theme::LIGHT);
         assert!(started.elapsed().as_secs() < 10);
         assert!(lines(&s) >= n);

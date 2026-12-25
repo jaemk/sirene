@@ -751,7 +751,7 @@ mod tests {
         for i in 0..n {
             src.push_str(&format!("hub:R -- L:s{i}\n"));
         }
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let (_, p) = placed(&src);
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
         // One column right of the hub, one row each.

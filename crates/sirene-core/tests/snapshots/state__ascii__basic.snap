@@ -19,16 +19,16 @@ expression: "stateDiagram-v2\n    [*] --> Still\n    Still --> [*]\n    Still --
 |   | Moving |
 |   '----+---'
 |        |
-|        |
 |       ++
+|       |
 |       v
 |   .-------.
 |   | Crash |
 |   '---+---'
 |       |
-|     +-+
-|     |
-|     |
-+-++--+
+|  +----+
+|  |
+|  |
++-+|
   vv
    @

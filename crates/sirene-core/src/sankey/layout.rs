@@ -1176,7 +1176,7 @@ mod tests {
         let into: Vec<(usize, usize, f64)> = (1..=n).map(|i| (i, 0, 1.0)).collect();
         for links in [links, into] {
             let s = sankey(&links, n + 1);
-            let start = std::time::Instant::now();
+            let start = cpu_time::ThreadTime::now();
             let l = s.layout();
             assert_eq!(l.nodes.len(), n + 1);
             // Quadratic, this took minutes.

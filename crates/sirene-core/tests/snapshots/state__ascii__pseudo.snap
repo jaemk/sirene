@@ -7,19 +7,15 @@ expression: "stateDiagram-v2\n    state fork_state <<fork>>\n    [*] --> fork_st
            v
          =+=+=
           | |
-       +--+ +--+
-       |       |
-       |       |
-     +-+       +--+
+     +----+ +-----+
+     |            |
      v            v
 .--------.   .--------.
 | State2 |   | State3 |
 '----+---'   '----+---'
      |            |
-     +-+       +--+
-       |       |
-       |       |
-       +--+ +--+
+     +----+ +-----+
+          | |
           v v
          ==+==
            |
@@ -31,11 +27,9 @@ expression: "stateDiagram-v2\n    state fork_state <<fork>>\n    [*] --> fork_st
            v
            ?
           ||
-     +----++----+
-     |          |
- if n < 0   if n >= 0
-     |          |
-     |          ++
+     +----++-----+
+     |           |
+ if n < 0    if n >= 0
      v           v
  .-------.   .------.
  | False |   | True |
