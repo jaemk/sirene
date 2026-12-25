@@ -82,21 +82,18 @@ fn the_fixtures_hold_the_counted_formulas() {
     assert_eq!(count(&errors[0].1), FAILING);
 }
 
-/// `xlabel` is not drawn, so it is one warning, not a position.
+/// A node's `xlabel` is not drawn, so it is one warning, not a position. An edge's is its label.
 #[test]
-fn xlabel_is_not_drawn() {
-    let l = lower("digraph { a [xlabel=\"$$x$$\"]; a -> b [xlabel=\"$$y$$\"] }");
-    let warnings: Vec<_> = l
-        .diagnostics
-        .iter()
-        .filter(|d| d.message.contains("xlabel"))
-        .collect();
-    assert_eq!(warnings.len(), 2, "{:?}", l.diagnostics);
-    assert!(
-        warnings
-            .iter()
-            .all(|d| d.severity == Severity::Warning && d.message.contains("not supported"))
-    );
+fn xlabels() {
+    let l = lower("digraph { a [xlabel=\"$$x$$\"] }");
+    let [d] = l.diagnostics.as_slice() else {
+        panic!("{:?}", l.diagnostics)
+    };
+    assert_eq!(d.severity, Severity::Warning);
+    assert!(d.message.contains("`xlabel`"), "{}", d.message);
+    assert!(d.message.contains("not supported"), "{}", d.message);
+    let edge = |key: &str| ascii(&format!("digraph {{ a -> b [{key}=\"$$y^2$$\"] }}"));
+    assert_eq!(edge("xlabel"), edge("label"));
 }
 
 /// Creole tags are PlantUML's: a DOT label keeps them as text, with no diagnostic.
