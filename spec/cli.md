@@ -166,7 +166,8 @@ Watching stdin is an error
 
 `sirene check FILE...` (at least one) reads each FILE, draws nothing, writes nothing to stdout,
 and prints diagnostics as in CLI-3. A FILE may be a diagram, `-` for stdin, a Markdown file (`.md`
-or `.markdown`), whose diagram blocks (MARKDO-1) are checked with positions in the Markdown file,
+or `.markdown`), whose diagram blocks (MARKDO-1) are checked with positions in the Markdown file
+(a block that only includes a file, `{{#include a.mmd}}`, is passed over),
 or a directory: each diagram and Markdown file under it, scanned as in CLI-9. A directory with
 neither is `error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, .vsdx, .md, or
 .markdown files in DIR`. A Markdown file without diagram blocks is noted as `FILE: no diagram

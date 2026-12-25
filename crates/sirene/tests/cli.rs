@@ -1406,6 +1406,13 @@ fn check_markdown_in_directories() {
     check(&[]).success().stderr("");
     check(&["--json"]).success().stdout("[]\n");
 
+    // A block that a site generator fills with a file has nothing to check.
+    write("include.md", "```mermaid\n{{#include good.mmd}}\n```\n");
+    check(&[]).success().stderr("");
+    let include = docs.join("include.md");
+    let assert = sirene().arg("check").arg(&include).assert();
+    assert.success().stderr("");
+
     write("guide/bad.md", bad);
     write("guide/bad.mmd", "flowchart\nA -->\n");
     let start = format!("{}:", docs.join("guide/bad.md").display());

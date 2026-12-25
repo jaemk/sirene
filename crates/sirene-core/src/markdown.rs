@@ -47,6 +47,18 @@ impl Block {
         self.fences.0..self.end
     }
 
+    /// Whether the block has no diagram of its own, only directives that a site generator
+    /// replaces with a file (MARKDO-1): mdBook's `{{#include a.mmd}}`, Hugo's `{{< ... >}}` and
+    /// `{{% ... %}}`, Jekyll's `{% include a.mmd %}`, or Material for MkDocs' `--8<-- "a.mmd"`.
+    pub fn is_include(&self) -> bool {
+        let mut lines = self.code.lines().map(str::trim).filter(|l| !l.is_empty());
+        let include = |l: &str| {
+            let within = |open, close| l.starts_with(open) && l.ends_with(close);
+            within("{{", "}}") || within("{%", "%}") || l.starts_with("--8<-- ")
+        };
+        lines.next().is_some_and(include) && lines.all(include)
+    }
+
     /// Where a position in [`Block::code`] (line and column from 1) is in the Markdown.
     pub fn position(&self, line: usize, col: usize) -> (usize, usize) {
         let strip = self
@@ -736,6 +748,27 @@ mod tests {
     fn position_of_line_zero() {
         let block = &diagram_blocks("```mermaid\npie\n```\n")[0];
         assert_eq!(block.position(0, 1), (2, 1));
+    }
+
+    #[test]
+    fn include_blocks() {
+        let include = |code: &str| {
+            let src = format!("> ```mermaid\n> {code}\n> ```\n");
+            diagram_blocks(&src)[0].is_include()
+        };
+        assert!(include("{{#include ../../examples/flowchart.mmd}}"));
+        assert!(include(
+            "\n>   {{#include a.mmd:3:}}\n> {{#include b.mmd}}\n>"
+        ));
+        assert!(include("{{< readfile file=\"a.mmd\" >}}"));
+        assert!(include("{% include_relative a.mmd %}"));
+        assert!(include("--8<-- \"a.mmd\""));
+        // A diagram, on its own or around an include, and an empty block.
+        assert!(!include("flowchart LR\n>   A --> B"));
+        assert!(!include("flowchart LR\n> {{#include edges.mmd}}"));
+        assert!(!include("{{#include header.mmd}}\n>   A --> B"));
+        assert!(!include("%%{init: {\"theme\": \"dark\"}}%%"));
+        assert!(!include(""));
     }
 
     #[test]

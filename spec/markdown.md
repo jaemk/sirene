@@ -35,6 +35,11 @@ just after its closing fence's line (or where it ended), and
 whether it was closed. `Block::position` maps a line and column in the code back to the
 Markdown file, adding that line's own characters; a line before the first is read as the first.
 
+`Block::is_include` is true for a block with no diagram of its own, only lines that a site
+generator replaces with a file: `{{...}}` (mdBook's `{{#include a.mmd}}`, Hugo's shortcodes),
+`{%...%}` (Jekyll), or `--8<-- ...` (Material for MkDocs). `sirene check` (CLI-11) and the language
+server's diagnostics (LSP-10) pass over it.
+
 ## MARKDO-2 Other diagram types
 
 `Parse::other_diagram` gives the keyword of the other Mermaid diagram type a flowchart source
