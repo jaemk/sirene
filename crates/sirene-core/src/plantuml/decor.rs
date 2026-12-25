@@ -378,10 +378,17 @@ pub(crate) fn claim(root: &SyntaxNode, raw: Raw, d: &mut Vec<Diagnostic>) -> Has
     claimed
 }
 
-/// Adds the lines of `text`, where `\n` breaks a line outside a formula, read from `range`.
+/// Adds the lines of `text`, where `\n` breaks a line outside a formula, read from `range`. In a
+/// header or footer `%page%` and `%lastpage%` are 1: a diagram is one page.
 fn push_lines(item: &mut Item, text: &str, range: TextRange) {
+    let paged = matches!(item.slot, Slot::Header | Slot::Footer);
     for l in super::creole::newlines(text).split('\n') {
-        item.lines.push((l.to_owned(), range));
+        let line = if paged && l.contains('%') {
+            l.replace("%page%", "1").replace("%lastpage%", "1")
+        } else {
+            l.to_owned()
+        };
+        item.lines.push((line, range));
     }
 }
 

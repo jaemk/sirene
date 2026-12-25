@@ -26,6 +26,9 @@ pub(crate) struct Link<'a> {
     pub styles: Vec<Style>,
     /// The inline style after the far end, as written (PSKIN-4); empty with none.
     pub style: &'a str,
+    /// The `[[url]]` after the far end and its style, as written, which is not drawn; empty with
+    /// none.
+    pub url: &'a str,
     /// Heads and bracket options that are not drawn, for warnings.
     pub unknown: Vec<String>,
     /// The arrow as written, from its first head to its last.
@@ -192,20 +195,54 @@ fn style_start(s: &str) -> Option<usize> {
     })
 }
 
-/// What follows an arrow: the far end, its inline style, and the label after a `:`.
-fn far_end(s: &str) -> (&str, &str, Option<&str>) {
+/// `s` split at the `[[url]]` it ends with, which is empty with none.
+pub(crate) fn split_url(s: &str) -> (&str, &str) {
+    let t = s.trim_end();
+    match t.strip_suffix("]]").and_then(|b| b.rfind("[[")) {
+        Some(at) if !t[at..t.len() - 2].contains(']') => (&s[..at], &t[at..]),
+        _ => (s, ""),
+    }
+}
+
+/// What follows an arrow.
+struct FarEnd<'a> {
+    end: &'a str,
+    style: &'a str,
+    url: &'a str,
+    /// The text after a `:`.
+    label: Option<&'a str>,
+}
+
+fn far_end(s: &str) -> FarEnd<'_> {
     let colon = label_colon(s);
     let end = &s[..colon.unwrap_or(s.len())];
     let Some(at) = style_start(end) else {
-        return (end, "", colon.map(|i| &s[i + 1..]));
+        let (before, url) = split_url(end);
+        // `[[x]]` alone is the end itself.
+        let (end, url) = if before.trim().is_empty() {
+            (end, "")
+        } else {
+            (before, url)
+        };
+        return FarEnd {
+            end,
+            style: "",
+            url,
+            label: colon.map(|i| &s[i + 1..]),
+        };
     };
     let (style, rest) = inline::split(&s[at..]);
-    let rest = rest.trim_start();
-    let label = match rest.strip_prefix(':') {
-        Some(l) => Some(l),
-        None => label_colon(rest).map(|i| &rest[i + 1..]),
+    let colon = if rest.trim_start().starts_with(':') {
+        rest.find(':')
+    } else {
+        label_colon(rest)
     };
-    (&s[..at], style, label)
+    FarEnd {
+        end: &s[..at],
+        style,
+        url: split_url(&rest[..colon.unwrap_or(rest.len())]).1,
+        label: colon.map(|i| &rest[i + 1..]),
+    }
 }
 
 /// A trailing `"label"` of `s`, when text is left before it.
@@ -345,9 +382,10 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
     let end = head(&s[q..right], right_head, &mut unknown);
 
     let (from, from_label) = trailing_quote(&s[..left]);
-    let (rest, style, label) = far_end(s[right..].trim_start());
-    let label = label.map(|l| lines::text(l.trim()));
-    let (to, to_label) = leading_quote(rest);
+    let far = far_end(s[right..].trim_start());
+    let style = far.style;
+    let label = far.label.map(|l| lines::text(l.trim()));
+    let (to, to_label) = leading_quote(far.end);
     let (from, to) = (from.trim(), to.trim());
     if from.is_empty() || to.is_empty() {
         return None;
@@ -372,6 +410,7 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
         constraint: true,
         styles: Vec::new(),
         style,
+        url: far.url,
         unknown,
         arrow: &s[left..right],
         turned: false,
@@ -509,6 +548,34 @@ mod tests {
         let l = link("A ::: B").map(|l| l.from);
         assert_eq!(l, None);
         assert_eq!(link("A::x --> B").map(|l| l.from), Some("A::x"));
+    }
+
+    #[test]
+    fn urls_are_not_part_of_an_end() {
+        let parts = |s: &'static str| {
+            let l = link(s).unwrap();
+            (l.to, l.style, l.url, l.label)
+        };
+        let url = "[[https://a.b/c#d the page]]";
+        let label = || Some("x".to_owned());
+        assert_eq!(
+            parts("A --> B [[https://a.b/c#d the page]] : x"),
+            ("B", "", url, label())
+        );
+        assert_eq!(
+            parts("A --> B [[https://a.b/c#d the page]]"),
+            ("B", "", url, None)
+        );
+        assert_eq!(
+            parts("A --> \"1\" [B] #red [[https://a.b/c#d the page]] : x"),
+            ("[B]", "#red", url, label())
+        );
+        assert_eq!(parts("A --> B #red : x"), ("B", "#red", "", label()));
+        assert_eq!(parts("A --> [B] : x"), ("[B]", "", "", label()));
+        assert_eq!(
+            parts("A --> B : [[u x]]"),
+            ("B", "", "", Some("[[u x]]".to_owned()))
+        );
     }
 
     #[test]

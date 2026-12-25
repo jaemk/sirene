@@ -625,6 +625,14 @@ fn mentions_in_every_statement() {
             "@startuml\nclass <Foo> {\n x\n}\n<Foo> <|-- Bar\nnote left of <Foo> : hi\nhide <Foo> members\n@enduml\n",
         ),
         (
+            "@startuml\nclass |Foo\nFoo --> Bar [[https://a.b/Foo]]\nurl of Foo is [[https://a.b/Foo]]\n@enduml\n",
+            "@startuml\nclass <Foo>\n<Foo> --> Bar [[https://a.b/Foo]]\nurl of <Foo> is [[https://a.b/Foo]]\n@enduml\n",
+        ),
+        (
+            "@startuml\nparticipant |Foo\nFoo -> Bar [[https://a.b/Foo]]\nurl of Foo is [[https://a.b/Foo]]\n@enduml\n",
+            "@startuml\nparticipant <Foo>\n<Foo> -> Bar [[https://a.b/Foo]]\nurl of <Foo> is [[https://a.b/Foo]]\n@enduml\n",
+        ),
+        (
             "@startuml\n[First thing] as |F\n[Second thing]\nF --> [Second thing] : F\n@enduml\n",
             "@startuml\n[First thing] as <F>\n[Second thing]\n<F> --> [Second thing] : F\n@enduml\n",
         ),

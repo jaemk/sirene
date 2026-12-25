@@ -1,0 +1,44 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\ntitle Numbers and labels\nautonumber \"<b>[000]\"\nhide unlinked\nparticipant Shop [\n  =Shop\n  orders and stock\n]\nparticipant Nobody\nactor User [[https://example.com]]\nUser -> Shop : order\nShop -> \"Order store\" as Store ++ : save\nnote right : kept as %autonumber%\nreturn saved\nautonumber 15 5 \"<font color=red>Step 0:\"\nShop ->(10) User [[https://example.com/mail]] : mail\nnote over User : reads\n/ note over Shop : waits\nautonumber 1.1\n{ask} User -> Shop : ask\nautonumber inc A\nUser -> Shop : ask again\nautonumber stop\nShop --> User : answer\n@enduml\n"
+---
+                     Numbers and labels
+
++-------------------+     o
+|       Shop        |    /|\    +-------------+
+| orders and stock  |    / \    | Order store |
++---------+---------+   User    +------+------+
+          |               |            |
+          |  [001] order  |            |
+          |<--------------+            |
+          |               |            |
+          |         [002] save         |
+          +---------------+----------->|
+          |               |            |
+          |               |            | +---------------+
+          |               |            | | kept as [002] |
+          |               |            | +---------------+
+          |               |            |
+          |        [003] saved         |
+          |<..............+............+
+          |               |            |
+          | Step 15: mail |            |
+          +-------------->|            |
+          |               |            |
+      +-------+       +-------+        |
+      | waits |       | reads |        |
+      +-------+       +-------+        |
+          |               |            |
+          |    1.1 ask    |            |
+          |<--------------+            |
+          |               |            |
+          | 2.1 ask again |            |
+          |<--------------+            |
+          |               |            |
+          |    answer     |            |
+          +..............>|            |
+          |               |            |
++---------+---------+     o     +------+------+
+|       Shop        |    /|\    | Order store |
+| orders and stock  |    / \    +-------------+
++-------------------+   User

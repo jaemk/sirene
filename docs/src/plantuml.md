@@ -58,6 +58,28 @@ bars (`A -> B ++ #pink`, `activate A #pink`), notes (`note left #yellow : text`)
 (`alt#gold #aqua text`, `else #pink`). `& C -> D` draws a message in the row of the one before it.
 `autoactivate on` activates the target of each message until `autoactivate off`.
 
+`autonumber` numbers the messages, `autonumber 10 5` from 10 by fives, and `autonumber 1.1` by parts
+(`autonumber inc A` starts the next first part). A format such as `autonumber "<b>[000]"` draws the
+number as text before the message's. `autonumber stop` and `autonumber resume` pause it, and
+`%autonumber%` in a message or note is the latest number. `hide footbox` drops the headers at the
+bottom, and `hide unlinked` the participants nothing names.
+
+```plantuml
+@startuml
+autonumber "<b>[00]"
+actor User
+participant Shop [
+  =Shop
+  orders and stock
+]
+database Orders
+User -> Shop ++ : order
+Shop -> Orders : save
+note right : kept as %autonumber%
+return confirmed
+@enduml
+```
+
 ## Class diagrams
 
 `class`, `interface`, `enum`, `abstract class`, `object`, and the like declare a box, with members
@@ -90,14 +112,16 @@ Order --> Status
 
 `:text;` is an action, between `start` and `stop` or `end`. `if`/`elseif`/`else`/`endif`,
 `switch`, `while`, `repeat`, `fork`, and `split` branch and loop; `|Lane|` starts or returns to a
-swimlane, and `partition Name { ... }` draws a frame.
+swimlane, and `partition Name { ... }` draws a frame. After an action, `<<#pink>>` fills it and
+`<<procedure>>`, `<<input>>`, `<<output>>`, and the like set its shape; the colors also go after
+`start`, `stop`, `if`, `while`, `repeat`, `switch`, and `fork`.
 
 ```plantuml
 @startuml
 start
-:Read the order;
+:Read the order; <<input>>
 if (In stock?) then (yes)
-  :Ship it;
+  :Ship it; <<#palegreen>>
 else (no)
   :Order more;
 endif
@@ -199,6 +223,7 @@ links (`$link`), and properties (`AddProperty`) are left out. For C4 in Mermaid,
 ## Gantt charts and mindmaps
 
 `[Task] is colored in Lavender/LightBlue` sets a bar's fill and outline.
+Dates may also be written out (`the 5th of january 2026`).
 `2026-01-05 to 2026-01-09 are colored in salmon`, `2026-01-05 and 9 days are ...`,
 `then 10 days are ...`, and `saturday are ...` color days behind the bars. Mindmap lines take
 `*`, `#`, `+`, or `-` marks, and `**[#orange] text` fills a node.
@@ -279,7 +304,8 @@ The text of the other diagrams (labels, messages, class members, notes, titles) 
 markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents. Bold,
 italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
 monospace, size, and background are read and dropped. `[[url text]]` shows its text, and is not a
-link in the output. `<U+2713>` and `<:1f600:>` are characters.
+link in the output. The `[[url]]` of an element, a link between elements, or a message is left out,
+as is `url of A is [[url]]`. `<U+2713>` and `<:1f600:>` are characters.
 Icons (`<&key>`), sprites (`<$name>`), named emoji, and `<img:...>` are left out with a warning.
 
 ```plantuml
@@ -332,7 +358,8 @@ under the diagram, and `footer text` at the bottom; `left`, `center`, or `right`
 or `footer` sets its side. `legend` and the lines up to `end legend` are a box under the diagram;
 `legend top left` names another edge or corner. `title`, `header`, and `footer` alone on a line
 also take the lines up to `end title`, `end header`, or `end footer`. The text is Creole, and `\n`
-starts a new line, as in labels.
+starts a new line, as in labels. A diagram is one page, so `%page%` and `%lastpage%` in a header
+or footer are 1.
 
 ```plantuml
 @startuml
@@ -412,7 +439,7 @@ diagram.
 ## Errors
 
 Syntax a kind does not read is an error on its line; a construct that is read but not drawn
-(an `autonumber` format, an unknown attribute, `manual time-axis`) is a warning.
+(`newpage`, an unknown attribute, `manual time-axis`) is a warning.
 `!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` are
 errors, since sirene reads no other files (but see [C4 diagrams](#c4-diagrams)), and so are the `%` builtins that read the environment
 (`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, ...) are warnings and skipped, and

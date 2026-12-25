@@ -68,6 +68,25 @@ pub(crate) fn keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
         .then(|| s[w.len()..].trim_start())
 }
 
+/// The name in `url of NAME is [[url]]` (or with `for`, or without `is`), which gives an element
+/// a link. It is read and not drawn.
+pub(crate) fn url_of(line: &str) -> Option<&str> {
+    let rest = (["url", "urlof", "urlfor"].iter()).find_map(|kw| keyword(line, kw))?;
+    let rest = (["of", "for"].iter())
+        .find_map(|kw| keyword(rest, kw))
+        .unwrap_or(rest);
+    let (name, url) = rest.split_once("[[")?;
+    let name = match name.trim_end().rsplit_once(char::is_whitespace) {
+        Some((name, is)) if is.eq_ignore_ascii_case("is") => name.trim_end(),
+        _ => name.trim_end(),
+    };
+    let quoted = (name.strip_prefix('"').and_then(|n| n.strip_suffix('"')))
+        .is_some_and(|n| !n.is_empty() && !n.contains('"'));
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+    let named = quoted || (!name.is_empty() && name.chars().all(plain));
+    (named && url.trim_end().ends_with("]]")).then_some(name)
+}
+
 /// `s` split around its first standalone word `kw` (in any case, outside quotes, not at the
 /// start): the text before it and the text after it, trimmed.
 pub(crate) fn keyword_split<'a>(s: &'a str, kw: &str) -> Option<(&'a str, &'a str)> {
@@ -322,6 +341,40 @@ impl Cursor {
         line
     }
 
+    /// The line `n` lines after the next one.
+    pub fn peek(&self, n: usize) -> Option<&Line> {
+        self.lines.get(self.at + n)
+    }
+
+    /// Reads past the lines of a JSON value that starts in `first`, up to the one that closes its
+    /// last bracket; `false` when the input ends before it.
+    pub fn skip_json(&mut self, first: &str) -> bool {
+        let mut depth = 0i64;
+        let mut line = first.to_owned();
+        loop {
+            let mut quoted = false;
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if quoted => {
+                        chars.next();
+                    }
+                    '"' => quoted = !quoted,
+                    '{' | '[' if !quoted => depth += 1,
+                    '}' | ']' if !quoted => depth -= 1,
+                    _ => {}
+                }
+            }
+            if depth <= 0 {
+                return true;
+            }
+            match self.next() {
+                Some(next) => line = next.text,
+                None => return false,
+            }
+        }
+    }
+
     /// The lines up to one whose squeezed text is one of `closers`, and that closer; `None` for
     /// the closer when the input ends first.
     pub fn until(&mut self, closers: &[&str]) -> (Vec<Line>, Option<Line>) {
@@ -334,6 +387,31 @@ impl Cursor {
         }
         (body, None)
     }
+}
+
+/// Reads past a `json Name { ... }` object that starts on `line`, with a warning: they are not
+/// drawn. `false` when `line` is something else.
+pub(crate) fn json_object(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) -> bool {
+    let Some(rest) = keyword(&line.text, "json") else {
+        return false;
+    };
+    let Some(at) = rest.find(['{', '[']) else {
+        return false;
+    };
+    if super::link::link(&rest[..at]).is_some() {
+        return false;
+    }
+    if !cursor.skip_json(&rest[at..]) {
+        d.push(Diagnostic::new(
+            line.range,
+            "unclosed `json` body: expected `}`",
+        ));
+    }
+    d.push(Diagnostic::warning(
+        line.range,
+        "`json` objects are not drawn yet; ignoring it",
+    ));
+    true
 }
 
 /// A `note` statement, which the line-read kinds read alike (PCLS-8, PSTA-6, PDSC-6).
@@ -797,6 +875,28 @@ mod tests {
             "title x",
         ] {
             assert!(!is(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn urls_of_elements() {
+        for (line, name) in [
+            ("url of A is [[https://a.b/c]]", "A"),
+            ("URL for a.B is [[https://a.b/c{tip} text]]", "a.B"),
+            ("urlof \"A b\" [[https://a.b/c]]", "\"A b\""),
+            ("url is [[https://a.b/c]]", "is"),
+        ] {
+            assert_eq!(url_of(line), Some(name), "{line}");
+        }
+        for line in [
+            "url of A is https://a.b/c",
+            "url of [[https://a.b/c]]",
+            "url --> A [[https://a.b/c]]",
+            "url : see [[https://a.b/c]]",
+            "url [[https://a.b/c]]",
+            "urls of A is [[https://a.b/c]]",
+        ] {
+            assert_eq!(url_of(line), None, "{line}");
         }
     }
 

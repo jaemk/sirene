@@ -20,6 +20,15 @@ the like (PUML-1). The flow runs top to bottom; `left to right direction` turns 
   The other ends set the shape: `|` a framed box, `<` and `>` leaning boxes, `/` a lean, `]`
   and `}` a rectangle. An action with no closing end is an error.
 - `#color:text;` fills the action with a named or hex color.
+- After the `;`, any number of stereotypes: `<<#fill;line:color;text:color>>`, `<<##[dashed]border>>`,
+  and `<<###text>>` color it (PSKIN-4), as does `<<BackGroundColor:c;FontColor:c;LineColor:c>>`, and
+  these names set the shape: `procedure` a framed box; `input`, `trigger`, and `load` leaning left;
+  `output`, `sendSignal`, and `save` leaning right; `acceptEvent` and `objectSignal` notched at the
+  left; `task`, `object`, and `continuous` a rectangle. Any other name (`timeEvent` included)
+  changes nothing. A `[[url]]` after them is not drawn.
+- The colors go after `start`, `stop`, `end`, `if`, `elseif`, `switch`, `while`, `repeat`, `repeat
+  while`, and `fork` too, and color the node of the statement. After `endif` they are not drawn.
+- `- text` and `* text` are items of a list of actions, each a rounded action.
 - `start` is a small filled circle, `stop` a ringed circle, and `end` a crossed circle (`⊗` in
   text), as PlantUML's `FtileCircleStop` and `FtileCircleEnd` draw them. `stop`, `end`, `kill`,
   and `detach` close the flow, so the next node is not joined to it.
@@ -50,7 +59,8 @@ first bar.
 
 ## PACT-6 Arrows
 
-`-> text;` labels the edges into the next node, over a branch label. `-[#color,dashed]->` sets
+`-> text;` labels the edges into the next node, over a branch label. The text may run over lines
+up to the `;`, and one of a single line may leave it out. `-[#color,dashed]->` sets
 their color and stroke (`dashed`, `dotted`, `bold`, `hidden`); an unknown color or style is a
 warning.
 

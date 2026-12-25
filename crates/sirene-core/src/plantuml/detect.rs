@@ -273,7 +273,9 @@ fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
         }
         return strong(Kind::Activity);
     }
-    if line.starts_with('|') && !line.starts_with("||") {
+    // A lane, or an item of a list of actions.
+    let item = line.starts_with("- ") || line.starts_with("* ");
+    if item || line.starts_with('|') && !line.starts_with("||") {
         return strong(Kind::Activity);
     }
     if line.starts_with("==") || line.starts_with("...") || line.starts_with("||") {
@@ -516,6 +518,8 @@ mod tests {
         assert_eq!(k(":multi\nline;"), Kind::Activity);
         assert_eq!(k("if (x) then\nendif"), Kind::Activity);
         assert_eq!(k("|Lane|\n:a;"), Kind::Activity);
+        assert_eq!(k("- a\n- b"), Kind::Activity);
+        assert_eq!(k("class A {\n- b\n}"), Kind::Class);
         assert_eq!(k("class A\nA -> B"), Kind::Class);
         assert_eq!(k("A -> B\ninterface I"), Kind::Class);
         assert_eq!(k("A <|-- B"), Kind::Class);

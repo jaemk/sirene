@@ -22,7 +22,9 @@ PACT-1.
   `struct`, `stereotype`, `dataclass`, `record`, `abstract class` (or `abstract`), `object`, and
   `map` declare a class. Each kind but `class`, `object`, and `map` shows its name as a
   stereotype above the class name (`«interface»`, `«enumeration»`, `«abstract»`).
-- `circle` and `diamond` declare a small circle or diamond with no compartments.
+- `circle` and `diamond`, or `()` and `<>`, declare a small circle or diamond with no compartments.
+- `json Name { ... }` is left out through its last bracket, with a warning, as it is in state, use
+  case, component, and deployment diagrams. Test: `json_objects_and_short_forms`.
 - The name is a word (`a.b.C` and `a::B` included), `"Display" as Id`, `Id as "Display"`, or a
   quoted string; generics (`Box<T>`) are part of the label, not the id.
 - After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill (PSKIN-4),
@@ -31,6 +33,8 @@ PACT-1.
   else is a warning, but an arrow with nothing after it (`class A -->`) is an error, as it is
   after a state or description element.
 - A class declared twice is one class; a later declaration adds to it.
+- `[[url]]` after a name and `url of A is [[url]]` (or `for`) are read and not drawn, as in state,
+  use case, component, and deployment diagrams. Test: `urls_of_links_and_elements_are_left_out`.
 
 ## PCLS-3 Members
 
@@ -39,6 +43,7 @@ PACT-1.
   `rows_of_a_class_have_lines` in `crates/sirene-core/tests/titles.rs`.
 - A member with `(` is a method unless marked `{field}`; `{method}` marks a method. With no
   separators, fields and methods are two compartments.
+- `[[[url]]]` at the end of a member is not drawn.
 - `{static}` and `{classifier}` underline a member, `{abstract}` sets it in italics. The
   visibility marks `+ - # ~` stay as written.
 - Separator lines `--`, `..`, `==`, and `__` start a new compartment in written order; a title
@@ -53,7 +58,8 @@ Dots are a dotted line. Two dashes are one rank; one dash (`A -> B`) keeps both 
 and each further dash adds a rank. `-up->`, `-down->`, `-left->`, and `-right->` (or `u`, `d`,
 `l`, `r`) set the direction. `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
 `bold`, `hidden`, `thickness=N`), and `norank` stops the link from ranking its ends. Quoted labels
-beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A name
+beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A
+`[[url]]` after the second end and its color is read and not drawn. A name
 not declared yet is a new class, but `A::member` where `A` is a class and `A::member` is not
 one joins `A`, at the row of that member in a left-right diagram. An
 association class (`(A, B) .. C`, or `C .. (A, B)`) joins a point on the last link between `A` and

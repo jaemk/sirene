@@ -174,6 +174,13 @@ fn member(raw: &str) -> (bool, Row) {
         }
     }
     let mut t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The `[[[url]]]` of a member, which is not drawn.
+    if let Some(at) = (t.strip_suffix("]]]").and_then(|b| b.rfind("[[[")))
+        && !t[at..t.len() - 3].contains(']')
+    {
+        t.truncate(at);
+        t.truncate(t.trim_end().len());
+    }
     // `+ make()` after a removed modifier is `+make()`.
     if t.starts_with(['+', '-', '#', '~']) && t[1..].starts_with(' ') {
         t.remove(1);
@@ -336,6 +343,12 @@ impl Lower {
                 return;
             }
         }
+        if let Some(name) = lines::url_of(t) {
+            if let Some(&i) = self.index.get(&id_of(name)) {
+                self.chart.nodes[i].mentions.push(line.range_of(name));
+            }
+            return;
+        }
         let link = link::link(t);
         // `Entity --> X` links a class named like a keyword. The arrow (or a multiplicity)
         // must follow the word directly: in `class x.y.Z` the `x.` is part of a name.
@@ -361,11 +374,20 @@ impl Lower {
             let rest = keyword(rest, "class").unwrap_or(rest);
             return self.declare(line, rest, "class", Some("abstract"), cursor);
         }
+        if !named_like_keyword && lines::json_object(line, cursor, &mut self.d) {
+            return;
+        }
         if !named_like_keyword && let Some(&(kw, stereo)) = KINDS.iter().find(|(k, _)| *k == w) {
             return self.declare(line, line.after_word(), kw, stereo, cursor);
         }
         if let Some(link) = link {
             return self.link(line, &link);
+        }
+        // `() name` and `<> name` are short for `circle` and `diamond`.
+        for (short, kw) in [("()", "circle"), ("<>", "diamond")] {
+            if let Some(rest) = t.strip_prefix(short) {
+                return self.declare(line, rest, kw, None, cursor);
+            }
         }
         // The member colon is the first `:` that is not half of a `::` pair.
         let colon = {
@@ -594,9 +616,6 @@ impl Lower {
         let (rows, end) = cursor.until(&["}"]);
         if end.is_none() {
             self.error(line.range, format!("unclosed `{kw}` body: expected `}}`"));
-        }
-        if kw == "json" {
-            return self.warn(line.range, "`json` objects are not drawn yet; ignoring it");
         }
         for row in rows {
             let t = row.text.as_str();
@@ -1285,6 +1304,17 @@ mod tests {
         let b = g.node("B").unwrap();
         let sections: Vec<_> = b.sections.iter().map(|s| cells(s)).collect();
         assert_eq!(sections, [vec!["a"], vec!["b()"], vec!["Getters", "c()"]]);
+        let (g, d) = lower_src(
+            "class A {\n  a : int [[[https://a.b/c]]]\n  b [[https://a.b/c]]\n  c[][][]\n}\n\
+             A : d() [[[https://a.b/c{a tip} text]]]",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let a = g.node("A").unwrap();
+        assert_eq!(
+            cells(&a.sections[0]),
+            ["a : int", "b [[https://a.b/c]]", "c[][][]"]
+        );
+        assert_eq!(cells(&a.sections[1]), ["d()"]);
         let (g, _) = lower_src("hide empty members\nclass A {\n  x\n}\nclass B");
         assert_eq!(g.node("A").unwrap().sections.len(), 1);
         assert!(g.node("B").unwrap().sections.is_empty());

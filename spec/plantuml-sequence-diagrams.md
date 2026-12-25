@@ -34,7 +34,10 @@ like a timing diagram (PTIM).
 - `order N` sorts participants by `N` (stable; unordered ones keep their place after the
   ordered ones before them, as PlantUML does). A `#color` fills the header, with its label in a
   color that reads on it; a `<<stereotype>>` is a line `«stereotype»` above the label, without
-  its `(S,#color)` spot.
+  its `(S,#color)` spot. `participant A [` starts the lines of `A`'s label, up to a `]` line,
+  in which `= text` is bold.
+- `hide unlinked` leaves out the participants no message, note, frame reference, or activation
+  names; `show unlinked` draws them again.
 - `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`); `\n`
   in the title breaks the line. A
   `box` inside another (`Group::parent`) is drawn inside it, up to the nesting limit (LANGS-8).
@@ -45,7 +48,8 @@ like a timing diagram (PTIM).
 
 ## PSEQ-3 Messages
 
-`FROM ARROW TO [: text]`, with optional spaces:
+`FROM ARROW TO [: text]`, with optional spaces. An end may be `"Long name" as L` or
+`L as "Long name"`, which labels a participant not named before:
 
 - The line is `-` (solid) or `--` (dashed); the head is `>` (filled), `>>` (open), `\` or `/`
   (the half of a filled one above or below the line), `\\` or `//` (half of an open one), and `x`
@@ -60,6 +64,9 @@ like a timing diagram (PTIM).
 - `[->`, `[o->`, and `[x->` come in from the left edge of the diagram, and `->]` (and `->o]`,
   `->x]`) go out to the right edge; the edges are hidden participants (MSEQ-2's hidden kind)
   at the start and end. `?->` and `->?` are the same, short.
+- Read and not drawn: a slant beside the arrow (`->(10)`, `(10)<-`), an anchor before the message
+  (`{start} A -> B`), and a `[[url]]` link after a participant, a message's target, or the names
+  of a note or `ref`, or in `url of A is [[url]]`. A duration between two anchors (`{start} <-> {end} : text`) is a warning.
 - After the target, `++` activates it, `--` deactivates the source, `**` creates the target,
   `!!` destroys it, and `++` with a `--` (`++--`, in either order) does both. A `#color` after
   them fills the bar `++` opens.
@@ -68,17 +75,26 @@ like a timing diagram (PTIM).
 - `autoactivate on` makes each following message activate its target, as `++` does (except
   one with `!!`), until `autoactivate off`; `return` then closes the activation. Any other
   argument is an error.
-- `activate A`, `deactivate A`; `activate A #red` fills the bar.
+- `activate A`, `deactivate A`; `activate A #red` fills the bar. Deactivating a participant that
+  is not active is a warning.
 - `autonumber [start] [step]` numbers the following messages; `autonumber stop` and
-  `autonumber resume [step]` pause and continue; a format string is a warning and ignored.
+  `autonumber resume [step]` pause and continue. A plain number is a badge, as in Mermaid. With a
+  format after them (`autonumber 15 "<b>[000]"`) the number is Creole text before the message's:
+  the format's first run of `0` and `#` outside a tag is the number, with a digit at least for
+  each `0`, and a tag it leaves open closes after it. A start with parts (`1.1.1`, with anything
+  but letters and spaces between them) is bold text and counts its last part; `autonumber inc A`
+  adds one to the first part (`B` the second, ...; none, the one before the last) and starts the
+  parts after it at 1. `%autonumber%` in a message or note is the latest number. A start over 64
+  bytes is an error and a format over 256 a warning.
 
 ## PSEQ-4 Notes and frames
 
 - `note left`, `note right` (of the previous message's source or target, as PlantUML places
   them), `note left of A`, `note right of A`, `note over A[, B]`, and `note across` (over every
   participant), each with `: text` on one line or the following lines up to `end note`
-  (`end hnote` and `end rnote` for those keywords). `hnote` and `rnote` are notes. A `#color`
-  fills the note.
+  (`end hnote` and `end rnote` for those keywords). `/ note` draws it beside the note before it,
+  as `& note` does, or under it where the two would overlap (`note across : a`, then
+  `/ note over A : b`). `hnote` and `rnote` are notes. A `#color` fills the note.
 - `alt`, `else`, `opt`, `loop`, `par`, `break`, `critical`, and `group` open frames, each
   closed by `end` (MSEQ-2 blocks); `group A [B]` is labeled `A`, with `B` after it. `\n` breaks
   the line of a label, as it does in an `else`, a separator, and a delay. `else` is

@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::inline;
 use super::lines::{self, Common, Cursor, Line, keyword, parens};
+use super::link::split_url;
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
     Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke, Style, Subgraph,
@@ -112,6 +114,33 @@ impl Open {
             Open::Group { brace: true, .. } => ("partition", "}"),
             Open::Group { brace: false, .. } => ("group", "end group"),
         }
+    }
+}
+
+/// Whether `line` is a statement and not more of the text before it, which may start with a word
+/// such as `if` or `end` too.
+fn starts_statement(line: &Line) -> bool {
+    if (line.text).starts_with([':', '#', '|', '(', '-', '{', '}', '@', '!']) {
+        return true;
+    }
+    let rest = line.after_word();
+    match line.word().as_str() {
+        "partition" | "group" | "package" | "rectangle" | "card" | "folder" | "frame" => {
+            !line.text.ends_with(';')
+        }
+        "if" | "else" | "elseif" | "endif" | "while" | "endwhile" | "repeat" | "backward"
+        | "fork" | "split" | "end" | "start" | "stop" | "kill" | "detach" | "break" | "switch"
+        | "case" | "endswitch" | "note" | "floating" => {
+            let next = lines::word(rest).to_ascii_lowercase();
+            rest.is_empty()
+                || rest.starts_with(['(', ':', '"'])
+                || [
+                    "again", "while", "if", "fork", "split", "merge", "switch", "group", "note",
+                    "left", "right",
+                ]
+                .contains(&next.as_str())
+        }
+        _ => false,
     }
 }
 
@@ -240,11 +269,96 @@ fn uncolored(line: Line) -> (Line, Option<(String, TextRange)>) {
     (rest, Some(color))
 }
 
+/// A `<<stereotype>>` and where it is.
+type Stereotype = (String, TextRange);
+
+/// `s` without the `<<stereotypes>>` at its end, and what is in each.
+fn stereotypes(s: &str) -> (&str, Vec<&str>) {
+    let mut rest = s.trim_end();
+    let mut names = Vec::new();
+    while let Some(body) = rest.strip_suffix(">>")
+        && let Some(at) = body.rfind("<<")
+        && let name = body[at + 2..].trim()
+        && !name.is_empty()
+        && !name.contains(['<', '>'])
+    {
+        names.push(name);
+        rest = rest[..at].trim_end();
+    }
+    names.reverse();
+    (rest, names)
+}
+
+/// The end of an action's line, split after its `;`: what may follow are stereotypes and a
+/// `[[url]]`, which is not drawn.
+fn after_action(line: &str) -> (&str, Vec<&str>) {
+    let (rest, _) = split_url(line);
+    match stereotypes(rest) {
+        (before, names) if before.ends_with(';') => (before, names),
+        _ => (line.trim_end(), Vec::new()),
+    }
+}
+
+/// The names in `names`, which are part of `line`, each with its range.
+fn placed(line: &Line, names: &[&str]) -> Vec<Stereotype> {
+    (names.iter())
+        .map(|&n| (n.to_owned(), line.range_of(n)))
+        .collect()
+}
+
+/// `line` without the stereotypes after it, when it is a statement they color: a test, a loop,
+/// a bar, or a terminal. Those of an action are read with its text.
+fn plain(line: Line) -> (Line, Vec<Stereotype>) {
+    const STYLED: &[&str] = &[
+        "start",
+        "stop",
+        "end",
+        "if",
+        "elseif",
+        "else",
+        "endif",
+        "switch",
+        "endswitch",
+        "while",
+        "endwhile",
+        "repeat",
+        "fork",
+        "split",
+    ];
+    let (rest, names) = stereotypes(&line.text);
+    let action = || line.after_word().starts_with([':', '#']);
+    if names.is_empty()
+        || !(rest.starts_with('(') || STYLED.contains(&line.word().as_str()) && !action())
+    {
+        return (line, Vec::new());
+    }
+    let names = placed(&line, &names);
+    let bare = Line {
+        text: rest.to_owned(),
+        range: line.range_of(rest),
+    };
+    (bare, names)
+}
+
+/// The shape a stereotype gives an action (PACT-2), read as PlantUML does: in any case, and with
+/// any `-` left out.
+fn stereotype_shape(name: &str) -> Option<Shape> {
+    Some(match name.replace('-', "").to_ascii_lowercase().as_str() {
+        "procedure" => Shape::FramedRect,
+        "input" | "trigger" | "load" => Shape::LeanLeft,
+        "output" | "sendsignal" | "save" => Shape::LeanRight,
+        "acceptevent" | "objectsignal" => Shape::Odd,
+        "task" | "object" | "continuous" => Shape::Rect,
+        _ => return None,
+    })
+}
+
 pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
     let mut l = Lower::new();
     let mut cursor = Cursor::new(lines::read(root));
     while let Some(line) = cursor.next() {
         let (line, color) = uncolored(line);
+        let (line, names) = plain(line);
         // A block past `MAX_DEPTH` is not read, through its matching closer.
         if l.skip > 0 {
             match nesting(&line) {
@@ -266,6 +380,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         if let Some((color, at)) = color {
             l.fill(made, &color, at);
         }
+        l.style(made, &names);
         // The rest of an older-syntax diagram would only add errors after the first one.
         if line.text.starts_with("(*)") {
             break;
@@ -308,12 +423,7 @@ fn ends_in_tag(body: &str) -> bool {
 
 /// Where `line` closes an action: the byte offset of its closing character and the character.
 fn action_end(line: &str) -> Option<(usize, char)> {
-    let b = line.trim_end();
-    // A stereotype such as `<<input>>` may follow the closing `;`.
-    let b = match b.rfind("<<") {
-        Some(i) if b.ends_with(">>") && b[..i].trim_end().ends_with(';') => b[..i].trim_end(),
-        _ => b,
-    };
+    let (b, _) = after_action(line);
     if ends_in_tag(b) {
         return None;
     }
@@ -520,8 +630,11 @@ impl Lower {
         if t.starts_with('|') {
             return self.lane(line);
         }
+        if t.starts_with("- ") || t.starts_with("* ") {
+            return self.item(line);
+        }
         if t.starts_with('-') && t.contains('>') {
-            return self.arrow(line);
+            return self.arrow(line, cursor);
         }
         if t == "}" {
             return self.close_group(line, true);
@@ -627,6 +740,7 @@ impl Lower {
         let color = &t[..colon];
         let mut body = t[colon + 1..].to_owned();
         let mut range = line.range;
+        let mut names = placed(line, &after_action(t).1);
         // Only the newest line can close the action.
         let mut end = action_end(&body);
         while end.is_none() {
@@ -638,6 +752,7 @@ impl Lower {
             let at = body.len();
             body.push_str(&next.text);
             end = action_end(&next.text).map(|(i, c)| (at + i, c));
+            names = placed(&next, &after_action(&next.text).1);
         }
         let Some((at, end)) = end else {
             self.error(line.range, "unclosed action: expected `;` at its end");
@@ -645,17 +760,44 @@ impl Lower {
         };
         let text: Vec<&str> = body[..at].lines().map(str::trim).collect();
         let text = lines::text(&text.join("\n"));
-        let shape = action_shape(end);
+        let shape = (names.iter())
+            .find_map(|(n, _)| stereotype_shape(n))
+            .unwrap_or_else(|| action_shape(end));
+        let made = self.chart.nodes.len();
         let id = if detached {
             self.node(shape, &text, range)
         } else {
             self.add(shape, &text, range)
         };
         if !color.is_empty() {
-            let made = self.chart.nodes.len() - 1;
             self.fill(made, color, line.range_of(color));
         }
+        self.style(made, &names);
         Some(id)
+    }
+
+    /// `- text` or `* text`, an item of a list of actions.
+    fn item(&mut self, line: &Line) {
+        let (rest, names) = stereotypes(&line.text);
+        let names = placed(line, &names);
+        let shape = (names.iter())
+            .find_map(|(n, _)| stereotype_shape(n))
+            .unwrap_or(Shape::Rounded);
+        let made = self.chart.nodes.len();
+        self.add(shape, &lines::text(rest[1..].trim()), line.range);
+        self.style(made, &names);
+    }
+
+    /// Styles the node made `i`th, if it was made, as the stereotypes `names` say.
+    fn style(&mut self, i: usize, names: &[Stereotype]) {
+        let Some(node) = self.chart.nodes.get_mut(i) else {
+            return;
+        };
+        for (name, at) in names {
+            if let Some(spec) = inline::stereotype(name) {
+                node.styles.extend(inline::element(&spec, *at, &mut self.d));
+            }
+        }
     }
 
     /// Fills the node made `i`th, if it was made, with `color`, written at `at`.
@@ -665,8 +807,30 @@ impl Lower {
         }
     }
 
-    /// `-> text;` or `-[#color,dashed]->`: the label and style of the next edges.
-    fn arrow(&mut self, line: &Line) {
+    /// The lines after an arrow's text with no `;` that go on with it, up to the one with the `;`.
+    /// None when a statement comes first: a text of one line may leave its `;` out.
+    fn arrow_lines(cursor: &mut Cursor) -> Vec<String> {
+        /// The most lines looked at, so arrows with no `;` are read in linear time.
+        const MAX_LINES: usize = 100;
+        let mut out = Vec::new();
+        while let Some(next) = cursor.peek(out.len()).filter(|_| out.len() < MAX_LINES) {
+            if starts_statement(next) {
+                break;
+            }
+            out.push(next.text.clone());
+            if next.text.ends_with(';') {
+                for _ in &out {
+                    cursor.next();
+                }
+                return out;
+            }
+        }
+        Vec::new()
+    }
+
+    /// `-> text;` or `-[#color,dashed]->`: the label and style of the next edges. The text may run
+    /// over lines.
+    fn arrow(&mut self, line: &Line, cursor: &mut Cursor) {
         let t = line.text.as_str();
         let Some(head) = t.find('>') else {
             return self.error(line.range, "expected `>` in an arrow statement");
@@ -700,8 +864,14 @@ impl Lower {
                 }
             }
         }
-        let rest = t[head + 1..].trim();
-        let rest = rest.strip_suffix(';').unwrap_or(rest).trim();
+        let mut rest = t[head + 1..].trim().to_owned();
+        if !rest.is_empty() && !rest.ends_with(';') {
+            for more in Self::arrow_lines(cursor) {
+                rest.push('\n');
+                rest.push_str(&more);
+            }
+        }
+        let rest = rest.strip_suffix(';').unwrap_or(&rest).trim();
         if !rest.is_empty() {
             arrow.label = Some(lines::text(rest));
         }
@@ -1453,6 +1623,28 @@ mod tests {
     }
 
     #[test]
+    fn arrow_text_runs_over_lines() {
+        let (c, d) = lower_src(":a;\n-> The text\nif long, **runs** on\nto here;\n:b;");
+        assert!(d.is_empty(), "{d:?}");
+        let label = c.edges[0].label.as_ref().map(|l| l.text.as_str());
+        assert_eq!(label, Some("The text\nif long, **runs** on\nto here"));
+        // One line may leave its `;` out.
+        for next in [
+            ":b;",
+            "if (x) then\n:b;\nendif",
+            "stop",
+            "repeat :b;\nrepeat while (x)",
+            "partition P {\n:b;\n}",
+            "note left : n;\n:b;",
+        ] {
+            let (c, d) = lower_src(&format!(":a;\n-> go\n{next}"));
+            assert!(d.is_empty(), "{next}: {d:?}");
+            let label = c.edges[0].label.as_ref().map(|l| l.text.as_str());
+            assert_eq!(label, Some("go"), "{next}");
+        }
+    }
+
+    #[test]
     fn arrow_before_else_labels_only_its_branch() {
         let (c, d) = lower_src("if (x) then (yes)\n:a;\n-> done;\nelse (no)\n:b;\nendif\n:c;");
         assert!(d.is_empty(), "{d:?}");
@@ -1624,12 +1816,102 @@ mod tests {
     }
 
     #[test]
+    fn stereotypes_shape_and_color() {
+        let (c, d) = lower_src(
+            ":a; <<procedure>>\n:b; <<In-Put>> <<#pink>>\n:c\nd; <<##[dashed]blue>> <<###red>>\n\
+             :e; <<my-style>>\n:f; <<FontColor:red;BackGroundColor:blue;>>",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let nodes: Vec<_> = (c.nodes.iter())
+            .map(|n| {
+                let styles: Vec<String> = (n.styles.iter())
+                    .map(|s| format!("{}:{}", s.property, s.value))
+                    .collect();
+                (n.label.text.as_str(), n.shape, styles.join(";"))
+            })
+            .collect();
+        let want = [
+            ("a", Shape::FramedRect, ""),
+            ("b", Shape::LeanLeft, "fill:#ffc0cb"),
+            (
+                "c\nd",
+                Shape::Rounded,
+                "stroke:#0000ff;stroke-dasharray:5 5;color:#ff0000",
+            ),
+            ("e", Shape::Rounded, ""),
+            ("f", Shape::Rounded, "color:#ff0000;fill:#0000ff"),
+        ];
+        assert_eq!(nodes, want.map(|(t, s, c)| (t, s, c.to_owned())));
+        let (_, d) = lower_src(":a; <<#nope>>\nstart <<#nope>>");
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(
+            d.iter()
+                .all(|d| d == "unknown color `#nope`; drawing the default")
+        );
+    }
+
+    #[test]
+    fn stereotypes_color_the_other_statements() {
+        let src = "start <<#red>>\nif (a?) then (yes) <<#red>>\n:b;\n\
+                   (no) elseif (c?) then (yes) <<#red>>\n:d;\nendif <<#red>>\n\
+                   while (e?) is (yes) <<#red>>\n:f;\nendwhile (no)\n\
+                   repeat <<#red>>\n:g;\nrepeat while (h?) is (yes) not (no) <<#red>>\n\
+                   switch (i?) <<#red>>\ncase (1)\n:j;\nendswitch\n\
+                   fork <<#red>>\n:k;\nfork again\n:l;\nend fork\nstop <<#red>>";
+        let (c, d) = lower_src(src);
+        assert!(d.is_empty(), "{d:?}");
+        let bare: String = src.replace(" <<#red>>", "");
+        let (plain, _) = lower_src(&bare);
+        assert_eq!(edges(&c), edges(&plain));
+        let red = |n: &&Node| n.styles.iter().any(|s| s.value == "#ff0000");
+        assert_eq!(c.nodes.iter().filter(red).count(), 9);
+        assert!(
+            c.nodes
+                .iter()
+                .filter(|n| n.shape == Shape::Rounded)
+                .all(|n| !red(&n))
+        );
+        // Text that looks like one is kept.
+        let (c, _) = lower_src("if (a << b) then (c >> d)\n:x;\nendif");
+        assert_eq!(c.nodes[0].label.text, "a << b");
+    }
+
+    #[test]
+    fn a_url_after_an_action_is_left_out() {
+        let (c, d) = lower_src(
+            ":a; [[https://a.b/c]]\n:b\nc; <<input>> [[https://a.b/c the page]]\n:d]\n:e [[u v]];",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let nodes: Vec<_> = (c.nodes.iter())
+            .map(|n| (n.label.text.as_str(), n.shape))
+            .collect();
+        assert_eq!(
+            nodes,
+            [
+                ("a", Shape::Rounded),
+                ("b\nc", Shape::LeanLeft),
+                ("d", Shape::Rect),
+                ("e [[u v]]", Shape::Rounded)
+            ]
+        );
+    }
+
+    #[test]
+    fn list_items_are_actions() {
+        let (c, d) = lower_src("- a\n- b > c <<#red>>\n* d; <<input>>");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(edges(&c), ["a>b > c", "b > c>d;"]);
+        assert_eq!(c.nodes[1].styles[0].value, "#ff0000");
+        assert_eq!(c.nodes[2].shape, Shape::LeanLeft);
+    }
+
+    #[test]
     fn stereotype_on_a_later_action_line() {
         let (c, d) = lower_src(":a\nb; <<input>>\n:c;");
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(c.nodes.len(), 2);
         assert_eq!(c.nodes[0].label.text, "a\nb");
-        assert_eq!(c.nodes[0].shape, Shape::Rounded);
+        assert_eq!(c.nodes[0].shape, Shape::LeanLeft);
         // Only the newest line closes it: a `;` mid-body does not.
         let (c, d) = lower_src(":a;b\nc;");
         assert!(d.is_empty(), "{d:?}");

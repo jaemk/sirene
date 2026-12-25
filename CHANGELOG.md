@@ -11,6 +11,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML sequence `box` groups nest: a `box` inside another is drawn inside it (`sequence::Group::parent`); it was a warning, and its participants stayed in the outer one.
 - PlantUML `<<junction>>` states are drawn as a filled circle; they were plain states with a warning.
 - C4-PlantUML diagrams are drawn: `!include <C4/C4_Container>`, and the context, component, deployment, and dynamic files, by name or by URL. The macros are built in, so nothing is downloaded. The include was an error.
+- More of PlantUML's sequence diagrams: `autonumber` formats (`"<b>[000]"`) and parts (`1.1.1`, with `autonumber inc A`), `%autonumber%`, `hide unlinked`, `participant A [` ... `]` labels, `"Long name" as L` at a message's end, and `/ note`. Links (`[[url]]`) after a participant, message, or note, slanted arrows (`->(10)`), and `{anchor}` marks are read and not drawn. Most were errors.
+- Stereotypes in PlantUML activity diagrams: `:text; <<#pink>>` fills an action (also with `line:` and `text:` colors, and a `<<##[dashed]blue>>` border), and `<<procedure>>`, `<<input>>`, `<<output>>`, and the others set its shape; both were ignored. The colors are read after `start`, `stop`, `if`, `while`, `repeat`, `switch`, and `fork`, where they were an error, and after a state, where they were a warning. `- text` lists of actions, and a `[[url]]` after an action.
+- PlantUML activity arrow texts over several lines, `()` and `<>` in class diagrams, `<font color=red>`, and `%page%` and `%lastpage%` in headers and footers (both 1).
+- PlantUML Gantt dates with a month's name (`the 20th of september 2026`), lengths such as `1 week and 4 days`, and styled links (`[A] -[#red]-> [B]`), whose style is dropped.
 - PlantUML table cells and rows have colors: `|<#pink> a | b |` and `<#pink>|a|b|`. The color was drawn as text.
 - Mermaid links are links in SVG output, with their tooltip and target: `click` in flowcharts, class, state, and Gantt diagrams, and `link` in class diagrams. Only relative, `http`, `https`, `mailto`, and `tel` URLs are written; any other is a warning. In state and Gantt diagrams `click` was a warning.
 - `sirene-core`: `scene::Scene::links`, `scene::Link`, and `gantt::Task::link`.
@@ -37,10 +41,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Deactivating a PlantUML participant that is not active is a warning, not an error. `json` objects in PlantUML state, use case, component, and deployment diagrams, and `note` blocks in Gantt charts, are skipped with one warning; each of their lines was an error.
 - PlantUML text over a `<back:yellow>` is black or white, whichever reads on it; in the dark theme it was light on light.
 - The text of a PlantUML `person` no longer touches its head.
 - Names in a PlantUML document with both preprocessor lines and a `header`, `footer`, `caption`, or `legend` could crash the language server and the editor on rename, hover, and the outline, and in one with preprocessor lines a click on a link of the drawing selected the wrong line.
 - A PlantUML link in text (`see [[https://example.com the docs]]`) shows its text, or its URL when it has none. The brackets and URL were drawn.
+- The URL of a PlantUML link between classes or states (`A --> B [[https://example.com]] : uses`) is left out, as are a member's `[[[url]]]` and `url of A is [[url]]`. They were drawn as part of a name or a member, or were an error.
 - Titles and labels with several lines are drawn on several lines, each centered: the title of every kind, titles of subgraphs, clusters, packages, and composite states, and in PlantUML (`\n`) `box` titles, frame labels, `==` separators, delays, class members, map cells, Gantt names, and timing states. In Mermaid sequence diagrams `<br>` breaks the lines of `box` titles, block labels, and `else`. Their lines were joined by a space, or the `\n` or `<br>` was drawn.
 - A frontmatter `title` over several lines, or in a `|` or `>` block, is read whole.
 - A sequence diagram narrower than its title is centered under it.

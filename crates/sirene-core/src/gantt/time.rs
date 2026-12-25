@@ -157,6 +157,17 @@ pub fn weekday_of(s: &str) -> Option<i64> {
         .map(|i| i as i64)
 }
 
+/// The number of the month `s` names, from 1: its name or at least its first three letters, in any
+/// case.
+pub fn month_of(s: &str) -> Option<u32> {
+    let i = MONTHS.iter().position(|m| {
+        s.len() >= 3
+            && m.get(..s.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(s))
+    })?;
+    Some(i as u32 + 1)
+}
+
 // dayjs formats.
 
 /// One piece of a dayjs format: a token such as `YYYY`, or literal text.
