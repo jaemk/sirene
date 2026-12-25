@@ -1,0 +1,14 @@
+sequenceDiagram
+    autonumber 1 .5
+    participant A as Alice
+    participant B as Bob
+    A-|\B: top half
+    A--|/B: bottom half, dotted
+    B-|\A: top half, leftward
+    A-\\B: top stick
+    A--//B: bottom stick, dotted
+    A/|-B: reversed top half
+    A\|--B: reversed bottom half
+    A//-B: reversed top stick
+    A\\--B: reversed bottom stick
+    A/|-A: reversed, to itself

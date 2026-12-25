@@ -19,7 +19,8 @@ quadrantChart
     Campaign F: [0.35, 0.78]
 ```
 
-In the editor a quadrant chart is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting points. A new point is
+`NAME: [0.5, 0.5]`.
 
 ## What is read
 
@@ -28,12 +29,13 @@ In the editor a quadrant chart is read-only on the drawing side.
 | `title text` | the title above; frontmatter `title` too |
 | `x-axis Low --> High` | labels under the left and right halves; `x-axis Low` alone is centered |
 | `y-axis Low --> High` | labels beside the bottom and top halves; `y-axis Low` alone is centered |
+| `x-axis Low -->`, `y-axis Low -->` | the low label alone, centered, with an arrow (`->` in ASCII text) |
 | `quadrant-1 text` to `quadrant-4 text` | labels at the top of the top right, top left, bottom left, and bottom right quadrants |
 | `Name: [x, y]` | a point, with `x` and `y` from 0 to 1 |
 | `"Name": [x, y]` | a quoted name, which may hold `:` |
 | `Name: [x, y] radius: 10, color: #f00` | a point's own style |
 | `Name:::cls: [x, y]` and `classDef cls color: #f00` | a style from a class; the point's own styles win |
-| `accTitle`, `accDescr` | kept in the model |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 
 A point's styles are `radius`, `color`, `stroke-color`, and `stroke-width`. A stroke is drawn only
 with `stroke-width`. With no points, quadrant labels sit in the middle of their quadrants.

@@ -1,0 +1,5 @@
+@startcreole
+**bold** <color:red>red</color> <size:20>big</size>
+|= a |= b |
+| 1 | 2 |
+@endcreole

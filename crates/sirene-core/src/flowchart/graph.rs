@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::model::{Direction, Flowchart, Label, Node, Note, NoteSide, Shape, Subgraph};
+use super::model::{Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Subgraph};
 use crate::layout::{ClusterSpec, EdgeSpec, Graph, Item, NodeSpec, NoteSpec, Size};
 
 /// Sizes of flowchart elements in layout cells.
@@ -10,6 +10,17 @@ pub trait Measure {
     fn node(&self, node: &Node) -> Size;
     /// The size of an edge label, or `None` when it takes no room.
     fn edge_label(&self, label: &Label) -> Option<Size>;
+    /// The room a label beside an edge's end takes, with its distance from the line and the end;
+    /// empty when it takes none.
+    fn end_label(&self, label: &Label) -> Size {
+        let _ = label;
+        Size::default()
+    }
+    /// How much of an edge's route is to be straight at each end, for its arrowheads.
+    fn leads(&self, edge: &Edge) -> [i32; 2] {
+        let _ = edge;
+        [0, 0]
+    }
     /// The size of a subgraph's title, starting on its top border; empty for no title.
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size;
     /// The size of a note's box.
@@ -19,6 +30,17 @@ pub trait Measure {
     fn row(&self, node: &Node, row: usize) -> Option<i32> {
         let _ = (node, row);
         None
+    }
+    /// Every line's middle as [`Measure::row`] gives it, for a measure that finds them together
+    /// faster than one by one; `None` asks for them by `row`.
+    fn rows(&self, node: &Node) -> Option<Vec<i32>> {
+        let _ = node;
+        None
+    }
+    /// The middle of each text field of a record, in cells from the node's top left corner.
+    fn fields(&self, node: &Node) -> Vec<(i32, i32)> {
+        let _ = node;
+        Vec::new()
     }
 }
 
@@ -44,6 +66,7 @@ impl Flowchart {
     }
     /// Each note whose target is a node or a subgraph, with that item, in the order of the
     /// layout graph's notes.
+    #[doc(hidden)]
     pub fn placed_notes(&self) -> impl Iterator<Item = (Item, &Note)> {
         // Indexed only when there are notes; the first node or subgraph with an id wins.
         let mut nodes = HashMap::new();
@@ -69,6 +92,7 @@ impl Flowchart {
     /// edge `i` is `edges[i]`, and note `i` is the `i`th note whose target is a node.
     ///
     /// Returns an error if an edge endpoint is neither a node nor a subgraph.
+    #[doc(hidden)]
     pub fn layout_graph(&self, measure: &impl Measure) -> crate::Result<Graph> {
         let nodes: HashMap<&str, usize> = self
             .nodes
@@ -118,6 +142,33 @@ impl Flowchart {
                     .ok_or_else(|| crate::Error::new(format!("unknown edge endpoint `{id}`"))),
             }
         };
+        // Each anchored node's row middles, found on its first anchor (a table can anchor an
+        // edge on each of its rows).
+        let mut middles: HashMap<usize, Option<Vec<i32>>> = HashMap::new();
+        let mut fields: HashMap<usize, Vec<(i32, i32)>> = HashMap::new();
+        let mut anchor = |end: Item, row: Option<usize>| match end {
+            Item::Node(n) => {
+                let row = row?;
+                let node = self.nodes.get(n)?;
+                let level = matches!(
+                    direction_of(node_parent[n]),
+                    Direction::LeftRight | Direction::RightLeft
+                );
+                if node.record.is_some() {
+                    let all = fields.entry(n).or_insert_with(|| measure.fields(node));
+                    return all.get(row).map(|&(x, y)| if level { y } else { x });
+                }
+                // Rows are stacked, so they have no place of their own along a top or bottom.
+                if !level {
+                    return None;
+                }
+                match middles.entry(n).or_insert_with(|| measure.rows(node)) {
+                    Some(all) => all.get(row).copied(),
+                    None => measure.row(node, row),
+                }
+            }
+            Item::Cluster(_) => None,
+        };
         Ok(Graph {
             direction: self.direction,
             nodes: self
@@ -154,15 +205,14 @@ impl Flowchart {
                 .iter()
                 .map(|e| {
                     let (from, to) = (item(&e.from)?, item(&e.to)?);
-                    let anchor = |end: Item, row: Option<usize>| match end {
-                        Item::Node(n) => measure.row(&self.nodes[n], row?),
-                        Item::Cluster(_) => None,
-                    };
                     Ok(EdgeSpec {
                         from,
                         to,
                         min_len: u32::from(e.length),
                         label: e.label.as_ref().and_then(|l| measure.edge_label(l)),
+                        ends: [&e.start_label, &e.end_label]
+                            .map(|l| l.as_ref().map_or(Size::default(), |l| measure.end_label(l))),
+                        leads: measure.leads(e),
                         constraint: e.constraint,
                         ports: e.ports,
                         anchors: [anchor(from, e.rows[0]), anchor(to, e.rows[1])],
@@ -214,5 +264,80 @@ impl Flowchart {
                 })
                 .collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// Counts the row lookups; every line's middle is its index.
+    #[derive(Default)]
+    struct Count {
+        row: Cell<usize>,
+        rows: Cell<usize>,
+    }
+
+    impl Measure for Count {
+        fn node(&self, _: &Node) -> Size {
+            Size::new(10, 10)
+        }
+        fn edge_label(&self, _: &Label) -> Option<Size> {
+            None
+        }
+        fn subgraph_title(&self, _: &Subgraph) -> Size {
+            Size::default()
+        }
+        fn note(&self, _: &Label) -> Size {
+            Size::default()
+        }
+        fn row(&self, _: &Node, row: usize) -> Option<i32> {
+            self.row.set(self.row.get() + 1);
+            i32::try_from(row).ok()
+        }
+        fn rows(&self, node: &Node) -> Option<Vec<i32>> {
+            self.rows.set(self.rows.get() + 1);
+            let n = node.sections.iter().map(Vec::len).sum::<usize>() + 1;
+            Some((0..n).filter_map(|r| i32::try_from(r).ok()).collect())
+        }
+    }
+
+    fn json_fan(items: usize) -> String {
+        let items: Vec<String> = (0..items).map(|i| format!("{{\"k{i}\": {i}}}")).collect();
+        format!("@startjson\n[{}]\n@endjson\n", items.join(", "))
+    }
+
+    /// A table with a nested value on each row anchors an edge on each row; its rows are
+    /// measured once, not once per edge.
+    #[test]
+    fn row_anchors_measure_each_node_once() {
+        let lowered = crate::diagram::lower(&json_fan(50));
+        let crate::diagram::Diagram::Graph(chart) = &lowered.diagram else {
+            panic!("not a graph");
+        };
+        let count = Count::default();
+        let graph = chart.layout_graph(&count).expect("layout graph");
+        let anchored = graph
+            .edges
+            .iter()
+            .filter(|e| e.anchors[0].is_some())
+            .count();
+        assert!(anchored >= 50, "{anchored}");
+        assert_eq!((count.rows.get(), count.row.get()), (1, 0));
+    }
+
+    #[test]
+    fn many_row_anchors_draw_quickly() {
+        let lowered = crate::diagram::lower(&json_fan(8_000));
+        let start = cpu_time::ThreadTime::now();
+        let svg = lowered.svg(&crate::Theme::default()).expect("svg");
+        assert!(svg.contains("k7999"));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
     }
 }

@@ -5,6 +5,7 @@
 //! `Item::Edge` by their place among every period's events. So do lists of items (WYSIWY-28),
 //! each item an `Item::Node` by index.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use gpui::{Context, Window};
@@ -22,6 +23,67 @@ use crate::viewer::Viewer;
 /// The label of a new timeline period, and of a new event (WYSIWY-27).
 const NEW_PERIOD: &str = "New period";
 const NEW_EVENT: &str = "New event";
+
+/// What a diagram drawn from `Document::other` holds, by item kind: enough to find any item's
+/// scene owner and to list every item without reading the document again.
+pub(crate) enum SceneItems<'a> {
+    /// A list of items (WYSIWY-28): nodes by index.
+    List { count: usize },
+    /// A timeline (WYSIWY-27): periods are nodes by index, events edges.
+    Timeline { periods: usize, events: usize },
+    /// A mindmap (WYSIWY-26): nodes by index.
+    Mindmap { nodes: usize },
+    /// A sequence diagram (WYSIWY-21): participants are nodes by id, messages edges.
+    Sequence {
+        participants: Vec<&'a str>,
+        ids: HashMap<&'a str, usize>,
+        messages: usize,
+    },
+}
+
+impl SceneItems<'_> {
+    /// The scene owner of `item`, while it exists.
+    pub(crate) fn owner(&self, item: &Item) -> Option<Owner> {
+        let index = |id: &str, n: usize| id.parse().ok().filter(|&i| i < n);
+        match (self, item) {
+            (Self::List { count: n }, Item::Node(id))
+            | (Self::Timeline { periods: n, .. }, Item::Node(id))
+            | (Self::Mindmap { nodes: n }, Item::Node(id)) => index(id, *n).map(Owner::Node),
+            (Self::Sequence { ids, .. }, Item::Node(id)) => {
+                ids.get(id.as_str()).copied().map(Owner::Node)
+            }
+            (Self::Timeline { events: n, .. }, Item::Edge(e))
+            | (Self::Sequence { messages: n, .. }, Item::Edge(e)) => {
+                (e < n).then_some(Owner::Edge(*e))
+            }
+            (Self::List { .. } | Self::Mindmap { .. }, Item::Edge(_)) => None,
+        }
+    }
+
+    /// The node items, in the order their scene owners number them.
+    pub(crate) fn nodes(&self) -> Vec<Item> {
+        match self {
+            Self::List { count: n }
+            | Self::Timeline { periods: n, .. }
+            | Self::Mindmap { nodes: n } => (0..*n).map(|i| Item::Node(i.to_string())).collect(),
+            Self::Sequence { participants, .. } => participants
+                .iter()
+                .map(|id| Item::Node((*id).to_owned()))
+                .collect(),
+        }
+    }
+
+    /// Every item: the nodes, then the edges.
+    pub(crate) fn all(&self) -> Vec<Item> {
+        let edges = match self {
+            Self::Timeline { events: n, .. } | Self::Sequence { messages: n, .. } => *n,
+            Self::List { .. } | Self::Mindmap { .. } => 0,
+        };
+        let mut items = self.nodes();
+        items.extend((0..edges).map(Item::Edge));
+        items
+    }
+}
 
 impl Viewer {
     /// Sets the arrow of the selected messages (WYSIWY-21).
@@ -65,11 +127,44 @@ impl Viewer {
 
     /// The timeline period `item` names, by index.
     fn timeline_period(&self, item: &Item) -> Option<usize> {
-        let (periods, _) = self.timeline_parts()?;
+        let periods = self.doc.timeline()?.periods().count();
         match item {
-            Item::Node(id) => id.parse().ok().filter(|&i| i < periods.len()),
+            Item::Node(id) => id.parse().ok().filter(|&i| i < periods),
             Item::Edge(_) => None,
         }
+    }
+
+    /// The items of a sequence diagram, a mindmap, a timeline, or a list of items, read once so
+    /// that looking up many items costs one pass over the document.
+    pub(crate) fn scene_items(&self) -> Option<SceneItems<'_>> {
+        if let Some(list) = self.doc.items() {
+            return Some(SceneItems::List {
+                count: list.count(&self.doc.source),
+            });
+        }
+        if let Some(t) = self.doc.timeline() {
+            return Some(SceneItems::Timeline {
+                periods: t.periods().count(),
+                events: t.periods().map(|(_, p)| p.events.len()).sum(),
+            });
+        }
+        if let Some(map) = self.doc.mindmap() {
+            return Some(SceneItems::Mindmap {
+                nodes: map.nodes.len(),
+            });
+        }
+        let seq = self.doc.sequence()?;
+        let participants: Vec<&str> = seq.participants.iter().map(|p| p.id.as_str()).collect();
+        let mut ids = HashMap::new();
+        for (i, id) in participants.iter().enumerate() {
+            // The first participant with an id.
+            ids.entry(*id).or_insert(i);
+        }
+        Some(SceneItems::Sequence {
+            participants,
+            ids,
+            messages: seq.messages().count(),
+        })
     }
 
     /// The list and index of the list item `item` names (WYSIWY-28).
@@ -111,33 +206,13 @@ impl Viewer {
         match owner {
             Owner::Node(i) => seq.participants.get(i).map(|p| Item::Node(p.id.clone())),
             Owner::Edge(n) => (n < seq.messages().count()).then_some(Item::Edge(n)),
-            Owner::Cluster(_) | Owner::Diagram => None,
+            _ => None,
         }
     }
 
     /// The scene owner of `item`, while it exists, on a sequence diagram.
     pub(crate) fn sequence_owner(&self, item: &Item) -> Option<Owner> {
-        if self.doc.items().is_some() {
-            return self.list_item(item).map(|(_, i)| Owner::Node(i));
-        }
-        if let Some((_, events)) = self.timeline_parts() {
-            return match item {
-                Item::Node(_) => self.timeline_period(item).map(Owner::Node),
-                Item::Edge(n) => (*n < events.len()).then_some(Owner::Edge(*n)),
-            };
-        }
-        if self.doc.mindmap().is_some() {
-            return self.mindmap_node(item).map(Owner::Node);
-        }
-        let seq = self.doc.sequence()?;
-        match item {
-            Item::Node(id) => seq
-                .participants
-                .iter()
-                .position(|p| p.id == *id)
-                .map(Owner::Node),
-            Item::Edge(n) => (*n < seq.messages().count()).then_some(Owner::Edge(*n)),
-        }
+        self.scene_items()?.owner(item)
     }
 
     /// The source of `item`, on a sequence diagram.

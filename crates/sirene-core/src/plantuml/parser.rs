@@ -16,6 +16,7 @@ pub(crate) fn parse(src: &str, kind: Kind) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser {
         base: Base::new(src),
         kind,
+        end: "@enduml".to_string(),
     };
     p.start(ROOT);
     p.document();
@@ -54,6 +55,7 @@ const KEYWORDS: &[&str] = &[
     "critical",
     "group",
     "end",
+    "endbox",
     "box",
     "hide",
     "show",
@@ -70,6 +72,8 @@ struct Parser<'a> {
     base: Base<'a>,
     /// The document's kind (PUML-1); every kind but sequence is read a line at a time.
     kind: Kind,
+    /// The `@end...` word that closes the `@start...` line read, `@enduml` before one is read.
+    end: String,
 }
 
 impl<'a> Deref for Parser<'a> {
@@ -97,6 +101,23 @@ fn keyword_in(s: &str, words: &[&'static str]) -> Option<&'static str> {
     words.iter().find(|k| k.eq_ignore_ascii_case(word)).copied()
 }
 
+/// `left header`, `right footer`, and the like at the start of `s`, as written: a position and
+/// `header` or `footer`, in any case.
+fn aligned_setting(s: &str) -> Option<&str> {
+    keyword_in(s, &["left", "right", "center"])?;
+    let first = word_len(s);
+    let rest = s[first..].trim_start();
+    let second = &rest[..word_len(rest)];
+    if !["header", "footer"]
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(second))
+    {
+        return None;
+    }
+    let end = s.len() - rest.len() + second.len();
+    Some(&s[..end])
+}
+
 /// The length of a participant name at the start of `s`: a `"..."` string on one line, or a
 /// run of characters other than whitespace and the arrow and statement punctuation.
 pub(crate) fn name_len(s: &str) -> usize {
@@ -106,6 +127,54 @@ pub(crate) fn name_len(s: &str) -> usize {
     }
     s.find(|c: char| c.is_whitespace() || "-<>:[]?+*!\"#\\/&,=".contains(c))
         .unwrap_or(s.len())
+}
+
+/// The length of a `{name}` anchor at the start of `s` with the space after it, or 0.
+fn anchor_len(s: &str) -> usize {
+    let Some(body) = s.strip_prefix('{') else {
+        return 0;
+    };
+    let n = word_len(body);
+    if n == 0 || !body[n..].starts_with('}') {
+        return 0;
+    }
+    n + 2 + crate::lines::ws_len(&body[n + 1..])
+}
+
+/// The length of a slant such as `(10)` at the start of `s`, or 0.
+fn slant_len(s: &str) -> usize {
+    let Some(body) = s.strip_prefix('(') else {
+        return 0;
+    };
+    let n = body.len() - body.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if n > 0 && body[n..].starts_with(')') {
+        n + 2
+    } else {
+        0
+    }
+}
+
+/// `s` without a slant at its end: `A (10)` is `A`, and `A(10)` a name.
+fn before_slant(s: &str) -> &str {
+    let Some(at) = s.rfind('(') else { return s };
+    let name = &s[..at];
+    let apart = name.ends_with(|c: char| c.is_whitespace() || c == '"');
+    if apart && slant_len(&s[at..]) == s.len() - at {
+        name.trim_end()
+    } else {
+        s
+    }
+}
+
+/// Whether all of `s` is `NAME as NAME`.
+fn aliased(s: &str) -> bool {
+    let first = name_len(s);
+    let rest = s[first..].trim_start();
+    let second = rest.get(2..).unwrap_or_default().trim_start();
+    first > 0
+        && keyword_in(rest, &["as"]).is_some()
+        && !second.is_empty()
+        && name_len(second) == second.len()
 }
 
 /// `s` lowercased with its runs of whitespace as one space, to match closers like `end note`.
@@ -247,8 +316,14 @@ impl Parser<'_> {
         let r = self.rest();
         let n = 1 + word_len(&r[1..]);
         let kw = &r[..n];
+        self.end = format!("@end{}", kw[6..].to_ascii_lowercase());
         if !super::supported(self.kind) && !kw.eq_ignore_ascii_case("@startuml") {
-            let message = format!("`{kw}` diagrams are not supported yet");
+            let message = match super::detect::similar_start(&kw[6..]) {
+                Some(word) => {
+                    format!("unknown diagram type `{kw}`; did you mean `@start{word}`?")
+                }
+                None => format!("`{kw}` diagrams are not supported yet"),
+            };
             let start = self.pos;
             self.start(HEADER);
             self.token(GRAPH_KW, n);
@@ -309,11 +384,11 @@ impl Parser<'_> {
         if self.at_eof() {
             if started {
                 let at = self.pos;
-                self.warn(
-                    at,
-                    at,
-                    "missing `@enduml`; the diagram runs to the end of the file",
+                let message = format!(
+                    "missing `{}`; the diagram runs to the end of the file",
+                    self.end
                 );
+                self.warn(at, at, message);
             }
             return true;
         }
@@ -450,10 +525,75 @@ impl Parser<'_> {
         true
     }
 
+    /// The `[[url]]` links here, with the space after each. They are not drawn.
+    fn links(&mut self) {
+        while self.rest().starts_with("[[") {
+            let r = self.rest();
+            let Some(end) = r[..crate::lines::line_len(r)].find("]]") else {
+                return;
+            };
+            self.token(LINK_TARGET, end + 2);
+            self.ws();
+        }
+    }
+
+    /// `as NAME` after the name at a message's end, as after a participant's.
+    fn alias(&mut self) {
+        if keyword_in(self.rest(), &["as"]).is_none() {
+            return;
+        }
+        self.token(AS_KW, 2);
+        self.ws();
+        if !self.name_token() {
+            self.fail("expected a name after `as`");
+        }
+        self.ws();
+    }
+
+    /// The slant of an arrow (`(10)`), which is not drawn.
+    fn slant(&mut self) {
+        let n = slant_len(self.rest());
+        self.token(META_BODY, n);
+        self.ws();
+    }
+
+    /// The `&` before a statement that goes beside the one before it (PSEQ-3), and the length
+    /// it takes with the space after it.
+    fn amp(&mut self) {
+        if self.rest().starts_with('&') {
+            self.token(AMP, 1);
+            self.ws();
+        }
+    }
+
+    fn amp_len(&self) -> usize {
+        let r = self.rest();
+        r.strip_prefix('&')
+            .map_or(0, |after| 1 + crate::lines::ws_len(after))
+    }
+
     fn statement(&mut self) {
         let r = self.rest();
         let line = &r[..crate::lines::line_len(r)];
-        if r.starts_with('!') {
+        if r.starts_with('&') {
+            let r = &r[self.amp_len()..];
+            let line = &r[..crate::lines::line_len(r)];
+            if let Some(kw) = keyword_in(r, &["note", "hnote", "rnote"]) {
+                self.note(kw.len());
+            } else if let Some(kw) = keyword_in(r, KEYWORDS)
+                && find_arrow(line).is_none()
+            {
+                self.keyword_stmt(kw);
+            } else {
+                self.message();
+            }
+        } else if let Some(rest) = line.strip_prefix('/')
+            && let Some(kw) = keyword_in(rest.trim_start(), &["note", "hnote", "rnote"])
+        {
+            self.note(kw.len());
+        } else if anchor_len(r) > 0 && line[anchor_len(r)..].starts_with("<->") {
+            self.duration();
+        } else if r.starts_with('!') {
             self.directive();
         } else if line.starts_with("==") {
             self.bracketed("=", "==");
@@ -473,7 +613,9 @@ impl Parser<'_> {
             self.reference();
         } else if keyword_in(r, &["title"]).is_some() {
             self.title();
-        } else if let Some(kw) = keyword_in(r, &["legend", "header", "footer", "skinparam"]) {
+        } else if let Some(kw) = keyword_in(r, &["legend", "header", "footer", "skinparam"])
+            .or_else(|| aligned_setting(r))
+        {
             self.setting(kw);
         } else if line
             .get(..7)
@@ -484,15 +626,51 @@ impl Parser<'_> {
             && find_arrow(line).is_none()
         {
             self.keyword_stmt(kw);
+        } else if super::lines::url_of(line).is_some() {
+            self.url();
         } else {
             self.message();
         }
+    }
+
+    /// `url of NAME is [[url]]`, which is not drawn.
+    fn url(&mut self) {
+        self.start(SEQ_STMT);
+        let n = word_len(self.rest());
+        self.token(SEQ_KW, n);
+        self.ws();
+        if let Some(kw) = keyword_in(self.rest(), &["of", "for"]) {
+            self.token(SEQ_KW, kw.len());
+            self.ws();
+        }
+        if !self.name_token() {
+            self.fail("expected a participant name");
+        }
+        self.ws();
+        if keyword_in(self.rest(), &["is"]).is_some() {
+            self.token(SEQ_KW, 2);
+            self.ws();
+        }
+        self.links();
+        self.eol();
+        self.finish();
     }
 
     /// `!include file`, `!define`, `!theme`, and the other preprocessor lines, kept whole.
     fn directive(&mut self) {
         self.start(SEQ_STMT);
         let n = 1 + word_len(&self.rest()[1..]);
+        self.token(SEQ_KW, n);
+        self.ws();
+        self.rest_of_line(TEXT);
+        self.finish();
+    }
+
+    /// `{start} <-> {end} : text`, the time between two anchors, kept for the lowering to report.
+    fn duration(&mut self) {
+        self.start(SEQ_STMT);
+        let n = anchor_len(self.rest());
+        let n = crate::lines::trim_end_len(self.rest(), n);
         self.token(SEQ_KW, n);
         self.ws();
         self.rest_of_line(TEXT);
@@ -565,7 +743,8 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `[create] KIND NAME [as NAME] [<<stereotype>>] [#color] [order N]`, or `create NAME`.
+    /// `[create] KIND NAME [as NAME] [<<stereotype>>] [#color] [order N] [[[url]]]`, or `create
+    /// NAME`. A `[` at the end of the line starts the lines of its label, up to `]`.
     fn participant(&mut self) {
         self.start(PARTICIPANT_STMT);
         if keyword_in(self.rest(), &["create"]).is_some() {
@@ -614,6 +793,13 @@ impl Parser<'_> {
                     break;
                 }
                 self.token(NUMBER, n);
+            } else if r.starts_with("[[") && r[..crate::lines::line_len(r)].contains("]]") {
+                self.links();
+            } else if r[..crate::lines::line_len(r)].trim_end() == "[" {
+                self.token(L_BRACKET, 1);
+                self.ws();
+                self.body(&["]"], "[");
+                break;
             } else {
                 self.fail("expected the end of the line");
                 break;
@@ -646,6 +832,12 @@ impl Parser<'_> {
     /// `#color`, then `: text` or lines up to `end note`.
     fn note(&mut self, kw: usize) {
         self.start(NOTE_STMT);
+        // `/ note` goes beside the note before it, as `& note` does.
+        if self.rest().starts_with('/') {
+            self.token(AMP, 1);
+            self.ws();
+        }
+        self.amp();
         self.token(NOTE_KW, kw);
         self.ws();
         let side = keyword_in(self.rest(), &["left", "right", "over", "across"]);
@@ -676,6 +868,7 @@ impl Parser<'_> {
             _ => {}
         }
         self.ws();
+        self.links();
         let r = self.rest();
         if r.starts_with('#') {
             let n = r
@@ -683,6 +876,7 @@ impl Parser<'_> {
                 .unwrap_or(r.len());
             self.token(STYLE_TEXT, n);
             self.ws();
+            self.links();
         }
         self.text_or_body(
             &[
@@ -711,6 +905,7 @@ impl Parser<'_> {
             return;
         }
         self.ws();
+        self.links();
         self.text_or_body(&["end ref", "endref"], "ref");
         self.finish();
     }
@@ -732,10 +927,14 @@ impl Parser<'_> {
     /// The lines after this one up to one of `closers` (lowercase, words separated by one
     /// space), each a `TEXT`, and the closer an `END_KW`.
     fn body(&mut self, closers: &[&str], what: &str) {
+        let before = &self.src[..self.pos];
+        let line = before.rfind('\n').map_or(0, |i| i + 1);
+        let opener = line + crate::lines::ws_len(&before[line..])..before.trim_end().len();
+        let message = format!("unclosed `{what}`: expected `{}`", closers[0]);
         loop {
             let nl = crate::lines::newline_len(self.rest());
             if nl == 0 {
-                self.unclosed(format!("unclosed `{what}`: expected `{}`", closers[0]));
+                self.unclosed(opener, message);
                 return;
             }
             self.token(NEWLINE, nl);
@@ -743,7 +942,7 @@ impl Parser<'_> {
             let r = self.rest();
             let len = crate::lines::trim_end_len(r, crate::lines::line_len(r));
             if self.end_len().is_some() {
-                self.unclosed(format!("unclosed `{what}`: expected `{}`", closers[0]));
+                self.unclosed(opener, message);
                 return;
             }
             if closers.contains(&squeeze(&r[..len]).as_str()) {
@@ -782,9 +981,23 @@ impl Parser<'_> {
         self.ws();
         let r = self.rest();
         let line = crate::lines::trim_end_len(r, crate::lines::line_len(r));
+        // `left header` is a header with a position.
+        let base = kw
+            .split_whitespace()
+            .next_back()
+            .unwrap_or(kw)
+            .to_ascii_lowercase();
+        let kw = base.as_str();
         let block = match kw {
-            "legend" => true,
-            "header" | "footer" => line == 0,
+            // `legend text` is one line; positions alone open the block.
+            "legend" => r[..line].split_whitespace().all(|w| {
+                ["left", "right", "center", "top", "bottom"]
+                    .contains(&w.to_ascii_lowercase().as_str())
+            }),
+            // `header right` opens a block like `header` does.
+            "header" | "footer" => r[..line]
+                .split_whitespace()
+                .all(|w| ["left", "right", "center"].contains(&w.to_ascii_lowercase().as_str())),
             _ => r[..line].ends_with('{'),
         };
         self.rest_of_line(TEXT);
@@ -818,6 +1031,7 @@ impl Parser<'_> {
     /// Any other keyword statement: its keyword, then a participant name or text.
     fn keyword_stmt(&mut self, kw: &str) {
         self.start(SEQ_STMT);
+        self.amp();
         self.token(SEQ_KW, kw.len());
         self.ws();
         match kw {
@@ -841,26 +1055,41 @@ impl Parser<'_> {
                 }
                 self.eol();
             }
+            "endbox" => self.eol(),
             _ => self.rest_of_line(TEXT),
         }
         self.finish();
     }
 
-    /// `FROM ARROW TO [MODIFIERS] [: TEXT]`, where an end may be `[`, `]`, or `?`. Consumes
-    /// nothing when the line has no arrow.
+    /// `[&] [{ANCHOR}] FROM ARROW TO [[[URL]]] [MODIFIERS] [#COLOR] [: TEXT]`, where an end may be
+    /// `[`, `]`, `?`, or `NAME as NAME`, and the arrow may have a slant beside it. Consumes nothing
+    /// when the line has no arrow.
     fn message(&mut self) {
-        let r = self.rest();
+        let r = &self.rest()[self.amp_len()..];
+        let anchor = anchor_len(r);
+        let r = &r[anchor..];
         let line = &r[..crate::lines::line_len(r)];
         let Some((at, len)) = find_arrow(line) else {
             return;
         };
         self.start(MESSAGE_STMT);
-        let from = &line[..crate::lines::trim_end_len(line, at)];
+        self.amp();
+        if anchor > 0 {
+            let n = crate::lines::trim_end_len(self.rest(), anchor);
+            self.token(META_BODY, n);
+            self.ws();
+        }
+        let from = before_slant(&line[..crate::lines::trim_end_len(line, at)]);
         match from {
             "[" => self.token(L_BRACKET, 1),
             "?" => self.token(IDENT, 1),
             _ if !from.is_empty() && name_len(from) == from.len() => {
                 self.name_token_len(from.len())
+            }
+            _ if aliased(from) => {
+                self.name_token();
+                self.ws();
+                self.alias();
             }
             _ => {
                 self.fail("expected a participant before the arrow");
@@ -869,8 +1098,10 @@ impl Parser<'_> {
             }
         }
         self.ws();
+        self.slant();
         self.token(ARROW, len);
         self.ws();
+        self.slant();
         let r = self.rest();
         if r.starts_with(']') {
             self.token(R_BRACKET, 1);
@@ -880,8 +1111,12 @@ impl Parser<'_> {
             self.fail("expected a participant after the arrow");
             self.finish();
             return;
+        } else {
+            self.ws();
+            self.alias();
         }
         self.ws();
+        self.links();
         let r = self.rest();
         let n = r.len() - r.trim_start_matches(['+', '-', '*', '!']).len();
         self.token(ACTIVATION, n);
@@ -894,6 +1129,7 @@ impl Parser<'_> {
             self.token(STYLE_TEXT, n);
             self.ws();
         }
+        self.links();
         if self.rest().starts_with(':') {
             self.token(COLON, 1);
             self.ws();
@@ -997,7 +1233,7 @@ mod tests {
     #[test]
     fn repeated_style_openers_are_linear() {
         let line = format!("A -{}", "[-".repeat(20_000));
-        let t = std::time::Instant::now();
+        let t = cpu_time::ThreadTime::now();
         assert_eq!(find_arrow(&line), None);
         assert!(t.elapsed().as_secs() < 2);
     }
@@ -1022,9 +1258,17 @@ mod tests {
             ["only the first diagram in a file is drawn"]
         );
         assert_eq!(
-            tree("@startsalt\n{}\n@endsalt\n").1,
-            ["`@startsalt` diagrams are not supported yet"]
+            tree("@startsdl\n@endsdl\n").1,
+            ["`@startsdl` diagrams are not supported yet"]
         );
+        for (wrong, right) in [("um", "uml"), ("umll", "uml"), ("Mindmpa", "mindmap")] {
+            assert_eq!(
+                tree(&format!("@start{wrong}\nA -> B\n@enduml\n")).1,
+                [format!(
+                    "unknown diagram type `@start{wrong}`; did you mean `@start{right}`?"
+                )]
+            );
+        }
         // Line-read kinds hold one statement per line and end at any `@end...` line.
         let (t, d) = tree("@startuml\nstart\n:a;\n@enduml\n");
         assert!(d.is_empty(), "{d:?}");
@@ -1060,6 +1304,43 @@ mod tests {
     }
 
     #[test]
+    fn guide_forms() {
+        for body in [
+            "participant A [[https://a.b/c]]",
+            "participant A as \"x\" #red [[https://a.b/c the page]] order 2",
+            "participant A [\n  =Title\n  ----\n\n  \"\"small\"\"\n]",
+            "A -> B [[https://a.b/c]] : x",
+            "A -> B ++ #red [[https://a.b/c]] : x",
+            "note left [[https://a.b/c]] : x",
+            "note over A, B [[https://a.b/c]] #red\nx\nend note",
+            "ref over A, B [[https://a.b/c]] : x",
+            "url of A is [[https://a.b/c]]",
+            "url for \"A b\" [[https://a.b/c the page]]",
+            "note over A : x\n/ note over B : y\n/note over C : z",
+            "\"A b()\" -> \"Long name\" as L : x",
+            "\"Long name\" as L -> A",
+            "L as \"Long name\" -> A",
+            "{start} A -> B : x\n& {end} B -> A\n{start} <-> {end} : some time",
+            "A ->(10) B : x\nA(1) (10)<- B : x\n\"A\"(10)<- B",
+        ] {
+            let (_, d) = tree(&doc(body));
+            assert!(d.is_empty(), "{body}: {d:?}");
+        }
+        assert_eq!(before_slant("A (10)"), "A");
+        for name in ["A(10)", "A ()", "A (x)", "(10)", "A"] {
+            assert_eq!(before_slant(name), name);
+        }
+        assert_eq!(anchor_len("{a_1}  A"), 7);
+        for text in ["{}", "{a b}", "{a", "a}"] {
+            assert_eq!(anchor_len(text), 0);
+        }
+        let e = |s: &str| tree(&doc(s)).1;
+        assert_eq!(e("A -> B as"), ["expected a name after `as`"]);
+        assert_eq!(e("participant A [\nx"), ["unclosed `[`: expected `]`"]);
+        assert_eq!(e("participant A [["), ["expected the end of the line"]);
+    }
+
+    #[test]
     fn style_blocks() {
         let src = doc(
             "<style>\nparticipant {\n  BackgroundColor red\n}\n</Style>\nA -> B\n\
@@ -1068,8 +1349,8 @@ mod tests {
         let (_, d) = tree(&src);
         assert!(d.is_empty(), "{d:?}");
         let (_, d) = super::super::parse(&src).lower();
-        let d: Vec<_> = d.iter().map(|d| d.message.as_str()).collect();
-        assert_eq!(d, ["`<style>` is not drawn yet; ignoring it"; 2]);
+        // The participant's color is read (PSKIN-1).
+        assert!(d.is_empty(), "{d:?}");
         assert_eq!(
             tree(&doc("<style>\nx")).1,
             ["unclosed `<style>`: expected `</style>`"]

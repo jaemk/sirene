@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use sirene_core::diagram::{self, Diagram, Kind, Lang};
 use sirene_core::flowchart::Flowchart;
 use sirene_core::items::Items;
-use sirene_core::markdown::{Block, append_block, is_markdown, mermaid_blocks};
+use sirene_core::markdown::{Block, append_block, diagram_blocks, is_markdown};
 use sirene_core::mindmap::Mindmap;
-use sirene_core::scene::{Scene, TextMetrics, Theme};
+use sirene_core::scene::{Accessible, Scene, TextMetrics, Theme};
 use sirene_core::sequence::Sequence;
 use sirene_core::theme::ThemeConfig;
 use sirene_core::timeline::Timeline;
@@ -29,7 +29,7 @@ pub const STATE_EDITS: &str =
     "state diagrams take only adding, renaming, connecting, and deleting states and transitions";
 
 /// Why a class diagram refuses the other drawing edits (WYSIWY-23).
-pub const CLASS_EDITS: &str = "class diagrams take only adding, renaming, connecting, and deleting classes and relations, and setting relation kinds";
+pub const CLASS_EDITS: &str = "class diagrams take only adding, renaming, connecting, and deleting classes and relations, setting relation kinds, and adding and removing members";
 
 /// Why an ER diagram refuses the other drawing edits (WYSIWY-24).
 pub const ER_EDITS: &str = "ER diagrams take only adding, renaming, connecting, and deleting entities and relationships, and setting cardinalities";
@@ -78,14 +78,10 @@ pub struct Problem {
 
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let severity = match self.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
         write!(
             f,
-            "{}:{}: {severity}: {}",
-            self.line, self.column, self.message
+            "{}:{}: {}: {}",
+            self.line, self.column, self.severity, self.message
         )
     }
 }
@@ -146,6 +142,8 @@ pub struct Document {
     /// The diagram's own theme settings: Mermaid's frontmatter and directives, or DOT's
     /// `bgcolor`.
     pub theme: ThemeConfig,
+    /// The diagram's `accTitle` and `accDescr`, for its SVG export (DISPLA-15).
+    accessible: Accessible,
     /// Why the file could not be read, when it could not.
     pub read_error: Option<Error>,
     /// Why the last save failed, until the next save or reload.
@@ -154,6 +152,11 @@ pub struct Document {
     pub disk_changed: bool,
     /// The file's metadata when it was last read, for `poll` to skip reading an unchanged file.
     stamp: Option<Stamp>,
+    /// The file is a binary package (a Visio `.vsdx`): drawn read-only from its bytes, with its
+    /// pages shown like a Markdown file's blocks, and never saved (VISIO-12).
+    package: bool,
+    /// A hash of the package's bytes, so `poll` can tell a rewrite of the same bytes.
+    fingerprint: u64,
 }
 
 /// A file's size, modification time, and identity, taken just before reading it, and when.
@@ -186,19 +189,24 @@ impl Stamp {
         })
     }
 
-    /// Whether `now` describes the same file contents as this stamp, and this stamp was taken
-    /// long enough after the file's modification time to tell.
+    /// Whether `now` describes the same file contents as this stamp: the metadata matches, and
+    /// either this stamp was taken long enough after the file's modification time to tell, or
+    /// the modification time is still far enough in the future that no write since this stamp
+    /// can have landed on it.
     fn holds(&self, now: &Stamp) -> bool {
         #[cfg(unix)]
         let same = self.identity == now.identity;
         #[cfg(not(unix))]
         let same = true;
-        same && self.len == now.len
-            && self.modified == now.modified
-            && self
-                .modified
-                .checked_add(RACY)
-                .is_some_and(|settled| settled <= self.taken)
+        let settled = self
+            .modified
+            .checked_add(RACY)
+            .is_some_and(|settled| settled <= self.taken);
+        let future = now
+            .taken
+            .checked_add(RACY)
+            .is_some_and(|soon| soon < self.modified);
+        same && self.len == now.len && self.modified == now.modified && (settled || future)
     }
 }
 
@@ -215,7 +223,7 @@ impl Document {
             .as_deref()
             .filter(|p| is_markdown(p))
             .map(|_| Markdown {
-                blocks: mermaid_blocks(&source),
+                blocks: diagram_blocks(&source),
                 text: source.clone(),
                 block: 0,
                 appended: None,
@@ -227,7 +235,7 @@ impl Document {
                 .map_or_else(Default::default, |b| (b.code.clone(), Some(b.lang))),
             None => (source.clone(), path.as_deref().and_then(Lang::of_path)),
         };
-        let (chart, other, problems, theme) = parse(&code, lang);
+        let (chart, other, problems, theme, accessible) = parse(&code, lang);
         Self {
             path,
             saved: source,
@@ -237,10 +245,13 @@ impl Document {
             other,
             problems,
             theme,
+            accessible,
             read_error: None,
             write_error: None,
             disk_changed: false,
             stamp: None,
+            package: false,
+            fingerprint: 0,
         }
     }
 
@@ -255,6 +266,9 @@ impl Document {
 
     /// Why drawing edits are off for this diagram's type, when they are (LANGS-5).
     pub fn read_only(&self) -> Option<&'static str> {
+        if self.package {
+            return Some(PACKAGE_READ_ONLY);
+        }
         let kind = Kind::of_lang(&self.source, self.lang());
         // Lists of items (WYSIWY-28).
         if let Some(list) = Items::of(kind) {
@@ -301,10 +315,13 @@ impl Document {
             }
             Kind::Agentflow => Some("drawing edits are not supported for agentflow diagrams yet"),
             Kind::ZenUml => Some("drawing edits are not supported for ZenUML diagrams yet"),
+            Kind::Latex => Some("a formula has nothing to edit in the drawing"),
+            Kind::Visio => Some("a Visio drawing is read-only"),
             Kind::Dot => Some(DOT_EDITS),
             Kind::PlantUml if plantuml::edit::editable(&self.source) => Some(PLANTUML_EDITS),
             Kind::PlantUml => Some("drawing edits are not supported for PlantUML yet"),
             Kind::Requirement => Some(REQUIREMENT_EDITS),
+            _ => Some("drawing edits are not supported for this diagram type yet"),
         }
     }
 
@@ -383,11 +400,13 @@ impl Document {
     }
 
     /// Whether the document holds a Mermaid state diagram (WYSIWY-22).
+    #[cfg(test)]
     pub fn is_state(&self) -> bool {
         self.graph() == Some(Graph::State)
     }
 
     /// Whether the document holds a Mermaid class diagram (WYSIWY-23).
+    #[cfg(test)]
     pub fn is_class(&self) -> bool {
         self.graph() == Some(Graph::Class)
     }
@@ -402,10 +421,12 @@ impl Document {
     pub fn scene(&self, metrics: &impl TextMetrics, theme: &Theme) -> Result<Scene> {
         // The diagram's own theme settings win over the app's (MTHEME-1).
         let theme = &self.theme.apply(theme);
-        match &self.other {
+        let mut scene = match &self.other {
             Some(d) => d.scene(metrics, theme),
             None => sirene_core::scene::flowchart(&self.chart, metrics, theme),
-        }
+        }?;
+        scene.accessible = self.accessible.clone();
+        Ok(scene)
     }
 
     /// The text a save writes: the diagram's, or the whole Markdown file's.
@@ -418,6 +439,20 @@ impl Document {
 
     /// Shows diagram block `i` of a Markdown file. Returns whether the shown block changed.
     pub fn show_block(&mut self, i: usize) -> bool {
+        if self.package {
+            // The pages of a Visio drawing.
+            let Some(Diagram::Visio(v)) = &self.other else {
+                return false;
+            };
+            if i == v.page() {
+                return false;
+            }
+            let Some(next) = v.with_page(i) else {
+                return false;
+            };
+            self.other = Some(Diagram::Visio(next));
+            return true;
+        }
         let Some(md) = &mut self.markdown else {
             return false;
         };
@@ -429,13 +464,26 @@ impl Document {
         }
         md.block = i;
         self.source = block.code.clone();
-        (self.chart, self.other, self.problems, self.theme) = parse(&self.source, Some(block.lang));
+        (
+            self.chart,
+            self.other,
+            self.problems,
+            self.theme,
+            self.accessible,
+        ) = parse(&self.source, Some(block.lang));
         true
     }
 
     /// For a Markdown file: the shown block (from 1), the number of blocks, and the shown
     /// block's first line in the file.
     pub fn block_info(&self) -> Option<(usize, usize, usize)> {
+        if self.package {
+            // For a Visio drawing: the page shown (from 1) and the page count; line 0.
+            return match &self.other {
+                Some(Diagram::Visio(v)) => Some((v.page() + 1, v.page_count(), 0)),
+                _ => None,
+            };
+        }
         let md = self.markdown.as_ref()?;
         let block = md.blocks.get(md.block)?;
         Some((md.block + 1, md.blocks.len(), block.line))
@@ -460,12 +508,55 @@ impl Document {
     fn read(path: &Path) -> Self {
         // Taken first, so a change during the read moves the stamp the next poll sees.
         let stamp = Stamp::of(path);
+        if is_package(path) {
+            return Self::read_package(path, stamp, Self::read_bytes(path));
+        }
         let (text, error) = Self::read_text(path);
         Self {
             read_error: error,
             stamp,
             ..Self::from_source(Some(path.to_owned()), text)
         }
+    }
+
+    /// The bytes of a package file, with an error naming it.
+    fn read_bytes(path: &Path) -> Result<Vec<u8>> {
+        let context = || format!("cannot read {}", path.display());
+        std::fs::File::open(path)
+            .map_err(|e| Error::with_source(context(), e))
+            .and_then(|f| sirene_core::source::read_bytes(f).map_err(|e| e.context(context())))
+    }
+
+    /// A Visio `.vsdx` file's `bytes` drawn read-only; a file that could not be read gives an
+    /// empty document that records the error.
+    fn read_package(path: &Path, stamp: Option<Stamp>, bytes: Result<Vec<u8>>) -> Self {
+        let mut doc = Self::from_source(Some(path.to_owned()), String::new());
+        doc.package = true;
+        doc.stamp = stamp;
+        match bytes {
+            Ok(bytes) => {
+                doc.fingerprint = fingerprint(&bytes);
+                let lowered = diagram::lower_bytes(&bytes, Some(Lang::Visio));
+                let lines = sirene_core::diagnostic::LineIndex::new("");
+                doc.problems = lowered
+                    .diagnostics
+                    .iter()
+                    .map(|d| {
+                        let (line, column) = lines.line_col(d);
+                        Problem {
+                            range: d.range.into(),
+                            line,
+                            column,
+                            severity: d.severity,
+                            message: d.message.clone(),
+                        }
+                    })
+                    .collect();
+                doc.other = Some(lowered.diagram);
+            }
+            Err(e) => doc.read_error = Some(e),
+        }
+        doc
     }
 
     /// The file's text, or an empty text and the read error. A file over
@@ -479,7 +570,7 @@ impl Document {
 
     /// Replaces the text and re-parses it, returning whether it changed.
     pub fn set_source(&mut self, source: String) -> bool {
-        if source == self.source {
+        if self.package || source == self.source {
             return false;
         }
         if let Some(md) = &mut self.markdown {
@@ -494,11 +585,17 @@ impl Document {
                     text
                 }
             };
-            md.blocks = mermaid_blocks(&md.text);
+            md.blocks = diagram_blocks(&md.text);
             md.block = md.block.min(md.blocks.len().saturating_sub(1));
         }
         // Parsed after the block is placed, so a changed info string changes the language.
-        (self.chart, self.other, self.problems, self.theme) = parse(&source, self.lang());
+        (
+            self.chart,
+            self.other,
+            self.problems,
+            self.theme,
+            self.accessible,
+        ) = parse(&source, self.lang());
         self.source = source;
         true
     }
@@ -517,24 +614,45 @@ impl Document {
         // This runs every 500ms: skip reading a file whose metadata has not moved, and compare
         // the text before parsing it.
         let stamp = Stamp::of(path);
+        // After a conflict, the disk text is read again once the edits are undone, to take it.
+        let undone = self.disk_changed && !self.is_edited();
         if let (Some(old), Some(new)) = (&self.stamp, &stamp)
             && old.holds(new)
+            && !undone
         {
             return Disk::Unchanged;
+        }
+        if self.package {
+            // Nothing is edited, so changed bytes are always taken. The bytes are compared
+            // before they are lowered.
+            let bytes = Self::read_bytes(path);
+            let same = match &bytes {
+                Ok(bytes) => self.read_error.is_none() && fingerprint(bytes) == self.fingerprint,
+                Err(e) => self.read_error.as_ref().map(Error::report) == Some(e.report()),
+            };
+            if same {
+                self.stamp = stamp;
+                return Disk::Unchanged;
+            }
+            let next = Self::read_package(&path.clone(), stamp, bytes);
+            self.replace(next);
+            return Disk::Reloaded;
         }
         let (text, error) = Self::read_text(path);
         if text == self.saved
             && error.as_ref().map(Error::report) == self.read_error.as_ref().map(Error::report)
         {
+            // The file is back to the saved text: no conflict remains.
             self.stamp = stamp;
+            self.disk_changed = false;
             return Disk::Unchanged;
         }
-        let next = Self {
-            read_error: error,
-            stamp: stamp.clone(),
-            ..Self::from_source(Some(path.clone()), text)
-        };
         if !self.is_edited() {
+            let next = Self {
+                read_error: error,
+                stamp,
+                ..Self::from_source(Some(path.clone()), text)
+            };
             log::debug!(
                 "{} changed on disk; took the new text ({} bytes){}",
                 path.display(),
@@ -546,8 +664,9 @@ impl Document {
             self.replace(next);
             return Disk::Reloaded;
         }
-        // The stamp stays, so each poll reads again and takes the disk text once the edits are
-        // undone.
+        // The text seen on disk is recorded, so later polls read the file only when it moves
+        // again (or the edits are undone).
+        self.stamp = stamp;
         if self.disk_changed {
             return Disk::Unchanged;
         }
@@ -581,6 +700,9 @@ impl Document {
     /// Returns the disk state requiring confirmation when saving to this path. This never
     /// reloads the document. Confirmations apply only to the exact observed disk state.
     pub fn save_conflict(&self, path: &Path) -> Option<SaveConflict> {
+        if self.package {
+            return None;
+        }
         let original = self.path.as_deref()?;
         if !same_path(original, path) {
             return None;
@@ -631,12 +753,18 @@ impl Document {
 
     /// Writes the text to the file through a temporary file in the same directory
     /// (WYSIWY-4). On failure the document stays edited and records the error.
+    #[cfg(test)]
     pub fn save(&mut self) -> Result<()> {
         self.save_confirmed(None)
     }
 
     /// Saves after approving the exact disk state returned by `save_conflict`.
     pub fn save_confirmed(&mut self, approved: Option<&SaveConflict>) -> Result<()> {
+        if self.package {
+            let e = Error::new(PACKAGE_READ_ONLY);
+            self.write_error = Some(e.clone());
+            return Err(e);
+        }
         if let Some(path) = &self.path
             && let Err(e) = self.ensure_save_allowed(path, approved)
         {
@@ -671,6 +799,7 @@ impl Document {
     /// Saves to `path`, which the document then shows. Saving a diagram as Markdown writes it in
     /// a block named for its language; saving a Markdown file's block as a diagram writes the
     /// block alone. On failure the document keeps its file and records the error.
+    #[cfg(test)]
     pub fn save_as(&mut self, path: PathBuf) -> Result<()> {
         self.save_as_confirmed(path, None)
     }
@@ -681,6 +810,11 @@ impl Document {
         path: PathBuf,
         approved: Option<&SaveConflict>,
     ) -> Result<()> {
+        if self.package {
+            let e = Error::new(PACKAGE_READ_ONLY);
+            self.write_error = Some(e.clone());
+            return Err(e);
+        }
         if let Err(e) = self.ensure_save_allowed(&path, approved) {
             self.write_error = Some(e.clone());
             return Err(e);
@@ -691,7 +825,7 @@ impl Document {
                 let info = fence_info(&self.source, self.lang());
                 let text = append_block("", info, &self.source);
                 Some(Markdown {
-                    blocks: mermaid_blocks(&text),
+                    blocks: diagram_blocks(&text),
                     text,
                     block: 0,
                     appended: None,
@@ -710,8 +844,13 @@ impl Document {
             Ok(()) => {
                 // The new file's extension may read the diagram as another language.
                 if next.lang() != lang {
-                    (next.chart, next.other, next.problems, next.theme) =
-                        parse(&next.source, next.lang());
+                    (
+                        next.chart,
+                        next.other,
+                        next.problems,
+                        next.theme,
+                        next.accessible,
+                    ) = parse(&next.source, next.lang());
                 }
                 *self = next;
             }
@@ -758,26 +897,50 @@ impl Document {
         if let Some(e) = &self.read_error {
             return e.report();
         }
-        if self
-            .markdown
-            .as_ref()
-            .is_some_and(|md| md.blocks.is_empty())
-        {
+        if self.has_no_blocks() {
             return format!(
                 "{} has no diagram blocks; editing adds one at the end",
                 self.name()
             );
         }
-        let first = self
-            .problems
-            .iter()
-            .find(|p| p.severity == Severity::Error)
-            .or(self.problems.first());
-        match first {
+        match self.status_problem() {
             None => self.title(),
             Some(p) if self.problems.len() == 1 => p.to_string(),
             Some(p) => format!("{p} (+{} more)", self.problems.len() - 1),
         }
+    }
+
+    /// The problem `status` shows, when it shows one: the first error, else the first warning.
+    pub fn status_problem(&self) -> Option<&Problem> {
+        if self.write_error.is_some()
+            || self.disk_changed
+            || self.read_error.is_some()
+            || self.has_no_blocks()
+        {
+            return None;
+        }
+        self.problems
+            .iter()
+            .find(|p| p.severity == Severity::Error)
+            .or(self.problems.first())
+    }
+
+    /// Whether this is a Markdown file without diagram blocks.
+    fn has_no_blocks(&self) -> bool {
+        self.markdown
+            .as_ref()
+            .is_some_and(|md| md.blocks.is_empty())
+    }
+
+    /// Whether the document is a binary package (a Visio drawing), whose source pane is
+    /// read-only (VISIO-12).
+    pub fn is_package(&self) -> bool {
+        self.package
+    }
+
+    /// Whether the diagram's nodes take shapes, as a Mermaid flowchart's do (WYSIWY-15).
+    pub fn takes_shapes(&self) -> bool {
+        !self.package && Kind::of_lang(&self.source, self.lang()) == Kind::Flowchart
     }
 }
 
@@ -798,6 +961,36 @@ pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     false
 }
 
+/// Why a Visio drawing cannot be edited or saved.
+const PACKAGE_READ_ONLY: &str = "a Visio drawing is read-only";
+
+/// Whether `path` is read as a Visio package: a `.vsdx`, or a file whose name is not another
+/// language's and whose bytes start with the ZIP magic (VISIO-12).
+fn is_package(path: &Path) -> bool {
+    match Lang::of_path(path) {
+        Some(lang) => lang == Lang::Visio,
+        None => !is_markdown(path) && starts_with_zip_magic(path),
+    }
+}
+
+/// Whether the file at `path` starts with `PK\x03\x04`. A file that cannot be read does not.
+fn starts_with_zip_magic(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(4);
+    std::fs::File::open(path)
+        .and_then(|f| f.take(4).read_to_end(&mut head))
+        .is_ok_and(|_| head == b"PK\x03\x04")
+}
+
+/// A hash of a package's bytes, so `poll` can tell a rewrite of the same bytes without lowering
+/// them.
+fn fingerprint(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
 /// The info string of a Markdown block holding `source`, read as `lang` when given: `dot`,
 /// `plantuml`, or `mermaid` (MARKDO-1).
 fn fence_info(source: &str, lang: Option<Lang>) -> &'static str {
@@ -813,7 +1006,13 @@ fn fence_info(source: &str, lang: Option<Lang>) -> &'static str {
 fn parse(
     source: &str,
     lang: Option<Lang>,
-) -> (Flowchart, Option<Diagram>, Vec<Problem>, ThemeConfig) {
+) -> (
+    Flowchart,
+    Option<Diagram>,
+    Vec<Problem>,
+    ThemeConfig,
+    Accessible,
+) {
     let lowered = diagram::lower_as(source, lang);
     let lines = sirene_core::diagnostic::LineIndex::new(source);
     let problems = lowered
@@ -830,10 +1029,11 @@ fn parse(
             }
         })
         .collect();
-    match lowered.diagram {
-        Diagram::Graph(chart) => (chart, None, problems, lowered.theme),
-        other => (Flowchart::default(), Some(other), problems, lowered.theme),
-    }
+    let (chart, other) = match lowered.diagram {
+        Diagram::Graph(chart) => (chart, None),
+        other => (Flowchart::default(), Some(other)),
+    };
+    (chart, other, problems, lowered.theme, lowered.accessible)
 }
 
 /// Writes `text` to a temporary file beside `path`, then renames it over `path`. A symlink is
@@ -938,29 +1138,95 @@ fn write_in_place(path: &Path, text: &[u8]) -> std::io::Result<()> {
 
 /// A visible failure placeholder used only at the viewer's reporting boundary.
 pub(crate) fn error_scene(error: &Error, theme: &Theme) -> Scene {
-    use sirene_core::scene::{Element, Owner, Primitive, Pt, TextStyle};
+    use sirene_core::scene::{Element, Owner, Primitive, Pt};
     let text = error.report();
     let width = (text.chars().count() as f32 * theme.font_size).max(240.0);
-    Scene {
-        width,
-        height: theme.line_height * 3.0,
-        background: theme.background,
-        elements: vec![Element {
-            owner: Owner::Diagram,
-            primitive: Primitive::Text {
-                text,
-                center: Pt::new(width / 2.0, theme.line_height * 1.5),
-                size: theme.font_size,
-                color: theme.text,
-                style: TextStyle::default(),
-            },
-        }],
-    }
+    let center = Pt::new(width / 2.0, theme.line_height * 1.5);
+    let text = Primitive::text(text, center, theme.font_size, theme.text);
+    let elements = vec![Element::new(Owner::Diagram, text)];
+    Scene::new(width, theme.line_height * 3.0, theme.background, elements)
 }
+
+/// The test-only `.vsdx` package writer, shared with `sirene-core`'s tests.
+#[cfg(test)]
+#[path = "../../sirene-core/src/visio/testpkg.rs"]
+pub(crate) mod testpkg;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DISPLA-15: the window's drawing has the document's accessible title and description, as
+    /// its SVG exports do, and they follow an edit.
+    #[test]
+    fn accessible_text_is_exported() {
+        let mut d = Document::untitled();
+        let draw = |d: &Document| {
+            let scene = d.scene(&sirene_core::scene::Approx, &Theme::LIGHT).unwrap();
+            sirene_core::scene::svg::write(&scene)
+        };
+        d.set_source(
+            "flowchart LR\naccTitle: Sign in\naccDescr: From form to session\na --> b\n".into(),
+        );
+        let svg = draw(&d);
+        assert!(svg.contains(">Sign in</title>"), "{svg}");
+        assert!(svg.contains(">From form to session</desc>"), "{svg}");
+        d.set_source("pie\naccTitle: Share\n\"a\" : 1\n".into());
+        let svg = draw(&d);
+        assert!(
+            svg.contains(">Share</title>") && !svg.contains("<desc"),
+            "{svg}"
+        );
+        d.set_source("pie\n\"a\" : 1\n".into());
+        assert!(!draw(&d).contains("<title"));
+    }
+
+    /// VISIO-12: a `.vsdx` opens as a read-only drawing of its pages; it is never saved over.
+    #[test]
+    fn a_vsdx_opens_read_only_with_pages() {
+        use crate::document::testpkg::{Builder, rect_geometry, shape, xform};
+        let sh = shape(
+            1,
+            "",
+            &format!("{}{}", xform(1.0, 1.0, 2.0, 1.0), rect_geometry(2.0, 1.0)),
+        );
+        let bytes = Builder::new()
+            .page(6.0, 4.0, &sh)
+            .page(3.0, 2.0, &sh)
+            .build();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.vsdx");
+        std::fs::write(&path, &bytes).unwrap();
+        let mut d = Document::open(&path);
+        assert!(d.read_error.is_none() && d.problems.is_empty());
+        assert_eq!(d.read_only(), Some("a Visio drawing is read-only"));
+        assert_eq!(d.block_info(), Some((1, 2, 0)));
+        let scene = d.scene(&sirene_core::scene::Approx, &Theme::LIGHT).unwrap();
+        assert_eq!((scene.width, scene.height), (576.0, 384.0));
+        assert!(!d.show_block(0) && d.show_block(1) && !d.show_block(2));
+        assert_eq!(d.block_info(), Some((2, 2, 0)));
+        let scene = d.scene(&sirene_core::scene::Approx, &Theme::LIGHT).unwrap();
+        assert_eq!(scene.width, 288.0);
+        // Never edited or saved.
+        assert!(!d.set_source("x".into()) && !d.is_edited());
+        assert!(d.save().is_err() && d.save_as(dir.path().join("b.mmd")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(!dir.path().join("b.mmd").exists());
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // A changed file is taken, back on its first page.
+        let one = Builder::new().page(6.0, 4.0, &sh).build();
+        std::fs::write(&path, &one).unwrap();
+        assert_eq!(d.poll(), Disk::Reloaded);
+        assert_eq!(d.block_info(), Some((1, 1, 0)));
+        // A package that cannot be read is a problem, not a panic.
+        std::fs::write(&path, b"PK\x03\x04 junk").unwrap();
+        let bad = Document::open(&path);
+        assert!(
+            bad.problems
+                .iter()
+                .any(|p| p.severity == sirene_core::Severity::Error)
+        );
+    }
 
     /// ERRORH-2: presentation does not discard typed filesystem or UTF-8 causes.
     #[test]
@@ -1030,7 +1296,7 @@ mod tests {
         assert!(d.chart.nodes.is_empty());
         assert_eq!(
             d.status(),
-            "1:1: error: expected `flowchart` or `graph` header"
+            "1:1: error: there is no diagram; one starts with its type, such as `flowchart LR`"
         );
         assert_eq!(d.problems[0].range, 0..0);
     }
@@ -1161,6 +1427,118 @@ mod tests {
         assert!(!d.disk_changed);
         assert!(!d.is_edited());
         assert!(!d.reload());
+    }
+
+    /// Under unsaved edits, a conflict records the stamp of the text seen on disk, so later polls
+    /// do not read the file again; undoing the edits takes the disk text, and a file put back to
+    /// the saved text clears the conflict.
+    #[test]
+    fn conflicts_read_the_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mmd");
+        let write = |text: &str, ago: u64| {
+            let f = std::fs::File::create(&path).unwrap();
+            std::io::Write::write_all(&mut &f, text.as_bytes()).unwrap();
+            let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+            f.set_modified(modified).unwrap();
+        };
+        write("flowchart LR\nA\n", 60);
+        let mut d = Document::open(&path);
+        d.set_source("flowchart LR\nA --> Mine\n".into());
+        write("flowchart LR\nA --> Theirs\n", 50);
+        assert_eq!(d.poll(), Disk::Conflict);
+        // The stamp now describes the file, so the next poll does not read it.
+        let now = Stamp::of(&path).unwrap();
+        assert!(d.stamp.as_ref().is_some_and(|s| s.holds(&now)));
+        assert_eq!(d.poll(), Disk::Unchanged);
+        assert_eq!(d.source, "flowchart LR\nA --> Mine\n");
+
+        // Undoing the edits takes the disk text.
+        d.set_source("flowchart LR\nA\n".into());
+        assert_eq!(d.poll(), Disk::Reloaded);
+        assert_eq!(d.source, "flowchart LR\nA --> Theirs\n");
+        assert!(!d.disk_changed && !d.is_edited());
+
+        // A file put back to the saved text clears the conflict and its status.
+        d.set_source("flowchart LR\nA --> Mine\n".into());
+        write("flowchart LR\nA --> Other\n", 40);
+        assert_eq!(d.poll(), Disk::Conflict);
+        write("flowchart LR\nA --> Theirs\n", 30);
+        assert_eq!(d.poll(), Disk::Unchanged);
+        assert!(!d.disk_changed);
+        assert_eq!(d.status(), "a.mmd (edited)");
+        assert!(d.save_conflict(&path).is_none());
+    }
+
+    /// A modification time in the future is trusted while it stays far enough ahead, so polls
+    /// do not read the file every time.
+    #[test]
+    fn future_modification_times_are_not_reread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mmd");
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+        let write = |text: &str| {
+            let f = std::fs::File::create(&path).unwrap();
+            std::io::Write::write_all(&mut &f, text.as_bytes()).unwrap();
+            f.set_modified(ahead).unwrap();
+        };
+        write("flowchart LR\nA --> B\n");
+        let mut d = Document::open(&path);
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // Same size and time: not read, so the change is not seen.
+        write("flowchart LR\nA --> C\n");
+        #[cfg(unix)]
+        {
+            // Rewriting moved the change time; put the stamp back to match it.
+            d.stamp = Stamp::of(&path);
+        }
+        assert_eq!(d.poll(), Disk::Unchanged);
+        assert_eq!(d.source, "flowchart LR\nA --> B\n");
+        // A time just ahead of now is not trusted.
+        let soon = Stamp {
+            modified: std::time::SystemTime::now() + RACY / 2,
+            ..Stamp::of(&path).unwrap()
+        };
+        assert!(!soon.holds(&soon));
+    }
+
+    /// VISIO-12: a file whose name is not another language's and whose bytes start with the ZIP
+    /// magic is read as a Visio drawing; a Markdown file is not.
+    #[test]
+    fn zip_magic_files_open_as_packages() {
+        use crate::document::testpkg::{Builder, rect_geometry, shape, xform};
+        let sh = shape(
+            1,
+            "",
+            &format!("{}{}", xform(1.0, 1.0, 2.0, 1.0), rect_geometry(2.0, 1.0)),
+        );
+        let bytes = Builder::new().page(6.0, 4.0, &sh).build();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drawing");
+        std::fs::write(&path, &bytes).unwrap();
+        let mut d = Document::open(&path);
+        assert!(
+            d.read_error.is_none() && d.problems.is_empty(),
+            "{:?}",
+            d.problems
+        );
+        assert!(d.is_package());
+        assert_eq!(d.read_only(), Some("a Visio drawing is read-only"));
+        assert_eq!(d.block_info(), Some((1, 1, 0)));
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // Rewriting the same bytes is not a change.
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(d.poll(), Disk::Unchanged);
+        // Text files are not packages.
+        let text = dir.path().join("notes");
+        std::fs::write(&text, "flowchart\nA\n").unwrap();
+        assert!(!Document::open(&text).is_package());
+        let md = dir.path().join("notes.md");
+        std::fs::write(&md, &bytes).unwrap();
+        assert!(!Document::open(&md).is_package());
+        let mmd = dir.path().join("a.mmd");
+        std::fs::write(&mmd, &bytes).unwrap();
+        assert!(!Document::open(&mmd).is_package());
     }
 
     #[test]

@@ -35,10 +35,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -87,9 +84,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -115,9 +110,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -291,6 +284,24 @@ fn excludes() {
     assert_eq!(g.excluded_days(), [date(2014, 1, 11), date(2014, 1, 12)]);
 }
 
+/// MGANTT-3: repeated `excludes` and `includes` lines add to one list, as Mermaid merges them.
+#[test]
+fn repeated_excludes() {
+    let g = chart(
+        "gantt\n  excludes weekends\n  excludes 2014-01-14, Weekends\n  includes 2014-01-11\n  \
+         includes 2014-01-12\n  x : 2014-01-09, 4d\n",
+    );
+    assert_eq!(g.excludes, ["weekends", "2014-01-14"]);
+    assert_eq!(g.includes, ["2014-01-11", "2014-01-12"]);
+    // Thu 9 plus four days is Mon 13; both weekend days are included, so only Tue 14 on is off.
+    assert_eq!(task(&g, "x").end, date(2014, 1, 13));
+    assert_eq!(g.excluded_days(), Vec::<Time>::new());
+    let g = chart("gantt\n  excludes weekends\n  excludes 2014-01-13\n  x : 2014-01-09, 3d\n");
+    assert_eq!(task(&g, "x").end, date(2014, 1, 15));
+}
+
+const TOO_MANY_DAYS: &str = "too many days to apply `excludes` to; ignoring it for this task";
+
 /// MGANTT-3: with every weekday excluded no end would settle; `excludes` is ignored, once.
 #[test]
 fn endless_excludes() {
@@ -315,10 +326,19 @@ fn endless_excludes() {
     )
     .lower_at(NOW);
     let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
-    assert_eq!(
-        messages,
-        ["this task is too long to apply `excludes` to; ignoring it here"]
-    );
+    assert_eq!(messages, [TOO_MANY_DAYS]);
+    assert_eq!(task(&g, "y").end, date(2014, 1, 13));
+    // The tasks share a limit: once it is nearly spent, long tasks keep their ends and short
+    // ones are still moved.
+    let mut src = String::from("gantt\n  excludes weekends\n");
+    for i in 0..10 {
+        let _ = writeln!(src, "  x{i} : 2014-01-09, 900000d");
+    }
+    src.push_str("  y : 2014-01-09, 2d\n");
+    let (g, d) = gantt::parse(&src).lower_at(NOW);
+    let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages, [TOO_MANY_DAYS; 7]);
+    assert!(task(&g, "x2").end > task(&g, "x3").end);
     assert_eq!(task(&g, "y").end, date(2014, 1, 13));
     // A duration past the dates a JavaScript `Date` holds is an error, not an overflow.
     let (_, d) = gantt::parse("gantt\n  x : 2014-01-09, 99999999999999999999d\n").lower_at(NOW);
@@ -329,6 +349,17 @@ fn endless_excludes() {
          x : 2014-01-09, 1d\n",
     );
     assert_eq!(task(&g, "x").end, date(2014, 1, 26));
+}
+
+/// MGANTT-2: `until` as a start is not reported as an unreadable date.
+#[test]
+fn until_as_a_start_names_the_fix() {
+    let (_, d) = gantt::parse("gantt\n  A : a, 2026-01-05, 1d\n  B : until a, 2d\n").lower_at(NOW);
+    let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["`until a` can only be an end; start with a date or `after ID`"]
+    );
 }
 
 /// MGANTT-3: a task waiting for one that cannot be dated is left out without a second error,
@@ -349,6 +380,34 @@ fn waits() {
     assert_eq!(task(&g, "g").end, date(2014, 1, 6));
 }
 
+/// MGANTT-1: a task with an end that cannot be read has no duration, quietly for a marker or
+/// milestone without one; a comment is not part of the end; a repeated id names the last task.
+#[test]
+fn ends_without_a_duration() {
+    let (g, d) = gantt::parse(
+        "gantt\n  a : a, 2014-01-01, 2d %% not yet official\n  m : milestone, m, 2014-01-02, 0\n  \
+         v : vert, 2014-01-03,\n  v2 : vert, v, 2014-01-03, 0d\n  v3 : vert, v, 2014-01-04, 0d\n  \
+         b : a, 2014-01-10, soon\n  c : after a, 1d\n",
+    )
+    .lower_at(NOW);
+    let messages: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "`a` is already a task id; it now names this task",
+            "`soon` is not an end date in `YYYY-MM-DD`, a duration such as `3d`, or `until ID`; \
+             drawing the task with no duration",
+        ]
+    );
+    assert!(d.iter().all(|d| d.severity == Severity::Warning));
+    assert_eq!(task(&g, "a").end, date(2014, 1, 3));
+    for (name, day) in [("m", 2), ("v", 3), ("v3", 4), ("b", 10)] {
+        let t = task(&g, name);
+        assert_eq!((t.start, t.end), (date(2014, 1, day), date(2014, 1, day)));
+    }
+    assert_eq!(task(&g, "c").start, date(2014, 1, 10));
+}
+
 /// MGANTT-3: what cannot be read or dated is an error, and the task is skipped.
 #[test]
 fn errors() {
@@ -366,33 +425,66 @@ fn errors() {
                 Severity::Error,
                 "`first` has no start and no task before it"
             ),
-            (Severity::Error, "`a` is already a task id"),
+            (
+                Severity::Warning,
+                "`a` is already a task id; it now names this task"
+            ),
             (Severity::Error, "no task has the id `x`"),
             (
                 Severity::Error,
                 "`2014-02-30` is not a date in `YYYY-MM-DD`"
             ),
             (
-                Severity::Error,
-                "`soon` is not an end date in `YYYY-MM-DD`, a duration such as `3d`, or `until ID`"
+                Severity::Warning,
+                "`soon` is not an end date in `YYYY-MM-DD`, a duration such as `3d`, or `until ID`; \
+                 drawing the task with no duration"
             ),
             (Severity::Error, CIRCLE_F),
             (Severity::Error, CIRCLE_G),
             (Severity::Error, CIRCLE_F2),
             (
                 Severity::Warning,
-                "`click` is not supported in gantt charts; ignoring it"
+                "callbacks are not supported in gantt charts; ignoring it"
             ),
         ]
     );
     let names: Vec<&str> = g.tasks().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["a"]);
+    assert_eq!(names, ["a", "b", "e"]);
 }
 
 // `g` and `f2` wait on each other, and `f` waits on `g`.
 const CIRCLE_F: &str = "`f` cannot be dated: its `after` and `until` tasks wait on each other";
 const CIRCLE_G: &str = "`g` cannot be dated: its `after` and `until` tasks wait on each other";
 const CIRCLE_F2: &str = "`f2` cannot be dated: its `after` and `until` tasks wait on each other";
+
+/// MGANTT-8: `click` lines that name no task or cannot be read are warnings.
+#[test]
+fn click_problems() {
+    let messages = |click: &str| -> Vec<String> {
+        let src = format!("gantt\n  T :a, 2014-01-01, 1d\n  {click}\n");
+        let found = diagram::lower(&src).diagnostics.into_iter();
+        found.map(|d| d.message).collect()
+    };
+    assert_eq!(
+        messages("click a,z href \"x\""),
+        ["`click` refers to unknown task `z`"]
+    );
+    assert!(messages("CLICK a HREF \"x\" %% why").is_empty());
+    for bad in [
+        "click a",
+        "click a href x",
+        "click a href \"x",
+        "click a call f(1",
+        "click a fn",
+        "click a h\u{e9}\u{e9}",
+    ] {
+        assert_eq!(
+            messages(bad),
+            ["expected `href \"URL\"` after `click ID`; ignoring it"],
+            "{bad}"
+        );
+    }
+}
 
 #[test]
 fn syntax_errors() {
@@ -428,6 +520,12 @@ fn ticks() {
     assert_eq!(g.ticks()[0], date(2014, 1, 6));
     assert_eq!(g.ticks().len(), 4);
     assert_eq!(g.label(g.ticks()[0]), "2014-01-06");
+    // An interval too fine for the span is replaced by the automatic one, not cut off.
+    let auto = chart("gantt\n  x : 2014-01-01, 30d\n").ticks();
+    let g = chart("gantt\n  tickInterval 1second\n  x : 2014-01-01, 30d\n");
+    assert_eq!(g.ticks(), auto);
+    let g = chart("gantt\n  tickInterval 1hour\n  x : 2014-01-01, 30d\n");
+    assert_eq!(g.ticks().len(), 721);
     assert!(chart("gantt\n").ticks().is_empty());
     assert_eq!(chart("gantt\n").range(), None);
 }

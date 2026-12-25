@@ -23,7 +23,7 @@ fn check(d: &Diagram) -> Result<(), TestCaseError> {
         _ => {}
     }
     for charset in [Charset::Unicode, Charset::Ascii] {
-        d.ascii(&Options { charset }).unwrap();
+        d.ascii(&Options::new(charset)).unwrap();
     }
     d.scene(&Approx, &Theme::LIGHT).unwrap();
     Ok(())
@@ -36,7 +36,7 @@ fn check_sequence(s: &Sequence) -> Result<(), TestCaseError> {
             Event::Message(m) => vec![m.from, m.to],
             Event::Note(note) => note.participants.clone(),
             Event::Ref { participants, .. } => participants.clone(),
-            Event::Activate(p) | Event::Deactivate(p) | Event::Create(p) | Event::Destroy(p) => {
+            Event::Activate(p, _) | Event::Deactivate(p) | Event::Create(p) | Event::Destroy(p) => {
                 vec![*p]
             }
             _ => vec![],
@@ -56,7 +56,7 @@ fn puml_ish() -> impl Strategy<Value = String> {
         "@startuml", "@enduml", "@startmindmap", "\n", "\r\n", " ", " ", "\t", "'", "/'", "'/",
         "participant ", "actor ", "database ", "queue ", "as ", "order ", "1", "-5", "\"", "\"x\"",
         "A", "B", "C", "[", "]", "?", "->", "-->", "<-", "<->", "->>", "->x", "x->", "o->", "->o",
-        "-[#red]>", "-\\", "//", "++", "--", "**", "!!", ":", " : text", "note ", "hnote ",
+        "-[#red]>", "-[bold,dotted]>", "& ", "#pink ", "<<s>>", "-\\", "//", "++", "--", "**", "!!", ":", " : text", "note ", "hnote ",
         "left ", "right ", "over ", "of ", "across", "end note", "ref ", "end ref", "alt",
         "else", "opt", "loop", "group ", "[x]", "end", "box ", "end box", "==", "...", "|||",
         "||40||", "||99999999999||", "return", "activate ", "deactivate ", "create ",
@@ -66,6 +66,12 @@ fn puml_ish() -> impl Strategy<Value = String> {
         "elseif", "endif", "while", "endwhile", "repeat", "repeat while", "backward",
         "fork", "fork again", "end fork", "split", "end split", "switch", "case", "endswitch",
         "partition P {", "|Lane|", "-> lbl;", "#red:", "detach", "kill", "break", "(A)",
+        "!$a = ", "$a", "$a + 1", "!if ", "!ifdef ", "!else", "!endif", "!while ", "!endwhile",
+        "%strlen(", "%substr(", "%newline()", ")", ",", "(", "!function $f(", "!return ",
+        "!endfunction", "!procedure $p(", "!endprocedure", "!definelong ", "!enddefinelong",
+        "!define X(a) ", "X(", "@startdef x", "@enddef", "!includedef x", "$f(", "$p(1)",
+        "@startsalt", "@endsalt", "{#", "{^\"t\"", "|", "[ OK ]", "(X)", "^d^", "<style>",
+        "</style>", "/* ", " */", "@startditaa", "@endditaa", "+--+", "| c1AB |", "--->",
     ]);
     prop::collection::vec(pieces, 0..64).prop_map(|v| v.concat())
 }
@@ -334,7 +340,7 @@ fn description_statement() -> impl Strategy<Value = String> {
 fn tree_line() -> impl Strategy<Value = String> {
     (
         2..6usize,
-        prop::sample::select(vec!["*", "+", "-"]),
+        prop::sample::select(vec!["*", "+", "-", "#"]),
         prop::sample::select(vec!["", "_", "[#pink]", "[#pink]_"]),
         prop::sample::select(vec!["a", "long text", ":multi\nline;", "x <<style>>"]),
     )
@@ -353,6 +359,7 @@ fn gantt_statement() -> impl Strategy<Value = String> {
         "starts D+2",
         "is 50% complete",
         "is 100% completed",
+        "is colored in Lavender/LightBlue",
     ]);
     prop_oneof![
         (task(), clause.clone()).prop_map(|(t, c)| format!("[{t}] {c}")),
@@ -363,6 +370,8 @@ fn gantt_statement() -> impl Strategy<Value = String> {
         Just("saturday are closed".to_owned()),
         Just("2026-01-08 to 2026-01-09 are closed".to_owned()),
         Just("printscale weekly".to_owned()),
+        Just("2026-01-07 to 2026-01-12 are colored in pink".to_owned()),
+        Just("sunday are colored in #abc".to_owned()),
     ]
 }
 
@@ -512,7 +521,7 @@ proptest! {
         let mut depth = 1;
         let mut body = vec!["* root".to_owned()];
         for line in lines {
-            let stars = line.chars().take_while(|c| matches!(c, '*' | '+' | '-')).count();
+            let stars = line.chars().take_while(|c| matches!(c, '*' | '+' | '-' | '#')).count();
             let cut = stars.min(depth + 1);
             depth = cut;
             let c = &line[..1];
@@ -523,12 +532,7 @@ proptest! {
         let parse = plantuml::parse(&src);
         prop_assert_eq!(parse.syntax().to_string(), src.clone());
         let (diagram, diagnostics) = parse.lower();
-        // Mindmaps warn that colors are not drawn; nothing else is reported.
-        let others: Vec<_> = diagnostics
-            .iter()
-            .filter(|d| !d.message.starts_with("node colors are not drawn"))
-            .collect();
-        prop_assert!(others.is_empty(), "{:?}\n{}", others, src);
+        prop_assert!(diagnostics.is_empty(), "{:?}\n{}", diagnostics, src);
         check(&diagram)?;
     }
 
@@ -599,8 +603,12 @@ proptest! {
     #[test]
     fn round_trips_arbitrary_text(src in any::<String>()) {
         let parse = plantuml::parse(&src);
-        prop_assert_eq!(parse.syntax().to_string(), src);
-        check(&parse.lower().0)?;
+        prop_assert_eq!(parse.syntax().to_string(), src.clone());
+        let (diagram, diagnostics) = parse.lower();
+        for d in &diagnostics {
+            prop_assert!(d.range.end() <= TextSize::of(src.as_str()));
+        }
+        check(&diagram)?;
     }
 
     #[test]

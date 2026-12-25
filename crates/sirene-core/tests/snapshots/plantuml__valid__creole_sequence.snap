@@ -1,0 +1,33 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nparticipant \"**Web**\\n//browser//\" as Web\nparticipant API\nWeb -> API : **GET** /items <color:blue>?page=2</color>\nnote right of API\n  = Steps\n  # check the //token//\n  # read the **cache**\n  # reply\nend note\nalt **found**\n  API --> Web : <b>200</b> \"\"json\"\"\nelse //missing//\n  API --> Web : <color:red>404</color>\nend\n@enduml\n"
+---
+
+┌─────────┐
+│   Web   │           ┌─────┐
+│ browser │           │ API │
+└────┬────┘           └──┬──┘
+     │                   │
+     │GET /items ?page=2 │
+     ├──────────────────►│
+     │                   │
+     │                   │ ┌────────────────────┐
+     │                   │ │ Steps              │
+     │                   │ │ 1. check the token │
+     │                   │ │ 2. read the cache  │
+     │                   │ │ 3. reply           │
+     │                   │ └────────────────────┘
+     │                   │
+   ┌─alt [found]─────────┼─┐
+   │ │     200 json      │ │
+   │ │◄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤ │
+   │ │                   │ │
+   ├┄[missing]┄┄┄┄┄┄┄┄┄┄┄┼┄┤
+   │ │        404        │ │
+   │ │◄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤ │
+   │ │                   │ │
+   └─┼───────────────────┼─┘
+┌────┴────┐           ┌──┴──┐
+│   Web   │           │ API │
+│ browser │           └─────┘
+└─────────┘

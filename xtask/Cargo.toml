@@ -13,10 +13,10 @@ clap = { version = "4.6.7", features = ["derive"] }
 getrandom = { version = "0.3.4", features = ["std"] }
 icns = { version = "0.5.0", default-features = false, features = ["pngio"] }
 plist = "1.10.3"
-resvg = { version = "0.46.0", default-features = false }
+resvg = { version = "0.49.0", default-features = false }
 tempfile = "3.27.0"
 # Release archive signatures that `self_update`'s `signatures` feature verifies.
-zipsign-api = { version = "0.2.2", default-features = false, features = ["sign-tar"] }
+zipsign-api = { version = "0.3", default-features = false, features = ["sign-tar"] }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full", "visit"] }

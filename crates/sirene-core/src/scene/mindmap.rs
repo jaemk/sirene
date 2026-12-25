@@ -4,10 +4,12 @@ use std::f32::consts::{PI, SQRT_2};
 
 use super::Theme;
 use super::git::{ink, scale_color};
+use super::mathtext::Title;
 use super::paint::{Painter, Px};
 use super::shapes::{self, BoxF};
-use super::{Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle};
-use crate::flowchart::Span;
+use super::style::parse_color;
+use super::{Color, Owner, Pt, Scene, Segment, Stroke, TextMetrics};
+use crate::flowchart::{Delim, Span};
 use crate::mindmap::{Mindmap, Shape};
 
 const MARGIN: f32 = 16.0;
@@ -152,11 +154,11 @@ fn edge_width(depth: usize) -> f32 {
 
 /// Draws `mindmap` (MMIND-3).
 pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
-    let px = Px { metrics, theme };
+    let px = Px::new(metrics, theme);
     let nodes = &mindmap.nodes;
     let lines: Vec<Vec<Vec<Span>>> = nodes
         .iter()
-        .map(|n| px.wrap(&n.label.spans(), WRAP))
+        .map(|n| px.wrap(&n.label.runs(), WRAP))
         .collect();
     let sizes: Vec<(f32, f32)> = nodes
         .iter()
@@ -216,13 +218,16 @@ pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
     }
 
-    let lh = theme.line_height;
-    let title = mindmap
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let title_h = if title.is_some() { lh + 16.0 } else { 0.0 };
+    // PlantUML's nodes and title are both Creole.
+    let plantuml = nodes.first().is_some_and(|n| n.label.delim == Delim::Latex);
+    let title = Title::new(
+        mindmap.title.as_deref(),
+        plantuml.then_some(Delim::Latex),
+        metrics,
+        &px.formulas,
+        theme,
+    );
+    let (title_w, title_h) = title.as_ref().map_or((0.0, 0.0), |t| (t.w, t.h + 16.0));
     let min_x = boxes.iter().map(|b| b.x).fold(f32::INFINITY, f32::min);
     let min_y = boxes.iter().map(|b| b.y).fold(f32::INFINITY, f32::min);
     let (dx, dy) = if nodes.is_empty() {
@@ -235,30 +240,23 @@ pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> 
         b.y += dy;
     }
     let right = boxes.iter().map(|b| b.right()).fold(0.0, f32::max);
+    // Under a title wider than the map, the map is centered.
+    let width = (right + MARGIN).max(title_w + 2.0 * MARGIN);
+    for b in &mut boxes {
+        b.x += (width - right - MARGIN) / 2.0;
+    }
     let bottom = boxes
         .iter()
         .map(|b| b.bottom())
         .fold(MARGIN + title_h, f32::max);
-    let width = (right + MARGIN)
-        .max(title.map_or(0.0, |t| metrics.width(t, theme.font_size * 1.2)) + 2.0 * MARGIN);
     let height = bottom + MARGIN;
 
-    let mut p = Painter {
-        theme,
-        metrics,
-        elements: Vec::new(),
-    };
+    let mut p = Painter::new(theme, metrics);
+    // The formulas typeset to size the nodes are the ones drawn.
+    p.formulas = px.formulas.clone();
     if let Some(t) = title {
-        p.elements.push(Element {
-            owner: Owner::Diagram,
-            primitive: Primitive::Text {
-                text: t.to_owned(),
-                center: Pt::new(width / 2.0, MARGIN + lh / 2.0),
-                size: theme.font_size * 1.2,
-                color: theme.text,
-                style: TextStyle::default(),
-            },
-        });
+        let at = (width / 2.0, MARGIN);
+        p.elements = t.draw(metrics, &px.formulas, at);
     }
     // Edges behind the nodes, each as a curve leaving its parent's side, in node order. Edges
     // are owned by the diagram, and node `i` by `Owner::Node(i)` (WYSIWY-26).
@@ -300,7 +298,8 @@ pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> 
     for (i, n) in nodes.iter().enumerate() {
         let owner = Owner::Node(i);
         let b = boxes[i];
-        let color = fill(theme, n.section);
+        let color =
+            (n.color.as_deref().and_then(parse_color)).unwrap_or_else(|| fill(theme, n.section));
         p.path(owner, outline(n.shape, b), Some(color), None);
         if n.shape == Shape::Default {
             // A darker line along the bottom.
@@ -321,12 +320,7 @@ pub fn mindmap(mindmap: &Mindmap, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
         p.lines(owner, &lines[i], b.center(), ink(color));
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 /// Places node `i`'s subtree in a band of its height from `top`, the node's facing side at `x`.

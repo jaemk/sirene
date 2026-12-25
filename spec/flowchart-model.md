@@ -23,7 +23,8 @@ where mermaid silently ignores or guesses.
 - The header direction sets the diagram direction. `TD` and `v` mean `TB`, `>` means `LR`, `<`
   means `RL`, `^` means `BT`. With no direction the diagram is `TB`.
 - `direction` outside a subgraph has no effect and is a warning.
-- A `title:` key at the top level of the frontmatter sets the diagram title. Other frontmatter
+- A `title:` key at the top level of the frontmatter sets the diagram title; a value over several
+  lines, or a `|` or `>` block, is one line, as in Mermaid. Other frontmatter
   keys and `%%{init}%%` directives are ignored, except `theme` and `themeVariables`
   (`mermaid-themes.md`).
 - `accTitle` and `accDescr` set the accessible title and description, trimmed. A later
@@ -62,8 +63,9 @@ Each delimiter pair maps to a shape:
 | `[\ /]` | `trap-t` |
 
 `@{ shape: name }` accepts every documented mermaid shape by short name or alias (e.g. `rect`,
-`proc`, `process`, `rectangle`). An unknown name, or a name with uppercase letters or `_`, is an
-error and leaves the shape unchanged.
+`proc`, `process`, `rectangle`), and the undocumented `anchor`, `choice`, `doublecircle`, `note`,
+and `state`. An unknown name, or a name with uppercase letters or `_`, is an error that names the
+one it is like and leaves the shape unchanged.
 
 ## FLOWMO-6 Labels
 
@@ -75,18 +77,32 @@ A label is text plus a markdown flag.
 - In a label that is not markdown, a `<b>` or `<strong>` with a closing tag after it is bold and
   `<i>` or `<em>` italic (the label becomes markdown, with `**` and `*` around the text), and
   `<a>`, `<span>`, `<u>`, and the other presentational tags listed in `DROPPED_TAGS` (text.rs) are
-  dropped. Other `<...>` text is kept. `fa:` icons are text. Tests: `reads_html_tags`.
+  dropped. Other `<...>` text is kept. Tests: `reads_html_tags`.
+- Font Awesome icons (`fa:`, `fab:`, `fak:`, `fal:`, `far:`, or `fas:`, then `fa-name`) are dropped
+  with the spaces after them, and a line of icons only with its break. A label of icons only is
+  their names, with spaces for `-`. Each is a warning. This covers the kinds where Mermaid reads
+  icons: flowcharts and the other graphs, class members, ER names and comments, requirement
+  fields, mindmaps, kanban boards, and architecture and use case labels. Elsewhere (C4, sequence,
+  timeline, git) they are text. Tests: `leaves_out_icons`, `icons_are_warnings`,
+  `icons_in_every_kind`.
 - Entity codes are decoded: the HTML 4 names (`#copy;`, `#hearts;`, ...) and `apos`, and decimal
   `#NNN;`, and the same as HTML entities (`&nbsp;`, `&rarr;`, `&#9829;`, `&#x2665;`). Unknown
   codes are kept verbatim. Tests: `decodes_entities`, `has_the_html4_set`.
 - `Label::spans` gives each line as styled spans. In markdown, `**bold**` and `__bold__` are bold
   and `*italic*` and `_italic_` italic; a marker without a partner on its line stays as text, and
   `_` marks only at a word edge (`snake_case` is text). `Label::lines` is the spans' text.
+- `Label::runs` is `spans` with each `$$...$$` formula (Mermaid's lazy `/\$\$(.*?)\$\$/` per line,
+  no escape; LEMB-1) a span with `math` set. Its `text` is the formula as written, delimiters
+  included (what is drawn when it does not typeset), and `Span::formula` is the TeX source with
+  `\\` read as `\`. A label with a formula is not read as markdown. Without the `math` feature,
+  `runs` is `spans`. Only the flowchart painters and the text renderer read `runs`; every other
+  consumer of `spans` and `lines` sees the formula as text.
 
 ## FLOWMO-7 Metadata
 
 An `@{ ... }` body is a flat YAML mapping of `key: value` entries, read as Mermaid reads it. A
-body on one line is a flow mapping: entries are separated by commas outside quotes. A body over
+body on one line is a flow mapping: entries are separated by commas outside quotes, where a quote
+opens only as the first non-blank character of a key or value (`Bob's node` is plain). A body over
 several lines is a block mapping: each entry starts a line, a comma is text, and lines indented
 more than an entry's continue its value (joined with spaces), or after `|` keep their line
 breaks and after `>` are folded, without the final line break. Values may be plain,
@@ -178,7 +194,9 @@ name. An index with no edge yet is an error.
 
 `click id ...` attaches to an existing node either a callback (name and arguments) or a link
 (URL and optional target), plus an optional tooltip. Callback arguments are split at commas
-outside double quotes, trimmed, and unquoted. A `click` on an unknown node is a warning.
+outside double quotes, trimmed, and unquoted. A `click` on an unknown node is a warning. SVG
+output draws links (DISPLA-14); a link without a target opens in the same tab. Callbacks have no
+effect.
 
 ## FLOWMO-15 Collapsed subgraphs
 

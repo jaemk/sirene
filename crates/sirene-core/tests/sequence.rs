@@ -10,7 +10,7 @@ use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lowered};
 use sirene_core::scene::{Approx, Owner, Primitive, Pt, Scene, Theme};
 use sirene_core::sequence::{
-    self, BlockKind, Event, Head, LineStyle, NoteSide, ParticipantKind, Sequence,
+    self, Block, BlockKind, Divider, Event, Head, LineStyle, NoteSide, ParticipantKind, Sequence,
 };
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
@@ -36,10 +36,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -67,9 +64,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -84,7 +79,7 @@ fn snapshots() {
                     Owner::Node(i) => i < seq.participants.len(),
                     Owner::Edge(n) => n < seq.messages().count(),
                     Owner::Diagram => true,
-                    Owner::Cluster(_) => false,
+                    _ => false,
                 }));
                 assert!(s.width > 0.0 && s.height > 0.0);
             }
@@ -97,9 +92,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -207,7 +200,7 @@ fn activations() {
     let m: Vec<_> = s.messages().collect();
     assert!(m[0].activate && !m[0].deactivate);
     assert!(m[1].deactivate && !m[1].activate);
-    assert!(s.events.contains(&Event::Activate(0)));
+    assert!(s.events.contains(&Event::Activate(0, None)));
     assert!(s.events.contains(&Event::Deactivate(0)));
     assert_eq!(
         errors("sequenceDiagram\n  B-->>-A: b\n  deactivate A\n  activate C\n"),
@@ -261,9 +254,9 @@ fn blocks() {
             .filter(|e| !matches!(e, Event::Message(_)))
             .collect::<Vec<_>>(),
         [
-            &Event::Start(BlockKind::Alt, "yes".to_owned()),
-            &Event::Divider("no".to_owned()),
-            &Event::Start(BlockKind::Loop, String::new()),
+            &Event::Start(Block::new(BlockKind::Alt, "yes")),
+            &Event::Divider(Divider::new("no")),
+            &Event::Start(Block::new(BlockKind::Loop, "")),
             &Event::End,
             &Event::End,
         ]
@@ -312,12 +305,98 @@ fn box_contents() {
     assert_eq!(s.participants[0].label, ["Alice"]);
 }
 
+/// Each message's number, whole ones only.
+fn numbers(s: &Sequence) -> Vec<Option<u64>> {
+    (s.messages())
+        .map(|m| m.number.map(|n| n.0 / 100))
+        .collect()
+}
+
+/// `autonumber` takes up to two decimals, as Mermaid does.
+#[test]
+fn autonumber_decimals() {
+    let shown = |src: &str| -> Vec<String> {
+        (sequence(src).messages())
+            .filter_map(|m| m.number.map(|n| n.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        shown("sequenceDiagram\nautonumber 10.1 .01\nA->>B: a\nA->>B: b\n"),
+        ["10.1", "10.11"]
+    );
+    assert_eq!(
+        shown("sequenceDiagram\nautonumber 1.5\nA->>B: a\nA->>B: b\n"),
+        ["1.5", "2.5"]
+    );
+    assert_eq!(
+        errors("sequenceDiagram\nautonumber 10.001\nA->>B: a\n"),
+        [(
+            Severity::Error,
+            "expected `off`, or a start number and a step of at most two decimals".to_owned()
+        )]
+    );
+}
+
+/// MSEQ-1: half arrows, reversed ones, and central connections. Top is above the line and
+/// bottom below it whichever way the message runs.
+#[test]
+fn half_arrows_and_central_connections() {
+    let s = sequence(
+        "sequenceDiagram\n  A-|\\B: a\n  A--//B: b\n  B/|-A: c\n  A()->>()B: d\n  A-)()B: e\n",
+    );
+    let m: Vec<_> = (s.messages())
+        .map(|m| (m.arrow.head, m.arrow.reversed, m.circles))
+        .collect();
+    assert_eq!(
+        m,
+        [
+            (Head::HalfTop, false, [false, false]),
+            (Head::StickBottom, false, [false, false]),
+            (Head::HalfTop, true, [false, false]),
+            (Head::Filled, false, [true, true]),
+            (Head::Open, false, [false, true]),
+        ]
+    );
+    let ids: Vec<&str> = s.participants.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["A", "B"]);
+    // The half heads: three corners on or above the line for a top one, at the tip's end.
+    let lowered = diagram::lower("sequenceDiagram\n  A-|\\B: a\n  B-|\\A: b\n  A/|-B: c\n");
+    let scene = lowered.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
+    for n in 0..3 {
+        let tri = (scene.elements.iter())
+            .filter(|e| e.owner == Owner::Edge(n))
+            .find_map(|e| match &e.primitive {
+                Primitive::Path {
+                    segments,
+                    fill: Some(_),
+                    ..
+                } => Some(
+                    segments
+                        .iter()
+                        .filter_map(|s| match s {
+                            sirene_core::scene::Segment::Move(p)
+                            | sirene_core::scene::Segment::Line(p) => Some(*p),
+                            _ => None,
+                        })
+                        .collect::<Vec<Pt>>(),
+                ),
+                _ => None,
+            })
+            .expect("a half head");
+        let line = tri.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        assert_eq!(
+            tri.iter().filter(|p| p.y == line).count(),
+            2,
+            "{n}: {tri:?}"
+        );
+    }
+}
+
 /// Mermaid counts messages while numbering is off, and a bare `autonumber` keeps the current
 /// number and step; a start or step of 0 is ignored.
 #[test]
 fn autonumber_counts_while_off() {
-    let numbers =
-        |src: &str| -> Vec<Option<u32>> { sequence(src).messages().map(|m| m.number).collect() };
+    let numbers = |src: &str| numbers(&sequence(src));
     assert_eq!(
         numbers("sequenceDiagram\nA->>B: x\nautonumber\nA->>B: y\n"),
         [None, Some(2)]
@@ -350,8 +429,7 @@ fn statements() {
     assert_eq!(s.groups[0].title.as_deref(), Some("Team"));
     assert_eq!(s.participants[0].group, Some(0));
     assert_eq!(s.participants[1].group, None);
-    let numbers: Vec<Option<u32>> = s.messages().map(|m| m.number).collect();
-    assert_eq!(numbers, [Some(5), Some(7), None, None, None]);
+    assert_eq!(numbers(&s), [Some(5), Some(7), None, None, None]);
     let notes: Vec<(NoteSide, Vec<usize>)> = s
         .events
         .iter()
@@ -437,7 +515,7 @@ fn with_plantuml_events() -> Sequence {
         Event::Delay(None),
         Event::Space(None),
         Event::Space(Some(45)),
-        Event::Start(BlockKind::Group, "retry [3 times]".to_owned()),
+        Event::Start(Block::new(BlockKind::Group, "retry [3 times]")),
         Event::Ref {
             participants: vec![0, 1],
             text: vec!["init".to_owned()],
@@ -476,7 +554,7 @@ fn plantuml_events() {
     for charset in [Charset::Unicode, Charset::Ascii] {
         insta::assert_snapshot!(
             format!("plantuml_events_{charset:?}"),
-            d.ascii(&Options { charset }).unwrap()
+            d.ascii(&Options::new(charset)).unwrap()
         );
     }
     let s = d.scene(&Approx, &Theme::LIGHT).unwrap();
@@ -531,9 +609,7 @@ fn plantuml_events() {
 fn ascii_drawing() {
     let out = diagram::lower("sequenceDiagram\n  A->>B: hi\n  B-->>A: yo\n")
         .diagram
-        .ascii(&Options {
-            charset: Charset::Unicode,
-        })
+        .ascii(&Options::new(Charset::Unicode))
         .unwrap();
     assert_eq!(
         out,

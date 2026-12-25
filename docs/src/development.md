@@ -45,7 +45,7 @@ mdbook serve docs
 ```
 
 The `docs/samples.py` preprocessor (Python 3) draws each `mermaid`, `plantuml`, or `dot` code
-block with that build and adds the drawing and `sirene ascii` text below it. A block sirene
+block with that build and adds the drawing and `sirene text` output below it. A block sirene
 reports an error for fails the build; ```` ```mermaid no-render ```` leaves a block as source only.
 Untagged blocks are not drawn.
 
@@ -77,7 +77,7 @@ Fedora smoke test use Docker. Run these commands from the workspace root, with t
 from the root `Cargo.toml` and `aarch64` in place of `x86_64` on ARM.
 
 ```bash
-cargo install cargo-generate-rpm --version 0.21.0 --locked
+cargo install cargo-generate-rpm --version 0.21.1 --locked
 cargo build --locked --release --package sirene
 bash bin/linux-package.sh x86_64 X.Y.Z-dev target/release/sirene target/linux-dist
 bash bin/linux-package-smoke.sh x86_64 X.Y.Z-dev target/release/sirene target/linux-dist

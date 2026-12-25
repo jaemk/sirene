@@ -1,0 +1,36 @@
+---
+source: crates/sirene-core/tests/sequence.rs
+expression: "sequenceDiagram\n    participant A as Alice\n    participant B as Bob\n    A->>()B: circle at the target\n    A()->>B: circle at the sender\n    B()-->>()A: circles at both\n    A()->>()A: to itself\n    autonumber 1000\n    A()->>()B: numbered\n    A<<->>B: numbered, both ways\n    A->>+B: activated\n    B-->>-A: done\n"
+---
++-------+                   +-----+
+| Alice |                   | Bob |
++---+---+                   +--+--+
+    |                          |
+    |   circle at the target   |
+    +------------------------->o
+    |                          |
+    |   circle at the sender   |
+    o------------------------->|
+    |                          |
+    |     circles at both      |
+    o<.........................o
+    |                          |
+    | to itself                |
+    o--+                       |
+    o<-+                       |
+    |                          |
+    |      1000. numbered      |
+    o------------------------->o
+    |                          |
+    |1001. numbered, both ways |
+    |<------------------------>|
+    |                          |
+    |     1002. activated      |
+    +------------------------->|
+    |                          |
+    |        1003. done        |
+    |<.........................+
+    |                          |
++---+---+                   +--+--+
+| Alice |                   | Bob |
++-------+                   +-----+

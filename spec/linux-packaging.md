@@ -38,6 +38,8 @@ AppImage integration tools. Each file opens in a window (CLI-1).
 `sirene.xml` is a shared-mime-info package declaring, each a subclass of `text/plain`, the file
 types of MACOSP-3 with the same descriptions and extensions (`xtask::DOCUMENT_TYPES`):
 `text/x-mermaid`, `text/vnd.graphviz`, and `text/x-plantuml` (`xtask::linux::MIME_TYPES`).
+The Visio type, `application/vnd.ms-visio.drawing` with glob `*.vsdx`, is a subclass of
+`application/zip` instead (VISIO-12).
 
 ## LINUXP-4 RPM
 
@@ -62,7 +64,8 @@ release's RPM to `sudo dnf upgrade` to update (UPDATE-4).
 ## LINUXP-5 AppImage
 
 `bin/appimage.sh ARCH APPDIR OUT` builds a type 2 AppImage for `x86_64` or `aarch64`.
-It checks the SHA-256 of each source archive and builds the upstream 20251108 runtime source
+It checks the SHA-256 of each source archive (musl falls back to Alpine's distfiles copy when
+musl.libc.org does not answer) and builds the upstream 20251108 runtime source
 with patched libfuse 3.15.0, squashfuse, and zstd in a pinned Alpine Docker image. The runtime
 is followed by a zstd SquashFS of APPDIR (LINUXP-1), with mode 0755. The build needs Docker,
 `curl`, and `mksquashfs`.

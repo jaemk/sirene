@@ -2,7 +2,9 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use super::{Charset, Options, width};
+use super::mathtext::{Rows, tag_rows};
+use super::{Charset, MAX_ALIGNMENT_PADDING, Options, padding, title_over, width};
+use crate::flowchart::Delim;
 use crate::gantt::time::DAY;
 use crate::gantt::{Gantt, Time};
 
@@ -43,17 +45,99 @@ fn place(line: &mut String, at: usize, text: &str) {
     line.push_str(text);
 }
 
+/// The lines of `vert` names above the chart, each name on the first line that ends before its
+/// column. A tree of the lines' widths (the least of each pair, up to the root) finds that line
+/// in log time; lines not yet used are 0 wide, so they come after every used one.
+struct VertLines {
+    lines: Vec<String>,
+    /// Leaves from `size`.
+    size: usize,
+    min: Vec<usize>,
+}
+
+impl VertLines {
+    /// Room for `n` names, which take at most `n` lines.
+    fn new(n: usize) -> VertLines {
+        let size = n.max(1).next_power_of_two();
+        VertLines {
+            lines: Vec::new(),
+            size,
+            min: vec![0; 2 * size],
+        }
+    }
+
+    /// Writes `name` from column `at`.
+    fn place(&mut self, at: usize, name: &str) {
+        let mut i = 1;
+        while i < self.size {
+            let left = 2 * i;
+            i = if self.min.get(left).is_some_and(|&w| w < at) {
+                left
+            } else {
+                left + 1
+            };
+        }
+        let k = (i - self.size).min(self.lines.len());
+        let mut i = k + self.size;
+        let used = self.min.get(i).copied().unwrap_or(0);
+        if k == self.lines.len() {
+            self.lines.push(String::new());
+        }
+        if let Some(line) = self.lines.get_mut(k) {
+            line.push_str(&" ".repeat(at.saturating_sub(used)));
+            line.push_str(name);
+        }
+        if let Some(w) = self.min.get_mut(i) {
+            *w = used.max(at) + width(name).max(0) as usize;
+        }
+        while i > 1 {
+            i /= 2;
+            let least = self.min.get(2 * i).min(self.min.get(2 * i + 1)).copied();
+            if let (Some(m), Some(least)) = (self.min.get_mut(i), least) {
+                *m = least;
+            }
+        }
+    }
+}
+
+/// A row's label as lines (more than one for a formula), the line the chart cells are on, and
+/// the cells; a section name has none.
+struct Labeled {
+    label: Vec<String>,
+    base: usize,
+    cells: Option<Cells>,
+}
+
+/// `text` as label lines and the line its baseline is on: the rows of its formulas, or the text's
+/// lines.
+fn label_rows(rows: &Rows, gantt: &Gantt, text: &str) -> (Vec<String>, usize) {
+    tag_rows(rows, text, gantt.tags)
+        .unwrap_or_else(|| (text.split('\n').map(str::to_owned).collect(), 0))
+}
+
+/// `label` with `prefix` on its baseline line and the same width of spaces on the others.
+fn prefixed(prefix: &str, label: (Vec<String>, usize)) -> (Vec<String>, usize) {
+    let (lines, base) = label;
+    let blank = " ".repeat(width(prefix) as usize);
+    let lines = lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| format!("{}{l}", if i == base { prefix } else { &blank }))
+        .collect();
+    (lines, base)
+}
+
 /// Renders `gantt` as text (MGANTT-6).
 pub fn render(gantt: &Gantt, options: &Options) -> String {
-    let unicode = options.charset == Charset::Unicode;
+    let unicode = options.charset != Charset::Ascii;
     let g = |u: &str, a: &str| if unicode { u.to_owned() } else { a.to_owned() };
-    let title = gantt
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
+    let formulas = Rows::new(options.charset);
+    let title = |w: i32| {
+        let delim = gantt.tags.then_some(Delim::Latex);
+        title_over(&formulas, gantt.title.as_deref(), delim, w)
+    };
     let Some((t0, t1)) = gantt.range() else {
-        return title.map_or_else(String::new, |t| format!("{t}\n"));
+        return title(0).unwrap_or_default();
     };
     let span = (t1 - t0) as f64;
     let col = |t: Time| {
@@ -83,7 +167,8 @@ pub fn render(gantt: &Gantt, options: &Options) -> String {
         base[c] = g("│", "|");
     }
     // Rows: a label and the chart cells, if any.
-    let mut rows: Vec<(String, Option<Cells>)> = Vec::new();
+    let mut rows: Vec<Labeled> = Vec::new();
+    let plain = |s: String| (vec![s], 0);
     let mut last_section = None;
     for row in gantt.rows() {
         let section = &gantt.sections[row.section];
@@ -93,7 +178,12 @@ pub fn render(gantt: &Gantt, options: &Options) -> String {
             && first
             && let Some(name) = &section.name
         {
-            rows.push((name.clone(), None));
+            let (label, base) = label_rows(&formulas, gantt, name);
+            rows.push(Labeled {
+                label,
+                base,
+                cells: None,
+            });
         }
         let mut cells = base.clone();
         for &i in &row.tasks {
@@ -141,38 +231,44 @@ pub fn render(gantt: &Gantt, options: &Options) -> String {
             } else {
                 String::new()
             };
-            rows.push((label, Some(cells)));
+            let (label, base) = plain(label);
+            rows.push(Labeled {
+                label,
+                base,
+                cells: Some(cells),
+            });
         } else {
             let t = &section.tasks[row.tasks[0]];
             let marker = if t.tags.crit { "! " } else { "  " };
             let indent = if section.name.is_some() { marker } else { "" };
-            let label = if section.name.is_none() && t.tags.crit {
-                format!("! {}", t.name)
+            let prefix = if section.name.is_none() && t.tags.crit {
+                "! "
             } else {
-                format!("{indent}{}", t.name)
+                indent
             };
-            rows.push((label, Some(cells)));
+            let (label, base) = prefixed(prefix, label_rows(&formulas, gantt, &t.name));
+            rows.push(Labeled {
+                label,
+                base,
+                cells: Some(cells),
+            });
         }
     }
+    // The chart starts after the names, but no further than MAX_ALIGNMENT_PADDING: a longer
+    // name pushes its own row's cells right, so one name cannot pad every row to its width.
     let name_w = rows
         .iter()
-        .map(|(l, _)| width(l) as usize)
+        .flat_map(|r| &r.label)
+        .map(|l| width(l).max(0) as usize)
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(MAX_ALIGNMENT_PADDING as usize);
     let x = name_w + 2;
     let mut lines: Vec<String> = Vec::new();
     // `vert` names above the chart, on as many lines as they need.
-    let mut vert_lines: Vec<String> = Vec::new();
+    let mut vert_lines = VertLines::new(verts.len());
     for &(name, c) in &verts {
-        let at = x + c;
-        match vert_lines.iter_mut().find(|l| (width(l) as usize) < at) {
-            Some(l) => place(l, at, name),
-            None => {
-                let mut l = String::new();
-                place(&mut l, at, name);
-                vert_lines.push(l);
-            }
-        }
+        vert_lines.place(x + c, name);
     }
     // The axis: a rule with a mark at each tick, and the labels that fit.
     let ticks: Vec<(usize, String)> = gantt
@@ -198,25 +294,27 @@ pub fn render(gantt: &Gantt, options: &Options) -> String {
         lines.push(labels.clone());
         lines.push(rule(&g("┴", "+")));
     }
-    lines.extend(vert_lines);
-    for (label, cells) in rows {
-        let pad = name_w - width(&label) as usize;
-        let mut line = format!("{label}{}", " ".repeat(pad));
-        if let Some(cells) = cells {
-            line.push_str("  ");
-            line.push_str(&cells.concat());
+    lines.extend(vert_lines.lines);
+    for Labeled { label, base, cells } in rows {
+        for (i, text) in label.iter().enumerate() {
+            let pad = padding(width(text), name_w as i32);
+            let mut line = format!("{text}{pad}");
+            if i == base
+                && let Some(cells) = &cells
+            {
+                line.push_str("  ");
+                line.push_str(&cells.concat());
+            }
+            lines.push(line);
         }
-        lines.push(line);
     }
     lines.push(rule(&g("┬", "+")));
     lines.push(labels);
     let mut out = String::new();
     let total = lines.iter().map(|l| width(l.trim_end())).max().unwrap_or(0);
-    if let Some(t) = title {
-        let pad = (total - width(t)).max(0) / 2;
-        out.push_str(&" ".repeat(pad as usize));
-        out.push_str(t);
-        out.push_str("\n\n");
+    if let Some(t) = title(total) {
+        out.push_str(&t);
+        out.push('\n');
     }
     for l in lines {
         out.push_str(l.trim_end());
@@ -243,6 +341,73 @@ mod tests {
         assert_eq!(line, "ab  c");
     }
 
+    fn mermaid(src: &str) -> Gantt {
+        let (g, d) = crate::gantt::parse(src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        g
+    }
+
+    #[test]
+    fn unicode_math_draws_as_unicode() {
+        let g = mermaid(
+            "gantt\n dateFormat YYYY-MM-DD\n section A\n One :a1, 2024-01-01, 10d\n\
+             Two :active, a2, after a1, 5d\n",
+        );
+        let math = render(
+            &g,
+            &Options {
+                charset: Charset::UnicodeMath,
+            },
+        );
+        assert_eq!(math, render(&g, &Options::UNICODE));
+        assert!(math.contains('█') && !math.contains('#'), "{math}");
+    }
+
+    #[test]
+    fn vert_names_share_lines_where_they_fit() {
+        let g = mermaid(
+            "gantt\n dateFormat YYYY-MM-DD\n section A\n Base :b, 2024-01-01, 60d\n\
+             V0 :vert, 2024-01-05, 0d\n V1 :vert, 2024-01-05, 0d\n\
+             W :vert, 2024-02-20, 0d\n V2 :vert, 2024-01-05, 0d\n",
+        );
+        let out = render(&g, &Options::ASCII);
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines[0].contains("V0") && lines[0].contains('W'), "{out}");
+        assert_eq!(lines[1].trim(), "V1", "{out}");
+        assert_eq!(lines[2].trim(), "V2", "{out}");
+        assert_eq!(lines[0].find("V0"), lines[2].find("V2"), "{out}");
+        // Many names at one date each take a line, found without rescanning the lines.
+        let mut src = "gantt\n dateFormat YYYY-MM-DD\n section A\n".to_owned();
+        for i in 0..3_000 {
+            src.push_str(&format!(" V{i} :vert, 2024-01-05, 0d\n"));
+        }
+        let out = render(&mermaid(&src), &Options::ASCII);
+        assert!(out.lines().filter(|l| l.trim().starts_with('V')).count() >= 3_000);
+    }
+
+    /// One long task name does not pad every row to its width; the chart stays lined up with
+    /// the other rows.
+    #[test]
+    fn padding_is_bounded() {
+        let mut src = format!(
+            "gantt\n dateFormat YYYY-MM-DD\n section A\n {} :l, 2024-01-01, 10d\n",
+            "x".repeat(10_000)
+        );
+        for i in 0..100 {
+            src.push_str(&format!(" t{i} :t{i}, 2024-01-01, 5d\n"));
+        }
+        let out = render(&mermaid(&src), &Options::ASCII);
+        assert!(out.len() < 10_000 + 110 * 400, "{}", out.len());
+        let x = MAX_ALIGNMENT_PADDING as usize + 2;
+        let row = out.lines().find(|l| l.starts_with("  t0 ")).unwrap();
+        assert_eq!(row.find('#'), Some(x), "{row}");
+        let rule = out
+            .lines()
+            .find(|l| !l.trim().is_empty() && l.trim().chars().all(|c| c == '-' || c == '+'))
+            .unwrap();
+        assert_eq!(rule.len() - rule.trim_start().len(), x, "{rule}");
+    }
+
     #[test]
     fn closed_dates_are_dotted() {
         // A's row is empty on the closed day, which B's span covers.
@@ -253,7 +418,7 @@ mod tests {
         let crate::diagram::Diagram::Gantt(g) = diagram else {
             panic!("not a gantt");
         };
-        let out = render(&g, &Options::default());
+        let out = render(&g, &Options::UNICODE);
         assert!(out.contains('·'), "{out}");
     }
 }

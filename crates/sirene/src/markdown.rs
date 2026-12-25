@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Lowered};
-use sirene_core::markdown::{self, Block};
+use sirene_core::markdown::{self, Block, Part};
 use sirene_core::{Error, Result, Severity};
 
 /// Where `sirene check` reports: stderr as text, or collected for one JSON array on stdout
@@ -39,6 +39,10 @@ impl Out {
                 (Some(file), Some((line, col))) => {
                     diagnostic!("{file}:{line}:{col}: {severity}: {message}")
                 }
+                // A warning without a position keeps its bare form; an error names itself.
+                (Some(file), None) if severity == "error" => {
+                    diagnostic!("{file}: error: {message}")
+                }
                 (Some(file), None) => diagnostic!("{file}: {message}"),
                 _ => diagnostic!("{severity}: {message}"),
             }
@@ -56,8 +60,16 @@ impl Out {
         ));
     }
 
-    fn error(&mut self, e: &Error) {
-        self.diagnostic(None, None, "error", &e.report());
+    /// An input that was not read: `error: MESSAGE` as text, where the message names it.
+    fn error(&mut self, path: &Path, message: &str) {
+        let stdin = path.as_os_str() == "-";
+        let name = if stdin {
+            "<stdin>".into()
+        } else {
+            path.display().to_string()
+        };
+        let file = self.json.is_some().then_some(name.as_str());
+        self.diagnostic(file, None, "error", message);
     }
 
     /// Writes the JSON array to stdout, when collecting one.
@@ -118,96 +130,199 @@ fn report_to(
     let lines = sirene_core::diagnostic::LineIndex::new(src);
     for d in &lowered.diagnostics {
         let (line, col) = lines.line_col(d);
-        let severity = match d.severity {
-            Severity::Error => {
-                errors = true;
-                "error"
-            }
-            Severity::Warning => "warning",
-        };
-        out.diagnostic(Some(name), Some(at(line, col)), severity, &d.message);
+        errors |= d.severity == Severity::Error;
+        let severity = d.severity.to_string();
+        out.diagnostic(Some(name), Some(at(line, col)), &severity, &d.message);
     }
     errors
 }
 
-/// Checks `path`'s diagrams, reporting their diagnostics to `out`: a Markdown file's diagram
-/// blocks, every diagram under a directory, or one diagram (stdin for `-`). Returns whether all
-/// were read and had no errors. With `as_markdown`, a file or stdin is read as Markdown whatever
-/// its name (CLI-15).
-pub fn check(out: &mut Out, path: &Path, as_markdown: bool) -> bool {
-    let stdin = path.as_os_str() == "-";
-    if as_markdown && !path.is_dir() {
-        return check_markdown(out, path);
-    }
-    if stdin {
-        return check_source(out, None);
-    }
-    if path.is_dir() {
-        if let Err(e) = std::fs::read_dir(path) {
-            out.error(&Error::with_source(
-                format!("cannot read {}", path.display()),
-                e,
-            ));
-            return false;
-        }
-        let scanned = crate::scan(path, path, "mmd");
-        for error in &scanned.errors {
-            out.error(error);
-        }
-        if scanned.found.is_empty() {
-            if scanned.errors.is_empty() {
-                let message = crate::no_diagrams(path);
-                let message = message.strip_prefix("error: ").unwrap_or(&message);
-                out.diagnostic(None, None, "error", message);
-            }
-            return false;
-        }
-        let failed = scanned
-            .found
-            .iter()
-            .filter(|(input, _)| !check_source(out, Some(input)))
-            .count();
-        return failed == 0 && scanned.errors.is_empty();
-    }
-    if markdown::is_markdown(path) {
-        return check_markdown(out, path);
-    }
-    check_source(out, Some(path))
+/// Prints the diagnostics of a diagram read from `source`, to stderr. Bytes have no lines, so
+/// their diagnostics print as `NAME: SEVERITY: MESSAGE`.
+pub fn report_source(name: &str, source: &crate::Source, lowered: &Lowered) -> bool {
+    report_source_to(&mut Out::text(), name, source, lowered)
 }
 
-/// Checks a Markdown file's diagram blocks, or stdin's for `-`.
-fn check_markdown(out: &mut Out, path: &Path) -> bool {
-    let (name, src) = match crate::read(Some(path.to_path_buf())) {
-        Ok(read) => read,
-        Err(e) => {
-            out.error(&e);
-            return false;
+fn report_source_to(out: &mut Out, name: &str, source: &crate::Source, lowered: &Lowered) -> bool {
+    match source {
+        crate::Source::Text(src) => report_to(out, name, src, lowered, |l, c| (l, c)),
+        crate::Source::Bytes(_) => {
+            let mut errors = false;
+            for d in &lowered.diagnostics {
+                errors |= d.severity == Severity::Error;
+                let severity = d.severity.to_string();
+                out.diagnostic(Some(name), None, &severity, &d.message);
+            }
+            errors
         }
-    };
-    let blocks = markdown::mermaid_blocks(&src);
-    log::debug!("{name}: {} diagram block(s)", blocks.len());
-    if blocks.is_empty() {
-        out.diagnostic(Some(&name), None, "warning", "no diagram blocks");
     }
-    let mut ok = true;
-    for block in &blocks {
-        let lowered = diagram::lower_as(&block.code, crate::lang(Some(block.lang)));
-        ok &= !report_to(out, &name, &block.code, &lowered, |l, c| {
-            block.position(l, c)
-        });
+}
+
+/// The parts of a Markdown file to draw (MARKDO-5): each diagram block and formula with its number
+/// from 1, which counts every part found, drawn or not, so a build without math numbers them as
+/// one with it.
+struct Plan {
+    /// How many parts the file has.
+    total: usize,
+    parts: Vec<(usize, Part)>,
+    /// How many formulas were left out for want of math support.
+    skipped: usize,
+}
+
+impl Plan {
+    /// The parts of `src`, without the formulas when `math` is off.
+    fn new(src: &str, math: bool) -> Plan {
+        let all = markdown::parts(src);
+        let total = all.len();
+        let mut skipped = 0;
+        let mut parts = Vec::with_capacity(total);
+        for (i, part) in all.into_iter().enumerate() {
+            if !math && matches!(part, Part::Math(_)) {
+                skipped += 1;
+            } else {
+                parts.push((i + 1, part));
+            }
+        }
+        Plan {
+            total,
+            parts,
+            skipped,
+        }
+    }
+
+    /// The one warning for the formulas left out, if any.
+    fn warning(&self) -> Option<String> {
+        let n = self.skipped;
+        (n > 0).then(|| {
+            let s = if n == 1 { "" } else { "s" };
+            format!("math support is off in this build; {n} formula{s} not drawn")
+        })
+    }
+}
+
+/// `part` lowered, in its language.
+fn lower(part: &Part) -> Lowered {
+    match part {
+        Part::Diagram(block) => diagram::lower_as(&block.code, crate::lang(Some(block.lang))),
+        Part::Math(math) => math.lower(),
+    }
+}
+
+/// The text `part` is lowered from.
+fn code(part: &Part) -> &str {
+    match part {
+        Part::Diagram(block) => &block.code,
+        Part::Math(math) => &math.source,
+    }
+}
+
+/// Where a line and column of `code(part)` is in the Markdown.
+fn position(part: &Part, line: usize, col: usize) -> (usize, usize) {
+    match part {
+        Part::Diagram(block) => block.position(line, col),
+        Part::Math(math) => math.position(line, col),
+    }
+}
+
+/// Checks `path`'s diagrams, reporting their diagnostics to `out`: a Markdown file's diagram
+/// blocks, every diagram and Markdown file under a directory, or one diagram (stdin for `-`).
+/// Returns whether all were read and had no errors. With `as_markdown`, a file or stdin is read
+/// as Markdown whatever its name (CLI-15).
+pub fn check(out: &mut Out, path: &Path, as_markdown: bool) -> bool {
+    if path.is_dir() {
+        return check_directory(out, path);
+    }
+    if as_markdown || markdown::is_markdown(path) {
+        let (ok, parts) = check_markdown(out, path);
+        if ok && parts == 0 {
+            no_blocks(out, path);
+        }
+        return ok;
+    }
+    check_source(out, Some(path).filter(|p| p.as_os_str() != "-"))
+}
+
+/// Notes that `path`, stdin for `-`, has nothing to check.
+fn no_blocks(out: &mut Out, path: &Path) {
+    let name = match path.as_os_str() == "-" {
+        true => "<stdin>".to_owned(),
+        false => path.display().to_string(),
+    };
+    out.diagnostic(Some(&name), None, "warning", "no diagram blocks");
+}
+
+/// Checks every diagram and Markdown file under `dir`. A Markdown file without diagrams is not
+/// worth a note unless there are no diagrams at all, as in the wrong directory.
+fn check_directory(out: &mut Out, dir: &Path) -> bool {
+    if let Err(e) = std::fs::read_dir(dir) {
+        let e = Error::with_source(format!("cannot read {}", dir.display()), e);
+        out.error(dir, &e.report());
+        return false;
+    }
+    let scanned = crate::scan(dir, crate::is_checked_file);
+    for error in &scanned.errors {
+        out.error(dir, &error.report());
+    }
+    let mut ok = scanned.errors.is_empty();
+    if ok && scanned.found.is_empty() {
+        let message = crate::no_diagrams(dir, true);
+        out.error(dir, message.strip_prefix("error: ").unwrap_or(&message));
+        return false;
+    }
+    let mut diagrams = 0;
+    for file in &scanned.found {
+        let (clean, parts) = if markdown::is_markdown(file) {
+            check_markdown(out, file)
+        } else {
+            (check_source(out, Some(file)), 1)
+        };
+        ok &= clean;
+        diagrams += parts;
+    }
+    if ok && diagrams == 0 {
+        no_blocks(out, dir);
     }
     ok
 }
 
+/// Checks a Markdown file's diagram blocks, or stdin's for `-`, except those that only include a
+/// file. Returns whether it was read and they had no errors, and how many diagrams and formulas it
+/// has.
+fn check_markdown(out: &mut Out, path: &Path) -> (bool, usize) {
+    let (name, src) = match crate::read(Some(path.to_path_buf())) {
+        Ok(read) => read,
+        Err(e) => {
+            out.error(path, &e.report());
+            return (false, 0);
+        }
+    };
+    let plan = Plan::new(&src, sirene_core::equation::MATH);
+    log::debug!("{name}: {} diagram block(s) and formula(s)", plan.total);
+    if let Some(warning) = plan.warning() {
+        out.diagnostic(Some(&name), None, "warning", &warning);
+    }
+    let mut ok = true;
+    for (_, part) in &plan.parts {
+        if matches!(part, Part::Diagram(block) if block.is_include()) {
+            continue;
+        }
+        let lowered = lower(part);
+        ok &= !report_to(out, &name, code(part), &lowered, |l, c| {
+            position(part, l, c)
+        });
+    }
+    (ok, plan.total)
+}
+
 /// Checks one diagram file, or stdin for `None`.
 fn check_source(out: &mut Out, path: Option<&Path>) -> bool {
-    match crate::read(path.map(Path::to_path_buf)) {
+    match crate::read_source(path.map(Path::to_path_buf)) {
         Ok((name, src)) => {
             let lowered = crate::lower_file(path.filter(|p| p.as_os_str() != "-"), &src);
-            !report_to(out, &name, &src, &lowered, |l, c| (l, c))
+            !report_source_to(out, &name, &src, &lowered)
         }
         Err(e) => {
-            out.error(&e);
+            out.error(path.unwrap_or(Path::new("-")), &e.report());
             false
         }
     }
@@ -394,29 +509,32 @@ pub fn print_ascii(md: &Path, charset: Charset, width: Option<usize>) -> crate::
             };
         }
     };
-    let blocks = markdown::mermaid_blocks(&src);
-    if blocks.is_empty() {
+    let plan = Plan::new(&src, sirene_core::equation::MATH);
+    if plan.total == 0 {
         diagnostic!("{name}: no diagram blocks");
+    }
+    if let Some(warning) = plan.warning() {
+        diagnostic!("{name}: {warning}");
     }
     let mut ok = true;
     let mut written = true;
     let mut out = String::new();
-    for (i, block) in blocks.iter().enumerate() {
-        let lowered = diagram::lower_as(&block.code, crate::lang(Some(block.lang)));
-        ok &= !report(&name, &block.code, &lowered, |l, c| block.position(l, c));
+    for (i, (n, part)) in plan.parts.iter().enumerate() {
+        let lowered = lower(part);
+        ok &= !report(&name, code(part), &lowered, |l, c| position(part, l, c));
         if i > 0 {
             out.push('\n');
         }
-        match lowered.ascii(&Options { charset }) {
+        match lowered.ascii(&Options::new(charset)) {
             Ok(drawing) => {
-                let block_name = format!("{name} block {}", i + 1);
+                let block_name = format!("{name} block {n}");
                 ok &= !crate::too_wide(&block_name, &drawing, width);
                 out.push_str(&drawing);
             }
             Err(e) => {
                 diagnostic!(
                     "error: {}",
-                    e.context(format!("cannot render {name} block {}", i + 1))
+                    e.context(format!("cannot render {name} block {n}"))
                         .report()
                 );
                 ok = false;
@@ -485,17 +603,19 @@ pub fn render(
             };
         }
     }
-    let blocks = markdown::mermaid_blocks(&src);
-    if blocks.is_empty() {
+    let plan = Plan::new(&src, sirene_core::equation::MATH);
+    if plan.total == 0 {
         diagnostic!("{name}: no diagram blocks");
+    }
+    if let Some(warning) = plan.warning() {
+        diagnostic!("{name}: {warning}");
     }
     let mut ok = true;
     let mut completed = true;
     let mut links = Vec::new();
-    for (i, block) in blocks.into_iter().enumerate() {
-        let n = i + 1;
-        let lowered = diagram::lower_as(&block.code, crate::lang(Some(block.lang)));
-        ok &= !report(&name, &block.code, &lowered, |l, c| block.position(l, c));
+    for (n, part) in plan.parts {
+        let lowered = lower(&part);
+        ok &= !report(&name, code(&part), &lowered, |l, c| position(&part, l, c));
         let image = image_path(md, out, n, ext);
         let written = render(&lowered).and_then(|bytes| {
             crate::write_file(&image, &bytes, false)
@@ -504,13 +624,17 @@ pub fn render(
         match written {
             Ok(()) => {
                 diagnostic!("wrote {}", image.display());
-                links.push((block, Some(link_line(md, &image, n))));
+                if let Part::Diagram(block) = part {
+                    links.push((block, Some(link_line(md, &image, n))));
+                }
             }
             Err(message) => {
                 diagnostic!("error: {}", message.report());
                 ok = false;
                 completed = false;
-                links.push((block, None));
+                if let Part::Diagram(block) = part {
+                    links.push((block, None));
+                }
             }
         }
     }
@@ -536,6 +660,34 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without math support the formulas are left out with one warning, and the numbers of the
+    /// parts are those of a build with it.
+    #[test]
+    fn formulas_are_skipped_once_without_math() {
+        let src = "$a$ $b$\n\n```mermaid\npie\n```\n\n$$c$$\n\n```math\nd\n```\n";
+        let on = Plan::new(src, true);
+        assert_eq!((on.total, on.skipped, on.warning()), (5, 0, None));
+        assert_eq!(
+            on.parts.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+        let off = Plan::new(src, false);
+        assert_eq!((off.total, off.skipped), (5, 4));
+        assert_eq!(off.parts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [3]);
+        assert_eq!(
+            off.warning().as_deref(),
+            Some("math support is off in this build; 4 formulas not drawn")
+        );
+        let one = Plan::new("$a$\n", false);
+        assert_eq!(
+            one.warning().as_deref(),
+            Some("math support is off in this build; 1 formula not drawn")
+        );
+        // A file with no formulas has no warning, however it is built.
+        assert_eq!(Plan::new("```mermaid\npie\n```\n", false).warning(), None);
+        assert_eq!(Plan::new("", false).total, 0);
+    }
 
     #[test]
     fn image_paths_and_links() {
@@ -631,10 +783,10 @@ mod tests {
             ),
         ] {
             let link = Some("![diagram 1](a-1.svg)".to_owned());
-            let blocks = markdown::mermaid_blocks(src);
+            let blocks = markdown::diagram_blocks(src);
             let once = with_links(src, &[(blocks[0].clone(), link.clone())]);
             assert_eq!(once, expected);
-            let blocks = markdown::mermaid_blocks(&once);
+            let blocks = markdown::diagram_blocks(&once);
             assert_eq!(with_links(&once, &[(blocks[0].clone(), link)]), once);
         }
     }
@@ -643,7 +795,7 @@ mod tests {
     fn links_renumber_and_indent() {
         // A block that moved from 1 to 2 gets its link replaced, not a second one.
         let src = "```mermaid\npie\n```\n```mermaid\ngraph TD\n```\n![diagram 1](a-1.svg)\nb\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![
             (blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned())),
             (blocks[1].clone(), Some("![diagram 2](a-2.svg)".to_owned())),
@@ -654,14 +806,14 @@ mod tests {
         );
         // A fence in a list item keeps the link inside it.
         let src = "- item\n\n  ```mermaid\n  pie\n  ```\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned()))];
         let once = with_links(src, &lines);
         assert_eq!(once, format!("{src}  ![diagram 1](a-1.svg)\n"));
         assert_eq!(with_links(&once, &lines), once);
         // A fence in a blockquote's list item keeps the link in both.
         let src = "> 1. x\n>    ```mermaid\n>    pie\n>    ```\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned()))];
         let once = with_links(src, &lines);
         assert_eq!(once, format!("{src}>    ![diagram 1](a-1.svg)\n"));
@@ -671,7 +823,7 @@ mod tests {
     #[test]
     fn links_follow_blocks_once() {
         let src = "a\n```mermaid\ngraph TD\n```\nb\n```mermaid\npie\n```\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![
             (blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned())),
             (blocks[1].clone(), None),
@@ -682,24 +834,24 @@ mod tests {
             "a\n```mermaid\ngraph TD\n```\n![diagram 1](a-1.svg)\nb\n```mermaid\npie\n```\n"
         );
         // Again: already linked.
-        let blocks = markdown::mermaid_blocks(&once);
+        let blocks = markdown::diagram_blocks(&once);
         let lines = vec![(blocks[0].clone(), Some("![diagram 1](a-1.svg)".to_owned()))];
         assert_eq!(with_links(&once, &lines), once);
         // A block closed at the very end without a newline, and an unclosed one.
         let src = "```mermaid\ngraph TD\n```";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![d](x.svg)".to_owned()))];
         assert_eq!(
             with_links(src, &lines),
             "```mermaid\ngraph TD\n```\n![d](x.svg)\n"
         );
         let src = "```mermaid\ngraph TD\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![d](x.svg)".to_owned()))];
         assert_eq!(with_links(src, &lines), src);
         // CRLF lines stay CRLF.
         let src = "```mermaid\r\ngraph TD\r\n```\r\nb\r\n";
-        let blocks = markdown::mermaid_blocks(src);
+        let blocks = markdown::diagram_blocks(src);
         let lines = vec![(blocks[0].clone(), Some("![d](x.svg)".to_owned()))];
         assert_eq!(
             with_links(src, &lines),

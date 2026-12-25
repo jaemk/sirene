@@ -12,7 +12,8 @@
 - A definition: a type, a name, optional `:::a,b` classes, then `{`, `key: value` lines, and `}`.
   The types are `requirement`, `functionalRequirement`, `interfaceRequirement`,
   `performanceRequirement`, `physicalRequirement`, `designConstraint`, and `element`, matched in
-  any case, as are the field keys.
+  any case, as are the field keys: `id`, `text`, `risk`, and `verifymethod` for a requirement,
+  `type` and `docref` for an element.
 - A relationship: `a - type -> b` or `b <- type - a`, the type one of `contains`, `copies`,
   `derives`, `satisfies`, `verifies`, `refines`, or `traces` in any case.
 - A name or value is a `"string"` or unquoted text. An unquoted name runs from a word character

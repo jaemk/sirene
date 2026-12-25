@@ -1,0 +1,5 @@
+zenuml
+    title Order service
+    order = OrderService.create(item) {
+        Repo.save(item)
+    }

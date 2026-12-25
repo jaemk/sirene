@@ -6,7 +6,7 @@ use std::ops::{Deref, DerefMut};
 use rowan::GreenNode;
 
 use crate::diagnostic::Diagnostic;
-use crate::lines::{Base, Next};
+use crate::lines::{Base, MetaClose, Next};
 use crate::syntax::SyntaxKind::*;
 
 pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
@@ -16,10 +16,15 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
 /// Parses a document of indented nodes under one of `headers`, the first named in the error
 /// for a missing one. Kanban boards share this grammar (MKAN-1).
 pub(crate) fn parse_with(src: &str, headers: &[&str]) -> (GreenNode, Vec<Diagnostic>) {
-    let mut p = Parser(Base::new(src), Next::default(), Next::default());
+    let mut p = Parser(
+        Base::new(src),
+        Next::default(),
+        MetaClose::default(),
+        Next::default(),
+    );
     p.start(ROOT);
     p.header(headers, headers[0], word_len);
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -38,8 +43,10 @@ pub(crate) const SHAPES: [(&str, &str); 6] = [
     ("[", "]"),
 ];
 
-/// The base parser, and the next `` `" `` and `}` for strings and metadata that may span lines.
-struct Parser<'a>(Base<'a>, Next, Next);
+/// The base parser, the next `` `" `` for strings that may span lines, the `}` closing
+/// metadata, which skips braces in quoted values, and the next bracket for text that may span
+/// lines.
+struct Parser<'a>(Base<'a>, Next, MetaClose, Next);
 
 impl<'a> Deref for Parser<'a> {
     type Target = Base<'a>;
@@ -133,7 +140,7 @@ impl Parser<'_> {
         self.token(META_OPEN, 2);
         let pos = self.pos;
         let src = self.0.src;
-        let closed = match self.2.find(src, pos, "}").map(|at| at - pos) {
+        let closed = match self.2.find(src, pos).map(|at| at - pos) {
             Some(i) => {
                 self.token(META_BODY, i);
                 self.token(META_CLOSE, 1);
@@ -149,6 +156,15 @@ impl Parser<'_> {
         };
         self.finish();
         closed
+    }
+
+    /// Length of a shape's text that runs over several lines, when the first bracket in it is
+    /// `close`: an open shape does not run on into the nodes below it.
+    fn long_text_len(&mut self, close: &str) -> Option<usize> {
+        let (src, pos) = (self.0.src, self.0.pos);
+        let brackets = |s: &str| s.find(['(', ')', '[', ']', '{', '}']);
+        let at = self.3.find_any(src, pos, brackets)?;
+        src[at..].starts_with(close).then_some(at - pos)
     }
 
     /// A shape's delimiters around its text: a `"string"`, a markdown ``"`string`"``, or text.
@@ -176,7 +192,11 @@ impl Parser<'_> {
             self.ws();
         } else if quoted.starts_with('"') {
             self.token(WHITESPACE, ws);
-            match self.string_len() {
+            let closed = |s: &str| {
+                s.trim_start_matches([' ', '\t'])
+                    .starts_with([')', ']', '}', '('])
+            };
+            match self.long_string_len(closed) {
                 Some(n) => self.token(STRING, n),
                 None => {
                     self.fail("unclosed string: expected `\"`");
@@ -186,8 +206,8 @@ impl Parser<'_> {
             }
             self.ws();
         } else {
-            let n = line.find(close).unwrap_or(line.len());
-            self.token(TEXT, n);
+            let n = line.find(close).or_else(|| self.long_text_len(close));
+            self.token(TEXT, n.unwrap_or(line.len()));
         }
         if self.rest().starts_with(close) {
             self.token(SHAPE_CLOSE, close.len());
@@ -236,6 +256,23 @@ mod tests {
     }
 
     #[test]
+    fn text_over_lines() {
+        let (t, d) = tree(
+            "mindmap\n  root((\n    The root\n  ))\n    a[one\n    two]\n    b(\"x\n    y\")\n    c\n",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("NODE@").count(), 4, "{t}");
+        // An open shape ends at its line.
+        let (t, d) = tree("mindmap\n  a[one\n    b[two]\n");
+        assert_eq!(d, ["unclosed `[`: expected `]`"]);
+        assert_eq!(t.matches("NODE@").count(), 2, "{t}");
+        let many = format!("mindmap\n  r\n{}", "    a[x\n".repeat(50_000));
+        let start = cpu_time::ThreadTime::now();
+        assert_eq!(tree(&many).1.len(), 50_000);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn errors() {
         assert_eq!(tree("mindmaps\n").1, ["expected `mindmap` header"]);
         assert_eq!(tree("mindmap\n  a[x\n").1, ["unclosed `[`: expected `]`"]);
@@ -277,6 +314,23 @@ mod tests {
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(t.matches("METADATA@").count(), 2);
         assert!(t.contains("\"mail@x.com\""));
+    }
+
+    #[test]
+    fn metadata_skips_braces_in_quoted_values() {
+        let (t, d) = tree("mindmap\n  a[Write]@{ label: \"Fix {x} parser\", ticket: 1 }\n  b\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert!(
+            t.contains("META_BODY@20..56") && t.contains("META_CLOSE@56..57"),
+            "{t}"
+        );
+        // Kanban shares the grammar (MKAN-1).
+        let src = "kanban\n  todo[Todo]\n    a[Write]@{ label: \"Fix {x} parser\", ticket: 1 }\n";
+        let (board, d) = crate::kanban::parse(src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        let card = &board.columns[0].cards[0];
+        assert_eq!(card.label.text, "Fix {x} parser");
+        assert_eq!(card.ticket.as_deref(), Some("1"));
     }
 
     #[test]

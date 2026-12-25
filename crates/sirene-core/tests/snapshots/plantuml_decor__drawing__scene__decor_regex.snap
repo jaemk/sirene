@@ -1,0 +1,39 @@
+---
+source: crates/sirene-core/tests/plantuml_decor.rs
+expression: "@startregex\nheader\nPattern\nend header\nlegend\nGroups\nend legend\n^ab+(c|d)*$\n@endregex\n"
+---
+579.2 x 260.8
+text "Pattern" (533.8, 18.0) #333333
+path 2 points (179.8, 108.4)-(189.8, 108.4) stroke
+path 2 points (219.4, 108.4)-(229.4, 108.4) stroke
+path 2 points (229.4, 108.4)-(249.4, 108.4) stroke
+path 2 points (279.0, 108.4)-(299.0, 108.4) stroke
+path 8 points (239.4, 108.4)-(289.0, 147.6) stroke
+path 2 points (299.0, 108.4)-(309.0, 108.4) stroke
+path 5 points (329.0, 85.2)-(349.0, 108.4) stroke
+path 5 points (378.6, 85.2)-(398.6, 108.4) stroke
+path 5 points (329.0, 108.4)-(349.0, 131.6) stroke
+path 5 points (378.6, 108.4)-(398.6, 131.6) stroke
+path 2 points (309.0, 108.4)-(329.0, 108.4) stroke
+path 2 points (398.6, 108.4)-(418.6, 108.4) stroke
+path 8 points (319.0, 108.4)-(408.6, 170.8) stroke
+path 8 points (309.0, 46.0)-(418.6, 108.4) stroke
+path 2 points (418.6, 108.4)-(428.6, 108.4) stroke
+path 2 points (20.0, 108.4)-(35.0, 108.4) stroke
+path 2 points (554.2, 108.4)-(559.2, 108.4) stroke
+path 4 points (35.0, 89.2)-(179.8, 127.6) fill stroke
+text "start of line" (107.4, 108.4) #333333
+path 9 points (189.8, 89.2)-(219.4, 127.6) fill stroke
+text "a" (204.6, 108.4) #333333
+path 9 points (249.4, 89.2)-(279.0, 127.6) fill stroke
+text "b" (264.2, 108.4) #333333
+path 9 points (349.0, 66.0)-(378.6, 104.4) fill stroke
+text "c" (363.8, 85.2) #333333
+path 9 points (349.0, 112.4)-(378.6, 150.8) fill stroke
+text "d" (363.8, 131.6) #333333
+path 4 points (428.6, 89.2)-(554.2, 127.6) fill stroke
+text "end of line" (491.4, 108.4) #333333
+path 3 points (10.0, 108.4)-(20.0, 108.4) fill
+path 3 points (559.2, 108.4)-(569.2, 108.4) fill
+path 4 points (256.4, 216.8)-(322.8, 252.8) fill stroke
+text "Groups" (289.6, 234.8) #333333

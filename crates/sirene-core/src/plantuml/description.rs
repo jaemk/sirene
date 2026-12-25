@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, keyword, name, stereotype};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
@@ -50,6 +51,21 @@ pub(crate) const ELEMENTS: &[(&str, Shape)] = &[
     ("portin", Shape::Circle),
     ("portout", Shape::Circle),
 ];
+
+/// The keyword a declaration is styled by: the one written, else the first that gives `shape`
+/// (`:x:` is an `actor`, `(x)` a `usecase`, `[x]` a `component`).
+fn styled_as(written: &str, shape: Shape) -> String {
+    if !written.is_empty() {
+        return written.to_owned();
+    }
+    let short = match shape {
+        Shape::Actor => "actor",
+        Shape::UseCase => "usecase",
+        Shape::Circle => "interface",
+        _ => "component",
+    };
+    short.to_owned()
+}
 
 /// An element's name at the start of `s` (PDSC-3): `:x:` (an actor), `(x)` (a use case),
 /// `[x]` (a component), `() x` (an interface), `"x"`, or `x`, each with an optional `as alias`.
@@ -113,7 +129,7 @@ fn alias(s: &str) -> Option<(String, &str)> {
 #[derive(Default)]
 struct Decor {
     stereotypes: Vec<String>,
-    fill: Option<String>,
+    styles: Vec<Style>,
     description: Option<String>,
     open: bool,
 }
@@ -138,6 +154,10 @@ struct Lower {
     actor: Shape,
     /// The container each node was created in.
     placed: HashMap<String, usize>,
+    /// How many `{` deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
+    skip: usize,
+    /// Whether the `MAX_DEPTH` error was reported.
+    deep: bool,
 }
 
 pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
@@ -153,9 +173,16 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         last: None,
         actor: Shape::Actor,
         placed: HashMap::new(),
+        skip: 0,
+        deep: false,
     };
     let mut cursor = Cursor::new(lines);
     while let Some(line) = cursor.next() {
+        // A block past `MAX_DEPTH` is not read, through its matching `}`.
+        if l.skip > 0 {
+            l.skip = super::class::skipped_depth(l.skip, &line, &mut cursor);
+            continue;
+        }
         l.statement(&line, &mut cursor);
     }
     for open in std::mem::take(&mut l.stack) {
@@ -283,6 +310,12 @@ impl Lower {
         if w == "together" && t.ends_with('{') {
             return self.open(None, line.range);
         }
+        if let Some(name) = lines::url_of(t) {
+            if let Some(&i) = self.index.get(&lines::id_of(name)) {
+                self.chart.nodes[i].mentions.push(line.range_of(name));
+            }
+            return;
+        }
         let link = link::link(t);
         // `Card --> X` links an element named like a keyword. The arrow (or a multiplicity)
         // must follow the word directly: in `node x.y` the `x.` is part of a name.
@@ -302,13 +335,16 @@ impl Lower {
             let rest = rest.strip_prefix('/').unwrap_or(rest);
             return self.declare(line, rest, kw, Some(shape), cursor);
         }
+        if !named_like_keyword && lines::json_object(line, cursor, &mut self.d) {
+            return;
+        }
         if let Some(link) = link {
             return self.link(line, &link);
         }
         if t.starts_with([':', '(', '[']) {
             return self.declare(line, t, "", None, cursor);
         }
-        self.error(line.range, STATEMENT);
+        self.error(line.range, lines::unread(&line.text, STATEMENT));
     }
 
     /// `skinparam actorStyle awesome` or `hollow`; `false` for the settings that are not drawn.
@@ -323,11 +359,23 @@ impl Lower {
         true
     }
 
-    fn open(&mut self, subgraph: Option<usize>, range: TextRange) {
-        if self.stack.len() >= MAX_DEPTH {
-            return self.error(range, crate::lines::too_deep("containers", MAX_DEPTH));
+    /// Whether a block opened now is past `MAX_DEPTH`: then its text is skipped through its
+    /// `}`, with the error once per diagram.
+    fn too_deep(&mut self, range: TextRange) -> bool {
+        if self.stack.len() < MAX_DEPTH {
+            return false;
         }
-        self.stack.push(Open { subgraph, range });
+        if !std::mem::replace(&mut self.deep, true) {
+            self.error(range, crate::lines::too_deep("containers", MAX_DEPTH));
+        }
+        self.skip = 1;
+        true
+    }
+
+    fn open(&mut self, subgraph: Option<usize>, range: TextRange) {
+        if !self.too_deep(range) {
+            self.stack.push(Open { subgraph, range });
+        }
     }
 
     /// An element (PDSC-2, PDSC-3) or a container (PDSC-4): `kw` and its `shape`, or a short
@@ -384,6 +432,9 @@ impl Lower {
             if !kw.is_empty() && (tail.starts_with('{') || tail.starts_with('#')) {
                 let decor = self.decor(line.range, tail, cursor, &range_of);
                 if decor.open {
+                    if self.too_deep(line.range) {
+                        return;
+                    }
                     let id = format!("__unnamed{}", self.chart.subgraphs.len());
                     let i = self.chart.subgraphs.len();
                     self.chart
@@ -392,13 +443,9 @@ impl Lower {
                     if let Some(c) = self.container() {
                         self.chart.subgraphs[c].members.push(id.clone());
                     }
-                    self.containers.insert(id, i);
-                    self.chart.subgraphs[i]
-                        .styles
-                        .extend(decor.fill.map(|value| Style {
-                            property: "fill".into(),
-                            value,
-                        }));
+                    self.containers.insert(id.clone(), i);
+                    self.last = Some(id);
+                    self.chart.subgraphs[i].styles.extend(decor.styles);
                     return self.open(Some(i), line.range);
                 }
             }
@@ -416,10 +463,9 @@ impl Lower {
             let s: Vec<String> = decor.stereotypes.iter().map(|s| format!("«{s}»")).collect();
             title = format!("{}\n{title}", s.join(" "));
         }
-        let fill = decor.fill.map(|value| Style {
-            property: "fill".into(),
-            value,
-        });
+        if decor.open && self.too_deep(line.range) {
+            return;
+        }
         self.last = Some(id.clone());
         if decor.open {
             let i = match self.containers.get(&id) {
@@ -437,14 +483,16 @@ impl Lower {
                     i
                 }
             };
-            self.chart.subgraphs[i].styles.extend(fill);
+            self.chart.subgraphs[i].styles.extend(decor.styles);
+            super::skin::tag(&styled_as(kw, shape), &self.chart.subgraphs[i].id, true);
             return self.open(Some(i), line.range);
         }
         let i = self.node(&id, title.clone(), shape, line.range);
+        super::skin::tag(&styled_as(kw, shape), &id, false);
         let node = &mut self.chart.nodes[i];
         node.label = Label::plain(title);
         node.shape = shape;
-        node.styles.extend(fill);
+        node.styles.extend(decor.styles);
         self.implicit[i] = false;
     }
 
@@ -489,30 +537,26 @@ impl Lower {
                     }
                 }
             } else if rest.starts_with('#') {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let end = rest[..end].find('{').unwrap_or(end);
-                let spec = &rest[..end];
-                let fill = spec.split(';').next().unwrap_or(spec);
-                if !fill.starts_with("##") {
-                    match lines::color(fill) {
-                        Some(c) => decor.fill = Some(c),
-                        None => self.warn(
-                            range_of(spec),
-                            format!("unknown color `{fill}`; drawing the default"),
-                        ),
-                    }
-                }
-                rest = rest[end..].trim_start();
+                let (spec, after) = inline::split(rest);
+                decor
+                    .styles
+                    .extend(inline::element(spec, range_of(spec), &mut self.d));
+                rest = after.trim_start();
             } else if rest == "{" {
                 decor.open = true;
                 break;
             } else {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                self.warn(
-                    range_of(&rest[..end]),
-                    format!("`{}` is not drawn; ignoring it", &rest[..end]),
-                );
+                let word = &rest[..end];
                 rest = rest[end..].trim_start();
+                if rest.is_empty() && lines::is_arrow(word) {
+                    self.error(range_of(word), format!("expected a name after `{word}`"));
+                } else {
+                    self.warn(
+                        range_of(word),
+                        format!("`{word}` is not drawn; ignoring it"),
+                    );
+                }
             }
         }
         decor
@@ -555,12 +599,18 @@ impl Lower {
         let Some(stmt) = lines::note(line, cursor, &mut self.d) else {
             return;
         };
-        let (side, target, text, range) = match stmt {
-            NoteStmt::Free { id, text, range } => {
+        let (side, target, text, styles, range) = match stmt {
+            NoteStmt::Free {
+                id,
+                text,
+                styles,
+                range,
+            } => {
                 let id = id.unwrap_or_else(|| format!("note:{}", self.chart.nodes.len()));
                 let i = self.node(&id, text.clone(), Shape::Note, range);
                 self.chart.nodes[i].label = Label::plain(text);
                 self.chart.nodes[i].shape = Shape::Note;
+                self.chart.nodes[i].styles.extend(styles);
                 self.implicit[i] = false;
                 return;
             }
@@ -574,8 +624,9 @@ impl Lower {
                 side,
                 target,
                 text,
+                styles,
                 range,
-            } => (side, target, text, range),
+            } => (side, target, text, styles, range),
         };
         let target = match target {
             Some(t) => self.end(&t, line.range),
@@ -591,6 +642,7 @@ impl Lower {
             target,
             side,
             label: Label::plain(text),
+            styles,
             range,
         });
     }
@@ -612,6 +664,29 @@ mod tests {
 
     fn shape(g: &Flowchart, id: &str) -> Shape {
         g.node(id).unwrap_or_else(|| panic!("no node {id}")).shape
+    }
+
+    #[test]
+    fn too_deep_container_is_skipped_to_its_closer() {
+        let n = MAX_DEPTH + 3;
+        let deep = crate::lines::too_deep("containers", MAX_DEPTH);
+        for open in ["node n{} {", "cloud {", "together {"] {
+            let mut body = String::from("component Top\n");
+            for i in 0..n {
+                body.push_str(&open.replace("{}", &i.to_string()));
+                body.push('\n');
+            }
+            body.push_str("component Hidden\nrectangle R {\n}\nnote left of Hidden\n}\nend note\n");
+            body.push_str(&"}\n".repeat(n));
+            body.push_str("component After");
+            let (g, d) = lower_src(&body);
+            assert_eq!(d, std::slice::from_ref(&deep), "{open}");
+            assert!(g.node("After").is_some(), "{open}");
+            assert!(g.node("Hidden").is_none(), "{open}");
+            if open != "together {" {
+                assert_eq!(g.subgraphs.len(), MAX_DEPTH, "{open}");
+            }
+        }
     }
 
     #[test]
@@ -866,6 +941,18 @@ mod tests {
     }
 
     #[test]
+    fn notes_attach_to_unnamed_containers() {
+        let (g, d) =
+            lower_src("cloud {\n  note left : inside\n}\n[A]\nnode #pink {\n}\nnote right : after");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(g.subgraphs.len(), 2);
+        assert_eq!(g.notes.len(), 2);
+        for (note, container) in g.notes.iter().zip(&g.subgraphs) {
+            assert_eq!(note.target, container.id);
+        }
+    }
+
+    #[test]
     fn notes_and_errors() {
         let (g, d) = lower_src(
             "actor A\nnote right of A : hi\n(Use)\nnote left of (Use)\n  two\n  lines\nend note\n\
@@ -889,8 +976,9 @@ mod tests {
         );
         assert_eq!(shape(&g, "N"), Shape::Note);
         assert_eq!(g.edges[0].label.as_ref().unwrap().text, "x");
-        let (_, d) =
-            lower_src("actor\n}\nwhat is this\nactor A ?\nA -[wavy]-> B\ncomponent C [\n  open\n");
+        let (_, d) = lower_src(
+            "actor\n}\nwhat is this\nactor A ?\n[A] -->\nA -[wavy]-> B\ncomponent C [\n  open\n",
+        );
         assert_eq!(
             d,
             [
@@ -898,6 +986,7 @@ mod tests {
                 "`}` without a `{` to close",
                 STATEMENT,
                 "`?` is not drawn; ignoring it",
+                "expected a name after `-->`",
                 "`-[wavy]->`: style `wavy` is not drawn; ignoring it",
                 "unclosed `[`: expected `]`",
             ]

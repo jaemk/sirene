@@ -69,8 +69,8 @@ When a node has both, `@{ shape }` wins, and the bracket text stays its label.
 | `flag` | | `paper-tape` |
 | `lin-doc` | | `lined-document` |
 
-Every shape has its own outline, as Mermaid draws it. Small, filled, and framed circles, forks,
-hourglasses, and bolts show no label. An unknown name, or one with uppercase letters or `_`, is an
+Every shape has its own outline, as Mermaid draws it. Small, filled, framed, and crossed circles,
+forks, hourglasses, and bolts show no label. An unknown name, or one with uppercase letters or `_`, is an
 error and leaves the shape unchanged.
 
 The [shapes example](examples.md#shapes) draws the shapes that have delimiters.

@@ -2,10 +2,12 @@
 
 sirene is a local WYSIWYG editor and viewer for [Mermaid](https://mermaid.js.org),
 [PlantUML](plantuml.md), and [Graphviz DOT](dot.md) diagrams, with SVG, PNG, and terminal ASCII
-output. It is one Rust binary, and renders offline without a browser, Node, or Java.
+output. It is one Rust binary, and renders offline without a browser, Node, or Java. The same
+renderer is a [Rust library](library.md) and, compiled to WebAssembly, a
+[JavaScript library](embedding.md) for web pages and Node.
 
 ```
-$ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
+$ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene text
 ┌───────┐    ╱─────╲       ┌──────┐
 │ Start ├───►│ Ok? ├──yes─►│ Done │
 └───────┘    ╲─────╱       └──────┘
@@ -13,9 +15,11 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
 
 - `sirene FILE` opens an editor window: the source on the left, a live drawing on the right.
   Edits on either side are written to the source as ordinary text edits.
-- `sirene svg`, `sirene png`, and `sirene ascii` render a diagram file, a Markdown file's
+- `sirene svg`, `sirene png`, `sirene ascii`, and `sirene text` render a diagram file, a Markdown file's
   diagram blocks, or stdin without opening a window, and can watch files for changes.
   `svg` and `png` also render directories of diagrams and watch for new files.
+- `sirene lsp` gives other editors completion, hover, go to definition, rename, and diagnostics
+  for diagram files and Markdown diagram blocks: see [Editor integration](language-server.md).
 - The parser keeps every byte of the source, so the editor never reformats a file. Diagnostics
   point at a line and column, and a diagram with errors is still drawn.
 
@@ -51,8 +55,12 @@ what is read and how it differs from Mermaid.
 
 [PlantUML](plantuml.md) (`@startuml` and the other `@start` kinds): sequence, activity, class,
 object, state, use case, component, deployment, timing, network, mindmap, WBS, gantt, JSON,
-YAML, EBNF, regular expression, Chen ER, chronology, and file tree diagrams.
+YAML, DOT, EBNF, regular expression, Chen ER, chronology, file tree, Salt wireframe, ditaa,
+Creole, board, and wire diagrams, and LaTeX and AsciiMath formulas.
 
 [Graphviz DOT](dot.md) (`digraph` and `graph`): records, HTML table labels, clusters, and ports.
+
+[LaTeX formulas](cli.md#latex-formulas) (one per `.tex` file, and `$...$`, `$$...$$`, and `math`
+blocks in Markdown) and [Visio drawings](visio.md) (`.vsdx`, read-only) are drawn too.
 
 Start with [Install](install.md) and the [Quickstart](quickstart.md).

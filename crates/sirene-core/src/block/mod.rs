@@ -81,9 +81,30 @@ pub struct Block {
     pub padding: f32,
 }
 
+/// The largest `padding` drawn; lowering warns past it.
+pub(crate) const MAX_PADDING: f32 = 10_000.0;
+
 impl Block {
-    /// The group drawn for `chart.subgraphs[i]`.
+    /// `padding` as drawn: within `0..=MAX_PADDING`, and 8 when it is not a number.
+    pub(crate) fn drawn_padding(&self) -> f32 {
+        if self.padding.is_nan() {
+            8.0
+        } else {
+            self.padding.clamp(0.0, MAX_PADDING)
+        }
+    }
+
+    /// The group drawn for `chart.subgraphs[i]`. Lowering keeps group `i + 1` for it, so this
+    /// takes constant time; a model built otherwise is searched.
     pub fn group_of(&self, subgraph: usize) -> Option<usize> {
+        let g = subgraph.checked_add(1)?;
+        if self
+            .groups
+            .get(g)
+            .is_some_and(|x| x.subgraph == Some(subgraph))
+        {
+            return Some(g);
+        }
         self.groups
             .iter()
             .position(|g| g.subgraph == Some(subgraph))
@@ -127,4 +148,69 @@ impl Parse {
 pub fn parse(src: &str) -> Parse {
     let (green, diagnostics) = parser::parse(src);
     Parse { green, diagnostics }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lowering keeps groups in step with subgraphs, so finding each group is constant time;
+    /// the scene asks for every group, which was quadratic in sibling groups.
+    #[test]
+    fn group_of_is_constant_time_for_lowered_groups() {
+        let n = 20_000;
+        let src = format!("block-beta\n{}", "block\nend\n".repeat(n));
+        let (b, _) = parse(&src).lower();
+        assert_eq!(b.chart.subgraphs.len(), n);
+        let start = cpu_time::ThreadTime::now();
+        for s in 0..n {
+            assert_eq!(b.group_of(s), Some(s + 1));
+        }
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(b.group_of(n), None);
+        assert_eq!(b.group_of(usize::MAX), None);
+    }
+
+    #[test]
+    fn group_of_searches_a_model_built_otherwise() {
+        let group = |s| Group {
+            subgraph: Some(s),
+            ..Group::default()
+        };
+        let b = Block {
+            groups: vec![Group::default(), group(1), group(0)],
+            ..Block::default()
+        };
+        assert_eq!(b.group_of(0), Some(2));
+        assert_eq!(b.group_of(1), Some(1));
+        assert_eq!(b.group_of(2), None);
+    }
+
+    /// A padding past `MAX_PADDING` is a warning and the default is kept; a model built with
+    /// one is drawn with it clamped.
+    #[test]
+    fn padding_is_bounded() {
+        let src =
+            |p: &str| format!("---\nconfig:\n  block:\n    padding: {p}\n---\nblock-beta\na b\n");
+        let (b, d) = parse(&src("1e30")).lower();
+        assert_eq!(b.padding, 8.0);
+        assert!(
+            d.iter().any(|d| d.message.contains("padding: 1e30")),
+            "{d:?}"
+        );
+        let (b, d) = parse(&src("10000")).lower();
+        assert_eq!((b.padding, d.len()), (10_000.0, 0), "{d:?}");
+        for (p, drawn) in [
+            (1e30, MAX_PADDING),
+            (-5.0, 0.0),
+            (f32::NAN, 8.0),
+            (3.0, 3.0),
+        ] {
+            let b = Block {
+                padding: p,
+                ..Block::default()
+            };
+            assert_eq!(b.drawn_padding(), drawn);
+        }
+    }
 }

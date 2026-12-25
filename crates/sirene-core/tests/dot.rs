@@ -8,7 +8,7 @@ use std::path::Path;
 use sirene_core::ascii::{self, Charset, Options};
 use sirene_core::diagram::{self, Kind, Lowered};
 use sirene_core::flowchart::{
-    Arrow, Compass, Direction, EdgeOrder, Flowchart, RankEnd, Row, Shape, Stroke,
+    Align, Arrow, Compass, Direction, EdgeOrder, Flowchart, RankEnd, Row, Shape, Stroke,
 };
 use sirene_core::scene::{Approx, Color, Owner, Primitive, Segment, Theme};
 use sirene_core::{Severity, dot};
@@ -36,10 +36,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -67,9 +64,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -85,13 +80,7 @@ fn snapshots() {
 fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let chart = diagram::lower(&src).diagram.into_graph();
-        let out = ascii::render(
-            &chart,
-            &Options {
-                charset: Charset::Ascii,
-            },
-        )
-        .unwrap();
+        let out = ascii::render(&chart, &Options::new(Charset::Ascii)).unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
 }
@@ -364,9 +353,10 @@ fn html_tables() {
     let t = &c.nodes[0];
     assert_eq!(t.shape, Shape::Rect);
     assert_eq!(t.label.text, "users");
-    let row = |cells: &[&str]| Row {
-        cells: cells.iter().map(|c| (*c).to_owned()).collect(),
-        ..Row::default()
+    let row = |cells: &[&str]| {
+        let mut row = Row::default();
+        row.cells = cells.iter().map(|c| (*c).to_owned()).collect();
+        row
     };
     assert_eq!(
         t.sections,
@@ -377,7 +367,7 @@ fn html_tables() {
     );
     let rows: Vec<_> = c.edges.iter().map(|e| e.rows).collect();
     assert_eq!(rows, [[None, Some(2)], [None, Some(3)], [Some(1), None]]);
-    let out = ascii::render(&c, &Options::default()).unwrap();
+    let out = ascii::render(&c, &Options::UNICODE).unwrap();
     let line = |text: &str| out.lines().find(|l| l.contains(text)).unwrap();
     for field in ["name", "pk id"] {
         assert!(line(field).contains('►'), "{field}\n{out}");
@@ -402,7 +392,7 @@ fn blank_labels_and_lengths() {
         let lowered = diagram::lower(src);
         let c = lowered.diagram.into_graph();
         assert_eq!(c.title, None, "{src}");
-        let out = ascii::render(&c, &Options::default()).unwrap();
+        let out = ascii::render(&c, &Options::UNICODE).unwrap();
         assert!(out.starts_with('╭'), "{src}\n{out}");
     }
     let c = chart(
@@ -418,7 +408,7 @@ fn blank_labels_and_lengths() {
 fn ranks() {
     let c = chart("digraph { a -> b; a -> c; { rank=same; b; c } b -> c }");
     assert_eq!(c.same_rank, [vec!["b".to_owned(), "c".to_owned()]]);
-    let draw = |src: &str| ascii::render(&chart(src), &Options::default()).unwrap();
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     // b and c side by side, the edge between them straight.
     let out = draw("digraph { a -> b; a -> c; { rank=same; b; c } b -> c }");
     assert!(out.contains("( b ├──►( c )"), "{out}");
@@ -495,7 +485,7 @@ fn compound_edges() {
     let c = chart(&src("compound=yes;", "ltail=cluster_p, lhead=cluster_q"));
     assert_eq!(ends(&c), ("cluster_p".into(), "cluster_q".into()));
     // The route runs from border to border.
-    let out = ascii::render(&c, &Options::default()).unwrap();
+    let out = ascii::render(&c, &Options::UNICODE).unwrap();
     assert!(out.contains("└───────┬───────┘"), "{out}");
     assert!(out.contains("▼\n    ┌───────┐"), "{out}");
     let messages = |src: &str| -> Vec<String> {
@@ -533,7 +523,7 @@ fn ordering() {
             ("b".to_owned(), EdgeOrder::In)
         ]
     );
-    let draw = |src: &str| ascii::render(&chart(src), &Options::default()).unwrap();
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     let before = |out: &str, x: &str, y: &str| {
         out.find(&format!("( {x} )")).unwrap() < out.find(&format!("( {y} )")).unwrap()
     };
@@ -543,12 +533,12 @@ fn ordering() {
     assert!(before(&out, "b", "c"), "{out}");
     let out = draw(&format!("digraph {{ a [ordering=out]; {src} }}"));
     assert!(before(&out, "c", "b"), "{out}");
-    // c -> a enters a left of b -> a, crossing it, since b and c keep their places.
+    // c -> a enters a left of b -> a, so c goes left of b.
     let src = "b -> x; c -> a; b -> a; c -> y";
     let out = draw(&format!("digraph {{ {src} }}"));
     assert!(before(&out, "b", "c") && !out.contains('┼'), "{out}");
     let out = draw(&format!("digraph {{ ordering=in; {src} }}"));
-    assert!(before(&out, "b", "c") && out.contains('┼'), "{out}");
+    assert!(before(&out, "c", "b") && !out.contains('┼'), "{out}");
     assert_eq!(
         lowered("digraph { ordering=up; a; b }").1,
         [(
@@ -579,7 +569,7 @@ fn ports() {
     // A node's port beats the attribute.
     let c = chart("digraph { a:e -> b [tailport=w] }");
     assert_eq!(c.edges[0].ports, [Some(East), None]);
-    let draw = |src: &str| ascii::render(&chart(src), &Options::default()).unwrap();
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     // a's ports run west to east, whichever way b and c lie: ports in the order the edges
     // take anyway change nothing, and the other order swaps the ends.
     for (dir, first, last) in [
@@ -638,7 +628,7 @@ fn record_ports() {
     assert_eq!(c.edges[1].ports, [None, Some(Compass::West)]);
     // Each edge reaches the box on its field's line.
     for dir in ["LR", "RL"] {
-        let out = ascii::render(&chart(&src(dir)), &Options::default()).unwrap();
+        let out = ascii::render(&chart(&src(dir)), &Options::UNICODE).unwrap();
         let line = |text: &str| out.lines().find(|l| l.contains(text)).unwrap();
         for field in ["head", "two", "three"] {
             assert!(line(field).contains(['►', '◄']), "{dir} {field}\n{out}");
@@ -665,7 +655,7 @@ fn record_ports() {
             .filter(|e| e.owner == Owner::Edge(edge))
             .flat_map(|e| match &e.primitive {
                 Primitive::Path { segments, .. } => segments.clone(),
-                Primitive::Text { .. } => Vec::new(),
+                _ => Vec::new(),
             })
             .filter_map(|seg| match seg {
                 Segment::Move(p) | Segment::Line(p) => Some(p),
@@ -678,15 +668,98 @@ fn record_ports() {
         let (y, want) = (head(edge).y, text_y(field));
         assert!((y - want).abs() <= 3.0, "{field}: {y} vs {want}");
     }
-    let (_, d) = lowered(&src("TB"));
+    // In a top-down graph the fields lie across, and an edge joins its field's middle.
+    assert_eq!(lowered(&src("TB")).1, []);
+    let out = ascii::render(&chart(&src("TB")), &Options::UNICODE).unwrap();
+    let column = |line: &str, c: char| line.chars().position(|x| x == c);
+    let lines: Vec<&str> = out.lines().collect();
+    let top = lines.iter().position(|l| l.contains("head")).unwrap();
+    let heads: Vec<usize> = lines[..top]
+        .iter()
+        .flat_map(|l| {
+            l.chars()
+                .enumerate()
+                .filter(|(_, c)| *c == '▼')
+                .map(|(i, _)| i)
+        })
+        .collect();
+    let start = column(lines[top], 'h').unwrap();
+    assert!(
+        heads.iter().any(|&x| (start..start + 4).contains(&x)),
+        "{out}"
+    );
+    // A table's rows have no place along the side of a top-down graph.
+    let (_, d) = lowered(
+        "digraph { t [label=<<table><tr><td>a</td></tr><tr><td port='p'>b</td></tr></table>>]
+          x -> t:p }",
+    );
     assert_eq!(
         d,
         [(
             Severity::Warning,
-            "record ports are drawn only when `rankdir` is LR or RL; the edge joins the node"
-                .into()
+            "table ports are drawn only when `rankdir` is LR or RL; the edge joins the node".into()
         )]
     );
+}
+
+/// DOT-2: the ports of a table whose first row is empty are on their own rows.
+#[test]
+fn ports_below_an_empty_row() {
+    let c = chart(
+        "digraph { rankdir=LR; t [label=<<table><tr><td></td></tr><tr><td port='p'>pp</td></tr>
+          <tr><td port='q'>qq</td></tr></table>>]; a -> t:p; b -> t:q }",
+    );
+    let out = ascii::render(&c, &Options::UNICODE).unwrap();
+    for row in ["pp", "qq"] {
+        let line = out.lines().find(|l| l.contains(row)).unwrap();
+        assert!(line.contains('►'), "{row}\n{out}");
+    }
+}
+
+/// DOT-3: `\l` and `\r` put a line at the left or right in boxes and records.
+#[test]
+fn aligned_lines() {
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
+    for src in [
+        "digraph { a [shape=box, label=\"long line\\lab\\lcd\\r\"] }",
+        "digraph { a [shape=record, label=\"{long line\\lab\\lcd\\r}\"] }",
+        "digraph { a [shape=record, label=\"{long line\\lab\\lcd\\r|x}\"] }",
+    ] {
+        let out = draw(src);
+        assert!(out.contains("│ ab        │"), "{src}\n{out}");
+        assert!(out.contains("│        cd │"), "{src}\n{out}");
+    }
+}
+
+/// DOT-3: a `polygon` is drawn by its `sides`, and `setlinewidth` sets the line width.
+#[test]
+fn polygons_and_line_widths() {
+    let c = chart(
+        "digraph { a [shape=polygon]; b [shape=polygon, sides=3]; c [shape=polygon, sides=7]
+          d [shape=house, style=\"setlinewidth(3)\"]; a -> b [style=\"setlinewidth(4)\"] }",
+    );
+    let shapes: Vec<_> = c.nodes.iter().map(|n| n.shape).collect();
+    assert_eq!(
+        shapes,
+        [
+            Shape::Rect,
+            Shape::Triangle,
+            Shape::Hexagon,
+            Shape::TrapezoidBottom
+        ]
+    );
+    assert_eq!(c.nodes[3].styles[0].value, "3px");
+    assert_eq!(c.edges[0].styles[0].value, "4px");
+}
+
+/// DOT-3: attributes that change nothing here are ignored without a warning.
+#[test]
+fn quiet_attributes() {
+    let (_, d) = lowered(
+        "digraph { graph [bb=\"0,0,9,9\", size=\"7,5\", margin=0, _draw_=\"c 1\"]
+          a [pos=\"1,2\", URL=\"https://example.com\", tooltip=x, id=n1]; a -> b [lp=\"3,4\"] }",
+    );
+    assert_eq!(d, []);
 }
 
 /// DOT-3: the edges between nodes of one `group` are kept straight before others.
@@ -694,7 +767,7 @@ fn record_ports() {
 fn groups() {
     let c = chart("digraph { a [group=g]; b [group=h]; c [group=g]; d [group=\"\"] }");
     assert_eq!(c.groups, [vec!["a", "c"], vec!["b"]]);
-    let draw = |src: &str| ascii::render(&chart(src), &Options::default()).unwrap();
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     // Whether the column through the middle of `lower` runs straight up to `upper`'s box.
     let straight = |out: &str, upper: &str, lower: &str| {
         let lines: Vec<Vec<char>> = out.lines().map(|l| l.chars().collect()).collect();
@@ -734,7 +807,7 @@ fn end_ranks() {
         c.end_ranks[1],
         (RankEnd::Sink, vec!["d".into(), "e".into()])
     );
-    let draw = |src: &str| ascii::render(&chart(src), &Options::default()).unwrap();
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     let row = |out: &str, node: &str| {
         let i = out.find(&format!("( {node} )")).unwrap();
         out[..i].matches('\n').count()
@@ -754,22 +827,28 @@ fn end_ranks() {
     assert!(row(&out, "b") < row(&out, "a"), "{out}");
 }
 
-/// LAYOUT-4: a flat edge between nodes that are not neighbors runs below the rank, and a
-/// labeled one goes up to its label above the rank; between clusters it passes their borders.
+/// LAYOUT-4: a flat edge between neighbors is straight, with its label on the line. One between
+/// nodes that are not runs below the rank, or above it through its label; between clusters it
+/// passes their borders.
 #[test]
 fn flat_edges() {
-    let draw = |src: &str| ascii::render(&chart(src), &Options::default()).unwrap();
+    let draw = |src: &str| ascii::render(&chart(src), &Options::UNICODE).unwrap();
     let out = draw("digraph { {rank=same; a; b; c} a -> c }");
+    assert_eq!(out.lines().nth(1), Some("( a ├──►( c )   ( b )"), "{out}");
+    let out = draw("digraph { {rank=same; a; b; c} a -> b -> c; a -> c }");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[1], "( a )   ( b )   ( c )", "{out}");
+    assert_eq!(lines[1], "( a ├──►( b ├──►( c )", "{out}");
     assert_eq!(lines[3], "  │               ▲", "{out}");
     assert_eq!(lines[4], "  └───────────────┘", "{out}");
-    // The label above the rank, the route reaching it.
-    let out = draw("digraph { {rank=same; a; b} a -> b [label=go] }");
+    let out = draw("digraph { {rank=same; a; b} b -> a [label=go] }");
+    assert_eq!(out.lines().nth(1), Some("( b ├──go─►( a )"), "{out}");
+    let out = draw("digraph { {rank=same; a; b; c} a -> b -> c; a -> c [label=go] }");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[0].trim(), "go", "{out}");
-    assert_eq!(lines[1].trim(), "│", "{out}");
-    assert!(lines.last().unwrap().contains("╰───╯   ╰───╯"), "{out}");
+    assert_eq!(lines[0], "  ┌──────go───────┐", "{out}");
+    assert!(
+        lines[1].starts_with("  │") && lines[1].ends_with('▼'),
+        "{out}"
+    );
     // Out of a cluster's bottom and into the other's.
     let out = draw(
         "digraph { subgraph cluster_p { a } subgraph cluster_q { b } a -> b [constraint=false] }",
@@ -779,7 +858,7 @@ fn flat_edges() {
     let out = draw(
         "digraph { subgraph cluster_p { a } subgraph cluster_q { b } a -> b [constraint=false, label=x] }",
     );
-    assert!(out.starts_with("          x\n          │\n"), "{out}");
+    assert!(out.starts_with("    ┌─────x─────┐\n"), "{out}");
     assert!(out.contains("┌───┼───┐   ┌───┼───┐"), "{out}");
 }
 
@@ -818,7 +897,7 @@ fn limits() {
     );
     let c = lowered.diagram.into_graph();
     assert_eq!(c.nodes.len(), 2);
-    assert!(!ascii::render(&c, &Options::default()).unwrap().is_empty());
+    assert!(!ascii::render(&c, &Options::UNICODE).unwrap().is_empty());
 
     // No edge is drawn across a subgraph that was skipped.
     let src = format!(
@@ -884,38 +963,124 @@ fn records() {
     );
     let n = &c.nodes[0];
     assert_eq!(n.label.text, "Name");
-    let rows: Vec<Vec<&str>> = n
-        .sections
-        .iter()
-        .map(|s| s.iter().map(|r| r.cells[0].as_str()).collect())
+    let texts: Vec<_> = (n.record.as_ref().unwrap().texts().into_iter())
+        .map(|(l, a)| (l.text.as_str(), a.to_vec()))
         .collect();
-    assert_eq!(rows, [vec!["a", "b"], vec!["c", "d"]]);
+    assert_eq!(
+        texts,
+        [
+            ("Name", vec![]),
+            ("a\nb", vec![Align::Left, Align::Left]),
+            ("c", vec![]),
+            ("d", vec![])
+        ]
+    );
     assert_eq!(c.nodes[1].label.text, "single");
-    assert!(c.nodes[1].sections.is_empty());
+    assert!(c.nodes[1].record.is_none());
 }
 
 /// DOT-3, DOT-4: what is not drawn is a warning, once per name.
 #[test]
 fn warnings() {
     let (c, d) = lowered(
-        "digraph {\n  splines=ortho; splines=line\n  { rank=same; a; b }\n  a:p -> b:s\n  a [label=<<i>x</i>>, shape=star2]\n  b [width=1, color=nope]\n  a -> b [arrowhead=zzz, weight=2]\n}\ndigraph two {}\n",
+        "digraph {\n  rotate=90; rotate=0\n  { rank=same; a; b }\n  a:p -> b:s\n  a [label=<<i>x</i>>, shape=star2]\n  b [image=x, color=nope]\n  a -> b [arrowhead=zzz, layer=2]\n}\ndigraph two {}\n",
     );
     let w = |s: &str| (Severity::Warning, s.to_owned());
     assert_eq!(
         d,
         [
-            w("the graph attribute `splines` is not supported; ignored"),
+            w("the graph attribute `rotate` is not supported; ignored"),
             w("`a` has no record port `p`; the edge joins the node"),
             w("HTML labels are drawn as their text"),
             w("the shape `star2` is not supported; drawn as an ellipse"),
-            w("the node attribute `width` is not supported; ignored"),
+            w("the node attribute `image` is not supported; ignored"),
             w("unknown color `nope`; ignored"),
             w("unknown arrow `zzz`; drawn as `normal`"),
-            w("the edge attribute `weight` is not supported; ignored"),
+            w("the edge attribute `layer` is not supported; ignored"),
             w("only the first graph in a file is drawn"),
         ]
     );
     assert_eq!(c.nodes[0].label.text, "x");
+}
+
+/// DOT-3: what tunes Graphviz's layout, sizes, and fonts is ignored without a warning, as other
+/// tools write it into every file.
+#[test]
+fn layout_attributes_are_quiet() {
+    let (c, d) = lowered(
+        r#"digraph {
+          graph [fontname="Helvetica", fontsize=12, nodesep=0.5, ranksep="1 equally", splines=ortho,
+                 overlap=false, layout=dot, newrank=true, concentrate=true, labelloc=t, margin=0]
+          node [fontname="Helvetica", fontsize=10, width=1.2, height=0.4, fixedsize=true, margin="0.1,0.1"]
+          edge [fontname="Helvetica", fontsize=9, arrowsize=0.7, weight=2, len=1.5, labeldistance=2]
+          a -> b
+        }"#,
+    );
+    assert_eq!(d, []);
+    assert_eq!(c.nodes.len(), 2);
+}
+
+/// DOT-3: `peripheries` is the double outline of a circle, and 0 no outline.
+#[test]
+fn peripheries() {
+    let (c, d) = lowered(
+        r#"digraph {
+          a [shape=circle, peripheries=2]
+          b [peripheries=1]
+          c [shape=box, peripheries=0, color=red, style=filled]
+          subgraph cluster_x { peripheries=0; bgcolor=gray; d }
+        }"#,
+    );
+    assert_eq!(d, []);
+    assert_eq!(c.nodes[0].shape, Shape::DoubleCircle);
+    assert_eq!(c.nodes[1].shape, Shape::Ellipse);
+    assert_eq!(style(&c.nodes[2].styles, "stroke"), Some("none"));
+    assert_eq!(style(&c.nodes[2].styles, "fill"), Some("#ff0000"));
+    assert_eq!(style(&c.subgraphs[0].styles, "stroke"), Some("none"));
+    let (_, d) = lowered("digraph { a [shape=box, peripheries=2] }");
+    assert_eq!(d.len(), 1, "{d:?}");
+}
+
+/// DOT-3: an edge without a `label` has its `xlabel`, which Graphviz's orthogonal edges need.
+#[test]
+fn edge_xlabels() {
+    let (c, d) = lowered("digraph { splines=ortho; a -> b [xlabel=\"one\\ntwo\"] }");
+    assert_eq!(d, []);
+    assert_eq!(c.edges[0].label.as_ref().unwrap().text, "one\ntwo");
+    let (c, d) = lowered("digraph { a -> b [xlabel=x, label=l] }");
+    assert_eq!(c.edges[0].label.as_ref().unwrap().text, "l");
+    assert_eq!(
+        d,
+        [(
+            Severity::Warning,
+            "an edge with a `label` is drawn without its `xlabel`".to_owned()
+        )]
+    );
+}
+
+/// DOT-2: `cluster=true` makes a cluster of a subgraph with any name, or none.
+#[test]
+fn clusters_by_attribute() {
+    let (c, d) = lowered(
+        r#"digraph {
+          subgraph cats { cluster=true; label="Cats"; a }
+          subgraph { graph [cluster=true, label="Dogs"]; b }
+          subgraph { cluster=1; c }
+          subgraph birds { cluster=false; d }
+        }"#,
+    );
+    assert_eq!(d, []);
+    let clusters: Vec<_> = (c.subgraphs.iter())
+        .map(|s| (s.title.text.as_str(), s.members.clone()))
+        .collect();
+    assert_eq!(
+        clusters,
+        [
+            ("Cats", vec!["a".to_owned()]),
+            ("Dogs", vec!["b".to_owned()]),
+            ("", vec!["c".to_owned()])
+        ]
+    );
 }
 
 #[test]
@@ -954,17 +1119,12 @@ fn cluster_label_graph_name() {
     assert_eq!(c.subgraphs[0].title.text, "cluster_x");
 }
 
-/// `style=rounded` is not drawn on a cluster, so it is a warning.
+/// `style=rounded` rounds a cluster's corners.
 #[test]
-fn cluster_rounded_warns() {
-    let (_, d) = lowered("digraph { subgraph cluster_x { style=rounded; a } }");
-    assert_eq!(
-        d,
-        [(
-            Severity::Warning,
-            "the style `rounded` is not supported; ignored".to_owned()
-        )]
-    );
+fn cluster_rounded() {
+    let (c, d) = lowered("digraph { subgraph cluster_x { style=\"rounded,filled\"; a } }");
+    assert_eq!(d, []);
+    assert_eq!(style(&c.subgraphs[0].styles, "border-radius"), Some("16px"));
 }
 
 /// A named subgraph used as an operand stands for all its nodes so far.

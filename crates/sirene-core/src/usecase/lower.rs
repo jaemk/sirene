@@ -7,11 +7,12 @@ use rowan::TextRange;
 use super::json;
 use super::parser::{Op, op};
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::text;
 use crate::flowchart::{
     Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Row, Shape, Stroke,
     Style, Subgraph,
 };
+use crate::flowchart::{Delim, formula, text};
+use crate::lines::with_article;
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -28,7 +29,48 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
     for stmt in root.children() {
         l.statement(&stmt, None);
     }
-    l.finish()
+    let (chart, mut diagnostics) = l.finish();
+    diagnostics.extend(formula_diagnostics(&chart, root));
+    diagnostics.extend(formula::icons_under(root));
+    (chart, diagnostics)
+}
+
+/// The diagnostics for each `$$...$$` formula of the lowered labels that does not typeset (LEMB-5).
+/// A label has no range of its own once lowered, so each formula is found in the whole source, as
+/// written, and takes the first place no earlier formula has.
+fn formula_diagnostics(chart: &Flowchart, root: &SyntaxNode) -> Vec<Diagnostic> {
+    let src = root.text().to_string();
+    let whole = [root.text_range()];
+    let mut used = std::collections::HashSet::new();
+    let labels = chart
+        .nodes
+        .iter()
+        .flat_map(|n| {
+            std::iter::once(&n.label.text).chain(n.sections.iter().flatten().flat_map(|r| &r.cells))
+        })
+        .chain(chart.edges.iter().flat_map(|e| {
+            [&e.label, &e.start_label, &e.end_label]
+                .into_iter()
+                .flatten()
+                .map(|l| &l.text)
+        }))
+        .chain(chart.subgraphs.iter().map(|s| &s.title.text))
+        .chain(chart.notes.iter().map(|n| &n.label.text));
+    let mut out = Vec::new();
+    for text in labels {
+        if !text.contains("$$") {
+            continue;
+        }
+        out.extend(formula::errors_among(
+            &src,
+            text.split('\n').map(crate::flowchart::clean),
+            &whole,
+            &mut used,
+            root.text_range(),
+            Delim::Dollar,
+        ));
+    }
+    out
 }
 
 fn child(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxNode> {
@@ -247,9 +289,9 @@ impl Lowerer {
                 self.warning(
                     range,
                     format!(
-                        "`{id}` is already a {}; it cannot also be a {}",
-                        k.name(),
-                        kind.name()
+                        "`{id}` is already {}; it cannot also be {}",
+                        with_article(k.name()),
+                        with_article(kind.name())
                     ),
                 );
                 false
@@ -272,6 +314,7 @@ impl Lowerer {
                     label: label.clone(),
                     shape: Shape::UseCase,
                     sections: Vec::new(),
+                    record: None,
                     classes: Vec::new(),
                     styles: Vec::new(),
                     click: None,
@@ -313,11 +356,12 @@ impl Lowerer {
                     let message = format!("`{id}` is already in system boundary `{old}`");
                     self.warning(e.name.range, message);
                 }
-                _ => {
+                Some(_) => {}
+                // The boundary's subgraph exists before its elements, so an element joins it
+                // once, the first time it is placed.
+                None => {
                     el.parent = Some(p.to_owned());
-                    if let Some(&s) = self.subgraph_index.get(p)
-                        && !self.chart.subgraphs[s].members.contains(&id)
-                    {
+                    if let Some(&s) = self.subgraph_index.get(p) {
                         self.chart.subgraphs[s].members.push(id.clone());
                     }
                 }
@@ -570,6 +614,7 @@ impl Lowerer {
             target: target.text().to_owned(),
             side: NoteSide::After,
             label: label_of(&label),
+            styles: Vec::new(),
             range: target.text_range(),
         });
     }
@@ -761,12 +806,27 @@ impl Lowerer {
         for (id, body, range) in std::mem::take(&mut self.assignments) {
             self.assign(&id, &body, range);
         }
+        // Relationships to an edge id, which have no element to draw from or to.
+        let mut dropped = vec![false; self.chart.edges.len()];
         for (index, rule, range) in std::mem::take(&mut self.relations) {
             let e = &self.chart.edges[index];
             let (from, to) = (
                 self.kinds.get(&e.from).copied(),
                 self.kinds.get(&e.to).copied(),
             );
+            if from == Some(Kind::Edge) || to == Some(Kind::Edge) {
+                let id = if from == Some(Kind::Edge) {
+                    &e.from
+                } else {
+                    &e.to
+                };
+                let m = format!(
+                    "`{id}` is an edge id; a relationship cannot join an edge, ignoring it"
+                );
+                self.warning(range, m);
+                dropped[index] = true;
+                continue;
+            }
             let message = match rule {
                 _ if from == Some(Kind::Boundary) || to == Some(Kind::Boundary) => {
                     Some("a relationship cannot join a system boundary".to_owned())
@@ -790,6 +850,10 @@ impl Lowerer {
                 self.warning(range, m);
             }
         }
+        let mut dropped = dropped.into_iter();
+        self.chart
+            .edges
+            .retain(|_| !dropped.next().unwrap_or(false));
         // Element shapes, stereotypes, and flags.
         for (n, el) in self.chart.nodes.iter_mut().zip(&self.elements) {
             let kind = self.kinds.get(&n.id).copied();
@@ -801,6 +865,7 @@ impl Lowerer {
                 Some(s) => Label {
                     text: format!("«{s}»\n{}", el.label.text),
                     markdown: el.label.markdown,
+                    ..Label::default()
                 },
                 None => el.label.clone(),
             };
@@ -860,9 +925,9 @@ impl Lowerer {
                 Some(Kind::Actor | Kind::UseCase) => self.chart.notes.push(note),
                 Some(k) => {
                     let m = format!(
-                        "ignoring note for `{}`: a note is for an actor or use case, not a {}",
+                        "ignoring note for `{}`: a note is for an actor or use case, not {}",
                         note.target,
-                        k.name()
+                        with_article(k.name())
                     );
                     self.warning(note.range, m);
                 }
@@ -933,5 +998,47 @@ mod tests {
         assert_eq!(generated_id("a-b.c"), "a_b_c");
         assert_eq!(generated_id("é"), "_");
         assert_eq!(generated_id("😀x"), "__x");
+    }
+
+    #[test]
+    fn relationship_to_an_edge_id_is_dropped() {
+        let lowered =
+            crate::usecase::parse("usecase-beta\nA e1@--> B\nB --> e1\ne1 --> A\n").lower();
+        let warnings: Vec<&str> = lowered
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().all(|m| m.contains("`e1` is an edge id")));
+        let chart = lowered.flowchart;
+        assert_eq!(chart.edges.len(), 1);
+        assert_eq!(chart.edges[0].id.as_deref(), Some("e1"));
+        assert!(chart.validate_edge_endpoints().is_ok());
+    }
+
+    #[test]
+    fn a_large_boundary_lowers_quickly() {
+        // 32000 elements in one boundary, each declared twice: over 10 s when each one
+        // scanned the boundary's members.
+        let mut src = String::from("usecase-beta\nsystemBoundary S\n");
+        for _ in 0..2 {
+            for i in 0..32_000 {
+                src.push_str(&format!("  u{i}(\"u {i}\")\n"));
+            }
+        }
+        src.push_str("end\n");
+        // Time only the lowering, not the parse.
+        let parsed = crate::usecase::parse(&src);
+        let started = cpu_time::ThreadTime::now();
+        let lowered = parsed.lower();
+        let elapsed = started.elapsed();
+        let members = &lowered.flowchart.subgraphs[0].members;
+        assert_eq!(members.len(), 32_000);
+        assert_eq!(members[31_999], "u31999");
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "lowering took {elapsed:?}"
+        );
     }
 }

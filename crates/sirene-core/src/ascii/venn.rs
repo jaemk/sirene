@@ -35,9 +35,16 @@ pub fn render(chart: &Venn, _options: &Options) -> String {
         });
         texts(&mut rows, &s.sets);
     }
-    // Text nodes in regions no statement declares.
+    // Text nodes in regions no statement declares, between sets that are: a text naming a set
+    // that is not has no region, and is not drawn.
+    let declared = |set: &String| {
+        chart
+            .subsets
+            .iter()
+            .any(|s| matches!(&s.sets[..], [only] if only == set))
+    };
     for t in &chart.texts {
-        if !listed.contains(&t.sets.as_slice()) {
+        if !listed.contains(&t.sets.as_slice()) && t.sets.iter().all(declared) {
             listed.push(&t.sets);
             rows.push(heading(&t.sets));
             texts(&mut rows, &t.sets);
@@ -64,4 +71,32 @@ pub fn render(chart: &Venn, _options: &Options) -> String {
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::venn::{Subset, TextNode};
+
+    /// A text node in an undeclared region of declared sets is listed under that region; one
+    /// naming a set no statement declares is not, as the drawing leaves it out.
+    #[test]
+    fn texts_of_undeclared_sets_are_left_out() {
+        let set = |s: &str| Subset {
+            sets: vec![s.into()],
+            size: 10.0,
+            label: None,
+        };
+        let text = |sets: &[&str], id: &str| TextNode {
+            sets: sets.iter().map(|&s| s.into()).collect(),
+            id: id.into(),
+            label: None,
+        };
+        let chart = Venn {
+            subsets: vec![set("A"), set("B")],
+            texts: vec![text(&["A", "B"], "ab"), text(&["Q"], "orphan")],
+            ..Venn::default()
+        };
+        assert_eq!(render(&chart, &Options::ASCII), "A\nB\nA & B\n  - ab\n");
+    }
 }

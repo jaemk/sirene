@@ -1,6 +1,8 @@
 //! The styles panel: the document's classes, applied to the selected nodes, and an editor for
 //! one class's fill, stroke, text color, line width, and dashes (WYSIWY-17).
 
+use gpui::base::Selectable;
+use gpui::component::ActiveTheme;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -95,17 +97,10 @@ struct Shown {
     /// The first selected edge's line width and whether it is dashed.
     edge_line: Option<(Option<String>, bool)>,
     edge_sync: EdgeSync,
-    dark: bool,
 }
 
 impl Shown {
-    fn of(
-        chart: &Flowchart,
-        nodes: &[String],
-        edges: &[usize],
-        editing: Option<&str>,
-        dark: bool,
-    ) -> Self {
+    fn of(chart: &Flowchart, nodes: &[String], edges: &[usize], editing: Option<&str>) -> Self {
         let mut seen = std::collections::HashSet::new();
         // The selected nodes, the first with each id, or `None` when one is gone.
         let picked: Option<Vec<_>> = {
@@ -152,7 +147,6 @@ impl Shown {
             class_line,
             edge_line,
             edge_sync: StylePanel::edge_state(chart, edges),
-            dark,
         }
     }
 }
@@ -212,11 +206,13 @@ impl StylePanel {
     }
 
     /// The color picker of each [`COLORS`] row.
+    #[cfg(test)]
     pub fn pickers(&self) -> &[Entity<ColorPickerState>] {
         &self.pickers
     }
 
     /// The color picker of each [`EDGE_COLORS`] row.
+    #[cfg(test)]
     pub fn edge_pickers(&self) -> &[Entity<ColorPickerState>] {
         &self.edge_pickers
     }
@@ -424,18 +420,13 @@ impl Render for StylePanel {
                 &v.selected_nodes(),
                 &v.selected_edges(),
                 self.editing.as_deref(),
-                v.dark,
             )
         };
         // The pickers can't be set while rendering; refill them right after.
         if shown.edge_sync != self.edge_sync {
             cx.defer_in(window, |this, window, cx| this.sync_edges(window, cx));
         }
-        let rule = paint::color(if shown.dark {
-            sirene_core::scene::Theme::DARK.cluster_stroke
-        } else {
-            sirene_core::scene::Theme::LIGHT.cluster_stroke
-        });
+        let rule = cx.theme().border;
         let rows = shown.classes.iter().enumerate().map(|(i, row)| {
             let ClassRow {
                 name,
@@ -476,6 +467,7 @@ impl Render for StylePanel {
                             .ghost()
                             .compact()
                             .label("Edit")
+                            .selected(editing)
                             .toggled(editing)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.edit(Some(edit_name.clone()), window, cx);
@@ -528,6 +520,7 @@ impl Render for StylePanel {
                         .compact()
                         .outline()
                         .label(w.to_string())
+                        .selected(on)
                         .toggled(on)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.set("stroke-width", Some(&value), window, cx);
@@ -540,6 +533,7 @@ impl Render for StylePanel {
                         .compact()
                         .outline()
                         .label(label)
+                        .selected(dashed == value.is_some())
                         .toggled(dashed == value.is_some())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.set("stroke-dasharray", value, window, cx);
@@ -596,6 +590,7 @@ impl Render for StylePanel {
                             .compact()
                             .outline()
                             .label(w.to_string())
+                            .selected(on)
                             .toggled(on)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.set_edges("stroke-width", Some(&value), window, cx);
@@ -609,6 +604,7 @@ impl Render for StylePanel {
                         .compact()
                         .outline()
                         .label(label)
+                        .selected(dashed == value.is_some())
                         .toggled(dashed == value.is_some())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.set_edges("stroke-dasharray", value, window, cx);

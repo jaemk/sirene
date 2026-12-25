@@ -205,7 +205,30 @@ pub const MAX_NESTING: usize = MAX_DEPTH + 1;
 /// The id of the untitled lane that holds a swimlane diagram's nodes outside every lane.
 pub const DEFAULT_LANE: &str = "__swimlane_default__";
 
+/// The label token of a `LABEL` node: its raw text and where it starts.
+fn label_token(node: &SyntaxNode) -> Option<SyntaxToken> {
+    tokens(node).find(|t| matches!(t.kind(), STRING | MD_STRING | TEXT))
+}
+
+/// The diagnostics for each `$$...$$` formula of `label`, the label of the `LABEL` node `node`,
+/// that does not typeset (LEMB-4, LEMB-5).
+pub(crate) fn label_diagnostics(node: &SyntaxNode, label: &Label) -> Vec<Diagnostic> {
+    super::formula::check_label(label_token(node).as_ref(), label, node.text_range())
+}
+
 impl Lowerer {
+    /// The label of a `LABEL` node, reporting each `$$...$$` formula in it that does not
+    /// typeset (LEMB-4, LEMB-5).
+    fn label(&mut self, node: &SyntaxNode) -> Label {
+        let label = label_of(node);
+        self.check_formulas(node, &label);
+        label
+    }
+
+    fn check_formulas(&mut self, node: &SyntaxNode, label: &Label) {
+        self.diagnostics.extend(label_diagnostics(node, label));
+    }
+
     fn error(&mut self, range: TextRange, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic::new(range, message));
     }
@@ -466,17 +489,18 @@ impl Lowerer {
             if self.chart.agentflow {
                 kind = self.agentflow_delimited(kind, shape.text_range());
             }
+            let label = child(&shape, LABEL)
+                .map(|l| self.label(&l))
+                .unwrap_or_default();
             let node = &mut self.chart.nodes[i];
             node.shape = kind;
-            node.label = child(&shape, LABEL)
-                .map(|l| label_of(&l))
-                .unwrap_or_default();
+            node.label = label;
         }
         if let Some(class) = child(syntax, CLASS_SHORTHAND).and_then(|c| token(&c, IDENT)) {
             self.chart.nodes[i].classes.push(class.text().to_owned());
         }
         if let (Some(entries), Some(m)) = (meta, child(syntax, METADATA)) {
-            self.node_metadata(i, entries, m.text_range());
+            self.node_metadata(i, entries, &m);
         }
         Some(id)
     }
@@ -496,6 +520,7 @@ impl Lowerer {
                 Shape::Rect
             },
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,
@@ -537,7 +562,8 @@ impl Lowerer {
         }
     }
 
-    fn node_metadata(&mut self, i: usize, entries: Metadata, range: TextRange) {
+    fn node_metadata(&mut self, i: usize, entries: Metadata, meta: &SyntaxNode) {
+        let range = meta.text_range();
         let get = |key: &str| {
             entries
                 .iter()
@@ -557,6 +583,11 @@ impl Lowerer {
         let label = get("label")
             .filter(|l| !l.is_empty())
             .map(|l| text::label(l, markdown));
+        if let Some(label) = &label {
+            let body = token(meta, META_BODY);
+            self.diagnostics
+                .extend(super::formula::check_label(body.as_ref(), label, range));
+        }
         let node = &mut self.chart.nodes[i];
         if let Some(label) = label {
             node.label = label;
@@ -572,7 +603,19 @@ impl Lowerer {
                 node.shape = Shape::Rounded;
                 self.warning(range, agentflow::unsupported(&name));
             }
-            Some((name, None)) => self.error(range, format!("unknown shape `{name}`")),
+            Some((name, None)) => {
+                // Not for each of many: the names are compared one by one.
+                let similar = (!agentflow && self.diagnostics.len() < 100)
+                    .then(|| Shape::similar_name(&name))
+                    .flatten();
+                self.error(
+                    range,
+                    match similar {
+                        Some(s) => format!("unknown shape `{name}`; did you mean `{s}`?"),
+                        None => format!("unknown shape `{name}`"),
+                    },
+                );
+            }
             None => {}
         }
         if dropped {
@@ -602,7 +645,7 @@ impl Lowerer {
         };
         let label = child(syntax, EDGE_LABEL)
             .and_then(|l| child(&l, LABEL))
-            .map(|l| label_of(&l))
+            .map(|l| self.label(&l))
             .filter(|l| !l.text.is_empty());
         let mut user_id = child(syntax, EDGE_ID).and_then(|n| {
             let id = token(&n, IDENT)?.text().to_owned();
@@ -697,6 +740,11 @@ impl Lowerer {
         // MAGF-2: a `flow` is titled only by `flow id["Title"]`.
         if self.chart.agentflow && child(&header, SHAPE).is_none() {
             title = Label::default();
+        }
+        let title_node =
+            child(&header, LABEL).or_else(|| child(&header, SHAPE).and_then(|s| child(&s, LABEL)));
+        if let Some(n) = title_node {
+            self.check_formulas(&n, &title);
         }
         let (members, direction) = self.statements(syntax, true);
         let meta = child(&header, METADATA).map(|m| self.metadata(&m));
@@ -1070,10 +1118,14 @@ impl Lowerer {
         let id = &toks[1];
         match self.node_index.get(id.text()) {
             Some(&i) => {
+                let problem = click.problem();
                 let node = &mut self.chart.nodes[i];
                 node.click = Some(click);
                 if tooltip.is_some() {
                     node.tooltip = tooltip;
+                }
+                if let Some(message) = problem {
+                    self.warning(toks[tooltip_from - 1].text_range(), message);
                 }
             }
             None => self.warning(

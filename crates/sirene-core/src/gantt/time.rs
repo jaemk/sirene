@@ -144,7 +144,7 @@ pub fn add_months(t: Time, n: i64) -> Time {
     .time()
 }
 
-/// The lowercase English name of a weekday, 0 for Sunday.
+/// The English name of a weekday (`Monday`), 0 for Sunday.
 pub fn weekday_name(n: i64) -> &'static str {
     WEEKDAYS[n.rem_euclid(7) as usize]
 }
@@ -155,6 +155,17 @@ pub fn weekday_of(s: &str) -> Option<i64> {
         .iter()
         .position(|d| d.eq_ignore_ascii_case(s))
         .map(|i| i as i64)
+}
+
+/// The number of the month `s` names, from 1: its name or at least its first three letters, in any
+/// case.
+pub fn month_of(s: &str) -> Option<u32> {
+    let i = MONTHS.iter().position(|m| {
+        s.len() >= 3
+            && m.get(..s.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(s))
+    })?;
+    Some(i as u32 + 1)
 }
 
 // dayjs formats.
@@ -268,6 +279,24 @@ fn digits(s: &str, max: usize) -> usize {
 /// `s` read with the dayjs `format`, strictly: it must match exactly and be a real date. Fields
 /// the format lacks come from `now` as dayjs fills them.
 pub fn parse_dayjs(s: &str, format: &str, now: Time) -> Option<Time> {
+    read_dayjs(s, format, now, false)
+}
+
+/// [`parse_dayjs`] ignoring case, for the lowercase entries of `excludes` and `includes`.
+pub(crate) fn parse_dayjs_any_case(s: &str, format: &str, now: Time) -> Option<Time> {
+    read_dayjs(s, format, now, true)
+}
+
+fn read_dayjs(s: &str, format: &str, now: Time, any_case: bool) -> Option<Time> {
+    // Whether `rest` starts with `word`, in any case when `any_case`.
+    let starts = |rest: &str, word: &str| {
+        if any_case {
+            rest.get(..word.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(word))
+        } else {
+            rest.starts_with(word)
+        }
+    };
     let mut rest = s;
     let (mut year, mut month, mut day) = (None, None, None);
     let (mut hour, mut minute, mut second, mut ms) = (0, 0, 0, 0);
@@ -286,7 +315,12 @@ pub fn parse_dayjs(s: &str, format: &str, now: Time) -> Option<Time> {
     };
     for piece in pieces(format) {
         match piece {
-            Piece::Literal(l) => rest = rest.strip_prefix(l)?,
+            Piece::Literal(l) => {
+                if !starts(rest, l) {
+                    return None;
+                }
+                rest = rest.get(l.len()..)?;
+            }
             Piece::Token(tok) => match tok {
                 "YYYY" => year = Some(number(&mut rest, 4, 4)?),
                 "YY" => {
@@ -296,7 +330,7 @@ pub fn parse_dayjs(s: &str, format: &str, now: Time) -> Option<Time> {
                 "MMMM" | "MMM" => {
                     let i = MONTHS.iter().position(|m| {
                         let name = if tok == "MMM" { &m[..3] } else { m };
-                        rest.starts_with(name)
+                        starts(rest, name)
                     })?;
                     rest = &rest[if tok == "MMM" { 3 } else { MONTHS[i].len() }..];
                     month = Some(i as i64 + 1);
@@ -410,7 +444,13 @@ pub fn parse_dayjs(s: &str, format: &str, now: Time) -> Option<Time> {
         - offset;
     // Strict, as dayjs: the time written back in the format is the text read, so `M` does not
     // accept `01`. An offset is written as UTC, so it is left out of the check.
-    (offset != 0 || format.contains('Z') || format_dayjs(t, format) == s).then_some(t)
+    let written = format_dayjs(t, format);
+    let same = if any_case {
+        written.to_lowercase() == s.to_lowercase()
+    } else {
+        written == s
+    };
+    (offset != 0 || format.contains('Z') || same).then_some(t)
 }
 
 /// `s` as an ISO 8601 date or date and time, the dates `Date` reads when the format does not
@@ -603,7 +643,25 @@ impl Interval {
         };
         Some(Interval { unit, step })
     }
+
+    /// Whether `start` to `stop` holds few enough of these intervals to tick each one.
+    pub(super) fn fits(self, start: Time, stop: Time) -> bool {
+        let unit = match self.unit {
+            Unit::Millisecond => 1,
+            Unit::Second => SECOND,
+            Unit::Minute => MINUTE,
+            Unit::Hour => HOUR,
+            Unit::Day => DAY,
+            Unit::Week => WEEK,
+            Unit::Month => 30 * DAY,
+            Unit::Year => 365 * DAY,
+        };
+        (stop - start) / self.step.saturating_mul(unit).max(1) < MAX_TICKS as i64
+    }
 }
+
+/// The most ticks an axis has (Mermaid's `MAX_TICK_COUNT`).
+const MAX_TICKS: usize = 10_000;
 
 /// The start of the unit holding `t`; weeks start on `weekday` (0 for Sunday).
 fn floor(t: Time, unit: Unit, weekday_start: i64) -> Time {
@@ -749,7 +807,7 @@ pub fn ticks(start: Time, stop: Time, interval: Interval, weekday_start: i64) ->
         if t < start {
             t += interval.step;
         }
-        while t <= stop && out.len() < 10_000 {
+        while t <= stop && out.len() < MAX_TICKS {
             out.push(t);
             t += interval.step;
         }
@@ -777,6 +835,22 @@ pub fn ticks(start: Time, stop: Time, interval: Interval, weekday_start: i64) ->
         };
         t = next(t, interval.unit, n);
     }
+    if interval.unit == Unit::Week && interval.step > 1 {
+        // Week numbers never wrap, so a huge step would visit every week for one tick: jump to
+        // the first kept week and step `step` weeks at a time.
+        let first = next(floor(0, Unit::Week, weekday_start), Unit::Week, 1);
+        let week = (t - first).div_euclid(WEEK) + 1;
+        let span = i128::from(interval.step) * i128::from(WEEK);
+        let mut at =
+            i128::from(t) + i128::from((-week).rem_euclid(interval.step)) * i128::from(WEEK);
+        while at <= i128::from(stop) && out.len() < MAX_TICKS {
+            if let Ok(at) = i64::try_from(at) {
+                out.push(at);
+            }
+            at += span;
+        }
+        return out;
+    }
     // Years every N step N at a time; the others step one unit and keep every Nth.
     let (stride, filter) = match interval.unit {
         Unit::Year => (interval.step, false),
@@ -784,7 +858,7 @@ pub fn ticks(start: Time, stop: Time, interval: Interval, weekday_start: i64) ->
     };
     let mut k = 0;
     let base = t;
-    while out.len() < 10_000 {
+    while out.len() < MAX_TICKS {
         let at = next(base, interval.unit, k * stride);
         if at > stop {
             break;
@@ -1101,6 +1175,44 @@ mod tests {
             0,
         );
         assert_eq!(secs.len(), 3);
+    }
+
+    #[test]
+    fn weeks_with_a_step_jump_to_kept_weeks() {
+        // The same ticks as visiting every week and keeping every Nth.
+        let (start, stop) = (date(2013, 11, 20) + HOUR, date(2016, 2, 3));
+        for weekday_start in 0..7 {
+            for step in 2..12 {
+                let i = Interval {
+                    unit: Unit::Week,
+                    step,
+                };
+                let mut every = Vec::new();
+                let mut t = floor(start, Unit::Week, weekday_start);
+                while t <= stop {
+                    if t >= start && kept(t, i, weekday_start) {
+                        every.push(t);
+                    }
+                    t += WEEK;
+                }
+                assert_eq!(ticks(start, stop, i, weekday_start), every);
+            }
+        }
+        // A step of a billion weeks over 500,000 years: one tick, without visiting each week.
+        let i = Interval {
+            unit: Unit::Week,
+            step: 1_000_000_000,
+        };
+        let started = cpu_time::ThreadTime::now();
+        let t = ticks(-8_000_000_000_000_000, 8_000_000_000_000_000, i, 0);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(t.len() <= 1);
+        assert!(t.iter().all(|&at| kept(at, i, 0)));
+        let i = Interval {
+            unit: Unit::Week,
+            step: 999_999_999_999_999_999,
+        };
+        assert!(ticks(-LIMIT as i64, LIMIT as i64, i, 3).len() <= 1);
     }
 
     #[test]

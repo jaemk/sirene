@@ -34,7 +34,7 @@ In the editor a sankey diagram is read-only on the drawing side.
 | frontmatter `title` | the title above |
 | `config.sankey.linkColor` | `gradient` (the default), `source`, `target`, or a color such as `"#a1a1a1"` |
 | `config.sankey.nodeAlignment` | `justify` (the default), `left`, `right`, or `center` |
-| `config.sankey.showValues` | `false` leaves values out of the labels |
+| `config.sankey.showValues` | `false` leaves values out of the image's labels (the text form keeps them) |
 | `config.sankey.prefix`, `suffix` | text around each value, e.g. `"$"` or `" TWh"` |
 | `config.sankey` | also `width`, `height`, `nodeWidth`, and `nodePadding` |
 

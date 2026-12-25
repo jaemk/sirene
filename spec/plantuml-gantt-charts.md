@@ -15,21 +15,26 @@ line is `Project starts ...` or `[Task] lasts|requires|starts|ends|happens ...` 
 
 ## PGANTT-2 Tasks
 
-`[Name]` names a task, created at its first mention; `[Name] as [N]` gives it an alias. A task
-line is clauses joined by `and`:
+`[Name]` names a task, created at its first mention; `[Name] as [N]` gives it an alias. `\n` in a
+name, or in a section's, breaks its line. A task line is clauses joined by `and`:
 
-- `lasts N days` or `requires N weeks` (a week is 7 days);
+- `lasts N days`, `requires N weeks` (a week is 7 days), or both (`lasts 1 week and 2 days`);
 - `starts WHEN`, `ends WHEN`, and `happens WHEN` (a milestone, which takes no days);
 - `is N% complete` (100% draws the task done, less draws it active), and `is deleted`;
-- `is colored in ...`, `on {resource}`, `displays on same row as`, `links to`, and `pauses`
-  are warnings.
+- `is colored in FILL` or `is colored in FILL/OUTLINE` (also `coloured`) colors the bar, over
+  its completion's colors;
+- `on {resource}`, `displays on same row as`, `links to`, and `pauses` are warnings.
 
 `then [Task] ...` starts the task at the end of the task before it. `[A] -> [B]` starts `B` at
-the end of `A`. `-- Name --` starts a section.
+the end of `A`. The links between tasks are not drawn, so the look of one (`-[#red]->`, `starts at
+[A]'s end with blue dotted link`) is read and dropped. `-- Name --` starts a section. `note bottom`
+... `end note` and `Label on first column` are warnings.
 
 ## PGANTT-3 Placing
 
-`WHEN` is a date (`2026-01-05` or `2026/01/05`, with an optional `at`, `on`, or `the`),
+`WHEN` is a date (`2026-01-05`, `2026/01/05`, `the 5th of january 2026`, `5 jan 2026`, or
+`january 5th, 2026`, with an optional `at`, `on`, or `the`; a month is its name or three letters
+or more of it, and a year alone, a year and month, or a time of day is a bad date),
 `D+N` (days after the project's start), `[X]'s start` or `[X]'s end`, or
 `N days after|before [X]'s end|start`. An `ends` date is the task's last day. A task with a
 start and a duration ends that many open days later, a task with an end and a duration starts
@@ -47,7 +52,16 @@ open` opens them again. `printscale` (or `projectscale`, `ganttscale`) `daily`, 
 `monthly`, `quarterly`, or `yearly` sets the axis ticks. `today is DATE` (or `today is N days
 after start`) marks that day; without it no day is marked.
 
+`DATE is colored in C`, `DATE to DATE are colored in C`, `DATE and N days are colored in C` (N
+days after the date too), `then N days are colored in C` (after the days the line before
+colored), `saturday are colored in C` (any weekdays), and `today is ... and is colored in C`
+color days behind the bars, over a closed day's shade, at half strength so the names over them
+can be read. A day's own color wins over its weekday's. `... are named [NAME]` is a warning.
+Lines close, open, and color at most 10,000 days in total. Text output has no colors.
+
 ## PGANTT-5 Diagnostics
 
-A line that is not a Gantt statement, a clause that cannot be read, a bad date, and a task that
-cannot be placed are errors.
+A line that is not a Gantt statement, a clause that cannot be read, a bad date, a `then N days`
+with no colored days before it, and a task that cannot be placed are errors. A clause's error
+says what it may be (`` expected a length such as `lasts 5 days` ``) or which one it is like. An
+unknown color is a warning.

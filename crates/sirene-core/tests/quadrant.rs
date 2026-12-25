@@ -34,10 +34,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -65,9 +62,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -92,9 +87,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -308,4 +301,31 @@ fn drawing() {
         .unwrap();
     let t = texts(&s);
     assert!((t[1].1.y - t[0].1.y - 200.0).abs() < 0.01, "{t:?}");
+}
+
+#[test]
+fn keywords_in_any_case_and_hash_in_text() {
+    let (q, diagnostics) = sirene_core::quadrant::parse(
+        "quadrantChart\n  Title Issue #4; triage\n  X-Axis Low # --> High\n  \
+         Quadrant-2 Bug #2\n  classdef hot color: ff0000\n  Item #1:::hot: [0.2, 0.3]\n",
+    )
+    .lower();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(q.title.as_deref(), Some("Issue #4; triage"));
+    assert_eq!(q.x_axis.low.as_deref(), Some("Low #"));
+    assert_eq!(q.x_axis.high.as_deref(), Some("High"));
+    assert_eq!(q.quadrants[1].as_deref(), Some("Bug #2"));
+    assert_eq!(q.points[0].name, "Item #1");
+    assert!(q.points[0].style.color.is_some());
+}
+
+#[test]
+fn a_point_named_like_a_keyword_in_another_case_stays_a_point() {
+    let (q, diagnostics) = sirene_core::quadrant::parse(
+        "quadrantChart\n  Title: [0.1, 0.2]\n  Quadrant-1 review: [0.3, 0.4]\n",
+    )
+    .lower();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let names: Vec<&str> = q.points.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Title", "Quadrant-1 review"]);
 }

@@ -3,12 +3,12 @@ resolver = "3"
 members = ["crates/*", "xtask", "wasm"]
 
 [workspace.package]
-version = "0.6.5-dev"
+version = "0.13.0-dev"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jaemk/sirene"
-homepage = "https://github.com/jaemk/sirene"
+homepage = "https://jaemk.github.io/sirene/"
 keywords = ["mermaid", "diagram", "flowchart", "ascii", "editor"]
 categories = ["command-line-utilities", "visualization", "gui"]
 
@@ -27,5 +27,5 @@ codegen-units = 1
 strip = true
 
 [workspace.dependencies]
-sirene-core = { path = "crates/sirene-core", version = "0.6.5-dev" }
-sirene-gui = { path = "crates/sirene-gui", version = "0.6.5-dev" }
+sirene-core = { path = "crates/sirene-core", version = "0.13.0-dev" }
+sirene-gui = { path = "crates/sirene-gui", version = "0.13.0-dev" }

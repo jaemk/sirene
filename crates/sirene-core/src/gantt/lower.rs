@@ -1,12 +1,12 @@
 //! Collects a gantt chart's settings and sections, and dates its tasks (MGANTT-2, MGANTT-3).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rowan::TextRange;
 
 use super::parser::text_of;
 use super::time::{self, Interval, Time};
-use super::{Gantt, Section, Tags, Task, TodayMarker};
+use super::{Exclusions, Gantt, Section, Tags, Task, TodayMarker};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::text;
 use crate::syntax::SyntaxKind::*;
@@ -68,6 +68,7 @@ pub(crate) fn lower_statements(
         }
     }
     let mut raws: Vec<Raw> = Vec::new();
+    let mut clicks = Vec::new();
     for stmt in root.children() {
         match stmt.kind() {
             TITLE_STMT => title = text_of(&stmt, TEXT).filter(|s| !s.is_empty()),
@@ -76,10 +77,7 @@ pub(crate) fn lower_statements(
                 tasks: Vec::new(),
             }),
             SETTING_STMT => setting(&mut g, &stmt, &mut diagnostics),
-            CLICK_STMT => diagnostics.push(Diagnostic::warning(
-                stmt.text_range(),
-                "`click` is not supported in gantt charts; ignoring it",
-            )),
+            CLICK_STMT => clicks.push(stmt),
             TASK_STMT => {
                 if g.sections.is_empty() {
                     g.sections.push(Section::default());
@@ -96,21 +94,104 @@ pub(crate) fn lower_statements(
         }
     }
     g.title = title;
+    let links = links(&clicks, &raws, &mut diagnostics);
     let dated = date_tasks(&g, &raws, &mut diagnostics);
     for ((raw, dates), stmt) in raws.into_iter().zip(dated).zip(task_stmts) {
         if let Some((start, end, drawn_end)) = dates {
             statements.push(stmt);
             g.sections[raw.section].tasks.push(Task {
                 name: raw.name,
+                link: raw.id.as_ref().and_then(|id| links.get(id).cloned()),
                 id: raw.id,
                 tags: raw.tags,
                 start,
                 end,
                 drawn_end,
+                colors: None,
             });
         }
     }
     (g, diagnostics, statements)
+}
+
+/// A `click` line (MGANTT-8).
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct ClickLine {
+    pub ids: Vec<String>,
+    url: Option<String>,
+    callback: bool,
+}
+
+/// Reads `click ID,ID href "URL"` and `click ID call FN(ARGS)`, which may be on one line in either
+/// order.
+pub(super) fn click(stmt: &SyntaxNode) -> Option<ClickLine> {
+    let text = text_of(stmt, TEXT)?;
+    let (ids, mut rest) = text.split_once(char::is_whitespace)?;
+    let mut out = ClickLine {
+        ids: ids.split(',').map(str::to_owned).collect(),
+        ..ClickLine::default()
+    };
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() || rest.starts_with("%%") {
+            break;
+        }
+        let (word, after) = rest.split_at_checked(4)?;
+        let after_space = after.trim_start();
+        if word.eq_ignore_ascii_case("href") {
+            let (url, tail) = after_space.strip_prefix('"')?.split_once('"')?;
+            out.url = Some(url.to_owned());
+            rest = tail;
+        } else if word.eq_ignore_ascii_case("call") && after_space.len() < after.len() {
+            let end = after_space
+                .find(|c: char| c == '(' || c.is_whitespace())
+                .unwrap_or(after_space.len());
+            let tail = &after_space[end..];
+            rest = match tail.strip_prefix('(') {
+                Some(args) => args.split_once(')')?.1,
+                None => tail,
+            };
+            out.callback = true;
+        } else {
+            return None;
+        }
+    }
+    (out.url.is_some() || out.callback).then_some(out)
+}
+
+/// The URL each task id links to (MGANTT-8).
+fn links(
+    clicks: &[SyntaxNode],
+    raws: &[Raw],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if clicks.is_empty() {
+        return out;
+    }
+    let known: HashSet<&str> = raws.iter().filter_map(|r| r.id.as_deref()).collect();
+    for stmt in clicks {
+        let mut warn = |message: String| {
+            diagnostics.push(Diagnostic::warning(stmt.text_range(), message));
+        };
+        let Some(line) = click(stmt) else {
+            warn("expected `href \"URL\"` after `click ID`; ignoring it".to_owned());
+            continue;
+        };
+        if line.callback {
+            warn("callbacks are not supported in gantt charts; ignoring it".to_owned());
+        }
+        for id in line.ids.iter().filter(|id| !known.contains(id.as_str())) {
+            warn(format!("`click` refers to unknown task `{id}`"));
+        }
+        if let Some(url) = line.url {
+            if let Some(message) = crate::scene::url_problem(&url) {
+                warn(message);
+            }
+            out.extend(line.ids.into_iter().map(|id| (id, url.clone())));
+        }
+    }
+    out
 }
 
 /// The `key: value` lines under `config:` `gantt:` in a frontmatter block (MGANTT-2).
@@ -191,6 +272,12 @@ fn set_format(target: &mut String, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Adds the words of one more `excludes` or `includes` line, each once.
+fn merge(list: &mut Vec<String>, more: Vec<String>) {
+    let mut seen: HashSet<String> = list.iter().cloned().collect();
+    list.extend(more.into_iter().filter(|w| seen.insert(w.clone())));
+}
+
 fn setting(g: &mut Gantt, stmt: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {
     let Some(kw) = text_of(stmt, SETTING_KW) else {
         return;
@@ -222,8 +309,8 @@ fn setting(g: &mut Gantt, stmt: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) 
             Some(i) => g.tick_interval = Some(i),
             None => error(diagnostics, bad_interval(&value)),
         },
-        "excludes" => g.excludes = list(&value),
-        "includes" => g.includes = list(&value),
+        "excludes" => merge(&mut g.excludes, list(&value)),
+        "includes" => merge(&mut g.includes, list(&value)),
         "todaymarker" => {
             g.today_marker = if value.eq_ignore_ascii_case("off") {
                 TodayMarker::Off
@@ -258,6 +345,10 @@ fn task(
 ) -> Option<Raw> {
     let name = text_of(stmt, TASK_NAME)?;
     let data = text_of(stmt, TASK_DATA).unwrap_or_default();
+    // A comment after the data.
+    let data = data
+        .split_once(" %%")
+        .map_or(data.as_str(), |(d, _)| d.trim_end());
     let range = stmt.text_range();
     let mut fields: Vec<&str> = data.split(',').map(str::trim).collect();
     let mut tags = Tags::default();
@@ -325,14 +416,15 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
     let mut failed = vec![false; raws.len()];
     for (i, r) in raws.iter().enumerate() {
         if let Some(id) = r.id.as_deref() {
-            if ids.contains_key(id) {
-                diagnostics.push(Diagnostic::new(
+            // As in Mermaid both tasks are drawn and the id names the last one; a marker is
+            // often repeated on purpose.
+            if let Some(before) = ids.insert(id, i)
+                && !(r.tags.vert && raws[before].tags.vert)
+            {
+                diagnostics.push(Diagnostic::warning(
                     r.range,
-                    format!("`{id}` is already a task id"),
+                    format!("`{id}` is already a task id; it now names this task"),
                 ));
-                failed[i] = true;
-            } else {
-                ids.insert(id, i);
             }
         }
     }
@@ -390,6 +482,9 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
     }
     let mut ready: VecDeque<usize> = (0..raws.len()).filter(|&i| waiting[i] == 0).collect();
     let mut endless = false;
+    let exclusions = g.exclusions();
+    // The days `excludes` may still be applied to, over every task.
+    let mut days_left = MAX_CHART_DAYS;
     while let Some(i) = ready.pop_front() {
         let r = &raws[i];
         // `None` when the task cannot be dated, as when a task it waits for cannot be.
@@ -415,10 +510,12 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
                 Start::Date(s) => match date(s) {
                     Some(t) => t,
                     None => {
-                        diagnostics.push(Diagnostic::new(
-                            r.range,
-                            format!("`{s}` is not a date in `{}`", g.date_format),
-                        ));
+                        let message = if until(s).is_some() {
+                            format!("`{s}` can only be an end; start with a date or `after ID`")
+                        } else {
+                            format!("`{s}` is not a date in `{}`", g.date_format)
+                        };
+                        diagnostics.push(Diagnostic::new(r.range, message));
                         break 'task None;
                     }
                 },
@@ -441,24 +538,29 @@ fn date_tasks(g: &Gantt, raws: &[Raw], diagnostics: &mut Vec<Diagnostic>) -> Vec
             } else if let Some(t) = time::add_duration(start, &r.end) {
                 (t, false)
             } else {
-                diagnostics.push(Diagnostic::new(
-                    r.range,
-                    format!(
-                        "`{}` is not an end date in `{}`, a duration such as `3d`, or `until ID`",
-                        r.end, g.date_format
-                    ),
-                ));
-                break 'task None;
+                // Mermaid draws such a task with no duration, which is how a marker or
+                // milestone is often written.
+                if !((r.tags.milestone || r.tags.vert) && matches!(r.end.as_str(), "" | "0")) {
+                    diagnostics.push(Diagnostic::warning(
+                        r.range,
+                        format!(
+                            "`{}` is not an end date in `{}`, a duration such as `3d`, or \
+                             `until ID`; drawing the task with no duration",
+                            r.end, g.date_format
+                        ),
+                    ));
+                }
+                (start, false)
             };
             let moved = if manual || g.excludes.is_empty() || endless {
                 None
             } else {
-                match skip_excluded(g, start, end) {
+                match skip_excluded(g, &exclusions, start, end, &mut days_left) {
                     Ok(moved) => Some(moved),
                     Err(TooLong) => {
                         diagnostics.push(Diagnostic::warning(
                             r.range,
-                            "this task is too long to apply `excludes` to; ignoring it here",
+                            "too many days to apply `excludes` to; ignoring it for this task",
                         ));
                         None
                     }
@@ -505,9 +607,14 @@ fn until(end: &str) -> Option<Vec<String>> {
         .then(|| ids.split_whitespace().map(str::to_owned).collect())
 }
 
+/// The longest task `excludes` is applied to, in days.
+const MAX_TASK_DAYS: i64 = 1_000_000;
+/// The days `excludes` is applied to over a whole chart, so that many long tasks stay quick.
+const MAX_CHART_DAYS: i64 = 4_000_000;
+
 /// Why `skip_excluded` left an end where it was.
 enum Unmoved {
-    /// The task spans more days than are walked.
+    /// The task spans more days than are walked for one task, or than the chart has left.
     TooLong,
     /// Every day is excluded.
     Endless,
@@ -517,10 +624,16 @@ use Unmoved::*;
 /// Mermaid's `fixTaskDates`: each excluded day after the start moves the end a day later; the
 /// bar ends at the last end that was not moved. Returns the end and the drawn end, or why not:
 /// the end never stops moving (more days in a row are excluded than dates and weekdays can
-/// exclude unless every weekday is), or the task spans more days than are walked.
-fn skip_excluded(g: &Gantt, start: Time, mut end: Time) -> Result<(Time, Time), Unmoved> {
-    const MAX_DAYS: i64 = 1_000_000;
-    if (end - start) / time::DAY > MAX_DAYS {
+/// exclude unless every weekday is), or the task spans more days than are walked. The days
+/// walked are taken from `days_left`.
+fn skip_excluded(
+    g: &Gantt,
+    exclusions: &Exclusions,
+    start: Time,
+    mut end: Time,
+    days_left: &mut i64,
+) -> Result<(Time, Time), Unmoved> {
+    if (end - start) / time::DAY > MAX_TASK_DAYS.min(*days_left) {
         return Err(TooLong);
     }
     let longest = 7 * (g.excludes.len() + 1);
@@ -532,7 +645,7 @@ fn skip_excluded(g: &Gantt, start: Time, mut end: Time) -> Result<(Time, Time), 
         if !excluded {
             drawn = end;
         }
-        excluded = g.is_excluded(day);
+        excluded = exclusions.contains(day);
         if excluded {
             end += time::DAY;
             run += 1;
@@ -544,6 +657,7 @@ fn skip_excluded(g: &Gantt, start: Time, mut end: Time) -> Result<(Time, Time), 
         }
         day += time::DAY;
     }
+    *days_left = (*days_left - (day - start) / time::DAY).max(0);
     Ok((end, drawn))
 }
 

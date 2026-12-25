@@ -4,7 +4,7 @@
 
 use rowan::{TextRange, TextSize};
 
-use super::lines;
+use super::{decor, lines};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Direction, Edge, Flowchart, Label, Node, Row, Shape};
 use crate::lines::MAX_DEPTH;
@@ -41,39 +41,23 @@ fn too_deep(start: usize) -> Error {
     )
 }
 
-/// The document's data at its source offsets (`lines::body`). `<style>` blocks and `#highlight`
-/// lines are blanked, with a warning.
-fn body(root: &SyntaxNode, d: &mut Vec<Diagnostic>) -> String {
-    let mut style: Option<TextRange> = None;
-    let body = lines::body(root, |line| {
-        let t = line.text.trim();
-        if let Some(open) = style {
-            if t.eq_ignore_ascii_case("</style>") {
-                d.push(Diagnostic::warning(
-                    open.cover(line.range),
-                    "`<style>` is not drawn",
-                ));
-                style = None;
-            }
+/// The document's data at its source offsets (`lines::body`), without the decorations and settings
+/// (PCOM-1, PUML-4), which are read apart. `#highlight` lines are blanked, with a warning.
+fn body(root: &SyntaxNode, raw: decor::Raw, d: &mut Vec<Diagnostic>) -> String {
+    let claimed = decor::claim(root, raw, d);
+    lines::body(root, |line| {
+        if claimed.contains(&line.range.start()) {
             return false;
         }
-        if t.eq_ignore_ascii_case("<style>") {
-            style = Some(line.range);
-            return false;
-        }
-        if lines::keyword(t.strip_prefix('#').unwrap_or(""), "highlight").is_some() {
+        let highlight = lines::keyword(line.text.strip_prefix('#').unwrap_or(""), "highlight");
+        if highlight.is_some() {
             d.push(Diagnostic::warning(
                 line.range,
                 "`#highlight` is drawn without highlighting",
             ));
-            return false;
         }
-        true
-    });
-    if let Some(open) = style {
-        d.push(Diagnostic::new(open, "`<style>` has no `</style>`"));
-    }
-    body
+        highlight.is_none()
+    })
 }
 
 // ---- JSON ----
@@ -784,7 +768,12 @@ fn table<'a>(chart: &mut Flowchart, v: &'a Value) -> String {
 
 fn lower(root: &SyntaxNode, yaml: bool) -> (Flowchart, Vec<Diagnostic>) {
     let mut d = Vec::new();
-    let body = body(root, &mut d);
+    let raw = if yaml {
+        decor::Raw::Yaml
+    } else {
+        decor::Raw::Json
+    };
+    let body = body(root, raw, &mut d);
     let (value, error) = if yaml {
         Yaml::new(&body).document()
     } else {

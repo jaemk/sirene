@@ -9,7 +9,8 @@ in `crates/sirene-core/src/plantuml/timing.rs`, and the fixtures `timing.puml` a
 
 `robust`, `concise`, `rectangle`, `binary`, `clock`, and `analog` declare a signal:
 `robust "Label" as ID`. A clock takes `with period N`, and optionally `pulse N` and `offset N`;
-an analog signal takes `between LOW and HIGH`. `compact` before a declaration, `mode compact`,
+an analog signal takes `between LOW and HIGH`. `as ID` may also follow these clauses, as in
+`analog "VCC" between -4.5 and 6.5 as VCC`. `compact` before a declaration, `mode compact`,
 and stereotypes are accepted and not drawn. `ID has a, b, c` and `ID has "Label" as name`
 declare states in order and their labels.
 
@@ -19,7 +20,7 @@ declare states in order and their labels.
 replaces an earlier one), and `:name`, `:name+5`, and `:name-5` refer to it; the offset follows
 the last `+` or `-`, so a name may hold `-`. Moments and numbers are within 1e15. `@clk*2` is two periods of the clock `clk`. Dates
 (`@2019/07/02`) and times of day (`@1:15:00`) are moments in seconds, labeled on the axis as
-written. `@ID` starts lines of `TIME is VALUE` for that signal, up to the next `@` line.
+written; a day past its month's end (`@2019/02/30`) is not a moment. `@ID` starts lines of `TIME is VALUE` for that signal, up to the next `@` line.
 
 ## PTIM-3 Changes
 
@@ -36,6 +37,10 @@ number.
 - `highlight 200 to 450 #Gold : caption`, with moments or `:name` anchors.
 - `note top of ID : text` and `note bottom of ID` ... `end note`.
 - `hide time-axis` hides the axis.
+
+A `<latex>` or `<math>` tag is read as a formula in the title, signal names (quoted), state
+labels, change notes, notes, message, constraint, and highlight labels (PCREO-3). Each row grows
+to its formula, in the scene and in text; a failing formula is one error on its body.
 
 ## PTIM-5 Diagnostics
 

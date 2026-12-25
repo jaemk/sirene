@@ -2,11 +2,8 @@
 source: crates/sirene-core/tests/dot.rs
 expression: "digraph u {\n  splines=ortho\n  fontname=\"Helvetica\"\n  { rank=same; a; b }\n  a:f0:e -> b:w\n  c [label=<<b>bold</b> text>, width=2, shape=egg2]\n  d [color=nosuchcolor, style=wedged]\n  c -> d [arrowhead=bogus, constraint=false]\n}\ndigraph second { x }\n"
 ---
-2:3: warning: the graph attribute `splines` is not supported; ignored
-3:3: warning: the graph attribute `fontname` is not supported; ignored
 5:3: warning: `a` has no record port `f0`; the edge joins the node
 6:6: warning: HTML labels are drawn as their text
-6:32: warning: the node attribute `width` is not supported; ignored
 6:41: warning: the shape `egg2` is not supported; drawn as an ellipse
 7:6: warning: unknown color `nosuchcolor`; ignored
 7:25: warning: the style `wedged` is not supported; ignored

@@ -4,8 +4,15 @@ mod architecture;
 mod block;
 mod c4;
 mod cynefin;
+mod decor;
+mod ditaa;
+mod equation;
 mod eventmodel;
 mod expanded;
+#[cfg(feature = "png")]
+mod fallback;
+#[cfg(feature = "png")]
+pub mod font;
 mod gantt;
 mod git;
 mod hit;
@@ -13,6 +20,8 @@ mod info;
 mod ishikawa;
 mod journey;
 mod kanban;
+mod link;
+mod mathtext;
 mod mindmap;
 mod packet;
 mod paint;
@@ -22,6 +31,7 @@ pub mod png;
 mod quadrant;
 mod radar;
 mod railroad;
+mod salt;
 mod sankey;
 mod sequence;
 mod shapes;
@@ -32,39 +42,56 @@ mod timing;
 mod treemap;
 mod treeview;
 mod venn;
+mod visio;
 mod wardley;
+mod wire;
 mod xychart;
 
 use unicode_width::UnicodeWidthStr;
 
-pub use architecture::architecture;
-pub use block::block;
-pub use c4::c4;
-pub use cynefin::cynefin;
-pub use eventmodel::eventmodel;
-pub use gantt::gantt;
-pub use git::git_graph;
-pub use info::info;
-pub use ishikawa::ishikawa;
-pub use journey::journey;
-pub use kanban::kanban;
-pub use mindmap::mindmap;
-pub use packet::packet;
-pub use paint::{CONFIG, flowchart};
-pub use pie::pie;
-pub use quadrant::quadrant;
-pub use radar::radar;
-pub use railroad::railroad;
-pub use sankey::sankey;
-pub use sequence::sequence;
+use crate::flowchart::text::decode_entities;
+use crate::syntax::{SyntaxKind, SyntaxNode};
+
+// Each diagram type's painter, for sirene-gui and the tests; not part of the documented API.
+#[doc(hidden)]
+pub use self::{
+    architecture::architecture,
+    block::block,
+    c4::c4,
+    cynefin::cynefin,
+    decor::decorated,
+    ditaa::ditaa,
+    equation::equation,
+    eventmodel::eventmodel,
+    gantt::gantt,
+    git::git_graph,
+    info::info,
+    ishikawa::ishikawa,
+    journey::journey,
+    kanban::kanban,
+    mindmap::mindmap,
+    packet::packet,
+    paint::{CONFIG, flowchart},
+    pie::pie,
+    quadrant::quadrant,
+    radar::radar,
+    railroad::railroad,
+    salt::salt,
+    sankey::sankey,
+    sequence::sequence,
+    timeline::timeline,
+    timing::timing,
+    treemap::treemap,
+    treeview::treeview,
+    venn::venn,
+    visio::visio,
+    wardley::wardley,
+    wire::wire,
+    xychart::xychart,
+};
+pub use link::Link;
+pub(crate) use link::url_problem;
 pub use style::parse_color;
-pub use timeline::timeline;
-pub use timing::timing;
-pub use treemap::treemap;
-pub use treeview::treeview;
-pub use venn::venn;
-pub use wardley::wardley;
-pub use xychart::xychart;
 
 /// A point in scene coordinates (pixels, y down).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -76,6 +103,21 @@ pub struct Pt {
 impl Pt {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
+    }
+}
+
+/// An axis-aligned rectangle in scene coordinates (pixels, y down).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
     }
 }
 
@@ -98,6 +140,20 @@ pub enum Segment {
         to: Pt,
     },
     Close,
+}
+
+impl Segment {
+    /// The points the segment names: the end of a move, line, or arc, a cubic's two control
+    /// points and end, and none for a close.
+    #[cfg(feature = "math")]
+    pub(crate) fn points(&self) -> Vec<Pt> {
+        match self {
+            Segment::Move(a) | Segment::Line(a) => vec![*a],
+            Segment::Arc { to, .. } => vec![*to],
+            Segment::Cubic { c1, c2, to } => vec![*c1, *c2, *to],
+            Segment::Close => Vec::new(),
+        }
+    }
 }
 
 /// An sRGB color with alpha.
@@ -139,6 +195,7 @@ impl Color {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
     pub width: f32,
@@ -147,15 +204,31 @@ pub struct Stroke {
     pub dash: Option<(f32, f32)>,
 }
 
+impl Stroke {
+    /// A solid line.
+    pub const fn new(width: f32, color: Color) -> Stroke {
+        Stroke {
+            width,
+            color,
+            dash: None,
+        }
+    }
+}
+
 /// What a scene element draws (DISPLA-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Primitive {
+    #[non_exhaustive]
     Path {
         segments: Vec<Segment>,
         fill: Option<Color>,
         stroke: Option<Stroke>,
+        /// The path is drawn only inside this rectangle (same coordinates as `segments`).
+        clip: Option<Rect>,
     },
     /// A run of text on one line, centered on `center` both ways.
+    #[non_exhaustive]
     Text {
         text: String,
         center: Pt,
@@ -165,14 +238,79 @@ pub enum Primitive {
     },
 }
 
+impl Primitive {
+    /// A path, not clipped.
+    pub fn path(segments: Vec<Segment>, fill: Option<Color>, stroke: Option<Stroke>) -> Primitive {
+        Primitive::Path {
+            segments,
+            fill,
+            stroke,
+            clip: None,
+        }
+    }
+
+    /// A run of text in the regular style, centered on `center`.
+    pub fn text(text: impl Into<String>, center: Pt, size: f32, color: Color) -> Primitive {
+        Primitive::Text {
+            text: text.into(),
+            center,
+            size,
+            color,
+            style: TextStyle::default(),
+        }
+    }
+
+    /// Moves the primitive by `d`, with the rectangle it is clipped to.
+    pub(crate) fn translate(&mut self, d: Pt) {
+        let shift = |p: &mut Pt| {
+            p.x += d.x;
+            p.y += d.y;
+        };
+        match self {
+            Primitive::Path { segments, clip, .. } => {
+                for s in segments {
+                    match s {
+                        Segment::Move(p) | Segment::Line(p) => shift(p),
+                        Segment::Arc { to, .. } => shift(to),
+                        Segment::Cubic { c1, c2, to } => {
+                            shift(c1);
+                            shift(c2);
+                            shift(to);
+                        }
+                        Segment::Close => {}
+                    }
+                }
+                if let Some(Rect { x, y, .. }) = clip {
+                    *x += d.x;
+                    *y += d.y;
+                }
+            }
+            Primitive::Text { center, .. } => shift(center),
+        }
+    }
+}
+
 /// Font weight and slant of a text run.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TextStyle {
     pub bold: bool,
     pub italic: bool,
 }
 
+impl TextStyle {
+    pub const BOLD: TextStyle = TextStyle {
+        bold: true,
+        italic: false,
+    };
+    pub const ITALIC: TextStyle = TextStyle {
+        bold: false,
+        italic: true,
+    };
+}
+
 /// The diagram element a primitive belongs to (DISPLA-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Owner {
     /// The diagram itself, e.g. its title.
@@ -182,19 +320,81 @@ pub enum Owner {
     Cluster(usize),
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Element {
     pub owner: Owner,
     pub primitive: Primitive,
 }
 
+impl Element {
+    pub fn new(owner: Owner, primitive: Primitive) -> Element {
+        Element { owner, primitive }
+    }
+}
+
+/// A drawing's name and description for assistive technology, from a Mermaid diagram's
+/// `accTitle` and `accDescr` (DISPLA-15). SVG output has them; they are not drawn.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Accessible {
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+impl Accessible {
+    /// The last `accTitle` and `accDescr` statements of a Mermaid syntax tree, with entity codes
+    /// decoded and the lines of a block trimmed. Empty text is none.
+    pub(crate) fn from_syntax(root: &SyntaxNode) -> Accessible {
+        let mut out = Accessible::default();
+        for stmt in root.descendants() {
+            let field = match stmt.kind() {
+                SyntaxKind::ACC_TITLE_STMT => &mut out.title,
+                SyntaxKind::ACC_DESCR_STMT => &mut out.description,
+                _ => continue,
+            };
+            let text = crate::edits::token(&stmt, SyntaxKind::ACC_TEXT)
+                .map(|t| {
+                    t.text()
+                        .lines()
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let text = text.trim();
+            *field = (!text.is_empty()).then(|| decode_entities(text));
+        }
+        out
+    }
+}
+
 /// A drawing: primitives in paint order on a background (DISPLA-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub width: f32,
     pub height: f32,
     pub background: Color,
     pub elements: Vec<Element>,
+    /// Links from the items drawn, at most one each (DISPLA-14).
+    pub links: Vec<Link>,
+    /// What the drawing is called and shows, for assistive technology (DISPLA-15).
+    pub accessible: Accessible,
+}
+
+impl Scene {
+    /// A drawing without links or accessible text.
+    pub fn new(width: f32, height: f32, background: Color, elements: Vec<Element>) -> Scene {
+        Scene {
+            width,
+            height,
+            background,
+            elements,
+            links: Vec::new(),
+            accessible: Accessible::default(),
+        }
+    }
 }
 
 /// Text measurement supplied by the backend that will draw the scene (DISPLA-4).
@@ -234,6 +434,7 @@ impl TextMetrics for Approx {
 }
 
 /// Colors and type sizes (DISPLA-5).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     pub font_size: f32,
@@ -257,6 +458,17 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// This theme with text of `size` pixels, and lines as much taller or shorter. A size that
+    /// is not a positive number keeps the theme's.
+    pub fn with_font_size(mut self, size: f32) -> Theme {
+        if !(size.is_finite() && size > 0.0) {
+            return self;
+        }
+        self.line_height *= size / self.font_size;
+        self.font_size = size;
+        self
+    }
+
     pub const LIGHT: Theme = Theme {
         font_size: 14.0,
         line_height: 20.0,

@@ -1,6 +1,7 @@
 //! Drawing edits to gantt chart source (WYSIWY-28): adding, renaming, and deleting tasks, named
 //! by their place among every section's tasks, in order.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{Gantt, lower, time};
@@ -80,11 +81,31 @@ pub fn add(src: &str, after: Option<usize>, text: &str) -> Option<(usize, TextEd
     (names(&lowered(&edit.apply(src)).0) == want).then_some((i, edit))
 }
 
-/// Removes tasks `tasks`. `None` when nothing is removed, or when another task depends on one
-/// of them (`after ID`) and would no longer be drawn.
+/// Removes tasks `tasks`, with the `click` lines that name only them. `None` when nothing is
+/// removed, or when another task depends on one of them (`after ID`) and would no longer be drawn.
 pub fn delete(src: &str, tasks: &[usize]) -> Option<TextEdit> {
     let (g, statements) = lowered(src);
-    let edit = delete_statements(src, tasks.iter().filter_map(|&i| statements.get(i)))?;
+    let (mut gone, mut kept) = (HashSet::new(), HashSet::new());
+    for (i, t) in g.tasks().enumerate() {
+        if let Some(id) = t.id.as_deref() {
+            if tasks.contains(&i) {
+                gone.insert(id);
+            } else {
+                kept.insert(id);
+            }
+        }
+    }
+    let clicks: Vec<SyntaxNode> = (super::parse(src).syntax().children())
+        .filter(|s| s.kind() == CLICK_STMT)
+        .filter(|s| {
+            lower::click(s).is_some_and(|c| {
+                let mut ids = c.ids.iter().map(String::as_str);
+                ids.all(|id| gone.contains(id) && !kept.contains(id))
+            })
+        })
+        .collect();
+    let doomed = tasks.iter().filter_map(|&i| statements.get(i));
+    let edit = delete_statements(src, doomed.chain(&clicks))?;
     let want: Vec<&str> = (names(&g).into_iter().enumerate())
         .filter(|(i, _)| !tasks.contains(i))
         .map(|(_, n)| n)
@@ -140,5 +161,13 @@ mod tests {
         assert!(delete(SRC, &[0]).is_none());
         assert!(delete(SRC, &[0, 1]).is_some());
         assert!(delete(SRC, &[9]).is_none());
+
+        // A `click` line goes with the last task it names.
+        let src = "gantt\n    A :a, 2014-01-01, 1d\n    B :b, 2014-01-01, 1d\n    click a href \"x\"\n    click a,b href \"y\"\n";
+        assert_eq!(
+            delete(src, &[0]).unwrap().apply(src),
+            "gantt\n    B :b, 2014-01-01, 1d\n    click a,b href \"y\"\n"
+        );
+        assert_eq!(delete(src, &[0, 1]).unwrap().apply(src), "gantt\n");
     }
 }

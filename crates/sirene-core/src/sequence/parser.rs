@@ -13,7 +13,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header();
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -55,7 +55,9 @@ const KEYWORDS: &[&str] = &[
 
 /// The message arrows, longest first where one starts another.
 pub(crate) const ARROWS: &[&str] = &[
-    "<<-->>", "<<->>", "-->>", "->>", "-->", "->", "--x", "-x", "--)", "-)",
+    "<<-->>", "<<->>", "-->>", "->>", "-->", "->", "--x", "-x", "--)", "-)", "--|\\", "-|\\",
+    "--|/", "-|/", "--\\\\", "-\\\\", "--//", "-//", "/|--", "/|-", "\\|--", "\\|-", "//--", "//-",
+    "\\\\--", "\\\\-",
 ];
 
 struct Parser<'a>(Base<'a>);
@@ -177,6 +179,11 @@ impl Parser<'_> {
 
     fn statement(&mut self, _depth: usize) {
         let r = self.rest();
+        if r.starts_with('#') {
+            // Mermaid's older comment.
+            self.token(COMMENT, crate::lines::line_len(r));
+            return;
+        }
         if r.starts_with("accTitle") || r.starts_with("accDescr") {
             let n = word_len(r);
             if n == "accTitle".len() {
@@ -337,7 +344,7 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `FROM ARROW [+|-] TO [: TEXT]`. Consumes nothing when the line has no arrow.
+    /// `FROM[()] ARROW [+|-|()] TO [: TEXT]`. Consumes nothing when the line has no arrow.
     fn message(&mut self) {
         let r = self.rest();
         let line = &r[..line_len(r)];
@@ -352,13 +359,27 @@ impl Parser<'_> {
             self.finish();
             return;
         }
-        self.token(IDENT, from);
+        // `A()->>B`: a circle on the sender's lifeline.
+        let name = (head[..from].strip_suffix("()"))
+            .map_or(from, |n| crate::lines::trim_end_len(n, n.len()));
+        if name == 0 {
+            self.fail("expected a participant before the arrow");
+            self.finish();
+            return;
+        }
+        self.token(IDENT, name);
         self.ws();
+        if name < from {
+            self.token(CENTRAL, 2);
+            self.ws();
+        }
         self.token(ARROW, len);
         self.ws();
         let r = self.rest();
         if r.starts_with('+') || r.starts_with('-') {
             self.token(ACTIVATION, 1);
+        } else if r.starts_with("()") {
+            self.token(CENTRAL, 2);
         }
         self.ws();
         let r = self.rest();
@@ -427,6 +448,34 @@ mod tests {
     }
 
     #[test]
+    fn hash_comments() {
+        let (t, d) = tree("sequenceDiagram\n  # one; two\n  A->>B: x; # three\n  A->>B: #35;1\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("COMMENT@").count(), 2, "{t}");
+        assert!(t.contains("\"#35;1\""), "{t}");
+    }
+
+    #[test]
+    fn half_arrows_and_circles() {
+        let (t, d) = tree(
+            "sequenceDiagram\n  A()->>()B: x\n  A () /|-- B\n  A-|\\()Bob Jones: y\n  A-//+B\n",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("CENTRAL").count(), 4, "{t}");
+        assert_eq!(t.matches("\"A\"").count(), 4, "{t}");
+        assert!(t.contains("\"Bob Jones\""), "{t}");
+        assert_eq!(t.matches("ACTIVATION").count(), 1);
+        let (_, d) = tree("sequenceDiagram\n  ()->>B: x\n  A->>(): y\n");
+        assert_eq!(
+            d,
+            [
+                "expected a participant before the arrow",
+                "expected a participant after the arrow",
+            ]
+        );
+    }
+
+    #[test]
     fn errors() {
         let (_, d) = tree(
             "sequenceDiagram\n  participant\n  ->>B: x\n  A->>: y\n  note above A: z\n  note left A: z\n  \
@@ -456,6 +505,9 @@ mod tests {
         assert_eq!(find_arrow("a-b-->>c"), Some((3, 4)));
         assert_eq!(find_arrow("a<<->>b"), Some((1, 5)));
         assert_eq!(find_arrow("a - b"), None);
+        assert_eq!(find_arrow("a--|\\b"), Some((1, 4)));
+        assert_eq!(find_arrow("a//--b"), Some((1, 4)));
+        assert_eq!(find_arrow("a\\|-b"), Some((1, 3)));
         assert_eq!(name_len("Alice as A"), 5);
         assert_eq!(name_len("Basil@{ }"), 5);
         assert_eq!(name_len("Casa Blanca"), 11);

@@ -1,0 +1,26 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nstate merge <<junction>>\n[*] --> Card\n[*] --> Cash\nCard --> merge\nCash --> merge\nmerge --> Paid : [x > 0]\nmerge --> Free : [x <= 0]\n@enduml\n"
+---
+
+          ●
+         ││
+    ┌────┘└────┐
+    │          │
+    ▼          ▼
+╭──────╮   ╭──────╮
+│ Card │   │ Cash │
+╰───┬──╯   ╰───┬──╯
+    │          │
+    └────┐┌────┘
+         ││
+         ▼▼
+          ●
+         ││
+    ┌────┘└────┐
+    │          │
+ [x > 0]   [x <= 0]
+    ▼          ▼
+╭──────╮   ╭──────╮
+│ Paid │   │ Free │
+╰──────╯   ╰──────╯

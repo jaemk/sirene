@@ -9,10 +9,8 @@ expression: "digraph classes {\n  node [shape=record]\n  Animal [label=\"{Animal
 │ + bark() : void │   │ + meow() : void │
 └────────┬────────┘   ╰────────┬────────╯
          │                     │
-         └───┐              ┌──┘
-             │              │
-             │              │
-             └──┐       ┌───┘
+         └──────┐       ┌──────┘
+                │       │
                 ▽       ▽
            ┌─────────────────┐
            │     Animal      │

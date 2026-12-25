@@ -11,7 +11,7 @@ use gpui::component::input::{
 };
 use gpui::component::menu::{AppMenuBar, ContextMenuExt};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
-use gpui::component::{Theme as KitTheme, ThemeMode};
+use gpui::component::{ActiveTheme, Theme as KitTheme, ThemeMode};
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, MouseButton, Pixels, Point, PromptLevel, Render,
     ScrollEvent, Subscription, Task, Window, WindowAppearance, canvas, div, prelude::*, px,
@@ -21,12 +21,13 @@ use sirene_core::scene::{Scene, Theme};
 
 use crate::document::{Disk, Document};
 use crate::drawing::{Drag, Item, LabelEdit};
+use crate::fonts::FontPanel;
 use crate::paint::{self, Metrics, Placement};
-use crate::settings::{self, Settings};
+use crate::settings::{self, FontChoice, Settings};
 use crate::styles::StylePanel;
 use crate::{
-    ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload, Save,
-    SaveAs, SelectAll, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
+    About, ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload,
+    Save, SaveAs, SelectAll, ToggleFonts, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -38,6 +39,8 @@ pub const MAX_ZOOM: f32 = 8.0;
 const ZOOM_STEP: f32 = 1.25;
 /// The width of the styles panel (WYSIWY-17).
 const STYLES_WIDTH: f32 = 240.0;
+/// The status bar's height, the same with or without the diagram switcher (GUISHE-7).
+const STATUS_HEIGHT: f32 = 32.0;
 
 pub struct Viewer {
     pub doc: Document,
@@ -61,6 +64,11 @@ pub struct Viewer {
     /// The styles panel beside the drawing, and whether it is shown (WYSIWY-17).
     pub styles: Entity<StylePanel>,
     pub show_styles: bool,
+    /// The fonts panel, built when first shown (GUISHE-14).
+    pub fonts: Option<Entity<FontPanel>>,
+    pub show_fonts: bool,
+    /// The drawing's font, as the settings last had it.
+    pub(crate) diagram_font: FontChoice,
     /// Drawing changes as (before, after) texts, for Undo and Redo (WYSIWY-13).
     pub(crate) history: Vec<(String, String)>,
     pub(crate) future: Vec<(String, String)>,
@@ -82,6 +90,25 @@ pub struct Viewer {
     pub(crate) drawing_focus: FocusHandle,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Room kept between the drawing and the edges of the drawing area, in screen pixels (GUISHE-2).
+pub const PAD: f32 = 16.0;
+
+/// The part of drawing area `area` a drawing is placed in: `PAD` in from each edge, and below
+/// the shape bar when it is shown (GUISHE-2).
+pub(crate) fn frame(area: Bounds<Pixels>, shape_bar: bool) -> Bounds<Pixels> {
+    let top = if shape_bar {
+        crate::shape_bar::CLEARANCE
+    } else {
+        PAD
+    };
+    let width = (area.size.width - px(2.0 * PAD)).max(px(1.0));
+    let height = (area.size.height - px(top + PAD)).max(px(1.0));
+    Bounds::new(
+        area.origin + Point::new(px(PAD), px(top)),
+        gpui::size(width, height),
+    )
 }
 
 /// Where a drawing lands in `bounds`: centered when it fits, else at the top left, then moved
@@ -114,7 +141,14 @@ fn effective_dark(window: &Window, cx: &App) -> bool {
 impl Viewer {
     pub fn new(doc: Document, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = doc.source.clone();
-        let source = cx.new(|cx| EditorState::new(window, cx).default_value(text));
+        let highlighter = crate::highlight::factory(doc.lang());
+        let lang = doc.lang();
+        let source = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).default_value(text);
+            state.set_highlighter_factory(highlighter, cx);
+            crate::assist::install(&mut state, lang);
+            state
+        });
         let edits = cx.subscribe_in(&source, window, |v, _, e: &InputEvent, window, cx| {
             if let InputEvent::Change = e {
                 v.edited(window, cx);
@@ -126,6 +160,12 @@ impl Viewer {
         // The Appearance setting, and the pane, follow the app's settings (GUISHE-10).
         let chosen = cx.observe_global_in::<Settings>(window, |v, window, cx| {
             v.set_dark(effective_dark(window, cx), cx);
+            let font = &settings::get(cx).diagram_font;
+            if v.diagram_font != *font {
+                v.diagram_font = font.clone();
+                v.scene = None;
+            }
+            cx.notify();
             // Open Recent changed: rebuild the window's menus.
             let recent = &settings::get(cx).recent;
             if let Some(bar) = &v.menu_bar
@@ -183,6 +223,9 @@ impl Viewer {
             menu_subgraph: None,
             styles,
             show_styles: false,
+            fonts: None,
+            show_fonts: false,
+            diagram_font: settings::get(cx).diagram_font.clone(),
             history: Vec::new(),
             future: Vec::new(),
             fit_pending: true,
@@ -214,20 +257,21 @@ impl Viewer {
         self.scene = None;
         self.notice = None;
         self.prune();
-        let problems = &self.doc.problems;
+        let (problems, source) = (&self.doc.problems, &self.doc.source);
         self.source.update(cx, |s, cx| {
             let text = s.text().clone();
             if let Some(set) = s.diagnostics_mut() {
                 set.reset(&text);
                 for p in problems {
-                    let start = text.offset_to_position(p.range.start);
-                    let mut end = text.offset_to_position(p.range.end);
+                    let range = underline(source, p.range.clone());
+                    let start = text.offset_to_position(range.start);
+                    let mut end = text.offset_to_position(range.end);
                     if end == start {
                         end.character += 1;
                     }
                     let severity = match p.severity {
                         Severity::Error => DiagnosticSeverity::Error,
-                        Severity::Warning => DiagnosticSeverity::Warning,
+                        _ => DiagnosticSeverity::Warning,
                     };
                     set.push(
                         Diagnostic::new(start..end, p.message.clone()).with_severity(severity),
@@ -243,7 +287,12 @@ impl Viewer {
     /// Puts the document's text in the editor, keeping the cursor line where it still exists.
     fn load_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.doc.source.clone();
+        let highlighter = crate::highlight::factory(self.doc.lang());
+        let lang = self.doc.lang();
         self.source.update(cx, |s, cx| {
+            // A new document or block may be in another language.
+            s.set_highlighter_factory(highlighter, cx);
+            crate::assist::install(s, lang);
             if s.value().as_ref() == text {
                 return;
             }
@@ -257,7 +306,10 @@ impl Viewer {
 
     /// Checks the file for changes (WYSIWY-5).
     pub fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let conflicted = self.doc.disk_changed;
         match self.doc.poll() {
+            // A conflict that went away changes the status bar.
+            Disk::Unchanged if conflicted != self.doc.disk_changed => cx.notify(),
             Disk::Unchanged => {}
             Disk::Reloaded => self.load_source(window, cx),
             Disk::Conflict => cx.notify(),
@@ -324,7 +376,12 @@ impl Viewer {
                 .items_center()
                 .gap_1()
                 .child(step("previous-diagram", "<", true))
-                .child(format!("Diagram {n} of {count} (line {line})"))
+                .child(if line == 0 {
+                    // A Visio drawing's pages have no line.
+                    format!("Page {n} of {count}")
+                } else {
+                    format!("Diagram {n} of {count} (line {line})")
+                })
                 .child(step("next-diagram", ">", false)),
         )
     }
@@ -352,8 +409,26 @@ impl Viewer {
         }
     }
 
-    pub fn theme(&self) -> Theme {
+    /// The colors drawn with, at the default text size.
+    fn colors(&self) -> Theme {
         if self.dark { Theme::DARK } else { Theme::LIGHT }
+    }
+
+    /// The theme of the drawing and its exports, at the chosen text size.
+    pub fn theme(&self) -> Theme {
+        match self.diagram_font.size {
+            Some(size) => self.colors().with_font_size(size),
+            None => self.colors(),
+        }
+    }
+
+    /// The font the drawing's text is measured and painted in.
+    fn drawing_font(&self, window: &Window) -> gpui::Font {
+        let mut font = window.text_style().font();
+        if let Some(family) = &self.diagram_font.family {
+            font.family = family.clone().into();
+        }
+        font
     }
 
     /// The drawing, built on first use after a change.
@@ -364,7 +439,7 @@ impl Viewer {
         }
         let metrics = Metrics {
             window,
-            font: window.text_style().font(),
+            font: self.drawing_font(window),
         };
         let scene = match self.doc.scene(&metrics, &theme) {
             Ok(scene) => scene,
@@ -382,7 +457,7 @@ impl Viewer {
 
     /// The shape bar's icons, built on first use after the theme changes.
     fn icons(&mut self, window: &Window) -> Rc<Vec<Scene>> {
-        let theme = self.theme();
+        let theme = self.colors();
         self.icons
             .get_or_insert_with(|| {
                 let metrics = Metrics {
@@ -416,10 +491,21 @@ impl Viewer {
         self.set_zoom(1.0, cx);
     }
 
+    /// Whether the shape bar is shown: for the diagrams whose nodes take shapes, Mermaid
+    /// flowcharts (WYSIWY-15).
+    pub fn shows_shape_bar(&self) -> bool {
+        self.doc.takes_shapes()
+    }
+
+    /// The part of the last painted drawing area the drawing is placed in (GUISHE-2).
+    pub fn frame(&self) -> Bounds<Pixels> {
+        frame(self.viewport.get(), self.shows_shape_bar())
+    }
+
     /// Zooms so the whole drawing fits the last painted drawing area.
     fn fit_window(&mut self, _: &FitWindow, window: &mut Window, cx: &mut Context<Self>) {
         let scene = self.scene(window);
-        let view = self.viewport.get().size;
+        let view = self.frame().size;
         if scene.width > 0.0 && scene.height > 0.0 && view.width > px(0.0) {
             let fit =
                 (f32::from(view.width) / scene.width).min(f32::from(view.height) / scene.height);
@@ -429,7 +515,11 @@ impl Viewer {
     }
 
     /// Re-reads the file, asking first when that would drop unsaved edits.
-    fn reload(&mut self, _: &Reload, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reload(&mut self, _: &Reload, window: &mut Window, cx: &mut Context<Self>) {
+        // An Untitled document has no file to re-read, so nothing to ask about.
+        if self.doc.path.is_none() {
+            return;
+        }
         if !self.doc.is_edited() {
             self.reload_now(window, cx);
             return;
@@ -485,6 +575,25 @@ impl Viewer {
                 self.styles
                     .update(cx, |p, cx| p.edit_in(first, chart, window, cx));
             }
+        }
+        cx.notify();
+    }
+
+    /// Shows the version, license, and home page in a dialog (GUISHE-15).
+    fn about(&mut self, _: &About, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, detail) = crate::about();
+        let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &["OK"], cx);
+        // The only answer is OK.
+        cx.spawn(async move |_, _| {
+            let _ = answer.await;
+        })
+        .detach();
+    }
+
+    fn toggle_fonts(&mut self, _: &ToggleFonts, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_fonts = !self.show_fonts;
+        if self.show_fonts && self.fonts.is_none() {
+            self.fonts = Some(cx.new(|cx| FontPanel::new(window, cx)));
         }
         cx.notify();
     }
@@ -757,7 +866,7 @@ impl Viewer {
             }
             _ => paths,
         };
-        crate::open_paths(rest, cx);
+        crate::open_paths(rest, cx).detach();
     }
 
     fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -772,6 +881,7 @@ impl Viewer {
     }
 
     /// The drawing area, in window coordinates, from the last paint.
+    #[cfg(test)]
     pub fn drawing_area(&self) -> Bounds<Pixels> {
         self.viewport.get()
     }
@@ -785,6 +895,58 @@ impl Viewer {
 
     pub fn status(&self) -> String {
         self.notice.clone().unwrap_or_else(|| self.doc.status())
+    }
+
+    /// The status bar's message: an error in the kit theme's danger color and a warning in its
+    /// warning color, which a click shows in the source pane (GUISHE-7).
+    fn status_text(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = status_with_errors(
+            self.status(),
+            settings::last_error(cx),
+            crate::last_app_error(cx),
+        );
+        let problem = self
+            .notice
+            .is_none()
+            .then(|| self.doc.status_problem())
+            .flatten()
+            .map(|p| p.severity);
+        let theme = cx.theme();
+        let color = match problem {
+            Some(Severity::Error) => Some(theme.danger),
+            Some(_) => Some(theme.warning),
+            None => None,
+        };
+        div()
+            .id("status")
+            .debug_selector(|| "status".to_owned())
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .when_some(color, |d, c| d.text_color(c))
+            .when(problem.is_some(), |d| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(|v, _, window, cx| v.show_status_problem(window, cx)))
+            })
+            .child(text)
+    }
+
+    /// Puts the source pane's cursor at the problem the status bar shows, showing the pane
+    /// first when it is hidden (GUISHE-7).
+    pub fn show_status_problem(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(start) = self.doc.status_problem().map(|p| p.range.start) else {
+            return;
+        };
+        if !self.show_source {
+            self.toggle_source(&ToggleSource, window, cx);
+        }
+        self.source.update(cx, |s, cx| {
+            let at = s.text().offset_to_position(start);
+            s.set_cursor_position(at, window, cx);
+            s.focus(window, cx);
+        });
     }
 
     /// Whether the drawing has the keyboard; it then shows a focus ring (GUISHE-12).
@@ -805,6 +967,23 @@ impl Viewer {
 
     fn text_select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         window.dispatch_action(Box::new(text::SelectAll), cx);
+    }
+}
+
+/// The text to underline for a problem at `range` of `src`: the range, or for an empty one the
+/// character after it, or before it at the end of a line, where there is none after it on the
+/// line (GUISHE-7).
+pub fn underline(src: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let at = range.start;
+    if !range.is_empty() || !src.is_char_boundary(at) {
+        return range;
+    }
+    match src[at..].chars().next() {
+        Some(c) if c != '\n' && c != '\r' => at..at + c.len_utf8(),
+        _ => match src[..at].chars().next_back() {
+            Some(c) if c != '\n' && c != '\r' => at - c.len_utf8()..at,
+            _ => range,
+        },
     }
 }
 
@@ -838,7 +1017,10 @@ impl Render for Viewer {
         let this = cx.entity().downgrade();
         let menu_viewer = this.clone();
         let font = window.text_style().font();
-        let rule = paint::color(theme.cluster_stroke);
+        let drawing_font = self.drawing_font(window);
+        let editor_font = settings::get(cx).editor_font.clone();
+        // The window's own lines are the kit theme's, not the diagram's.
+        let rule = cx.theme().border;
         let accent = paint::color(theme.accent);
         let selected = self.owners(&self.selection);
         let band = self.rubber_band(window);
@@ -846,13 +1028,16 @@ impl Render for Viewer {
         let field = self.label_field(window, px(160.0));
         // The field covers the label it edits: opaque, with its text centered like a label.
         let field_bg = paint::color(theme.background);
-        let shape_bar = crate::shape_bar::bar(
-            self.icons(window),
-            font.clone(),
-            paint::color(theme.background),
-            rule,
-            cx,
-        );
+        let shapes = self.shows_shape_bar();
+        let shape_bar = shapes.then(|| {
+            crate::shape_bar::bar(
+                self.icons(window),
+                font.clone(),
+                paint::color(theme.background),
+                rule,
+                cx,
+            )
+        });
         let drawing = div()
             .id("drawing")
             .track_focus(&self.drawing_focus)
@@ -883,8 +1068,9 @@ impl Render for Viewer {
                         move |bounds, _, cx| {
                             viewport.set(bounds);
                             // The first paint after a document is shown fits it (GUISHE-8).
+                            let size = frame(bounds, shapes).size;
                             fit.then(|| {
-                                this.update(cx, |v, cx| v.fit_on_open(&scene, bounds.size, cx))
+                                this.update(cx, |v, cx| v.fit_on_open(&scene, size, cx))
                                     .ok()
                             })
                             .flatten()
@@ -892,8 +1078,8 @@ impl Render for Viewer {
                         }
                     },
                     move |bounds, (zoom, pan), window, cx| {
-                        let at = place(&scene, zoom, pan, bounds);
-                        paint::paint(&scene, &at, Some(&bounds), &font, window, cx);
+                        let at = place(&scene, zoom, pan, frame(bounds, shapes));
+                        paint::paint(&scene, &at, Some(&bounds), &drawing_font, window, cx);
                         paint::outline(&scene, &selected, &at, accent, window);
                         if let Some((from, to)) = band {
                             paint::line(from, to, accent, window);
@@ -905,7 +1091,7 @@ impl Render for Viewer {
                 )
                 .size_full(),
             )
-            .child(shape_bar)
+            .children(shape_bar)
             .children(field.map(|(input, at, width)| {
                 div()
                     .absolute()
@@ -941,25 +1127,49 @@ impl Render for Viewer {
                             .size_full()
                             .border_r_1()
                             .border_color(rule)
-                            .child(Editor::new(&self.source).bordered(false).size_full()),
+                            .child(
+                                Editor::new(&self.source)
+                                    .bordered(false)
+                                    // A Visio drawing has no text to edit (VISIO-12).
+                                    .readonly(self.doc.is_package())
+                                    .size_full()
+                                    .when_some(editor_font.family, |e, family| {
+                                        e.font_family(family)
+                                    })
+                                    .when_some(editor_font.size, |e, size| e.text_size(px(size))),
+                            ),
                     ),
             )
             .child(
-                resizable_panel().child(div().flex().flex_row().size_full().child(drawing).when(
-                    self.show_styles,
-                    |d| {
-                        d.child(
+                resizable_panel().child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .size_full()
+                        .child(drawing)
+                        .when(self.show_styles, |d| {
+                            d.child(
+                                div()
+                                    .id("styles-pane")
+                                    .w(px(STYLES_WIDTH))
+                                    .h_full()
+                                    .flex_none()
+                                    .border_l_1()
+                                    .border_color(rule)
+                                    .child(self.styles.clone()),
+                            )
+                        })
+                        .children(self.fonts.clone().filter(|_| self.show_fonts).map(|fonts| {
                             div()
-                                .id("styles-pane")
+                                .id("fonts-pane")
                                 .w(px(STYLES_WIDTH))
                                 .h_full()
                                 .flex_none()
                                 .border_l_1()
                                 .border_color(rule)
-                                .child(self.styles.clone()),
-                        )
-                    },
-                )),
+                                .child(fonts)
+                        })),
+                ),
             );
         let body = div().flex().flex_row().flex_1().min_h_0().w_full();
         div()
@@ -976,6 +1186,8 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reload))
             .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_styles))
+            .on_action(cx.listener(Self::toggle_fonts))
+            .on_action(cx.listener(Self::about))
             .on_action(cx.listener(Self::next_diagram))
             .on_action(cx.listener(Self::previous_diagram))
             .on_action(cx.listener(Self::save_action))
@@ -1028,20 +1240,18 @@ impl Render for Viewer {
             .child(body.child(panes))
             .child(
                 div()
+                    .id("status-bar")
                     .flex()
+                    .flex_none()
                     .justify_between()
                     .gap_4()
+                    .h(px(STATUS_HEIGHT))
                     .px_2()
-                    .py_1()
                     .text_sm()
                     .border_t_1()
                     .border_color(rule)
                     .items_center()
-                    .child(status_with_errors(
-                        self.status(),
-                        settings::last_error(cx),
-                        crate::last_app_error(cx),
-                    ))
+                    .child(self.status_text(cx))
                     .child(
                         div()
                             .flex()
@@ -1057,8 +1267,23 @@ impl Render for Viewer {
 
 #[cfg(test)]
 mod status_tests {
-    use super::status_with_errors;
+    use super::{status_with_errors, underline};
     use sirene_core::Error;
+
+    /// A problem at the end of a line underlines the character before it.
+    #[test]
+    fn empty_ranges_underline_a_character() {
+        let src = "ab\ncd\n\né";
+        assert_eq!(underline(src, 0..2), 0..2);
+        assert_eq!(underline(src, 1..1), 1..2);
+        assert_eq!(underline(src, 2..2), 1..2);
+        assert_eq!(underline(src, 6..6), 6..6);
+        assert_eq!(underline(src, 7..7), 7..9);
+        assert_eq!(underline(src, 9..9), 7..9);
+        assert_eq!(underline("a\r\n", 1..1), 0..1);
+        assert_eq!(underline(src, 8..8), 8..8);
+        assert_eq!(underline(src, 40..40), 40..40);
+    }
 
     #[test]
     fn current_status_remains_visible_with_retained_errors() {

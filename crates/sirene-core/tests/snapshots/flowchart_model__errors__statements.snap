@@ -9,8 +9,8 @@ node B rect "B"
 edge 0 A -> B Normal None/Some(Point) len=1
 edge 1 A -> B Normal None/Some(Point) len=1
 --- diagnostics ---
-Error 25..32: expected newline or `;`
-Error 45..82: expected newline or `;`
+Error 25..32: expected an edge such as `-->`, `&`, a new line, or `;`
+Error 45..82: expected an edge such as `-->`, `&`, a new line, or `;`
 Error 91..91: expected a class name after `:::`
 Error 97..99: unclosed `@{`: expected `}`
 Error 124..124: expected a class name

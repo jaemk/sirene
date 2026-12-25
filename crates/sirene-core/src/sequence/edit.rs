@@ -126,7 +126,8 @@ pub fn add_message(src: &str, from: &str, to: &str, text: &str) -> TextEdit {
 }
 
 /// Shows participant `id` as `label`: the alias of its last declaration, or a new declaration
-/// before its first mention. `None` when there is no such participant or nothing changes.
+/// before its first mention. A label equal to the id (or empty) drops the alias from every
+/// declaration. `None` when there is no such participant or nothing changes.
 pub fn set_participant_label(src: &str, id: &str, label: &str) -> Option<TextEdit> {
     let doc = Doc::new(src);
     let text = text_source(label);
@@ -135,50 +136,127 @@ pub fn set_participant_label(src: &str, id: &str, label: &str) -> Option<TextEdi
         .filter(|s| names(s).iter().any(|t| t.text().trim() == id))
         .collect();
     let first = mentions.first()?;
-    let declaration = mentions.iter().rev().find(|s| {
-        s.kind() == PARTICIPANT_STMT && names(s).first().is_some_and(|t| t.text().trim() == id)
-    });
-    let Some(decl) = declaration else {
-        if text.is_empty() || text == id {
-            return None;
-        }
-        let at = line_start(doc.src, usize::from(first.text_range().start()));
-        let keyword = "participant";
-        return Some(TextEdit {
-            range: at..at,
-            text: format!(
-                "{}{keyword} {id} as {text}{}",
-                indent(doc.src, at),
-                doc.newline
-            ),
-        });
+    let declarations: Vec<&SyntaxNode> = mentions
+        .iter()
+        .filter(|s| {
+            s.kind() == PARTICIPANT_STMT && names(s).first().is_some_and(|t| t.text().trim() == id)
+        })
+        .collect();
+    if text.is_empty() || text == id {
+        let edits = (declarations.iter())
+            .flat_map(|d| drop_alias(doc.src, d))
+            .collect();
+        return combine(src, edits);
+    }
+    let Some(decl) = declarations.last() else {
+        return declare(&doc, first, id, &text);
     };
     let edit = match token(decl, TEXT) {
-        // `as` then the alias: replace the alias, or drop `as` and it for an empty label.
-        Some(alias) if text.is_empty() || text == id => {
-            let from = token(decl, AS_KW).map_or(alias.text_range(), |a| a.text_range());
-            // Back over the space before `as`.
-            let start = doc.src[..usize::from(from.start())].trim_end().len();
-            TextEdit {
-                range: start..usize::from(alias.text_range().end()),
-                text: String::new(),
-            }
-        }
         Some(alias) => TextEdit {
             range: span(alias.text_range()),
             text,
         },
-        None if text.is_empty() || text == id => return None,
         None => {
-            let end = usize::from(decl.text_range().end());
-            let end = doc.src[..end].trim_end().len();
-            TextEdit {
-                range: end..end,
-                text: format!(" as {text}"),
-            }
+            let alias = format!(" as {text}");
+            after_statement(doc.src, decl, &alias, doc.newline)?
         }
     };
     (edit.apply(src) != src).then_some(edit)
+}
+
+/// A new declaration of `id` as `text`, just before statement `first` (its first mention), so
+/// the participants keep their order. `None` when they would not.
+fn declare(doc: &Doc, first: &SyntaxNode, id: &str, text: &str) -> Option<TextEdit> {
+    let src = doc.src;
+    let start = usize::from(first.text_range().start());
+    let line = line_start(src, start);
+    let edit = if src[line..start].trim().is_empty() {
+        TextEdit {
+            range: line..line,
+            text: format!(
+                "{}participant {id} as {text}{}",
+                indent(src, line),
+                doc.newline
+            ),
+        }
+    } else {
+        // After an earlier statement on the line: the declaration goes between them.
+        TextEdit {
+            range: start..start,
+            text: format!("participant {id} as {text}; "),
+        }
+    };
+    let ids = |s: &str| -> Vec<String> {
+        let seq = super::parse(s).lower().0;
+        seq.participants.into_iter().map(|p| p.id).collect()
+    };
+    (ids(&edit.apply(src)) == ids(src)).then_some(edit)
+}
+
+/// The edits dropping the alias of declaration `decl`: `as` and its text, and an `alias` entry
+/// of its metadata (the whole `@{...}` when nothing else is in it).
+fn drop_alias(src: &str, decl: &SyntaxNode) -> Vec<(Range<usize>, String)> {
+    let mut edits = Vec::new();
+    if let Some(alias) = token(decl, TEXT) {
+        let from = token(decl, AS_KW).map_or(alias.text_range(), |a| a.text_range());
+        // Back over the space before `as`.
+        let start = src[..usize::from(from.start())].trim_end().len();
+        edits.push((start..usize::from(alias.text_range().end()), String::new()));
+    }
+    let Some(body) = token(decl, META_BODY) else {
+        return edits;
+    };
+    let text = body.text();
+    let entries = crate::flowchart::text::metadata_entries(text);
+    let alias = |key: &str| key.trim_matches('"') == "alias";
+    if !entries.iter().any(|e| alias(&e.key)) {
+        return edits;
+    }
+    let kept: Vec<&str> = (entries.iter())
+        .filter(|e| !alias(&e.key))
+        .map(|e| &text[e.entry.clone()])
+        .collect();
+    if kept.is_empty() {
+        let (Some(open), Some(close)) = (token(decl, META_OPEN), token(decl, META_CLOSE)) else {
+            return edits;
+        };
+        let start = src[..usize::from(open.text_range().start())]
+            .trim_end()
+            .len();
+        edits.push((start..usize::from(close.text_range().end()), String::new()));
+    } else {
+        let lead = &text[..text.len() - text.trim_start().len()];
+        let trail = &text[text.trim_end().len()..];
+        edits.push((
+            span(body.text_range()),
+            format!("{lead}{}{trail}", kept.join(", ")),
+        ));
+    }
+    edits
+}
+
+/// Adds `text` to the end of `stmt`, after its last token. A trailing `%%` comment would read
+/// as part of an alias, so it moves to its own line after the statement.
+fn after_statement(src: &str, stmt: &SyntaxNode, text: &str, newline: &str) -> Option<TextEdit> {
+    let tokens: Vec<SyntaxToken> = stmt
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .collect();
+    let last = tokens.iter().rfind(|t| !t.kind().is_trivia())?;
+    let end = usize::from(last.text_range().end());
+    let comment = tokens
+        .iter()
+        .find(|t| t.kind() == COMMENT && usize::from(t.text_range().start()) >= end);
+    Some(match comment {
+        Some(c) => TextEdit {
+            range: end..usize::from(c.text_range().end()),
+            text: format!("{text}{newline}{}{}", indent(src, end), c.text()),
+        },
+        None => TextEdit {
+            range: end..end,
+            text: text.to_owned(),
+        },
+    })
 }
 
 /// Sets the text of message `n`. `None` when there is no such message or nothing changes.
@@ -232,11 +310,86 @@ pub fn delete(src: &str, participants: &[&str], messages: &[usize]) -> Option<Te
     }
     doomed.sort_by_key(|r| r.start());
     doomed.dedup();
-    let edits = doomed
+    let (statements, signs) = orphan_closers(&doc, &doomed);
+    doomed.extend(statements);
+    let mut spans: Vec<Range<usize>> = doomed
         .into_iter()
-        .map(|r| (statement_span(src, r), String::new()))
+        .map(|r| statement_span(src, r))
+        .chain(signs)
         .collect();
+    // Spans of statements sharing a line can overlap: removing their union removes both.
+    spans.sort_by_key(|r| r.start);
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for r in spans {
+        match edits.last_mut() {
+            Some((last, _)) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => edits.push((r, String::new())),
+        }
+    }
+    for (r, _) in &mut edits {
+        *r = whole_line(src, r.clone());
+    }
     combine(src, edits)
+}
+
+/// `r`, or its whole line with the line break when nothing but whitespace would be left on it.
+fn whole_line(src: &str, r: Range<usize>) -> Range<usize> {
+    if src[..r.end].ends_with('\n') {
+        return r;
+    }
+    let line = line_start(src, r.start);
+    let rest = &src[r.end..];
+    let eol = rest.find('\n').map_or(src.len(), |n| r.end + n + 1);
+    let left = src[line..r.start].trim().is_empty() && src[r.end..eol].trim().is_empty();
+    if left { line..eol } else { r }
+}
+
+/// What closes an activation opened by a statement in `doomed` and is kept, which would
+/// otherwise close nothing (an error): `deactivate` statements, and the `-` of messages.
+fn orphan_closers(doc: &Doc, doomed: &[TextRange]) -> (Vec<TextRange>, Vec<Range<usize>>) {
+    // Per participant, whether each open activation was opened by a doomed statement.
+    let mut open: std::collections::HashMap<String, Vec<bool>> = Default::default();
+    let (mut statements, mut signs) = (Vec::new(), Vec::new());
+    for s in doc.statements() {
+        let gone = doomed.contains(&s.text_range());
+        let ids: Vec<String> = names(&s)
+            .iter()
+            .map(|t| t.text().trim().to_owned())
+            .collect();
+        let (opens, closes, sign) = match s.kind() {
+            MESSAGE_STMT => {
+                let act = token(&s, ACTIVATION);
+                let text = act.as_ref().map(|a| a.text().to_owned());
+                let opens = (text.as_deref() == Some("+")).then(|| ids.get(1).cloned());
+                let closes = (text.as_deref() == Some("-")).then(|| ids.first().cloned());
+                (opens.flatten(), closes.flatten(), act)
+            }
+            SEQ_STMT => {
+                let kw = token(&s, SEQ_KW).map(|k| k.text().to_ascii_lowercase());
+                let id = ids.first().cloned();
+                match kw.as_deref() {
+                    Some("activate") => (id, None, None),
+                    Some("deactivate") => (None, id, None),
+                    _ => (None, None, None),
+                }
+            }
+            _ => (None, None, None),
+        };
+        // A message closes its sender's activation before it opens its receiver's.
+        if let Some(id) = closes
+            && open.get_mut(&id).and_then(Vec::pop) == Some(true)
+            && !gone
+        {
+            match sign {
+                Some(a) => signs.push(span(a.text_range())),
+                None => statements.push(s.text_range()),
+            }
+        }
+        if let Some(id) = opens {
+            open.entry(id).or_default().push(gone);
+        }
+    }
+    (statements, signs)
 }
 
 /// The message arrows, for menus: `(title, arrow)`.
@@ -422,6 +575,94 @@ mod tests {
         assert_eq!(set_participant_label(SRC, "B", "B"), None);
         assert_eq!(set_participant_label(SRC, "Z", "Zed"), None);
         assert_eq!(set_participant_label(SRC, "A", "Alice"), None);
+    }
+
+    #[test]
+    fn declares_a_participant_where_it_is_first_named() {
+        let order = |src: &str| -> Vec<String> {
+            seq(src).participants.into_iter().map(|p| p.id).collect()
+        };
+        let src = "sequenceDiagram\n    A->>C: hi; C->>B: yo\n";
+        let out = apply(src, set_participant_label(src, "B", "Bob"));
+        assert_eq!(
+            out,
+            "sequenceDiagram\n    A->>C: hi; participant B as Bob; C->>B: yo\n"
+        );
+        assert_eq!(order(&out), ["A", "C", "B"]);
+        assert_eq!(seq(&out).participants[2].label, ["Bob"]);
+        assert_eq!(seq(&out).messages().count(), 2);
+    }
+
+    #[test]
+    fn drops_the_alias_of_every_declaration() {
+        let src = "sequenceDiagram\n    participant A as Alice\n    participant A\n    A->>A: hi\n";
+        let out = apply(src, set_participant_label(src, "A", "A"));
+        assert_eq!(
+            out,
+            "sequenceDiagram\n    participant A\n    participant A\n    A->>A: hi\n"
+        );
+        assert_eq!(seq(&out).participants[0].label, ["A"]);
+        let src = "sequenceDiagram\n    participant A@{ \"alias\": \"Bob\" }\n    A->>A: hi\n";
+        let out = apply(src, set_participant_label(src, "A", ""));
+        assert_eq!(out, "sequenceDiagram\n    participant A\n    A->>A: hi\n");
+        let src =
+            "sequenceDiagram\n    participant A@{ \"type\": \"database\", \"alias\": \"Bob\" }\n";
+        let out = apply(src, set_participant_label(src, "A", "A"));
+        assert_eq!(
+            out,
+            "sequenceDiagram\n    participant A@{ \"type\": \"database\" }\n"
+        );
+        assert_eq!(seq(&out).participants[0].label, ["A"]);
+    }
+
+    #[test]
+    fn deletes_the_close_of_a_deleted_activation() {
+        let check = |src: &str, out: &str| {
+            assert_eq!(apply(src, delete(src, &[], &[0])), out);
+            let (_, problems) = super::super::parse(out).lower();
+            assert!(problems.is_empty(), "{problems:?}");
+        };
+        check(
+            "sequenceDiagram\n    A->>+B: hi\n    B-->>-A: bye\n",
+            "sequenceDiagram\n    B-->>A: bye\n",
+        );
+        check(
+            "sequenceDiagram\n    A->>+B: hi\n    deactivate B\n    A->>B: x\n",
+            "sequenceDiagram\n    A->>B: x\n",
+        );
+        // Nested: the outer close goes, the inner pair stays.
+        check(
+            "sequenceDiagram\n    A->>+B: a\n    A->>+B: b\n    B-->>-A: c\n    B-->>-A: d\n",
+            "sequenceDiagram\n    A->>+B: b\n    B-->>-A: c\n    B-->>A: d\n",
+        );
+        // Both deleted: nothing else changes.
+        let src = "sequenceDiagram\n    A->>+B: hi\n    B-->>-A: bye\n    A->>B: x\n";
+        assert_eq!(
+            apply(src, delete(src, &[], &[0, 1])),
+            "sequenceDiagram\n    A->>B: x\n"
+        );
+        // Statements sharing a line both go.
+        let src = "sequenceDiagram\n    A->>+B: hi; deactivate B\n    A->>B: x\n";
+        assert_eq!(
+            apply(src, delete(src, &[], &[0])),
+            "sequenceDiagram\n    A->>B: x\n"
+        );
+    }
+
+    #[test]
+    fn labels_a_participant_ahead_of_a_comment() {
+        let src =
+            "sequenceDiagram\n    participant A@{ \"type\": \"database\" } %% db\n    A->>A: hi\n";
+        let out = apply(src, set_participant_label(src, "A", "Ann"));
+        // A comment after the alias would be part of it: it moves to its own line.
+        assert!(
+            out.contains("participant A@{ \"type\": \"database\" } as Ann\n    %% db\n    A->>A"),
+            "{out}"
+        );
+        assert_eq!(seq(&out).participants[0].label, ["Ann"]);
+        let plain = "sequenceDiagram\n    participant A\n    A->>A: hi\n";
+        let out = apply(plain, set_participant_label(plain, "A", "Ann"));
+        assert!(out.contains("    participant A as Ann\n    A->>A"), "{out}");
     }
 
     #[test]

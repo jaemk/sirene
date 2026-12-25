@@ -188,6 +188,32 @@ pub(crate) fn shape_text_len_at(s: &str, stop: usize, opener: Opener) -> usize {
     text_len_at(s, stop, extra)
 }
 
+/// The most text looked at for the closer of a label with brackets in it.
+const MAX_BRACKETED: usize = 200;
+
+/// Length of label text that has brackets or quotes in it from `from` on (FLOWCH-8), when `closes`
+/// holds at its end on the same line, outside those brackets.
+pub(crate) fn bracketed_text_len(
+    s: &str,
+    from: usize,
+    closes: impl Fn(&str) -> bool,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.get(from..)?.char_indices() {
+        if depth == 0 && i > 0 && closes(&s[from + i..]) {
+            return Some(from + i);
+        }
+        match c {
+            '\n' => return None,
+            _ if i > MAX_BRACKETED => return None,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Length of unquoted label text: stops at `[](){}|"` or any of `extra_stops`.
 #[cfg(test)]
 pub(crate) fn text_len(s: &str, extra_stops: &[&str]) -> usize {

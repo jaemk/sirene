@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, id_of, name};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Edge, Flowchart, Label, Node, Note, Row, Shape, Style, Subgraph};
 use crate::lines::MAX_DEPTH;
+use crate::state::shown;
 use crate::syntax::SyntaxNode;
 
 pub(crate) const STATEMENT: &str =
@@ -98,10 +100,14 @@ fn stereotype_shape(s: &str, name: &str) -> Option<(Shape, Label)> {
         "choice" => (Shape::Diamond, Label::default()),
         "fork" | "join" => (Shape::Fork, Label::default()),
         "start" => (Shape::SmallCircle, Label::default()),
+        "junction" => (Shape::FilledCircle, Label::default()),
         "end" => (Shape::FramedCircle, Label::default()),
         "history" => (Shape::Circle, Label::plain("H")),
         "history*" => (Shape::Circle, Label::plain("H*")),
         "entrypoint" | "exitpoint" => (Shape::Circle, Label::plain(name)),
+        "inputpin" | "outputpin" | "expansioninput" | "expansionoutput" => {
+            (Shape::Rect, Label::plain(name))
+        }
         _ => return None,
     })
 }
@@ -229,6 +235,15 @@ impl Lower {
         if w == "state" {
             return self.declare(line);
         }
+        if lines::json_object(line, cursor, &mut self.d) {
+            return;
+        }
+        if let Some(name) = lines::url_of(t) {
+            if let Some(&i) = self.index.get(&id_of(name)) {
+                self.chart.nodes[i].mentions.push(line.range_of(name));
+            }
+            return;
+        }
         if let Some(link) = link::link(t) {
             return self.transition(line, &link);
         }
@@ -239,7 +254,7 @@ impl Lower {
             self.describe(&id, text);
             return;
         }
-        self.error(line.range, STATEMENT);
+        self.error(line.range, lines::unread(&line.text, STATEMENT));
     }
 
     /// `--` or `||` in a composite state starts a concurrent region (PSTA-5).
@@ -339,7 +354,12 @@ impl Lower {
             if let Some(r) = rest.strip_prefix("<<") {
                 let Some(end) = r.find(">>") else { break };
                 let s = lines::stereotype(&r[..end]);
+                let at = line.range_of(&rest[..end + 4]);
                 match stereotype_shape(&s, &label) {
+                    None if let Some(spec) = inline::stereotype(&s) => {
+                        let styles = inline::element(&spec, at, &mut self.d);
+                        self.style(&id, styles);
+                    }
                     Some((shape, l)) if !composite => {
                         if let Some(&i) = self.index.get(&id) {
                             self.chart.nodes[i].shape = shape;
@@ -347,7 +367,7 @@ impl Lower {
                         }
                     }
                     _ => self.warn(
-                        line.range_of(&rest[..end + 4]),
+                        at,
                         format!("`<<{s}>>` states are not supported; drawing a plain state"),
                     ),
                 }
@@ -355,25 +375,10 @@ impl Lower {
             } else if let Some(r) = rest.strip_prefix("[[") {
                 rest = r.find("]]").map_or("", |e| r[e + 2..].trim_start());
             } else if rest.starts_with('#') {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let end = rest[..end].find(['{', ':']).unwrap_or(end);
-                let spec = &rest[..end];
-                let fill = spec.split(';').next().unwrap_or(spec);
-                if fill.starts_with("##") {
-                    self.warn(
-                        line.range_of(spec),
-                        format!("`{spec}` borders are not drawn; ignoring it"),
-                    );
-                } else {
-                    match lines::color(fill) {
-                        Some(c) => self.fill(&id, c),
-                        None => self.warn(
-                            line.range_of(spec),
-                            format!("unknown color `{fill}`; drawing the default"),
-                        ),
-                    }
-                }
-                rest = rest[end..].trim_start();
+                let (spec, after) = inline::split(rest);
+                let styles = inline::element(spec, line.range_of(spec), &mut self.d);
+                self.style(&id, styles);
+                rest = after.trim_start();
             } else if let Some(text) = rest.strip_prefix(':') {
                 self.describe(&id, text);
                 break;
@@ -381,24 +386,28 @@ impl Lower {
                 break;
             } else {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                self.warn(
-                    line.range_of(&rest[..end]),
-                    format!("`{}` is not drawn; ignoring it", &rest[..end]),
-                );
+                let word = &rest[..end];
                 rest = rest[end..].trim_start();
+                if rest.is_empty() && lines::is_arrow(word) {
+                    self.error(
+                        line.range_of(word),
+                        format!("expected a name after `{word}`"),
+                    );
+                } else {
+                    self.warn(
+                        line.range_of(word),
+                        format!("`{word}` is not drawn; ignoring it"),
+                    );
+                }
             }
         }
     }
 
-    fn fill(&mut self, id: &str, color: String) {
-        let style = Style {
-            property: "fill".into(),
-            value: color,
-        };
+    fn style(&mut self, id: &str, styles: Vec<Style>) {
         if let Some(&i) = self.index.get(id) {
-            self.chart.nodes[i].styles.push(style);
+            self.chart.nodes[i].styles.extend(styles);
         } else if let Some(&i) = self.subgraph_index.get(id) {
-            self.subgraphs[i].styles.push(style);
+            self.subgraphs[i].styles.extend(styles);
         }
     }
 
@@ -444,13 +453,19 @@ impl Lower {
         let Some(stmt) = lines::note(line, cursor, &mut self.d) else {
             return;
         };
-        let (side, target, text, range) = match stmt {
-            NoteStmt::Free { id, text, range } => {
+        let (side, target, text, styles, range) = match stmt {
+            NoteStmt::Free {
+                id,
+                text,
+                styles,
+                range,
+            } => {
                 let id = id.unwrap_or_else(|| format!("note:{}", self.chart.nodes.len()));
                 let scope = self.scope();
                 let i = self.node(&id, &scope, Shape::Note, Label::default());
                 self.chart.nodes[i].label = Label::plain(text);
                 self.chart.nodes[i].shape = Shape::Note;
+                self.chart.nodes[i].styles.extend(styles);
                 self.chart.nodes[i].mentions.push(range);
                 return;
             }
@@ -464,8 +479,9 @@ impl Lower {
                 side,
                 target,
                 text,
+                styles,
                 range,
-            } => (side, target, text, range),
+            } => (side, target, text, styles, range),
         };
         let target = target.and_then(|t| name(&t).map(|n| n.0));
         let target = match target.or_else(|| self.last.clone()) {
@@ -485,6 +501,7 @@ impl Lower {
             target,
             side,
             label: Label::plain(text),
+            styles,
             range,
         });
     }
@@ -555,7 +572,8 @@ impl Lower {
                     e.range,
                     format!(
                         "transitions between concurrent regions are not supported; ignoring `{} --> {}`",
-                        e.from, e.to
+                        shown(&e.from),
+                        shown(&e.to)
                     ),
                 ));
             } else {
@@ -656,6 +674,26 @@ mod tests {
     }
 
     #[test]
+    fn stereotypes_color_states() {
+        let (g, d) = lower_src(
+            "state A <<#pink;line:red>> : text\nstate \"Long\" as B <<##[dashed]blue>>\n\
+             state C <<###green>> <<choice>>\nstate D <<#lightblue>> {\n  state E\n}",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let styles = |s: &[Style]| {
+            (s.iter())
+                .map(|s| format!("{}:{}", s.property, s.value))
+                .collect::<Vec<_>>()
+        };
+        let node = |id: &str| styles(&g.node(id).unwrap().styles);
+        assert_eq!(node("A"), ["fill:#ffc0cb", "stroke:#ff0000"]);
+        assert_eq!(node("B"), ["stroke:#0000ff", "stroke-dasharray:5 5"]);
+        assert_eq!(node("C"), ["color:#008000"]);
+        assert_eq!(g.node("C").unwrap().shape, Shape::Diamond);
+        assert_eq!(styles(&g.subgraphs[0].styles), ["fill:#add8e6"]);
+    }
+
+    #[test]
     fn notes_and_errors() {
         let (g, d) = lower_src(
             "state A\nnote left of A : n\nnote right : after\nA --> B\nnote on link : go\n\
@@ -665,12 +703,13 @@ mod tests {
         assert_eq!(g.notes.len(), 2);
         assert_eq!(g.edges[0].label.as_ref().unwrap().text, "go");
         assert_eq!(g.node("N").unwrap().shape, Shape::Note);
-        let (_, d) = lower_src("state A {\n}\n}\nwhat\nstate B <<sdlreceive>>\nstate C {");
+        let (_, d) = lower_src("state A {\n}\n}\nwhat\nB -->\nstate B <<sdlreceive>>\nstate C {");
         assert_eq!(
             d,
             [
                 "`}` without a `{` to close",
                 STATEMENT,
+                "expected a name after `-->`",
                 "`<<sdlreceive>>` states are not supported; drawing a plain state",
                 "unclosed state `C`: expected `}`",
             ]

@@ -40,18 +40,20 @@ limit applies to parsed diagrams; callers constructing `Packet` directly control
 
 Each row is `bits_per_row` bits of at least 32 pixels wide and 32 pixels high, 5 pixels apart.
 Bit cells widen when a glyph would not fit, and rows grow to fit wrapped labels. Each field's
-part in a row is a box in the node colors across its bits, with its label wrapped inside. With `show_bits`, the
+part in a row is a box in the node colors across its bits, with its label wrapped inside, in the
+size of the bit numbers when a word would otherwise break, as are fields as narrow (`a_word_that_only_fits_small_is_drawn_small`). With `show_bits`, the
 first and last bit numbers sit over their bits above the box. The title is centered above. A
 field's boxes, labels, and bit numbers are owned by `Owner::Node` of its index (WYSIWY-28); the
 title by the diagram. Tests: `drawing`.
 
 ## MPKT-4 ASCII
 
-The RFC layout: two columns per bit, a ruler of bit positions on two lines (tens over units,
-mirrored when descending) when `show_bits` is on, each row's first bit number at its left, and
-each field's part a box across its bits. A label wraps at spaces to fit the box, and a word wider
-than the box breaks anywhere, so a one-bit flag reads down the box (`U`, `R`, `G`). A row is as
-tall as its tallest label, and each label is centered in its box. The title is centered above.
+The RFC layout uses two columns per bit, or three if a one-bit box contains a double-width
+character. When `show_bits` is on, a two-line ruler shows bit positions with tens above units,
+mirrored when descending. Each row shows its first bit number at the left, and each field's
+part has a box across its bits. A label wraps at spaces to fit the box's display width. A word
+wider than the box breaks anywhere, so a one-bit flag reads down the box (`U`, `R`, `G`). A row
+is as tall as its tallest label, and each label is centered in its box. The title is centered above.
 Tests: `snapshots`, `ascii_charset_snapshots`, and the renderer's unit tests.
 
 ## MPKT-5 Not drawn

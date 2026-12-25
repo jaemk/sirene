@@ -110,6 +110,8 @@ pub struct C4 {
     pub boundary_parent: Vec<Option<usize>>,
     /// For each edge.
     pub rels: Vec<Rel>,
+    /// Whether `UpdateLayoutConfig` asks for rows, rather than places from the relations.
+    pub rows: bool,
     /// `UpdateLayoutConfig`: elements per row (4) and boundaries per row (2).
     pub shapes_in_row: usize,
     pub boundaries_in_row: usize,

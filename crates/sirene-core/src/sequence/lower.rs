@@ -3,11 +3,11 @@
 use rowan::TextRange;
 
 use super::{
-    Arrow, BlockKind, Event, Group, Message, Note, NoteSide, Participant, ParticipantKind,
-    Sequence, Text,
+    Arrow, Block, BlockKind, Divider, Event, Group, Message, Note, NoteSide, Number, Participant,
+    ParticipantKind, Sequence, Text,
 };
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::text;
+use crate::flowchart::{Delim, formula, text};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::scene::parse_color;
 use crate::syntax::SyntaxKind::{self, *};
@@ -49,7 +49,11 @@ pub(crate) fn lower_with_messages(
             MESSAGE_STMT => l.message(&stmt),
             NOTE_STMT => l.note(&stmt),
             SEQ_STMT => l.keyword(&stmt),
-            TITLE_STMT => l.title = text_of(&stmt, TEXT).filter(|s| !s.is_empty()),
+            TITLE_STMT => {
+                l.title = text_of(&stmt, TEXT)
+                    .map(|t| text::decode_entities(&t))
+                    .filter(|s| !s.is_empty());
+            }
             ACC_TITLE_STMT => l.seq.acc_title = text_of(&stmt, ACC_TEXT),
             ACC_DESCR_STMT => l.seq.acc_descr = text_of(&stmt, ACC_TEXT),
             _ => {}
@@ -93,7 +97,7 @@ struct Lower {
     numbering: bool,
     /// The next `autonumber` number and the step; 0 means the default of 1.
     /// Messages advance it even while numbering is off, as Mermaid does.
-    counter: (u32, u32),
+    counter: (Number, Number),
     /// The index of each participant id.
     ids: std::collections::HashMap<String, usize>,
     /// The statement of each message, in order.
@@ -135,12 +139,15 @@ fn group(s: &str) -> Group {
             0
         }
     };
-    let title = s[color_len..].trim();
+    let title = display(s[color_len..].trim()).join("\n");
     Group {
         color: (color_len > 0).then(|| s[..color_len].to_owned()),
-        title: (!title.is_empty()).then(|| title.to_owned()),
+        title: (!title.is_empty()).then_some(title),
+        parent: None,
     }
 }
+
+const NUMBERS: &str = "expected `off`, or a start number and a step of at most two decimals";
 
 impl Lower {
     fn error(&mut self, range: TextRange, message: impl Into<String>) {
@@ -149,6 +156,21 @@ impl Lower {
 
     fn warning(&mut self, range: TextRange, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic::warning(range, message));
+    }
+
+    /// Reports each `$$...$$` formula in `text` that does not typeset (LEMB-4, LEMB-5). `token`
+    /// is the source text it came from, when it has one.
+    fn check_math(&mut self, token: Option<&SyntaxToken>, text: &[String], fallback: TextRange) {
+        let found = formula::check_text(token, text, fallback, Delim::DollarRaw);
+        self.diagnostics.extend(found);
+    }
+
+    /// The label of the block or divider `stmt` as the model keeps it, its lines separated by
+    /// `\n`, with the formulas in it checked.
+    fn label(&mut self, stmt: &SyntaxNode, label: &str) -> String {
+        let text = display(label);
+        self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
+        text.join("\n")
     }
 
     fn find(&self, id: &str) -> Option<usize> {
@@ -161,12 +183,11 @@ impl Lower {
             return i;
         }
         self.ids.insert(id.to_owned(), self.seq.participants.len());
-        self.seq.participants.push(Participant {
-            id: id.to_owned(),
-            label: display(id),
-            kind: ParticipantKind::Participant,
-            group: None,
-        });
+        self.seq.participants.push(Participant::new(
+            id,
+            display(id),
+            ParticipantKind::Participant,
+        ));
         self.active.push(Vec::new());
         self.seq.participants.len() - 1
     }
@@ -195,6 +216,7 @@ impl Lower {
             ParticipantKind::Participant
         };
         let mut label = text_of(stmt, TEXT).filter(|s| !s.is_empty());
+        let mut source = token(stmt, TEXT);
         if let Some(body) = token(stmt, META_BODY) {
             let (entries, _) = text::metadata(body.text());
             for (key, value) in entries {
@@ -206,7 +228,10 @@ impl Lower {
                             format!("unknown participant type `{value}`; drawing a box"),
                         ),
                     },
-                    "alias" if label.is_none() => label = Some(value),
+                    "alias" if label.is_none() => {
+                        label = Some(value);
+                        source = Some(body.clone());
+                    }
                     _ => {}
                 }
             }
@@ -229,11 +254,13 @@ impl Lower {
             );
             return;
         }
-        let p = &mut self.seq.participants[i];
-        p.kind = kind;
+        self.seq.participants[i].kind = kind;
         if let Some(label) = label {
-            p.label = display(&label);
+            let text = display(&label);
+            self.check_math(source.as_ref(), &text, stmt.text_range());
+            self.seq.participants[i].label = text;
         }
+        let p = &mut self.seq.participants[i];
         if group.is_some() {
             p.group = group;
         }
@@ -266,15 +293,23 @@ impl Lower {
 
     fn message(&mut self, stmt: &SyntaxNode) {
         let ids = tokens(stmt, IDENT);
-        let (Some(from), Some(to), Some(arrow)) = (
-            ids.first(),
-            ids.get(1),
-            token(stmt, ARROW).and_then(|a| Arrow::parse(a.text())),
-        ) else {
+        let (Some(from), Some(to), Some(arrow_token)) =
+            (ids.first(), ids.get(1), token(stmt, ARROW))
+        else {
+            return;
+        };
+        let Some(arrow) = Arrow::parse(arrow_token.text()) else {
             return;
         };
         let from = self.ensure(from.text().trim());
         let to = self.ensure(to.text().trim());
+        let circles = {
+            let at = arrow_token.text_range().start();
+            let circle = |before: bool| {
+                (tokens(stmt, CENTRAL).iter()).any(|c| (c.text_range().start() < at) == before)
+            };
+            [circle(true), circle(false)]
+        };
         let activation = token(stmt, ACTIVATION);
         let mut activate = activation.as_ref().is_some_and(|a| a.text() == "+");
         let mut deactivate = activation.as_ref().is_some_and(|a| a.text() == "-");
@@ -288,19 +323,19 @@ impl Lower {
         if activate {
             activate = self.activate(to, stmt.text_range());
         }
-        let (n, step) = (self.counter.0.max(1), self.counter.1.max(1));
-        self.counter = (n.saturating_add(step), step);
+        let or_one = |n: Number| if n.0 == 0 { Number::whole(1) } else { n };
+        let (n, step) = (or_one(self.counter.0), or_one(self.counter.1));
+        self.counter = (Number(n.0.saturating_add(step.0)), step);
         let number = self.numbering.then_some(n);
         let text = text_of(stmt, TEXT).map_or_else(Vec::new, |t| display(&t));
+        self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
         self.messages.push(stmt.text_range());
         self.seq.events.push(Event::Message(Message {
-            from,
-            to,
-            arrow,
-            text,
             activate,
             deactivate,
+            circles,
             number,
+            ..Message::new(from, to, arrow, text)
         }));
     }
 
@@ -323,11 +358,10 @@ impl Lower {
         }
         let participants = names.iter().map(|n| self.ensure(n.text())).collect();
         let text = text_of(stmt, TEXT).map_or_else(Vec::new, |t| display(&t));
-        self.seq.events.push(Event::Note(Note {
-            side,
-            participants,
-            text,
-        }));
+        self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
+        self.seq
+            .events
+            .push(Event::Note(Note::new(side, participants, text)));
     }
 
     fn keyword(&mut self, stmt: &SyntaxNode) {
@@ -366,7 +400,12 @@ impl Lower {
                 return;
             }
             self.stack.push(Open::Block(kind, range));
-            self.seq.events.push(Event::Start(kind, label));
+            // A `rect` label is a color, not text.
+            let label = match kind {
+                BlockKind::Rect => label,
+                _ => self.label(stmt, &label),
+            };
+            self.seq.events.push(Event::Start(Block::new(kind, label)));
             return;
         }
         match kw.as_str() {
@@ -374,7 +413,7 @@ impl Lower {
                 let Some(name) = name else { return };
                 let i = self.ensure(&name);
                 if self.activate(i, range) {
-                    self.seq.events.push(Event::Activate(i));
+                    self.seq.events.push(Event::Activate(i, None));
                 }
             }
             "deactivate" => {
@@ -407,7 +446,8 @@ impl Lower {
                 };
                 match self.stack.last() {
                     Some(Open::Block(k, _)) if *k == owner => {
-                        self.seq.events.push(Event::Divider(label));
+                        let label = self.label(stmt, &label);
+                        self.seq.events.push(Event::Divider(Divider::new(label)));
                     }
                     _ => self.error(
                         range,
@@ -430,27 +470,29 @@ impl Lower {
     /// `autonumber`, `autonumber off`, `autonumber START`, or `autonumber START STEP`.
     fn autonumber(&mut self, args: &str, range: TextRange) {
         let words: Vec<&str> = args.split_whitespace().collect();
-        let number = |i: usize, default: u32| -> Option<u32> {
-            words.get(i).map_or(Some(default), |w| w.parse().ok())
-        };
+        let number = |i: usize| words.get(i).map_or(Some(Number(0)), |w| Number::parse(w));
         match words.as_slice() {
             [off] if off.eq_ignore_ascii_case("off") => self.numbering = false,
-            _ if words.len() <= 2 => match (number(0, 0), number(1, 0)) {
+            _ if words.len() <= 2 => match (number(0), number(1)) {
                 (Some(start), Some(step)) => {
                     // Mermaid keeps the current number or step when it is
                     // absent or 0; a lone START sets the step to 1.
                     self.numbering = true;
-                    if start != 0 {
+                    if start.0 != 0 {
                         self.counter.0 = start;
                     }
-                    let step = if words.len() == 1 { 1 } else { step };
-                    if step != 0 {
+                    let step = if words.len() == 1 {
+                        Number::whole(1)
+                    } else {
+                        step
+                    };
+                    if step.0 != 0 {
                         self.counter.1 = step;
                     }
                 }
-                _ => self.error(range, "expected `off`, or a start number and a step"),
+                _ => self.error(range, NUMBERS),
             },
-            _ => self.error(range, "expected `off`, or a start number and a step"),
+            _ => self.error(range, NUMBERS),
         }
     }
 
@@ -472,6 +514,7 @@ impl Lower {
             }
         }
         self.seq.title = self.title;
+        self.seq.math = Some(Delim::DollarRaw);
         (self.seq, self.diagnostics)
     }
 }

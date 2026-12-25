@@ -12,7 +12,9 @@ timeline
     2006 : Twitter
 ```
 
-In the editor a timeline is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting time periods and events.
+With one period selected, Add Node adds an event at the end of its events; otherwise it adds a
+period at the end. Deleting a period deletes its events.
 
 ## What is read
 

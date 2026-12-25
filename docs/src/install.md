@@ -20,8 +20,8 @@ copy keeps the existing binary; a symlink at `sirene` is replaced without changi
 A directory at that path, including a symlink to a directory, is refused.
 
 On Linux the default is the static musl build, which runs on any distribution but has no GUI.
-For the editor, install the glibc build, which needs the system's X11 or Wayland and Vulkan
-libraries:
+A release without a musl build gets the glibc build instead. For the editor, install the glibc
+build, which needs the system's X11 or Wayland and Vulkan libraries:
 
 ```
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/sirene/main/bin/install.sh | SIRENE_TARGET=x86_64-unknown-linux-gnu sh
@@ -34,13 +34,15 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/si
 ```
 brew tap jaemk/sirene https://github.com/jaemk/sirene
 brew trust jaemk/sirene
-brew install sirene          # the binary
+brew install sirene          # the binary, its man page, and shell completions
 brew install --cask sirene   # macOS: Sirene.app, with `sirene` linked onto the PATH
 ```
 
 The repo is not named `homebrew-sirene`, so the tap needs its clone URL. Install one of the
-formula or the cask, not both: each puts `sirene` on the PATH. The app is not signed, so macOS
-asks before the first launch.
+formula or the cask, not both: each puts `sirene` on the PATH. The formula also installs
+`man sirene` and the bash, zsh, and fish completions; with the cask, see
+[`sirene completions`](cli.md#sirene-completions). The app is not signed, so macOS asks before the
+first launch.
 
 ## RPM packages
 
@@ -86,12 +88,23 @@ sudo apt-get install libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwaylan
   libfontconfig1-dev libfreetype-dev libvulkan-dev
 ```
 
-A build without the default `gui` feature does not link any of these; `sirene` with no command
-then prints `error: built without the GUI; see sirene --help`.
+A build without the default `gui` feature does not link any of these. It has every command, and
+`sirene FILE` is an error that names the ones that draw.
+
+## Agent skill
+
+```
+mind meld jaemk/sirene
+```
+
+Installs the `sirene:render` skill, which teaches coding agents to check and render diagrams
+with `sirene` and to install it when it is missing. It needs
+[mind](https://jaemk.github.io/mind/guide/install.html); see [Agents](agents.md).
 
 ## Release binaries
 
 Each [release](https://github.com/jaemk/sirene/releases) has binaries for Linux (musl and glibc,
-x86_64 and aarch64), macOS (x86_64 and aarch64), a universal `Sirene.app` zip, `.rpm` packages
+x86_64 and aarch64) and macOS (x86_64 and aarch64), each tarball with the man page and
+completions, a universal `Sirene.app` zip, `.rpm` packages
 and AppImages for Linux (x86_64 and aarch64), the AppImage runtime source archives, and
 `SHA256SUMS`.

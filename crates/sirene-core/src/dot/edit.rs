@@ -7,10 +7,10 @@ use std::ops::Range;
 
 use rowan::{TextRange, TextSize};
 
-use super::lower::id_text;
+use super::lower::{first_field, id_text};
 use crate::edits::{combine, indent, line_start, newline, normalize, span, statement_span};
-use crate::flowchart::Flowchart;
 use crate::flowchart::edit::TextEdit;
+use crate::flowchart::{Flowchart, Node, Record};
 use crate::syntax::SyntaxKind::*;
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -148,20 +148,28 @@ fn append_stmt(src: &str, doc: &Doc, line: &str) -> Option<TextEdit> {
     })
 }
 
+/// The value of the last `label` attribute of statement `stmt`.
+fn label_id(stmt: &SyntaxNode) -> Option<SyntaxNode> {
+    (stmt.children())
+        .filter(|n| n.kind() == DOT_ATTR_LIST)
+        .flat_map(|l| l.children().filter(|a| a.kind() == ATTR))
+        .filter(|a| {
+            let key = a.children().find(|c| c.kind() == DOT_ID);
+            key.is_some_and(|k| id_text(&k) == "label")
+        })
+        .last()?
+        .children()
+        .filter(|c| c.kind() == DOT_ID)
+        .nth(1)
+}
+
 /// The edit setting the `label` of statement `stmt` to `value`: its last `label` attribute
 /// replaced, else one added to its first attribute list, else a list added.
 fn label_edit(src: &str, stmt: &SyntaxNode, value: &str) -> TextEdit {
     let lists: Vec<SyntaxNode> = (stmt.children())
         .filter(|n| n.kind() == DOT_ATTR_LIST)
         .collect();
-    let label = (lists.iter())
-        .flat_map(|l| l.children().filter(|a| a.kind() == ATTR))
-        .filter(|a| {
-            let key = a.children().find(|c| c.kind() == DOT_ID);
-            key.is_some_and(|k| id_text(&k) == "label")
-        })
-        .last();
-    if let Some(v) = label.and_then(|a| a.children().filter(|c| c.kind() == DOT_ID).nth(1)) {
+    if let Some(v) = label_id(stmt) {
         return TextEdit {
             range: span(v.text_range()),
             text: value.to_owned(),
@@ -209,16 +217,44 @@ pub fn set_node_label(src: &str, id: &str, text: &str) -> Option<TextEdit> {
             .flat_map(|l| l.children().filter(|a| a.kind() == ATTR))
             .any(|a| a.children().next().is_some_and(|k| id_text(&k) == "label"))
     });
+    // A table is edited in the source.
+    if !node.sections.is_empty() {
+        return None;
+    }
+    let value = match &node.record {
+        // The other fields stay as they are written.
+        Some(record) if record.texts().len() > 1 => {
+            let raw = id_text(&label_id(labeled?)?);
+            let at = first_field(&raw);
+            let text = quote(&want);
+            let mut first = String::new();
+            for c in text[1..text.len() - 1].chars() {
+                if matches!(c, '{' | '}' | '|' | '<' | '>') {
+                    first.push('\\');
+                }
+                first.push(c);
+            }
+            let rest = |s: &str| s.replace('"', "\\\"");
+            format!(
+                "\"{}{first}{}\"",
+                rest(&raw[..at.start]),
+                rest(&raw[at.end..])
+            )
+        }
+        _ => quote(&want),
+    };
     let edit = match labeled.or(stmts.last()) {
-        Some(stmt) => label_edit(src, stmt, &quote(&want)),
-        None => append_stmt(
-            src,
-            &doc,
-            &format!("{} [label={}]", id_source(id), quote(&want)),
-        )?,
+        Some(stmt) => label_edit(src, stmt, &value),
+        None => append_stmt(src, &doc, &format!("{} [label={value}]", id_source(id)))?,
     };
     let after = Doc::new(&edit.apply(src)).chart;
-    let reads = after.node(id).is_some_and(|n| n.label.text == want)
+    let others = |n: &Node| -> Vec<String> {
+        let texts = n.record.iter().flat_map(Record::texts).skip(1);
+        texts.map(|(l, _)| l.text.clone()).collect()
+    };
+    let reads = after
+        .node(id)
+        .is_some_and(|n| n.label.text == want && others(n) == others(node))
         && after.nodes.len() == doc.chart.nodes.len()
         && edges(&after) == edges(&doc.chart);
     reads.then_some(edit)
@@ -420,6 +456,12 @@ mod tests {
         let src = "graph { x [shape=box] }";
         let out = set_node_label(src, "x", "X").unwrap().apply(src);
         assert_eq!(out, "graph { x [label=\"X\", shape=box] }");
+        // The other fields of a record stay as written; a table is edited in the source.
+        let src = r#"digraph { r [shape=record, label="{<p> a\|b|c\l|{d|<q> \"e\"}}"]; r:q -> x }"#;
+        let out = set_node_label(src, "r", "n|m").unwrap().apply(src);
+        assert_eq!(out, src.replacen(r"a\|b", r"n\|m", 1));
+        let src = "digraph { t [label=<<table><tr><td>a</td></tr><tr><td>b</td></tr></table>>] }";
+        assert!(set_node_label(src, "t", "x").is_none());
         assert!(set_node_label(SRC, "a", "Start").is_none());
         assert!(set_node_label(SRC, "zz", "x").is_none());
     }

@@ -24,16 +24,19 @@ target. `[H]` and `[H*]` are the shallow and deep history of the enclosing state
 
 ## PSTA-3 Pseudo-states
 
-`<<choice>>` is a diamond, `<<fork>>` and `<<join>>` a bar, `<<start>>` and `<<end>>` the
-start and end circles, `<<history>>` and `<<history*>>` a circle with `H` or `H*`, and
-`<<entryPoint>>` and `<<exitPoint>>` a circle with the name. Other stereotypes are warnings, and
-the state is drawn plain.
+`<<choice>>` is a diamond, `<<fork>>` and `<<join>>` a bar, `<<junction>>` a filled circle,
+`<<start>>` and `<<end>>` the start and end circles, `<<history>>` and `<<history*>>` a circle with `H` or `H*`, and
+`<<entryPoint>>` and `<<exitPoint>>` a circle with the name. `<<inputPin>>`, `<<outputPin>>`,
+`<<expansionInput>>`, and `<<expansionOutput>>` are a square-cornered box with the name, inside
+the composite state and not on its border. Other stereotypes are warnings, and the state is
+drawn plain.
 
 ## PSTA-4 Descriptions and colors
 
 `Name : text` and `state Name : text` add a line below the state's name, in a compartment;
 each further one adds a line. On a composite state the text adds a line to its title. `#color`
-after the name fills the state; a `##[style]color` border is a warning.
+after the name fills the state, and `##[style]color` sets its border (PSKIN-4). The same in a
+stereotype (`<<#pink>>`) is read as after an action (PACT-2).
 
 ## PSTA-5 Composite states and regions
 

@@ -9,7 +9,7 @@ expression: "requirementDiagram\n    requirement r {\n    id: 1\n    risk: huge\
 12:9: error: expected a relationship type: `contains`, `copies`, `derives`, `satisfies`, `verifies`, `refines`, or `traces`
 13:22: warning: `ghost` is not defined; drawing it as a plain box
 15:11: warning: unknown requirement or element `missing`
-18:1: error: unclosed block: expected `}`
+16:22: error: unclosed block: expected `}`
 
 ┌───────────────┐   ┌────────────┐   ┌───────────┐
 │ «Requirement» │   │ «Element»  │   │ «Element» │

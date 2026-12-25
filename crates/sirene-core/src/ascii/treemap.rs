@@ -2,12 +2,8 @@
 //! its value and a bar for its share of the whole.
 
 use super::sankey::bar;
-use super::{Charset, Options, width};
+use super::{Charset, Options, padding, width};
 use crate::treemap::Treemap;
-
-// Limit padding on each line so a single long label cannot multiply the output size by the
-// number of items. Labels and values themselves are always preserved in full.
-const MAX_ALIGNMENT_PADDING: i32 = 256;
 
 /// One outline line: the guides and name, and the item's value.
 struct Line {
@@ -36,23 +32,36 @@ impl Outline<'_> {
             b if b == elbow => format!("{guides}   "),
             _ => format!("{guides}{pipe}"),
         };
-        let children = t.by_value(t.items[i].children.iter().copied(), &self.values);
+        let children = t.by_value(drawn(t, t.items[i].children.iter().copied()), &self.values);
         for (k, &c) in children.iter().enumerate() {
             self.walk(c, &below, if k + 1 == children.len() { elbow } else { tee });
         }
     }
 }
 
+/// The items of `ids` that are drawn: all but sections that hold no items, which lowering warns
+/// are not drawn (MTREE-4).
+fn drawn<'a>(
+    t: &'a Treemap,
+    ids: impl Iterator<Item = usize> + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    ids.filter(|&i| {
+        t.items
+            .get(i)
+            .is_some_and(|item| !(item.is_section() && item.children.is_empty()))
+    })
+}
+
 /// Renders `treemap` as text (MTREE-4).
 pub fn render(treemap: &Treemap, options: &Options) -> String {
     let values = treemap.values();
     let total: f64 = treemap.roots().map(|i| values[i]).sum();
-    let roots = treemap.by_value(treemap.roots(), &values);
+    let roots = treemap.by_value(drawn(treemap, treemap.roots()), &values);
     let mut o = Outline {
         treemap,
         values,
         glyphs: match options.charset {
-            Charset::Unicode => ["├─ ", "└─ ", "│  "],
+            Charset::Unicode | Charset::UnicodeMath => ["├─ ", "└─ ", "│  "],
             Charset::Ascii => ["+- ", "`- ", "|  "],
         },
         lines: Vec::new(),
@@ -93,8 +102,8 @@ pub fn render(treemap: &Treemap, options: &Options) -> String {
         let share = if total > 0.0 { v / total } else { 0.0 };
         let row = format!(
             "{name}{}  {}{value}  {}",
-            " ".repeat((name_w - width(name)).clamp(0, MAX_ALIGNMENT_PADDING) as usize),
-            " ".repeat((value_w - width(value)).clamp(0, MAX_ALIGNMENT_PADDING) as usize),
+            padding(width(name), name_w),
+            padding(width(value), value_w),
             bar(share, options.charset)
         );
         rows.push(row.trim_end().to_owned());
@@ -155,6 +164,20 @@ mod tests {
         );
     }
 
+    /// Sections with no items are warned not drawn, so the outline leaves them out too.
+    #[test]
+    fn empty_sections_are_left_out() {
+        let (t, _) = crate::treemap::parse(
+            "treemap-beta\n\"Empty\"\n\"S\"\n  \"Inner\"\n  \"a\": 2\n\"b\": 1\n",
+        )
+        .lower();
+        let out = render(&t, &Options::ASCII);
+        assert_eq!(
+            out,
+            "S     2  ################\n`- a  2  ################\n\nb     1  ########\n"
+        );
+    }
+
     #[test]
     fn long_name_does_not_expand_every_row() {
         let long_name = "x".repeat(10_000);
@@ -173,7 +196,7 @@ mod tests {
                 items,
                 ..Treemap::default()
             },
-            &Options::default(),
+            &Options::UNICODE,
         );
         assert!(out.contains(&long_name));
         assert_eq!(out.matches("short").count(), 1_000);

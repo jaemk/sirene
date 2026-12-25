@@ -1,0 +1,6 @@
+Untagged blocks are not drawn.
+
+The pages redraw a sample as it is edited, and the [playground](playground.md) draws as you type,
+with `sirene-wasm` (`wasm/`), `sirene-core` built for WebAssembly. Without the module they show
+that it is not built. To build it into the preview:
+

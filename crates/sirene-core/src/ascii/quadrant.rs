@@ -2,10 +2,10 @@
 //! by a key listed below where a name does not fit.
 
 use super::canvas::{Canvas, Line, glyph};
-use super::{Options, width};
-use crate::quadrant::QuadrantChart;
+use super::{Charset, Options, cell_width, width};
+use crate::quadrant::{Axis, LOW_ARROW, QuadrantChart};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use unicode_width::UnicodeWidthChar;
 
 /// Least columns inside each quadrant.
 const MIN_W: i32 = 20;
@@ -47,7 +47,7 @@ fn wrapped_axis(out: &mut String, label: &str, columns: i32) {
     let mut line = String::new();
     let mut used = 0;
     for ch in label.chars() {
-        let w = UnicodeWidthChar::width(ch).unwrap_or(0) as i32;
+        let w = cell_width(ch);
         if used + w > columns && !line.is_empty() {
             out.push_str(&line);
             out.push('\n');
@@ -63,6 +63,20 @@ fn wrapped_axis(out: &mut String, label: &str, columns: i32) {
     }
 }
 
+/// `axis`'s labels as placed, with the arrow that `x-axis Low -->` gives a lone low label written
+/// `->` in plain ASCII.
+fn labels(axis: &Axis, charset: Charset) -> Vec<(Cow<'_, str>, f64)> {
+    axis.placed()
+        .into_iter()
+        .map(|(t, f)| match t.strip_suffix(LOW_ARROW) {
+            Some(rest) if charset == Charset::Ascii && axis.high.is_none() => {
+                (Cow::Owned(format!("{rest} ->")), f)
+            }
+            _ => (Cow::Borrowed(t), f),
+        })
+        .collect()
+}
+
 /// Renders `chart` as text (MQUAD-4).
 pub fn render(chart: &QuadrantChart, options: &Options) -> String {
     let quadrants: Vec<&str> = chart
@@ -71,8 +85,8 @@ pub fn render(chart: &QuadrantChart, options: &Options) -> String {
         .map(|q| q.as_deref().unwrap_or(""))
         .collect();
     let qw = quadrants.iter().map(|q| width(q) + 2).fold(MIN_W, i32::max);
-    let y_labels = chart.y_axis.placed();
-    let x_labels = chart.x_axis.placed();
+    let y_labels = labels(&chart.y_axis, options.charset);
+    let x_labels = labels(&chart.x_axis, options.charset);
     let gutter = y_labels
         .iter()
         .map(|(t, _)| width(t) + 1)
@@ -232,6 +246,20 @@ mod tests {
         assert!(a(None, None).placed().is_empty());
     }
 
+    /// `x-axis Low -->` draws its arrow as `->` in plain ASCII, and as Mermaid's arrow otherwise.
+    #[test]
+    fn low_axis_arrow_in_ascii() {
+        let (chart, _) =
+            crate::quadrant::parse("quadrantChart\nx-axis Left -->\ny-axis Low -->\n").lower();
+        let ascii = render(&chart, &Options::ASCII);
+        assert!(ascii.is_ascii(), "{ascii}");
+        assert!(ascii.contains("Left ->"), "{ascii}");
+        assert!(ascii.contains("Low ->"), "{ascii}");
+        let unicode = render(&chart, &Options::UNICODE);
+        assert!(unicode.contains("Left ⟶"), "{unicode}");
+        assert!(unicode.contains("Low ⟶"), "{unicode}");
+    }
+
     #[test]
     fn names_go_left_near_the_right_edge() {
         let chart = QuadrantChart {
@@ -244,7 +272,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let out = render(&chart, &Options::default());
+        let out = render(&chart, &Options::UNICODE);
         assert!(out.lines().nth(1).unwrap().ends_with("Edge ●│"), "{out}");
     }
 
@@ -270,7 +298,7 @@ mod tests {
             points: vec![at("Alpha", 0.1), at("Beta", 0.15), at("Center", 0.5)],
             ..Default::default()
         };
-        let out = render(&chart, &Options::default());
+        let out = render(&chart, &Options::UNICODE);
         let row = out.lines().nth(3).unwrap();
         // Alpha has Beta's point on its right and the border on its left.
         assert!(row.contains("1 ● Beta"), "{out}");
@@ -290,7 +318,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let out = render(&chart, &Options::default());
+        let out = render(&chart, &Options::UNICODE);
         let labels: String = out.lines().skip(14).collect();
         assert_eq!(labels, format!("{low}{high}"), "{out}");
         assert!(out.lines().all(|line| width(line) <= 43), "{out}");
@@ -322,7 +350,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let out = render(&chart, &Options::default());
+        let out = render(&chart, &Options::UNICODE);
         assert!(out.len() < 100_000, "output grew to {} bytes", out.len());
         assert_eq!(out.chars().filter(|&ch| ch == 'x').count(), 5_000);
     }

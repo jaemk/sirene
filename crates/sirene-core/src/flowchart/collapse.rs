@@ -7,6 +7,7 @@ use super::model::{Flowchart, Label, Node, Shape, Subgraph};
 
 /// A flowchart as drawn with its collapsed subgraphs folded into nodes, and where each of its
 /// elements came from in the original.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Collapsed {
     pub chart: Flowchart,
@@ -19,6 +20,7 @@ pub struct Collapsed {
 }
 
 /// What a drawn node stands for.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Node(usize),
@@ -100,6 +102,7 @@ impl Flowchart {
                 },
                 shape: Shape::Collapsed,
                 sections: Vec::new(),
+                record: None,
                 classes: s.classes.clone(),
                 styles: s.styles.clone(),
                 click: None,

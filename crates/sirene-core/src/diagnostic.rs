@@ -2,6 +2,8 @@
 
 use rowan::TextRange;
 
+/// How serious a [`Diagnostic`] is.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     /// Mermaid would fail to render the diagram.
@@ -10,7 +12,17 @@ pub enum Severity {
     Warning,
 }
 
+impl std::fmt::Display for Severity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        })
+    }
+}
+
 /// A problem found in the source, located by byte range.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub range: TextRange,
@@ -24,6 +36,13 @@ pub(crate) fn merge(parsed: &[Diagnostic], lowering: Vec<Diagnostic>) -> Vec<Dia
     diagnostics.extend(lowering);
     diagnostics.sort_by_key(|d| d.range.start());
     diagnostics
+}
+
+/// `error: message` or `warning: message`; [`Diagnostic::line_col`] gives the position.
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.severity, self.message)
+    }
 }
 
 impl Diagnostic {
@@ -43,8 +62,9 @@ impl Diagnostic {
         }
     }
 
-    /// The 1-based line and column (in characters) where the diagnostic starts in `src`. For
-    /// several diagnostics in one source, [`LineIndex`] reads the source once.
+    /// The 1-based line and column (in characters) where the diagnostic starts in `src`. A byte
+    /// order mark at the start of `src` is not counted, as editors hide it. For several
+    /// diagnostics in one source, [`LineIndex`] reads the source once.
     pub fn line_col(&self, src: &str) -> (usize, usize) {
         LineIndex::new(src).line_col(self)
     }
@@ -57,9 +77,9 @@ pub struct LineIndex<'a> {
     src: &'a str,
     /// The byte offset of each line's start, the first at 0.
     starts: Vec<usize>,
-    /// The last position found: its line start, offset, and column less one, so a later
-    /// position on the same line counts characters from there.
-    last: std::cell::Cell<(usize, usize, usize)>,
+    /// The last position found: its line start, offset, column less one, and whether that
+    /// column is in UTF-16 units, so a later position on the same line counts from there.
+    last: std::cell::Cell<(usize, usize, usize, bool)>,
 }
 
 impl<'a> LineIndex<'a> {
@@ -78,12 +98,30 @@ impl<'a> LineIndex<'a> {
         LineIndex {
             src,
             starts,
-            last: std::cell::Cell::new((0, 0, 0)),
+            last: std::cell::Cell::new((0, 0, 0, false)),
         }
     }
 
-    /// The 1-based line and column (in characters) where `diagnostic` starts.
+    /// The 1-based line and column (in characters) where `diagnostic` starts. A byte order mark
+    /// at the start of the source is not counted, as editors hide it.
     pub fn line_col(&self, diagnostic: &Diagnostic) -> (usize, usize) {
+        self.position(diagnostic, false)
+    }
+
+    /// [`line_col`](Self::line_col) with the column in UTF-16 code units, as JavaScript strings
+    /// and the Language Server Protocol count them.
+    pub fn line_col_utf16(&self, diagnostic: &Diagnostic) -> (usize, usize) {
+        self.position(diagnostic, true)
+    }
+
+    fn position(&self, diagnostic: &Diagnostic, utf16: bool) -> (usize, usize) {
+        let count = |s: &str| {
+            if utf16 {
+                s.encode_utf16().count()
+            } else {
+                s.chars().count()
+            }
+        };
         let src = self.src;
         let mut offset = usize::from(diagnostic.range.start()).min(src.len());
         while !src.is_char_boundary(offset) {
@@ -96,13 +134,23 @@ impl<'a> LineIndex<'a> {
         } else {
             self.starts[line - 1]
         };
-        let (last_start, last_offset, last_col) = self.last.get();
-        let col = if last_start == start && (start..=offset).contains(&last_offset) {
-            last_col + src[last_offset..offset].chars().count()
+        // Line 1 counts from after a leading BOM. `offset` is a char boundary, so it is 0 or
+        // past the BOM.
+        let start = if start == 0 && src.starts_with('\u{feff}') {
+            '\u{feff}'.len_utf8().min(offset)
         } else {
-            src[start..offset].chars().count()
+            start
         };
-        self.last.set((start, offset, col));
+        let (last_start, last_offset, last_col, last_utf16) = self.last.get();
+        let col = if last_utf16 == utf16
+            && last_start == start
+            && (start..=offset).contains(&last_offset)
+        {
+            last_col + count(&src[last_offset..offset])
+        } else {
+            count(&src[start..offset])
+        };
+        self.last.set((start, offset, col, utf16));
         (line, col + 1)
     }
 }
@@ -166,6 +214,42 @@ mod tests {
         assert_eq!(at(3).line_col(src), (2, 1));
         assert_eq!(at(6).line_col(src), (3, 2));
         assert_eq!(at(2).line_col(src), (1, 1));
+    }
+
+    /// Editors hide a leading BOM, so line 1's columns count from after it.
+    #[test]
+    fn leading_bom_is_not_a_column() {
+        let src = "\u{feff}ab\nc";
+        for (offset, at_pos) in [(0, (1, 1)), (1, (1, 1)), (3, (1, 1)), (4, (1, 2))] {
+            assert_eq!(at(offset).line_col(src), at_pos, "offset {offset}");
+        }
+        assert_eq!(at(5).line_col(src), (1, 3));
+        assert_eq!(at(6).line_col(src), (2, 1));
+        let index = LineIndex::new(src);
+        assert_eq!(index.line_col(&at(5)), (1, 3));
+        assert_eq!(index.line_col_utf16(&at(4)), (1, 2));
+        // A BOM elsewhere is text.
+        assert_eq!(at(4).line_col("a\u{feff}b"), (1, 3));
+        assert_eq!(at(5).line_col("a\n\u{feff}b"), (2, 2));
+    }
+
+    /// `line_col_utf16` counts a character outside the BMP as two units; one index answers both
+    /// kinds of question interleaved.
+    #[test]
+    fn utf16_columns() {
+        // `😀` is four bytes and two UTF-16 units; `ç` two bytes and one unit.
+        let src = "a😀b\nç😀x";
+        let index = LineIndex::new(src);
+        for _ in 0..2 {
+            assert_eq!(index.line_col(&at(5)), (1, 3));
+            assert_eq!(index.line_col_utf16(&at(5)), (1, 4));
+            assert_eq!(index.line_col_utf16(&at(13)), (2, 4));
+            assert_eq!(index.line_col(&at(13)), (2, 3));
+            assert_eq!(index.line_col_utf16(&at(9)), (2, 2));
+            assert_eq!(index.line_col_utf16(&at(13)), (2, 4));
+        }
+        // Inside a character, as for `line_col`.
+        assert_eq!(index.line_col_utf16(&at(3)), (1, 2));
     }
 
     /// One index answers like a fresh scan per diagnostic, in any order.

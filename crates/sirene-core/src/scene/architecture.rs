@@ -24,7 +24,7 @@ pub fn architecture(
     metrics: &impl TextMetrics,
     theme: &Theme,
 ) -> crate::Result<Scene> {
-    let px = Px { metrics, theme };
+    let px = Px::new(metrics, theme);
     let label_size = |l: &Label| {
         px.edge_label(l)
             .map_or((0.0, 0.0), |s| (f64::from(s.w), f64::from(s.h)))
@@ -50,23 +50,28 @@ pub fn architecture(
         });
         (f64::from(s.w) + icon, h)
     };
+    // A label in a gap keeps some line and the arrowhead clear on each side.
+    let label = |e: usize| {
+        a.chart.edges[e]
+            .label
+            .as_ref()
+            .map(label_size)
+            .filter(|&(w, _)| w > 0.0)
+            .map_or((0.0, 0.0), |(w, h)| (w + 24.0, h + 24.0))
+    };
     let placed = layout::layout(
         a,
         &Sizes {
             node: &node,
             title: &title,
+            label: &label,
             gap_x: 60.0,
             gap_y: 60.0,
             pad: 24.0,
         },
     );
     let pt = |(x, y): (f64, f64)| Point::new(x.round() as i32, y.round() as i32);
-    let rect = |r: layout::Rect| Rect {
-        x: r.x.round() as i32,
-        y: r.y.round() as i32,
-        w: r.w.round() as i32 + 1,
-        h: r.h.round() as i32 + 1,
-    };
+    let rect = |r: layout::Rect| super::block::rect(r.x, r.y, r.w, r.h);
     // A node's box takes in its label, so an edge from below starts under the label.
     let nodes: Vec<Rect> = placed
         .nodes
@@ -89,8 +94,8 @@ pub fn architecture(
                     4
                 };
                 Rect {
-                    x: r.x + icon,
-                    y: r.y + 4,
+                    x: r.x.saturating_add(icon),
+                    y: r.y.saturating_add(4),
                     w: s.w,
                     h: s.h,
                 }
@@ -105,12 +110,7 @@ pub fn architecture(
         .map(|(e, (points, mid))| {
             let label = e.label.as_ref().and_then(|l| px.edge_label(l)).map(|s| {
                 let m = pt(*mid);
-                Rect {
-                    x: m.x - s.w / 2,
-                    y: m.y - s.h / 2,
-                    w: s.w,
-                    h: s.h,
-                }
+                super::block::label_at(m, m, s)
             });
             Some(Route {
                 points: points.iter().map(|&p| pt(p)).collect(),
@@ -118,11 +118,9 @@ pub fn architecture(
             })
         })
         .collect();
+    let size = super::block::rect(0.0, 0.0, placed.width, placed.height);
     let layout = Layout {
-        size: Size::new(
-            placed.width.round() as i32 + 1,
-            placed.height.round() as i32 + 1,
-        ),
+        size: Size::new(size.w, size.h),
         nodes,
         clusters,
         titles,
@@ -206,11 +204,13 @@ fn icon_paths(icon: Option<&str>, b: BoxF) -> Vec<Primitive> {
     let p = |x: f32, y: f32| Pt::new(b.x + x * s, b.y + y * s);
     let w = 2.0 * s.max(0.5);
     let mut out = vec![Primitive::Path {
+        clip: None,
         segments: shapes::rounded(b, 4.0 * s),
         fill: Some(BLUE),
         stroke: None,
     }];
     let path = |segments: Vec<Segment>| Primitive::Path {
+        clip: None,
         segments,
         fill: None,
         stroke: line(w),

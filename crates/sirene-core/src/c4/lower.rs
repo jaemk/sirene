@@ -29,6 +29,14 @@ pub(crate) fn lower(root: &SyntaxNode) -> (C4, Vec<Diagnostic>) {
     for call in std::mem::take(&mut l.later) {
         l.late(&call);
     }
+    // As in Mermaid, by their order, whatever the index of a `RelIndex`.
+    let header = child(root, HEADER).and_then(|h| token(&h, GRAPH_KW));
+    if header.is_some_and(|t| t.text() == "C4Dynamic") {
+        for (i, e) in l.c4.chart.edges.iter_mut().enumerate() {
+            let label = e.label.get_or_insert_default();
+            label.text = format!("{}: {}", i + 1, label.text).trim_end().to_owned();
+        }
+    }
     (l.c4, l.diagnostics)
 }
 
@@ -195,7 +203,7 @@ fn is_rel(name: &str) -> bool {
 }
 
 fn label(s: &str) -> Label {
-    text::label(s, false)
+    text::label_with_icons(s)
 }
 
 impl Lowerer {
@@ -327,6 +335,7 @@ impl Lowerer {
             label: label(&c.get(params, "label").unwrap_or_else(|| alias.clone())),
             shape,
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,
@@ -381,6 +390,7 @@ impl Lowerer {
     }
 
     fn layout_config(&mut self, c: &Call) {
+        self.c4.rows = true;
         for (key, slot) in [
             ("c4ShapeInRow", &mut self.c4.shapes_in_row),
             ("c4BoundaryInRow", &mut self.c4.boundaries_in_row),

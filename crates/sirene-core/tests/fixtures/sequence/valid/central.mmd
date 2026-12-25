@@ -1,0 +1,12 @@
+sequenceDiagram
+    participant A as Alice
+    participant B as Bob
+    A->>()B: circle at the target
+    A()->>B: circle at the sender
+    B()-->>()A: circles at both
+    A()->>()A: to itself
+    autonumber 1000
+    A()->>()B: numbered
+    A<<->>B: numbered, both ways
+    A->>+B: activated
+    B-->>-A: done

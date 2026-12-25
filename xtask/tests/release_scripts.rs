@@ -196,6 +196,24 @@ fn an_unbumped_crate_fails_the_check() {
     );
 }
 
+/// A crate and every pin on it left behind together: the pins agree, but the
+/// crate would be skipped as already published.
+#[test]
+fn a_crate_behind_the_root_version_fails_the_check() {
+    let out = check_versions_with(&metadata(
+        ["0.2.0", "0.1.0", "0.2.0"],
+        ["^0.1.0", "^0.2.0"],
+        "^0.1.0",
+    ));
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("Version mismatch: sirene-core is 0.1.0, but sirene is 0.2.0."),
+        "{err}"
+    );
+    assert!(err.contains("refusing to publish"), "{err}");
+}
+
 /// A stable release must not depend on a pre-release.
 #[test]
 fn a_stable_crate_on_a_prerelease_fails_the_check() {
@@ -373,6 +391,14 @@ const FORMULA_TARGETS: [&str; 4] = [
     "x86_64-unknown-linux-gnu",
 ];
 
+/// The formula's installs of the man page and completions `release-archive.sh` packs.
+const DOCS_INSTALLS: [&str; 4] = [
+    "man1.install \"sirene.1\"",
+    "bash_completion.install \"completions/sirene.bash\" => \"sirene\"",
+    "zsh_completion.install \"completions/_sirene\"",
+    "fish_completion.install \"completions/sirene.fish\"",
+];
+
 #[test]
 fn update_formula_writes_each_tarball_checksum() {
     let dir = scratch_dir();
@@ -395,6 +421,9 @@ fn update_formula_writes_each_tarball_checksum() {
     assert!(text.contains("class Sirene < Formula\n"), "{text}");
     assert!(text.contains("  version \"1.2.3\"\n"), "{text}");
     assert!(text.contains("    bin.install \"sirene\"\n"), "{text}");
+    for line in DOCS_INSTALLS {
+        assert!(text.contains(&format!("    {line}\n")), "{line}:\n{text}");
+    }
     for target in FORMULA_TARGETS {
         let sum = sha256(&dist.join(format!("sirene-1.2.3-{target}.tar.gz")));
         let url = format!(
@@ -702,36 +731,54 @@ fn install_failed_staging_preserves_the_old_binary_and_cleans_up() {
 }
 
 #[test]
-fn install_falls_back_to_gnu_once_when_musl_is_missing() {
+fn install_falls_back_to_gnu_when_the_release_lists_no_musl() {
     let fx = Install::new("Linux", "aarch64");
     let gnu = fx.publish("aarch64-unknown-linux-gnu", "GNU");
     fx.sums(&[&gnu], None);
     let out = fx.run(&[]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(fx.installed().as_deref(), Some("GNU"));
-    assert_eq!(
-        fx.assets_requested(),
-        [
-            "sirene-9.9.9-aarch64-unknown-linux-musl.tar.gz",
-            gnu.as_str()
-        ]
-    );
-    assert!(stdout(&out).contains("musl asset unavailable for 9.9.9, retrying with gnu"));
+    assert_eq!(fx.assets_requested(), [gnu]);
+    assert!(stdout(&out).contains("musl asset unavailable for 9.9.9, using gnu"));
 
     let fx = Install::new("Linux", "x86_64");
     let out = fx.run(&[]);
     assert!(!out.status.success());
-    assert_eq!(fx.assets_requested().len(), 2);
+    assert!(fx.assets_requested().is_empty());
     assert!(
-        stderr(&out).contains("download failed: "),
+        stderr(&out).contains("could not download SHA256SUMS"),
         "{}",
         stderr(&out)
     );
 }
 
+/// A listed musl asset whose download fails is an error, never a switch to
+/// the gnu build, which needs a newer glibc and the GUI's libraries.
+#[test]
+fn install_does_not_fall_back_when_a_listed_musl_download_fails() {
+    let fx = Install::new("Linux", "x86_64");
+    let musl = fx.publish("x86_64-unknown-linux-musl", "MUSL");
+    let gnu = fx.publish("x86_64-unknown-linux-gnu", "GNU");
+    fx.sums(&[&musl, &gnu], None);
+    std::fs::remove_file(fx.path("assets").join(&musl)).unwrap();
+    std::fs::create_dir_all(fx.path("install")).unwrap();
+    std::fs::write(fx.path("install/sirene"), "OLD").unwrap();
+    let out = fx.run(&[]);
+    assert!(!out.status.success());
+    assert_eq!(fx.assets_requested(), [musl]);
+    assert!(
+        stderr(&out).contains("download failed: "),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fx.installed().as_deref(), Some("OLD"));
+}
+
 #[test]
 fn install_does_not_fall_back_on_macos() {
     let fx = Install::new("Darwin", "arm64");
+    let gnu = fx.publish("aarch64-unknown-linux-gnu", "GNU");
+    fx.sums(&[&gnu], None);
     let out = fx.run(&[]);
     assert!(!out.status.success());
     assert_eq!(
@@ -817,6 +864,25 @@ fn the_release_tarballs_carry_the_notices() {
     }
 }
 
+/// The Intel macOS leg cross-builds on an Apple Silicon runner, so its man page and completions
+/// come from a host build named by `SIRENE_DOCS_BIN`.
+#[test]
+fn the_cross_built_tarball_takes_its_docs_from_a_host_build() {
+    let workflow = read(&repo_root().join(".github/workflows/release.yml"));
+    assert!(
+        workflow.contains("          - target: x86_64-apple-darwin\n            os: macos-15\n")
+    );
+    let leg = &workflow[workflow
+        .find("          - target: x86_64-apple-darwin\n")
+        .unwrap()..];
+    let leg = &leg[..leg
+        .find("          - target: aarch64-unknown-linux-gnu\n")
+        .unwrap()];
+    assert!(leg.contains("            docs: host\n"), "{leg}");
+    assert!(workflow.contains("        if: matrix.docs == 'host'\n"));
+    assert!(workflow.contains("echo \"SIRENE_DOCS_BIN=target/release/sirene\" >> \"$GITHUB_ENV\""));
+}
+
 /// The release carries sirene-wasm: the `release` job waits for the `wasm` job and
 /// uploads its tarball with the others, so SHA256SUMS lists it.
 #[test]
@@ -824,7 +890,8 @@ fn the_release_carries_sirene_wasm() {
     let workflow = read(&repo_root().join(".github/workflows/release.yml"));
     assert!(workflow.contains("    needs: [decide, sign, app, wasm, linux]\n"));
     assert!(workflow.contains("          name: wasm\n          path: dist\n"));
-    assert!(workflow.contains("cp docs/assets/sirene-wasm.js "));
+    assert!(workflow.contains("cp docs/assets/sirene-wasm.js wasm/npm/sirene-wasm.d.ts "));
+    assert!(workflow.contains("\"$dist/sirene-wasm.d.ts\""));
     assert!(repo_root().join("docs/assets/sirene-wasm.js").is_file());
 }
 
@@ -924,25 +991,44 @@ fn release_assembly_rejects_missing_and_extra_linux_assets() {
     assert!(!invoke().status.success());
 }
 
+/// A stand-in `sirene` that answers `man` and `completions SHELL` with `NAME: ARGS`.
+fn stub_sirene(path: &Path, name: &str) {
+    write_exec(path, &format!("#!/bin/sh\necho \"{name}: $*\"\n"));
+}
+
+/// Packs `binary` for x86_64-unknown-linux-gnu into `dir/archives`, with `docs_bin` as
+/// `SIRENE_DOCS_BIN` when given, and returns the archive.
+fn pack(dir: &Path, binary: &Path, docs_bin: Option<&Path>) -> PathBuf {
+    let dest = dir.join("archives");
+    let mut cmd = Command::new("bash");
+    cmd.arg(repo_root().join("bin/release-archive.sh"))
+        .args(["pack", "1.2.3", "x86_64-unknown-linux-gnu"])
+        .arg(binary)
+        .arg(&dest)
+        .current_dir(repo_root())
+        .env_remove("SIRENE_DOCS_BIN");
+    if let Some(docs_bin) = docs_bin {
+        cmd.env("SIRENE_DOCS_BIN", docs_bin);
+    }
+    let packed = output(&mut cmd);
+    assert!(packed.status.success(), "{}", stderr(&packed));
+    dest.join("sirene-1.2.3-x86_64-unknown-linux-gnu.tar.gz")
+}
+
+/// The file at `name` in `archive`.
+fn archived(archive: &Path, name: &str) -> String {
+    let out = output(Command::new("tar").arg("-xzOf").arg(archive).arg(name));
+    assert!(out.status.success(), "{name}: {}", stderr(&out));
+    stdout(&out)
+}
+
 #[test]
 fn release_archive_round_trip() {
     let dir = scratch_dir();
     let binary = dir.path().join("binary");
-    std::fs::write(&binary, b"binary fixture").unwrap();
-    let dest = dir.path().join("archives");
+    stub_sirene(&binary, "binary");
     let unpack = dir.path().join("unpack");
-    let packed = run(
-        "release-archive.sh",
-        &[
-            "pack",
-            "1.2.3",
-            "x86_64-unknown-linux-gnu",
-            binary.to_str().unwrap(),
-            dest.to_str().unwrap(),
-        ],
-    );
-    assert!(packed.status.success(), "{}", stderr(&packed));
-    let archive = dest.join("sirene-1.2.3-x86_64-unknown-linux-gnu.tar.gz");
+    let archive = pack(dir.path(), &binary, None);
     let extracted = run(
         "release-archive.sh",
         &[
@@ -952,9 +1038,66 @@ fn release_archive_round_trip() {
         ],
     );
     assert!(extracted.status.success(), "{}", stderr(&extracted));
+    assert_eq!(read(&unpack.join("sirene")), read(&binary));
+}
+
+/// The archive carries the man page and the bash, zsh, and fish completions the formula installs
+/// (CLI-20), written by the packed binary.
+#[test]
+fn release_archive_carries_the_man_page_and_completions() {
+    let dir = scratch_dir();
+    let binary = dir.path().join("binary");
+    stub_sirene(&binary, "binary");
+    let archive = pack(dir.path(), &binary, None);
+    let listed = output(Command::new("tar").arg("-tzf").arg(&archive));
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    let mut names: Vec<String> = stdout(&listed)
+        .lines()
+        .map(|l| l.trim_start_matches("./").to_owned())
+        .collect();
+    names.sort();
     assert_eq!(
-        std::fs::read(unpack.join("sirene")).unwrap(),
-        b"binary fixture"
+        names,
+        [
+            "LICENSE-APACHE",
+            "LICENSE-MIT",
+            "THIRD-PARTY-NOTICES",
+            "completions/",
+            "completions/_sirene",
+            "completions/sirene.bash",
+            "completions/sirene.fish",
+            "sirene",
+            "sirene.1",
+        ]
+    );
+    assert_eq!(archived(&archive, "sirene.1"), "binary: man\n");
+    for (file, shell) in [
+        ("completions/sirene.bash", "bash"),
+        ("completions/_sirene", "zsh"),
+        ("completions/sirene.fish", "fish"),
+    ] {
+        assert_eq!(
+            archived(&archive, file),
+            format!("binary: completions {shell}\n")
+        );
+    }
+}
+
+/// A cross build's binary cannot run, so `SIRENE_DOCS_BIN` names a host build to write the man
+/// page and completions; the archive still carries the cross-built binary.
+#[test]
+fn release_archive_takes_the_docs_from_sirene_docs_bin() {
+    let dir = scratch_dir();
+    let binary = dir.path().join("binary");
+    std::fs::write(&binary, b"cross-built fixture").unwrap();
+    let host = dir.path().join("host");
+    stub_sirene(&host, "host");
+    let archive = pack(dir.path(), &binary, Some(&host));
+    assert_eq!(archived(&archive, "sirene"), "cross-built fixture");
+    assert_eq!(archived(&archive, "sirene.1"), "host: man\n");
+    assert_eq!(
+        archived(&archive, "completions/_sirene"),
+        "host: completions zsh\n"
     );
 }
 
@@ -1045,6 +1188,7 @@ fn npm_package_stages_the_versioned_package() {
     for name in [
         "sirene.wasm",
         "sirene-wasm.js",
+        "sirene-wasm.d.ts",
         "LICENSE-MIT",
         "LICENSE-APACHE",
         "THIRD-PARTY-NOTICES",

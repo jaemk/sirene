@@ -344,6 +344,11 @@ impl Parser<'_> {
         if !self.data_type() {
             return;
         }
+        // The `{` may be on a line of its own.
+        let r = self.rest();
+        if crate::lines::line_len(r) == 0 && r.trim_start().starts_with('{') {
+            self.base.trivia();
+        }
         let r = self.rest();
         if !r.starts_with('{') {
             return self.fail("expected `{` and the data on the lines below it");

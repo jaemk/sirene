@@ -10,7 +10,8 @@ use crate::diagnostic::Diagnostic;
 use crate::flowchart::text;
 use crate::lines::split_br;
 use crate::sequence::{
-    Arrow, BlockKind, Event, Head, LineStyle, Message, Participant, ParticipantKind, Sequence,
+    Arrow, Block, BlockKind, Divider, Event, Head, LineStyle, Message, Participant,
+    ParticipantKind, Sequence,
 };
 use crate::syntax::SyntaxKind::*;
 use crate::syntax::{SyntaxNode, SyntaxToken};
@@ -25,12 +26,9 @@ pub(crate) fn lower(root: &SyntaxNode, mut errors: Vec<TextSize>) -> (Sequence, 
     };
     // The implicit starter, id "": dropped at the end if nothing calls from it.
     l.ids.insert(String::new(), 0);
-    l.seq.participants.push(Participant {
-        id: String::new(),
-        label: Vec::new(),
-        kind: ParticipantKind::Hidden,
-        group: None,
-    });
+    l.seq
+        .participants
+        .push(Participant::new("", Vec::new(), ParticipantKind::Hidden));
     for el in root.children_with_tokens() {
         if el.kind() == FRONTMATTER
             && let Some(tok) = el.as_token()
@@ -49,16 +47,19 @@ const SYNC: Arrow = Arrow {
     line: LineStyle::Solid,
     head: Head::Filled,
     both: false,
+    reversed: false,
 };
 const ASYNC: Arrow = Arrow {
     line: LineStyle::Solid,
     head: Head::Open,
     both: false,
+    reversed: false,
 };
 const REPLY: Arrow = Arrow {
     line: LineStyle::Dotted,
     head: Head::Open,
     both: false,
+    reversed: false,
 };
 
 /// A call whose body is being lowered.
@@ -154,12 +155,11 @@ impl Lower {
             return i;
         }
         self.ids.insert(id.to_owned(), self.seq.participants.len());
-        self.seq.participants.push(Participant {
-            id: id.to_owned(),
-            label: display(id),
-            kind: ParticipantKind::Participant,
-            group: None,
-        });
+        self.seq.participants.push(Participant::new(
+            id,
+            display(id),
+            ParticipantKind::Participant,
+        ));
         self.seq.participants.len() - 1
     }
 
@@ -171,15 +171,7 @@ impl Lower {
     }
 
     fn message(&mut self, from: usize, to: usize, arrow: Arrow, text: &str) -> Message {
-        Message {
-            from,
-            to,
-            arrow,
-            text: display(text),
-            activate: false,
-            deactivate: false,
-            number: None,
-        }
+        Message::new(from, to, arrow, display(text))
     }
 
     fn unused_reply(&mut self, r: TextRange) {
@@ -387,9 +379,10 @@ impl Lower {
             "try" => BlockKind::Try,
             _ => BlockKind::Loop,
         };
-        self.seq
-            .events
-            .push(Event::Start(kind, args(first).unwrap_or_default()));
+        self.seq.events.push(Event::Start(Block::new(
+            kind,
+            args(first).unwrap_or_default(),
+        )));
         self.statements(first);
         for b in &branches[1..] {
             if self.head_error(b) {
@@ -401,7 +394,7 @@ impl Lower {
                 [ref w] if w == "finally" => "finally".to_owned(),
                 _ => cond,
             };
-            self.push(Event::Divider(label));
+            self.push(Event::Divider(Divider::new(label)));
             self.statements(b);
         }
         self.push(Event::End);
@@ -421,7 +414,7 @@ impl Lower {
                         m.to -= 1;
                     }
                     Event::Note(n) => n.participants.iter_mut().for_each(|p| *p -= 1),
-                    Event::Activate(p)
+                    Event::Activate(p, _)
                     | Event::Deactivate(p)
                     | Event::Create(p)
                     | Event::Destroy(p) => *p -= 1,

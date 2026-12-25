@@ -1,8 +1,8 @@
 # WYSIWYG Editing
 
 Editing a diagram in its window: the source text in a pane beside the drawing, and edits made on
-the drawing itself, written back to the source. Tests: `crates/sirene-gui/tests/editor.rs`,
-`crates/sirene-gui/tests/drawing.rs`, and the unit tests in `crates/sirene-gui/src/document.rs`.
+the drawing itself, written back to the source. Tests: `crates/sirene-gui/src/window_tests/editor.rs`,
+`crates/sirene-gui/src/window_tests/drawing.rs`, and the unit tests in `crates/sirene-gui/src/document.rs`.
 
 ## WYSIWY-1 Source pane
 
@@ -41,13 +41,18 @@ write leaves the document edited and shows the error in the status bar.
 The file poll of GUISHE-3 keeps running. When the file changes and the document is not edited, the
 new text replaces the editor's text, keeping the cursor line where it still exists. When the
 document is edited, the editor keeps its text and the status bar says the file changed on disk;
-Reload replaces the edits with the file's text. Reload on an edited document first asks
-("Discard your changes to NAME?", Reload or Cancel), and Save after the file changed on disk
+Reload replaces the edits with the file's text; undoing the edits takes the file's text too, and
+the status clears when the file goes back to the saved text. Reload on an edited document first
+asks ("Discard your changes to NAME?", Reload or Cancel); on an Untitled document it does nothing.
+Save after the file changed on disk
 first checks the current file and asks before overwriting changes or a file that could not be read (Overwrite or Cancel); Cancel changes nothing. The check also applies before the next poll and when Save As selects an alias of the current file. A file that could not be read may instead be saved to a different path. A confirmed save checks again that the file has not changed while the prompt was open.
 
 A poll reads the file only when its metadata moved since the last read: size, modification time,
 and on Unix device, inode, and change time. A file modified within 2 seconds of the last read is
-read on every poll, since a same-size write in that window may leave the time unchanged.
+read on every poll, since a same-size write in that window may leave the time unchanged; a
+modification time more than 2 seconds in the future is trusted, since no write since the last
+read can have landed on it. A file that changed under unsaved edits is read once per change, not
+on every poll. A Visio package's bytes are compared before it is drawn again.
 
 ## WYSIWY-6 Closing with unsaved edits
 
@@ -118,8 +123,9 @@ as they exist. Clicking the drawing gives it focus.
 
 Double-clicking a node or an edge, or Rename (enter) with one item selected, opens a text field
 over it holding its label, with line breaks shown as `<br>`. Enter applies the label (WYSIWY-8),
-turning `<br>` back into line breaks; escape or leaving the field cancels. An empty edge label
-removes the label.
+turning `<br>` back into line breaks; escape or leaving the field cancels. Enter on the text the
+field opened with makes no edit, so a label holding a literal `<br>` keeps it. An empty edge
+label removes the label.
 
 ## WYSIWY-11 Adding and connecting
 
@@ -158,11 +164,12 @@ every selected item of their kind, as one drawing change (WYSIWY-13):
   disabled at the limit for one edge).
 - Delete.
 
-The same edits are actions (GUISHE-5). Tests: `crates/sirene-gui/tests/context_menu.rs`.
+The same edits are actions (GUISHE-5). Tests: `crates/sirene-gui/src/window_tests/context_menu.rs`.
 
 ## WYSIWY-15 Shape bar and quick adds
 
-A bar at the top left of the drawing has a button for each of rect, rounded, stadium, diamond,
+In a Mermaid flowchart, whose nodes take shapes, a bar at the top left of the drawing has a
+button for each of rect, rounded, stadium, diamond,
 hexagon, circle, cylinder, and lean right, each showing that shape as the drawing draws it, with
 an "Add SHAPE" tooltip. A button runs AddShape: like AddNode (WYSIWY-11), a node labelled
 `New node`, linked from the one selected node if there is one, then selected with its label
@@ -172,8 +179,8 @@ do not reach the drawing.
 Double-clicking empty space on the drawing (or a subgraph) adds an unlinked node the same way.
 Dragging from a node and releasing on empty space inside the drawing adds a node with an edge
 from the dragged node; releasing outside the drawing, or on an edge, adds nothing. Each is one
-drawing change (WYSIWY-13). Tests: `crates/sirene-gui/tests/shape_bar.rs` and
-`dragging_connects_and_pans` in `crates/sirene-gui/tests/drawing.rs`.
+drawing change (WYSIWY-13). Tests: `crates/sirene-gui/src/window_tests/shape_bar.rs` and
+`dragging_connects_and_pans` in `crates/sirene-gui/src/window_tests/drawing.rs`.
 
 A node added by a double-click or a drag that ends inside a subgraph is added to that subgraph
 (`move_to_subgraph`, WYSIWY-16), except that a drag ending on another subgraph than the dragged
@@ -183,10 +190,11 @@ node's moves the dragged node into it instead.
 
 Edits that steer the layout without positions, as source edits (WYSIWY-8) and actions (GUISHE-5):
 
-- `set_direction`: replaces the header's direction, or adds one after `flowchart`/`graph`; for a
-  subgraph, replaces its last `direction` statement or adds one after its `subgraph` line,
-  indented like its statements. Written as `TD`, `BT`, `LR`, or `RL`; no edit when it already
-  reads so.
+- `set_direction`: replaces the header's direction or adds one after `flowchart`/`graph`. For a
+  subgraph, it replaces the last `direction` statement or adds one after the subgraph header.
+  It uses semicolons for a semicolon-terminated header and the body's indentation after a
+  newline-terminated header. Directions are written as `TD`, `BT`, `LR`, or `RL`. The edit is
+  skipped when the statement already gives the requested direction.
 - `keep_together`: appends `A ~~~ B`, an invisible edge.
 - `group`: appends `subgraph groupN [TITLE]` with a bare mention of each node and `end`, at the
   end of the subgraph the nodes share (so it nests there) or of the document. `groupN` is the
@@ -213,7 +221,7 @@ diagram's. The node menu adds Group (secondary-g), Keep Together (two nodes), Mo
 and each subgraph, the one node's place checked), and for one node Move Earlier (alt-up) and
 Move Later (alt-down), disabled when they make no edit; the edge menu adds Move Earlier and Move
 Later for one edge, which stays selected. Move To acts on each selected node in turn as one
-change. Tests: `crates/sirene-gui/tests/layout_hints.rs`, and `directions`, `keeping_together`,
+change. Tests: `crates/sirene-gui/src/window_tests/layout_hints.rs`, and `directions`, `keeping_together`,
 `grouping`, `ungrouping`, `moving_into_subgraphs`, and `moving_statements` in
 `crates/sirene-core/tests/flowchart_edit.rs`.
 
@@ -237,7 +245,7 @@ to the selected nodes, and edits it, as one change. The class being edited (on s
 panel, the first class of the selected nodes) has Fill, Stroke, and Text color pickers (written
 as `#rrggbb`, or `#rrggbbaa` when translucent; clearing one removes the property), Width 1 to
 4 (`stroke-width:Npx`), and Line Solid or Dashed (`stroke-dasharray:5 5`). Each change is one
-drawing change (WYSIWY-13). Tests: `crates/sirene-gui/tests/styles.rs`, and `class_styles` and
+drawing change (WYSIWY-13). Tests: `crates/sirene-gui/src/window_tests/styles.rs`, and `class_styles` and
 `applying_classes` in `crates/sirene-core/tests/flowchart_edit.rs`.
 
 ## WYSIWY-18 Edge styles
@@ -254,7 +262,7 @@ Edges are styled with `linkStyle`, which replaces an edge's earlier `linkStyle` 
 With edges selected, the styles panel (WYSIWY-17) has an Edge section, filled from the first
 selected edge: Color (`stroke`) and Text (`color`) pickers, Width 1 to 4, and Line Solid or
 Dashed. Each applies to every selected edge as one drawing change. Tests: `edges_get_link_styles`
-in `crates/sirene-gui/tests/styles.rs`, and `link_styles` in
+in `crates/sirene-gui/src/window_tests/styles.rs`, and `link_styles` in
 `crates/sirene-core/tests/flowchart_edit.rs`.
 
 ## WYSIWY-19 Refused edits
@@ -272,7 +280,7 @@ bar, the status bar shows `Can't ACTION: REASON` until the document changes. The
 - Move To, or a drag onto a subgraph: it would move other nodes too. A node already in the
   target is not refused.
 
-Tests: `crates/sirene-gui/tests/refusals.rs`.
+Tests: `crates/sirene-gui/src/window_tests/refusals.rs`.
 
 ## WYSIWY-20 Markdown files
 
@@ -297,7 +305,7 @@ the whole file, and disk changes and Reload work on the whole file, keeping the 
   language; a Save As that fails leaves the document on its old file, still edited.
 - Export suggests `STEM-N.png` or `.svg`, as `sirene png FILE.md` names block N.
 
-Tests: `crates/sirene-gui/tests/markdown.rs`.
+Tests: `crates/sirene-gui/src/window_tests/markdown.rs`.
 
 ## WYSIWY-21 Sequence diagrams
 
@@ -326,7 +334,7 @@ messages, as lowering counts them).
   right-click menu holds Add Participant, Rename, Arrow, Move Earlier, Move Later, Delete,
   Select All, and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/sequence/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/sequence/edit.rs`.
 
 ## WYSIWY-22 State diagrams
 
@@ -336,12 +344,17 @@ has the id `CONTAINER:[*]start` or `CONTAINER:[*]end`, with an empty container a
 
 - Double-click or Rename edits a state's label (the quoted label of `state "..." as ID`, or the
   text of its first description, with later descriptions removed; or a new `ID : TEXT` at the
-  end; a label equal to the id, or empty, drops them) or a transition's label. `#` and `"` are
-  written as entity codes, and line breaks as `<br>`. Start and end states have no label.
+  end, or `state ID : TEXT` for an id that is a statement keyword such as `note`; a label equal
+  to the id, or empty, drops them) or a transition's label. `#`, `"`, `&`, `<`, and the `\` of
+  `\n` are written as entity codes, and line breaks as `<br>`, so the label reads back as typed.
+  A label added after a transition goes before a trailing `%%` comment, which moves to its own
+  line. Start and end states have no label.
 - Dragging from a state to another adds a transition `FROM --> TO` at the end, selected with its
   label open; one at a composite's start or end state goes inside the composite. A transition
   into a start state, out of an end state, between different composites' start and end states,
-  or at a concurrent region's start or end is refused. Dragging to empty space adds a state too.
+  at a concurrent region's start or end, or out of a state whose id is a statement keyword
+  (`direction`, `classDef`, `class`, `style`, `accTitle`, `accDescr`, `click`, `note`, `state`)
+  is refused. Dragging to empty space adds a state too.
   Add Node, or a double-click on empty space, adds a state `S1`, `S2`, ... labeled `New state`,
   with a transition to it from the one selected state.
 - Dragging a state to empty space in another composite state moves it in: the one-line
@@ -357,7 +370,7 @@ has the id `CONTAINER:[*]start` or `CONTAINER:[*]end`, with an empty container a
   the reason `state diagrams take only adding, renaming, connecting, and deleting states and
   transitions`. The right-click menu holds Add State, Rename, Delete, Select All, and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/state/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/state/edit.rs`.
 
 ## WYSIWY-23 Class diagrams
 
@@ -368,10 +381,13 @@ an id starting `note:`.
 - Double-click or Rename edits a class's label (the `["..."]` of its first declaration, with
   later ones removed; a bare declaration gains `class`, and a class with none gets a new
   `class ID["..."]` at the end; a label equal to the id, or empty, drops them), a lone note's
-  text, or a relation's label. The field leaves out the class's annotation. `#` and `"` are
-  written as entity codes, and line breaks as `<br>`.
+  text, or a relation's label. The field leaves out the class's annotation. `#`, `"`, `&`, and
+  `<` (and in a note the `\` of `\n`) are written as entity codes, and line breaks as `<br>`, so
+  the label reads back as typed. A label added after a relation goes before a trailing `%%`
+  comment, which moves to its own line.
 - Dragging from a class to another adds an association `FROM --> TO` at the end, selected with
-  its label open; one at a note is refused. An id that is not plain is written in backticks.
+  its label open; one at a note is refused. An id that is not plain, or that is a statement
+  keyword (`note`, `class`, `namespace`, `style`, ...), is written in backticks.
   Dragging to empty space adds a class too. Add Node, or a double-click on empty space, adds a
   class `C1`, `C2`, ... labeled `New class`, with a relation to it from the one selected class.
 - The right-click menu on relations holds Kind (Association, Inheritance, Composition,
@@ -389,11 +405,11 @@ an id starting `note:`.
   their ids are dropped from `style` and `cssClass` lists).
 - Each is one undoable drawing change (WYSIWY-13). The flowchart-only edits stay refused, with
   the reason `class diagrams take only adding, renaming, connecting, and deleting classes and
-  relations, and setting relation kinds`. The right-click menu holds Add Class, Rename, Kind (on
+  relations, setting relation kinds, and adding and removing members`. The right-click menu holds Add Class, Rename, Kind (on
   relations), Add Attribute, Add Method, and Remove Member (on one class), Delete, Select All,
   and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/context_menu.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/context_menu.rs`,
 `crates/sirene-core/src/class/edit.rs`.
 
 ## WYSIWY-24 ER diagrams
@@ -405,11 +421,13 @@ without quotes.
 - Double-click or Rename edits an entity's alias (every `[...]` it has is set to `["..."]`, or
   its first mention gains one; a label equal to the name, or empty, drops them) or a
   relationship's label, written quoted. An alias is shown as written, so it goes on one line
-  with `"` as `'`; a relationship label writes `#` and `"` as entity codes.
+  with `"` as `'`; a relationship label writes `#`, `"`, `&`, and `<` as entity codes, so it
+  reads back as typed.
 - Dragging from an entity to another adds `FROM ||--o{ TO : ""` at the end, selected with its
-  label open. A name that is not plain is quoted. Dragging to empty space adds an entity too.
-  Add Node, or a double-click on empty space, adds an entity `E1`, `E2`, ... with the alias
-  `New entity`, with a relationship to it from the one selected entity.
+  label open. A name that is not plain, or that is a statement keyword (`direction`,
+  `classDef`, `class`, `style`, `accTitle`, `accDescr`), is quoted. Dragging to empty space
+  adds an entity too. Add Node, or a double-click on empty space, adds an entity `E1`, `E2`,
+  ... with the alias `New entity`, with a relationship to it from the one selected entity.
 - The right-click menu on relationships holds Start and End (Exactly One, Zero or One, One or
   More, Zero or More) and Identifying (a solid line; unchecked, a dotted one). Each rewrites the
   relationship as symbols, so `one to many` becomes `||--o{`.
@@ -419,7 +437,7 @@ without quotes.
   the reason `ER diagrams take only adding, renaming, connecting, and deleting entities and
   relationships, and setting cardinalities`.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/context_menu.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/context_menu.rs`,
 `crates/sirene-core/src/er/edit.rs`.
 
 ## WYSIWY-25 Requirement diagrams
@@ -443,7 +461,7 @@ A node's id is its name, without quotes.
   the reason `requirement diagrams take only adding, renaming, connecting, and deleting
   requirements and relationships, and setting relationship types`.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/context_menu.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/context_menu.rs`,
 `crates/sirene-core/src/requirement/edit.rs`.
 
 ## WYSIWY-26 Mindmaps
@@ -467,7 +485,7 @@ Edges are not selectable.
   `mindmaps take only adding, renaming, and deleting nodes`. The right-click menu holds Add Node
   (Add Child Node with one node selected), Rename, Delete, Select All, and Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/mindmap/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/mindmap/edit.rs`.
 
 ## WYSIWY-27 Timelines
 
@@ -489,7 +507,7 @@ as edges by their place among every period's events, in order.
   menu holds Add Period (Add Event with one period selected), Rename, Delete, Select All, and
   Fit Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/timeline/edit.rs`.
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/timeline/edit.rs`.
 
 ## WYSIWY-28 Lists of items
 
@@ -533,7 +551,7 @@ For every list:
   holds Add Slice (Add Slice After with one item selected), Rename, Delete, Select All, and Fit
   Window.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-core/src/pie/edit.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-core/src/pie/edit.rs`,
 `crates/sirene-core/src/quadrant/edit.rs`, `crates/sirene-core/src/journey/edit.rs`,
 `crates/sirene-core/src/gantt/edit.rs`, `crates/sirene-core/src/kanban/edit.rs`,
 `crates/sirene-core/src/packet/edit.rs`.
@@ -548,7 +566,8 @@ back.
 - Double-click or Rename on a node sets its `label`: the last `label` among its node
   statements is rewritten, else one is added to its last node statement, else `ID [label=...]`
   is added at the end of the graph. Labels are quoted, with `\` and `"` escaped and a line
-  break written `\n`.
+  break written `\n`. In a record only the first field is rewritten, and a node drawn from an
+  HTML table is refused.
 - Double-click or Rename on an edge sets the `label` of its statement; an edge whose statement
   makes several edges (`a -> b -> c`, `a -> {b c}`) is refused.
 - Dragging from a node to another adds `FROM -> TO` (`--` in a `graph`) at the end of the
@@ -561,7 +580,7 @@ back.
 - Each is one undoable drawing change (WYSIWY-13). The flowchart-only edits stay refused, with
   the reason `DOT graphs take only adding, renaming, connecting, and deleting nodes and edges`.
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/refusals.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/refusals.rs`,
 `crates/sirene-core/src/dot/edit.rs`.
 
 ## WYSIWY-30 PlantUML use case, component, and deployment diagrams
@@ -587,5 +606,5 @@ a sequence diagram).
   the reason `PlantUML diagrams take only adding, renaming, connecting, and deleting elements and
   links`. The other PlantUML kinds stay read-only (LANGS-5).
 
-Tests: `crates/sirene-gui/tests/drawing.rs`, `crates/sirene-gui/tests/refusals.rs`,
+Tests: `crates/sirene-gui/src/window_tests/drawing.rs`, `crates/sirene-gui/src/window_tests/refusals.rs`,
 `crates/sirene-core/src/plantuml/edit.rs`.

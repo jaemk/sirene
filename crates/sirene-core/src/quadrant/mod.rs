@@ -12,6 +12,9 @@ use crate::diagnostic::Diagnostic;
 use crate::scene::Color;
 use crate::syntax::SyntaxNode;
 
+/// What `x-axis Low -->`, with no high label, appends to the low label, as Mermaid does.
+pub(crate) const LOW_ARROW: &str = " ⟶";
+
 /// The labels at an axis's ends.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Axis {

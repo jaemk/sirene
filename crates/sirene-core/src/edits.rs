@@ -82,14 +82,61 @@ pub(crate) fn normalize(text: &str) -> String {
         .join("\n")
 }
 
-/// Label source for `text`: lines joined with `<br>`, `#` as an entity code.
+/// Label source for `text`: lines joined with `<br>`, and `#`, `&`, and `<` as entity codes, so
+/// no entity or HTML tag is read in it.
 pub(crate) fn label_source(text: &str) -> String {
-    normalize(text).replace('#', "#35;").replace('\n', "<br>")
+    let text = normalize(text);
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '#' => out.push_str("#35;"),
+            '&' => out.push_str("#amp;"),
+            '<' => out.push_str("#lt;"),
+            '\n' => out.push_str("<br>"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// [`label_source`] for a label that reads `\n` as a line break (state labels, class notes):
+/// such a `\` as an entity code too.
+pub(crate) fn break_label_source(text: &str) -> String {
+    label_source(text).replace("\\n", "#92;n")
+}
+
+/// `source` (label source) in quotes, with `"` as an entity code.
+pub(crate) fn quote(source: &str) -> String {
+    format!("\"{}\"", source.replace('"', "#quot;"))
 }
 
 /// A quoted label for `text`, with `"` as an entity code.
 pub(crate) fn quoted(text: &str) -> String {
-    format!("\"{}\"", label_source(text).replace('"', "#quot;"))
+    quote(&label_source(text))
+}
+
+/// Inserts `text` after the last token of `stmt` that is not trivia. A `%%` comment after it
+/// would read as part of `text`, so the comment moves to its own line after the statement.
+pub(crate) fn insert_at_end(src: &str, stmt: &SyntaxNode, text: &str) -> Option<TextEdit> {
+    let tokens: Vec<SyntaxToken> = stmt
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .collect();
+    let last = tokens.iter().rfind(|t| !t.kind().is_trivia())?;
+    let end = usize::from(last.text_range().end());
+    let comment = tokens
+        .iter()
+        .find(|t| t.kind() == SyntaxKind::COMMENT && usize::from(t.text_range().start()) >= end);
+    Some(match comment {
+        Some(c) => TextEdit {
+            range: end..usize::from(c.text_range().end()),
+            text: format!("{text}{}{}{}", newline(src), indent(src, end), c.text()),
+        },
+        None => TextEdit {
+            range: end..end,
+            text: text.to_owned(),
+        },
+    })
 }
 
 /// Applies `edits`, which must not overlap (a later overlapping one is dropped), and returns the
@@ -139,6 +186,26 @@ pub(crate) fn fresh_id<'a>(prefix: &str, used: impl IntoIterator<Item = &'a str>
         .unwrap_or_default()
 }
 
+/// Labels with text that HTML, entity, comment, or statement syntax would read, for tests that
+/// each written label reads back as typed.
+#[cfg(test)]
+pub(crate) const HOSTILE_LABELS: &[&str] = &[
+    "C:\\new <u>x</u> &amp; y",
+    "<b>bold</b> and <i>it</i>",
+    "a #35; b #quot; c",
+    "&#60; &lt; &#x3C;",
+    "say \"hi\"",
+    "50% %% not a comment",
+    "%%{init: {}}%%",
+    "x; y",
+    "a: b",
+    "a --> b",
+    "{ } [ ] ( )",
+    "**md** `tick`",
+    "line one\nline <br> two",
+    "back\\slash \\\\n",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +228,8 @@ mod tests {
     fn labels() {
         assert_eq!(normalize("  a \n\t b\u{7} "), "a\nb");
         assert_eq!(quoted("a \"b\"\n#1"), "\"a #quot;b#quot;<br>#35;1\"");
+        assert_eq!(label_source("<b>&amp;</b>"), "#lt;b>#amp;amp;#lt;/b>");
+        assert_eq!(break_label_source("C:\\new\\x"), "C:#92;new\\x");
         assert_eq!(newline("a\r\nb"), "\r\n");
     }
 

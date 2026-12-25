@@ -1,0 +1,9 @@
+classDiagram
+  class Shape {
+    <<interface>>
+    +area() double
+  }
+  class Circle {
+    +double r
+  }
+  Shape <|.. Circle

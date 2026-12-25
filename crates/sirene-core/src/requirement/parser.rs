@@ -14,7 +14,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "requirementDiagram", word_len);
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -149,19 +149,19 @@ impl Parser<'_> {
             self.finish();
             return;
         }
-        self.token(L_BRACE, 1);
         self.fields();
         self.finish();
     }
 
     /// `key: value` lines up to the closing `}`.
     fn fields(&mut self) {
+        let open = self.pos;
+        self.token(L_BRACE, 1);
         loop {
             self.trivia();
             let r = self.rest();
             if r.is_empty() {
-                let at = self.pos;
-                self.error(at, at, "unclosed block: expected `}`");
+                self.unclosed(open..open + 1, "unclosed block: expected `}`");
                 return;
             }
             if r.starts_with('}') {
@@ -180,7 +180,11 @@ impl Parser<'_> {
             if self.rest().starts_with(':') {
                 self.token(COLON, 1);
                 self.ws();
-                match self.string_len() {
+                let closed = |s: &str| {
+                    let s = s.trim_start_matches([' ', '\t']);
+                    crate::lines::is_stmt_end(s) || s.starts_with('}')
+                };
+                match self.long_string_len(closed) {
                     Some(n) => self.token(STRING, n),
                     None => {
                         let line = &self.rest()[..crate::lines::line_len(self.rest())];

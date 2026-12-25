@@ -601,7 +601,9 @@ impl<'a> Parser<'a> {
     fn boundary(&mut self) {
         self.start(SUBGRAPH);
         self.start(SUBGRAPH_HEADER);
+        let open = self.pos;
         self.token(USECASE_KW, "systemBoundary".len());
+        let opener = open..self.pos;
         self.ws();
         self.start(NODE);
         if self.name(true) {
@@ -615,8 +617,7 @@ impl<'a> Parser<'a> {
         loop {
             self.trivia();
             if self.at_eof() {
-                let at = self.pos;
-                self.error(at, at, "unclosed `systemBoundary`: expected `end`");
+                self.unclosed(opener, "unclosed `systemBoundary`: expected `end`");
                 break;
             }
             let r = self.rest();

@@ -10,11 +10,10 @@ expression: "swimlane-beta TB\n  subgraph applicant [Applicant]\n    apply[Submi
 │ │ Submit application │ │                                             │
 │ └───────────────┬────┘ │                                             │
 │       ▲         │      │                                             │
-│       │         └──────┼────────────┐                                │
-│       │                │            │                                │
-│       │                │  Application received                       │
-│       │                │            │                                │
-│       │                │            └─┐                              │
+│       │         └──────┼──────────────┐                              │
+│       │                │              │                              │
+│       │                │    Application received                     │
+│       │                │              │                              │
 │       └────────────────┼──────────────┼──────────────────────┐       │
 │                        │              │                      │       │
 │                        │ ┌────────────┼─── Checks ─┐         │       │
@@ -25,10 +24,10 @@ expression: "swimlane-beta TB\n  subgraph applicant [Applicant]\n    apply[Submi
 │                        │ │            │            │         │       │
 │                        │ └────────────┼────────────┘         │       │
 │                        │              │                      │       │
-│                        │              └──┐              ┌────┘       │
-│                        │                 │              │            │
-│                        │                 │              │            │
-│                        │                 └───┐     ┌────┘            │
+│                        │              └──────┐               │       │
+│                        │                     │               │       │
+│                        │                     │               │       │
+│                        │                     │     ┌─────────┘       │
 │                        │                     ▼     │                 │
 │                        │                  ╱────────┴──╲              │
 │                        │                  │ Approved? │              │

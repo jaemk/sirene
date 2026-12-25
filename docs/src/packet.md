@@ -13,7 +13,8 @@ title UDP Packet
 64-95: "Data (variable length)"
 ```
 
-In the editor a packet diagram is read-only on the drawing side.
+In the editor the drawing side takes only adding, renaming, and deleting fields. A new field
+takes 8 bits, and fields written with bit numbers after an added or deleted one are renumbered.
 
 ## What is read
 

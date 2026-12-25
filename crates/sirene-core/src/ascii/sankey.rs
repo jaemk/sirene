@@ -1,7 +1,7 @@
 //! Sankey diagrams as text (MSANKEY-4): each node in column order with its value, and under it
 //! a branch per outgoing link with a bar for its share of the largest link.
 
-use super::{Charset, Options, width};
+use super::{Charset, Options, padding, width};
 use crate::sankey::Sankey;
 
 /// Cells across a bar.
@@ -15,7 +15,7 @@ pub(super) fn bar(share: f64, charset: Charset) -> String {
     let cells = share.clamp(0.0, 1.0) * FIELD as f64;
     let mut out = String::new();
     match charset {
-        Charset::Unicode => {
+        Charset::Unicode | Charset::UnicodeMath => {
             let eighths = ((cells * 8.0).round() as usize).max(usize::from(share > 0.0));
             out.extend(std::iter::repeat_n('█', eighths / 8));
             if let Some(&e) = EIGHTHS.get((eighths % 8).wrapping_sub(1)) {
@@ -31,14 +31,14 @@ pub(super) fn bar(share: f64, charset: Charset) -> String {
 }
 
 fn pad(s: &str, w: i32) -> String {
-    format!("{s}{}", " ".repeat((w - width(s)).max(0) as usize))
+    format!("{s}{}", padding(width(s), w))
 }
 
 /// Renders `sankey` as text (MSANKEY-4).
 pub fn render(sankey: &Sankey, options: &Options) -> String {
     let layout = sankey.layout();
     let (tee, elbow) = match options.charset {
-        Charset::Unicode => ("├─ ", "└─ "),
+        Charset::Unicode | Charset::UnicodeMath => ("├─ ", "└─ "),
         Charset::Ascii => ("+- ", "`- "),
     };
     let max = sankey.links.iter().map(|l| l.value).fold(0.0, f64::max);
@@ -81,7 +81,7 @@ pub fn render(sankey: &Sankey, options: &Options) -> String {
                 let row = format!(
                     "{branch}{}  {}{value}  {}",
                     pad(&sankey.nodes[l.target], target_w),
-                    " ".repeat((value_w - width(&value)).max(0) as usize),
+                    padding(width(&value), value_w),
                     bar(share, options.charset)
                 );
                 rows.push(row.trim_end().to_owned());
@@ -145,5 +145,31 @@ mod tests {
                 "#".repeat(FIELD)
             )
         );
+    }
+
+    /// One long node name does not pad every other branch to its width.
+    #[test]
+    fn padding_is_bounded() {
+        let mut nodes = vec!["a".to_owned(), "x".repeat(10_000)];
+        let mut links = vec![Link {
+            source: 0,
+            target: 1,
+            value: 1.0,
+        }];
+        for i in 0..100 {
+            nodes.push(format!("n{i}"));
+            links.push(Link {
+                source: 0,
+                target: i + 2,
+                value: 1.0,
+            });
+        }
+        let s = Sankey {
+            nodes,
+            links,
+            ..Sankey::default()
+        };
+        let out = render(&s, &Options::ASCII);
+        assert!(out.len() < 2 * 10_000 + 202 * 400, "{}", out.len());
     }
 }

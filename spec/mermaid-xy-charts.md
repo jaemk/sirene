@@ -8,11 +8,13 @@ and the corpus under `crates/sirene-core/tests/fixtures/xychart/` (LANGS-6).
 ## MXY-1 Syntax
 
 - Header: `xychart-beta` or `xychart`, optionally followed by `horizontal` or `vertical`.
+- Statement keywords and the orientation are read in any case, as in Mermaid; the header is not.
 - `title "TEXT"` or `title TEXT`, the text stopping at `#` or `;`.
 - `x-axis [TITLE] [a, "b c", d]` (categories) or `x-axis [TITLE] MIN --> MAX` (numeric).
 - `y-axis [TITLE] [MIN --> MAX]`.
 - `line [NAME] [v, v "label", ...]` and `bar [NAME] [v, ...]`.
-- A title or name is a `"string"` or one unquoted word. A number has an optional sign and may
+- A title or name is a `"string"` or unquoted words, which keep their spaces (Mermaid joins
+  them). They stop at `[`, `,`, `]`, a quote, `#`, `;`, or a range. A number has an optional sign and may
   start with its fraction (`+1.3`, `.98`, `-3.4`).
 - Comments, directives, frontmatter `title`, `accTitle`, `accDescr`.
 
@@ -34,7 +36,8 @@ position's value, the values spread evenly from `min` to `max`; each series is d
 the whole range by its own length, as in Mermaid. `y_bounds` is the y range, else the least and
 greatest values drawn (none past the last category), widened by 1 each way when they are equal (or by a representable relative amount for very large values). A range written
 high to low is a warning and turned around; categories on the y-axis are an error; a series with
-more values than categories is a warning, and the extra values are not drawn. `xychart::ticks`
+more values than categories is a warning, and the extra values are not drawn; drawn values
+outside a `y-axis` range are a warning, and are drawn at its ends. `xychart::ticks`
 picks round tick values as d3 does, with a bounded number of ticks and finite fallbacks for extreme ranges. Tests: `series`, `errors`, and the module's unit tests.
 
 ## MXY-3 Drawing

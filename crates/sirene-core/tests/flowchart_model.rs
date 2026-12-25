@@ -12,10 +12,7 @@ use sirene_core::flowchart::{
 /// Markdown labels split into styled spans; plain labels are one span per line.
 #[test]
 fn label_spans() {
-    let md = |t: &str| Label {
-        text: t.into(),
-        markdown: true,
-    };
+    let md = |t: &str| Label::markdown(t);
     let show = |l: &Label| -> Vec<String> {
         l.spans()
             .iter()
@@ -138,12 +135,16 @@ fn other_diagram_types_are_one_error() {
         assert!(lowered.flowchart.nodes.is_empty(), "{kind}");
         assert!(lowered.diagnostics[0].message.contains(kind), "{kind}");
     }
-    // Words that only start like one, and unknown headers, keep the usual error.
-    for src in ["pies\nA\n", "Sequencediagram\n"] {
-        assert_eq!(
-            messages(src)[0].1,
-            "expected `flowchart` or `graph` header",
-            "{src}"
+    // Words that only start like one are not one.
+    for (src, header) in [
+        ("pies\nA\n", "pie"),
+        ("Sequencediagram\n", "sequenceDiagram"),
+    ] {
+        let message = &messages(src)[0].1;
+        assert!(message.starts_with("unknown diagram type"), "{message}");
+        assert!(
+            message.ends_with(&format!("did you mean `{header}`?")),
+            "{message}"
         );
     }
 }
@@ -235,13 +236,7 @@ e[]
 ",
     );
     assert_eq!(c.node("a").unwrap().label, plain("quoted \"x\""));
-    assert_eq!(
-        c.node("b").unwrap().label,
-        Label {
-            text: "**md**".into(),
-            markdown: true
-        }
-    );
+    assert_eq!(c.node("b").unwrap().label, Label::markdown("**md**"));
     assert_eq!(c.node("c").unwrap().label, plain("line one\nline two"));
     assert_eq!(c.node("d").unwrap().label, plain("I \u{2665} you"));
     assert_eq!(c.node("e").unwrap().label, plain(""));
@@ -293,13 +288,7 @@ D@{
     );
     let a = c.node("A").unwrap();
     assert_eq!(a.shape, Shape::Cylinder);
-    assert_eq!(
-        a.label,
-        Label {
-            text: "Store".into(),
-            markdown: true
-        }
-    );
+    assert_eq!(a.label, Label::markdown("Store"));
     assert_eq!(
         a.metadata,
         [
@@ -339,7 +328,7 @@ fn bad_metadata() {
     assert_eq!(
         msgs,
         [
-            "unknown shape `Rect`",
+            "unknown shape `Rect`; did you mean `rect`?",
             "expected `key: value` in metadata, found `junk`",
             "unknown shape `nope`"
         ]

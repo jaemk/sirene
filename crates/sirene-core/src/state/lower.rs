@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::shown;
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::text;
 use crate::flowchart::{
-    Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke, Style,
-    Subgraph,
+    Arrow, ClassDef, Click, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Shape, Stroke,
+    Style, Subgraph,
 };
+use crate::flowchart::{formula, text};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -78,6 +79,8 @@ struct Lowerer {
     described: HashSet<String>,
     /// `class`, `style`, and `:::` statements, applied once every state exists.
     styling: Vec<(String, Styling, TextRange)>,
+    /// The text after each `click`, applied once every state exists.
+    clicks: Vec<(String, TextRange)>,
     /// The source range of each edge, for the region check.
     edge_ranges: Vec<TextRange>,
     /// The index in `chart.classes` of each `classDef` name.
@@ -92,6 +95,12 @@ enum Styling {
 impl Lowerer {
     fn warning(&mut self, range: TextRange, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic::warning(range, message));
+    }
+
+    /// Reports each formula of `label`, read from `tok`, that does not typeset (LEMB-5).
+    fn check(&mut self, tok: &SyntaxToken, label: &Label) {
+        self.diagnostics
+            .extend(formula::check_label(Some(tok), label, tok.text_range()));
     }
 
     fn push_subgraph(&mut self, s: Subgraph) {
@@ -128,6 +137,7 @@ impl Lowerer {
             label,
             shape,
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,
@@ -225,19 +235,23 @@ impl Lowerer {
                 STYLE_STMT => self.style(stmt),
                 ACC_TITLE_STMT => self.chart.acc_title = text_of(stmt, ACC_TEXT),
                 ACC_DESCR_STMT => self.chart.acc_descr = text_of(stmt, ACC_TEXT),
-                CLICK_STMT => self.warning(
-                    stmt.text_range(),
-                    "`click` is not supported in state diagrams; ignoring it",
-                ),
+                CLICK_STMT => {
+                    let text = text_of(stmt, TEXT).unwrap_or_default();
+                    self.clicks.push((text, stmt.text_range()));
+                }
                 _ => {}
             }
         }
         direction
     }
 
-    /// Starts region `k` of `container`, opened at `range`, and returns its id.
+    /// Starts region `k` of `container`, opened at `range`, and returns its id. A composite
+    /// state declared again adds to the regions it already has.
     fn open_region(&mut self, container: &str, k: usize, range: TextRange) -> String {
         let id = format!("{container}:{k}");
+        if self.subgraph_index.contains_key(&id) {
+            return id;
+        }
         self.push_subgraph(Subgraph {
             id: id.clone(),
             title: Label::default(),
@@ -265,9 +279,12 @@ impl Lowerer {
         ) else {
             return;
         };
-        let label = text_of(stmt, TEXT)
-            .filter(|t| !t.is_empty())
-            .map(|t| label(&t));
+        let label = token(stmt, TEXT).and_then(|tok| {
+            let text = tok.text().trim();
+            let label = (!text.is_empty()).then(|| label(text))?;
+            self.check(&tok, &label);
+            Some(label)
+        });
         self.edge_ranges.push(stmt.text_range());
         self.chart.edges.push(Edge {
             id: None,
@@ -333,10 +350,12 @@ impl Lowerer {
             node.label = Label::default();
         }
         if let Some(s) = token(stmt, STRING) {
-            self.chart.nodes[i].label = label(text::unquote(s.text()));
+            let l = label(text::unquote(s.text()));
+            self.check(&s, &l);
+            self.chart.nodes[i].label = l;
             self.described.insert(id.clone());
         }
-        if let Some(t) = text_of(stmt, TEXT) {
+        if let Some(t) = token(stmt, TEXT) {
             self.describe(&id, &t);
         }
     }
@@ -362,13 +381,25 @@ impl Lowerer {
         let Some(id) = self.reference(&r, scope, false) else {
             return;
         };
-        let t = text_of(stmt, TEXT).unwrap_or_default();
-        self.describe(&id, &t);
+        match token(stmt, TEXT) {
+            Some(t) => self.describe(&id, &t),
+            None => self.describe_text(&id, ""),
+        }
     }
 
-    /// Sets the description of `id`, or adds a line to it.
-    fn describe(&mut self, id: &str, t: &str) {
-        let new = label(t);
+    /// Sets the description of `id` from the text token `t`, or adds a line to it.
+    fn describe(&mut self, id: &str, t: &SyntaxToken) {
+        let new = label(t.text());
+        self.check(t, &new);
+        self.describe_label(id, new);
+    }
+
+    fn describe_text(&mut self, id: &str, t: &str) {
+        self.describe_label(id, label(t));
+    }
+
+    /// Sets the description of `id` to `new`, or adds its lines to it.
+    fn describe_label(&mut self, id: &str, new: Label) {
         let first = self.described.insert(id.to_owned());
         let target = match self.node_index.get(id) {
             Some(&i) => &mut self.chart.nodes[i].label,
@@ -396,8 +427,14 @@ impl Lowerer {
                 format!("composite state `{id}` is already defined; adding to it"),
             );
         } else {
-            let title = token(stmt, STRING)
-                .map_or_else(|| Label::plain(&id), |s| label(text::unquote(s.text())));
+            let title = token(stmt, STRING).map_or_else(
+                || Label::plain(&id),
+                |s| {
+                    let l = label(text::unquote(s.text()));
+                    self.check(&s, &l);
+                    l
+                },
+            );
             if token(stmt, STRING).is_some() {
                 self.described.insert(id.clone());
             }
@@ -452,6 +489,10 @@ impl Lowerer {
                     .collect()
             })
             .unwrap_or_default();
+        let note = text::label(&body.join("\n"), false);
+        if let Some(t) = token(stmt, TEXT) {
+            self.check(&t, &note);
+        }
         self.chart.notes.push(Note {
             target,
             side: if side == "left" {
@@ -459,7 +500,8 @@ impl Lowerer {
             } else {
                 NoteSide::After
             },
-            label: text::label(&body.join("\n"), false),
+            label: note,
+            styles: Vec::new(),
             range: stmt.text_range(),
         });
     }
@@ -497,15 +539,18 @@ impl Lowerer {
     }
 
     fn class(&mut self, stmt: &SyntaxNode) {
-        let (Some(ids), Some(class)) = (child(stmt, ID_LIST), token(stmt, IDENT)) else {
+        let Some(ids) = child(stmt, ID_LIST) else {
             return;
         };
+        let classes: Vec<SyntaxToken> = tokens(stmt).filter(|t| t.kind() == IDENT).collect();
         for t in tokens(&ids).filter(|t| t.kind() == IDENT) {
-            self.styling.push((
-                t.text().to_owned(),
-                Styling::Class(class.text().to_owned()),
-                t.text_range(),
-            ));
+            for class in &classes {
+                self.styling.push((
+                    t.text().to_owned(),
+                    Styling::Class(class.text().to_owned()),
+                    t.text_range(),
+                ));
+            }
         }
     }
 
@@ -538,7 +583,39 @@ impl Lowerer {
         out
     }
 
+    /// `click s "url" "tooltip"` or `click s href "url"` (MSTATE-5).
+    fn click(&mut self, text: &str, range: TextRange) {
+        let Some((id, click, tooltip)) = text::click("click", text) else {
+            self.warning(
+                range,
+                "expected a state and a link after `click`; ignoring it",
+            );
+            return;
+        };
+        let message = if matches!(click, Click::Callback { .. }) {
+            Some("callbacks are not supported in state diagrams; ignoring it".to_owned())
+        } else if let Some(&i) = self.node_index.get(&id) {
+            let problem = click.problem();
+            let node = &mut self.chart.nodes[i];
+            node.click = Some(click);
+            node.tooltip = tooltip;
+            problem
+        } else if self.subgraph_index.contains_key(&id) {
+            Some(format!(
+                "`{id}` is a composite state, which takes no link; ignoring it"
+            ))
+        } else {
+            Some(format!("`click` refers to unknown state `{id}`"))
+        };
+        if let Some(message) = message {
+            self.warning(range, message);
+        }
+    }
+
     fn finish(mut self) -> (Flowchart, Vec<Diagnostic>) {
+        for (text, range) in std::mem::take(&mut self.clicks) {
+            self.click(&text, range);
+        }
         for (id, styling, range) in std::mem::take(&mut self.styling) {
             let (classes, styles) = if let Some(&i) = self.node_index.get(&id) {
                 let n = &mut self.chart.nodes[i];
@@ -572,7 +649,8 @@ impl Lowerer {
                     *range,
                     format!(
                         "transitions between concurrent regions are not supported; ignoring `{} --> {}`",
-                        e.from, e.to
+                        shown(&e.from),
+                        shown(&e.to)
                     ),
                 ));
             } else if nested {
@@ -580,7 +658,8 @@ impl Lowerer {
                     *range,
                     format!(
                         "transitions between a composite state and a state inside it are not supported; ignoring `{} --> {}`",
-                        e.from, e.to
+                        shown(&e.from),
+                        shown(&e.to)
                     ),
                 ));
             }
@@ -593,5 +672,28 @@ impl Lowerer {
         }
         self.chart.subgraphs = self.subgraphs;
         (self.chart, self.diagnostics)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn composite_declared_twice_keeps_its_regions() {
+        let src = "stateDiagram-v2\n  state A {\n    a --> b\n    --\n    c --> d\n  }\n  state A {\n    e --> f\n    --\n    g --> h\n  }\n";
+        let lowered = crate::state::parse(src).lower();
+        let chart = lowered.flowchart;
+        let members = |id: &str| -> Vec<&str> {
+            let s = chart
+                .subgraphs
+                .iter()
+                .filter(|s| s.id == id)
+                .collect::<Vec<_>>();
+            assert_eq!(s.len(), 1, "one subgraph `{id}`");
+            s[0].members.iter().map(String::as_str).collect()
+        };
+        assert_eq!(members("A"), ["A:0", "A:1"]);
+        assert_eq!(members("A:0"), ["a", "b", "e", "f"]);
+        assert_eq!(members("A:1"), ["c", "d", "g", "h"]);
+        assert_eq!(chart.subgraphs.len(), 3);
     }
 }

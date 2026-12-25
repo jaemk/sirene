@@ -220,6 +220,7 @@ impl Draw {
 
     fn path(&mut self, segments: Vec<Segment>, fill: Option<Color>, stroke: Option<Stroke>) {
         self.push(Primitive::Path {
+            clip: None,
             segments,
             fill,
             stroke,
@@ -479,10 +480,5 @@ pub fn cynefin(chart: &Cynefin, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             bold,
         );
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: dr.out,
-    }
+    Scene::new(width, height, theme.background, dr.out)
 }

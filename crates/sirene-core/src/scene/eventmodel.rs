@@ -2,6 +2,7 @@
 //! along the timeline, each starting just before the previous one ends, and straight relation
 //! arrows between them.
 
+use super::packet::break_text;
 use super::shapes;
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
@@ -49,7 +50,8 @@ fn colors(kind: EntityType) -> (Color, Color) {
     (Color::rgb(fill), Color::rgb(stroke))
 }
 
-/// Words of `s` in lines no wider than `max`, never breaking a word; leading spaces are kept.
+/// Words of `s` in lines no wider than `max`, a word wider than that broken between
+/// characters; leading spaces are kept.
 fn wrap(metrics: &impl TextMetrics, s: &str, size: f32, style: TextStyle, max: f32) -> Vec<String> {
     let lead = &s[..s.len() - s.trim_start().len()];
     let mut lines: Vec<String> = Vec::new();
@@ -66,7 +68,31 @@ fn wrap(metrics: &impl TextMetrics, s: &str, size: f32, style: TextStyle, max: f
     if lines.is_empty() {
         lines.push(String::new());
     }
-    lines
+    (lines.into_iter())
+        .flat_map(|l| break_text(metrics, &l, size, style, max))
+        .collect()
+}
+
+/// A box's name and data lines cut to the tallest box: lines past it are left out, the last
+/// line kept saying how many.
+fn fit_text(mut name: Vec<String>, mut data: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let room = BOX_MAX_H - 2.0 * BOX_PAD;
+    let names = (room / NAME_LINE).floor() as usize;
+    if name.len() > names {
+        name.truncate(names.saturating_sub(1));
+        name.push("...".to_owned());
+        data.clear();
+    }
+    let rows = ((room - name.len() as f32 * NAME_LINE - BOX_PAD) / DATA_LINE).floor();
+    let rows = if rows > 0.0 { rows as usize } else { 0 };
+    if data.len() > rows {
+        let more = data.len() - rows.saturating_sub(1);
+        data.truncate(rows.saturating_sub(1));
+        if rows > 0 {
+            data.push(format!("+{more} more"));
+        }
+    }
+    (name, data)
 }
 
 /// A frame's box: its text, size, and place.
@@ -112,12 +138,12 @@ pub(crate) fn layout(chart: &EventModel, metrics: &impl TextMetrics) -> Layout {
     let mut lane_r: Vec<Option<f32>> = vec![None; chart.lanes.len()];
     let mut lane_h = vec![0.0f32; chart.lanes.len()];
     for (i, f) in chart.frames.iter().enumerate() {
-        let name = wrap(metrics, &f.name, NAME_FONT, BOLD, TEXT_MAX);
-        let data: Vec<String> = f
-            .data
-            .iter()
-            .flat_map(|l| wrap(metrics, l, DATA_FONT, regular, TEXT_MAX))
-            .collect();
+        let (name, data) = fit_text(
+            wrap(metrics, &f.name, NAME_FONT, BOLD, TEXT_MAX),
+            (f.data.iter())
+                .flat_map(|l| wrap(metrics, l, DATA_FONT, regular, TEXT_MAX))
+                .collect(),
+        );
         let mut tw = name
             .iter()
             .map(|l| metrics.styled_width(l, NAME_FONT, BOLD))
@@ -190,6 +216,7 @@ impl Draw {
 
     fn path(&mut self, segments: Vec<Segment>, fill: Option<Color>, stroke: Option<Stroke>) {
         self.push(Primitive::Path {
+            clip: None,
             segments,
             fill,
             stroke,
@@ -353,10 +380,59 @@ pub fn eventmodel(chart: &EventModel, metrics: &impl TextMetrics, theme: &Theme)
             BOLD,
         );
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: dr.out,
+    Scene::new(width, height, theme.background, dr.out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    #[test]
+    fn tall_and_wide_text_stays_in_its_box() {
+        let mut src = format!(
+            "eventmodeling\n  tf 01 ui {}\n  tf 02 cmd AddItem [[Big]]\n  tf 03 evt ItemAdded [[Big]]\n\ndata Big {{\n",
+            "W".repeat(200)
+        );
+        for i in 0..80 {
+            src.push_str(&format!("  field{i}: string\n"));
+        }
+        src.push_str("}\n");
+        let (chart, _) = crate::eventmodel::parse(&src).lower();
+        let l = layout(&chart, &Approx);
+        assert_eq!(l.boxes.len(), 3);
+        for b in &l.boxes {
+            let mut th = b.name.len() as f32 * NAME_LINE;
+            if !b.data.is_empty() {
+                th += BOX_PAD + b.data.len() as f32 * DATA_LINE;
+            }
+            assert!(th <= b.h - 2.0 * BOX_PAD, "{th} {}", b.h);
+            for n in &b.name {
+                assert!(Approx.styled_width(n, NAME_FONT, BOLD) <= b.w - 2.0 * BOX_PAD);
+            }
+            for d in &b.data {
+                assert!(Approx.width(d, DATA_FONT) <= b.w - 2.0 * BOX_PAD);
+            }
+        }
+        assert!(l.boxes[0].name.len() > 1);
+        let last = l.boxes[1].data.last().unwrap();
+        assert!(last.starts_with('+') && last.ends_with(" more"), "{last}");
+        assert!(l.boxes.iter().all(|b| b.y + b.h <= l.height));
+    }
+
+    #[test]
+    fn fit_text_keeps_room_for_a_count() {
+        let lines = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+        let (name, data) = fit_text(lines(100), lines(5));
+        assert_eq!(name.len(), 36);
+        assert_eq!(name.last().unwrap(), "...");
+        assert!(data.is_empty());
+        let (name, data) = fit_text(lines(1), lines(100));
+        assert_eq!(name.len(), 1);
+        assert!(20.0 + 10.0 + data.len() as f32 * DATA_LINE <= BOX_MAX_H - 2.0 * BOX_PAD);
+        assert_eq!(
+            data.last().unwrap(),
+            &format!("+{} more", 100 - data.len() + 1)
+        );
     }
 }

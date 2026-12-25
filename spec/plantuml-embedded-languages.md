@@ -8,7 +8,8 @@ PlantUML documents written in another language sirene reads (PUML-2): `@startdot
 
 The lines between `@startdot` or `@startebnf` and the `@end` line are the other language's
 source, at their places in the file, so diagnostics point into it. `'` starts no PlantUML
-comment in them.
+comment in them. The decorations are drawn around both (PCOM-1), but for the `title` of a DOT
+graph, which is its `label`. Settings are read in EBNF (PUML-4) and not in DOT.
 
 ## PEMB-2 DOT
 

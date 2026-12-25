@@ -9,7 +9,7 @@ use sirene_core::scene::{self, Approx, Primitive, Pt, Segment, Theme};
 /// Rendering never panics and ends every line with a newline (ASCIIR-1).
 pub fn check_render(c: &Flowchart) -> Result<(), TestCaseError> {
     for charset in [Charset::Unicode, Charset::Ascii] {
-        let out = ascii::render(c, &Options { charset }).unwrap();
+        let out = ascii::render(c, &Options::new(charset)).unwrap();
         prop_assert!(out.is_empty() || out.ends_with('\n'));
         prop_assert!(
             !out.lines().any(|l| l.ends_with(' ')),
@@ -43,6 +43,7 @@ pub fn check_scene(c: &Flowchart) -> Result<(), TestCaseError> {
                 }
             }
             Primitive::Text { center, .. } => prop_assert!(inside(center), "{:?}", center),
+            _ => {}
         }
     }
     Ok(())

@@ -2,15 +2,19 @@
 
 ```
 sirene [FILE...]              open each FILE in the editor, or a new document
-sirene ascii [FILE|-]         print a diagram, or a Markdown file's diagrams, as text
+sirene ascii [FILE|-]         print a diagram, or a Markdown file's diagrams, as ASCII text
+sirene text [FILE|-]          the same, with box-drawing characters
 sirene svg [FILE|DIR|-]       print or write SVG
 sirene png [FILE|DIR|-]       write PNG
 sirene check [FILE|DIR|-]...  print diagnostics only
+sirene lsp                    serve the Language Server Protocol to another editor
+sirene completions SHELL      print a shell completion script
 sirene update                 replace sirene with the latest release
 ```
 
-`svg`, `png`, `ascii`, and `check` never open a window, and work in a build without the GUI. With
-`-`, they read stdin; `svg`, `png`, and `ascii` also read stdin with no FILE.
+`svg`, `png`, `ascii`, `text`, `check`, `lsp`, and `completions` never open a window, and work in a build without the GUI.
+`svg`, `png`, `ascii`, `text`, and `check` read stdin with `-`; all but `check` also read it with
+no FILE.
 
 ## Languages
 
@@ -18,18 +22,26 @@ A diagram's language comes from its file extension (`.mmd` and `.mermaid` Mermai
 `.gv` [Graphviz DOT](dot.md), `.puml`, `.plantuml`, `.pu`, and `.iuml` [PlantUML](plantuml.md))
 or its Markdown block's name (`mermaid`, `dot`, `graphviz`, `plantuml`, `puml`). Stdin and other
 files are DOT when they start with a DOT graph header, PlantUML when they have an `@start` line,
-and Mermaid otherwise. `--lang mermaid|dot|plantuml`, before or after the command, reads every
-diagram as that language:
+and Mermaid otherwise. `--lang mermaid|dot|plantuml|latex|visio`, before or after the command, reads
+every diagram as that language (`graphviz`, `puml`, `tex`, and `vsdx` also work):
 
 ```
 printf 'digraph { a -> b }\n' | sirene ascii --lang dot
 ```
 
+A `.tex` or `.latex` file (or `--lang latex`, also spelled `tex`) is one formula; see
+[LaTeX formulas](#latex-formulas). Directories do not pick up `.tex` files.
+
+A `.vsdx` file (or `--lang visio`) is a [Visio drawing](visio.md): `svg` and `png` write each
+page, or one with `--page N`; `ascii` and `text` are refused. `--page` is for Visio drawings
+only; with a Markdown file it is a usage error.
+
 ## Opening files
 
 `sirene a.mmd b.mmd` opens a window for each file; `sirene` alone opens a new document with a
 starter flowchart. A FILE named like a command needs a path prefix (`sirene ./ascii`). A FILE that
-does not exist and looks like a mistyped command is refused:
+does not exist and looks like a mistyped command, or is a bare word before other files, is
+refused:
 
 ```
 $ sirene acsii
@@ -38,15 +50,23 @@ error: no file or command named 'acsii'; did you mean 'sirene ascii'? (to open a
 
 This exits with status 2, and no window opens.
 
-## `sirene ascii`
+## `sirene ascii` and `sirene text`
 
-Prints the diagram with box-drawing characters. `--charset ascii` uses only ASCII
-(`+`, `-`, `|`, `>`), and writes stereotypes as `<<interface>>` rather than `«interface»`. A
-Markdown file prints each diagram block, with a blank line between
-them.
+`ascii` prints the diagram with printable ASCII only (`+`, `-`, `|`, `>`), which lines up in any
+font. `text` prints it with box-drawing characters (`┌`, `─`, `►`), which most terminals draw
+well. They take the same options, and `--charset ascii|unicode|unicode-math` overrides the
+default of either, so `ascii --charset unicode` is `text`.
+
+| Charset | |
+|---|---|
+| `ascii` | printable ASCII only, including formulas (`\/` for a radical, `alpha`, `<=`); stereotypes are written `<<interface>>` rather than `«interface»` |
+| `unicode` | box-drawing characters; formulas keep to characters monospace fonts draw one cell wide |
+| `unicode-math` | as `unicode`, with the full math glyphs in formulas (radical sign, sum sign, superscript digits), which some fonts draw wider than a cell |
+
+A Markdown file prints each diagram block, with a blank line between them.
 
 ```
-$ printf 'flowchart TD\n  A --> B\n' | sirene ascii --charset ascii
+$ printf 'flowchart TD\n  A --> B\n' | sirene ascii
 +---+
 | A |
 +-+-+
@@ -55,13 +75,23 @@ $ printf 'flowchart TD\n  A --> B\n' | sirene ascii --charset ascii
 +---+
 | B |
 +---+
+
+$ printf 'flowchart TD\n  A --> B\n' | sirene text
+┌───┐
+│ A │
+└─┬─┘
+  │
+  ▼
+┌───┐
+│ B │
+└───┘
 ```
 
 `--width N` exits 1 with an error when a drawing is wider than N columns, still printing it,
 e.g. to keep drawings in a README within 80 columns:
 
 ```
-$ sirene ascii --width 80 README.md
+$ sirene text --width 80 README.md
 ```
 
 `--markdown` reads stdin, or a file of any name, as Markdown; `sirene check --markdown` does the
@@ -77,30 +107,51 @@ Prints a standalone SVG document. `--theme light|dark` picks the colors (default
 `-o, --output PATH` writes to PATH instead of stdout (`-o -` is stdout for a single diagram).
 Directory and Markdown inputs write one image per diagram and refuse `-o -` with exit status 2.
 
+`--font FAMILY|FILE` draws text in an installed font family or a `.ttf`, `.otf`, or `.ttc` file,
+and `--font-size PX` sets its size (default 14):
+
+```
+sirene svg --font "DejaVu Serif" --font-size 16 diagram.mmd
+```
+
+An SVG only names the family, so its viewer needs it installed.
+
 ## `sirene png`
 
 Writes a PNG, with text drawn in the embedded Noto Sans faces so images are the same on every
-machine.
+machine, or in the font `--font` names. Characters the embedded fonts lack (Chinese, Japanese,
+Korean, Hebrew, emoji, and others) are drawn in an installed font that has them; when none does,
+they are empty boxes and a warning names them. A minimal container image may need a font package,
+e.g. `fonts-noto-cjk`.
 
 | Option | Meaning |
 |---|---|
 | `-o, --output PATH` | where to write (`-` is stdout for a single diagram); default FILE with `.png`, or stdout when reading stdin |
 | `--theme light\|dark` | the colors (default `light`) |
+| `--font FAMILY\|FILE`, `--font-size PX` | the text font and size, as for `sirene svg` |
 | `--quality draft\|normal\|fine` | the detail (default `fine`); large drawings are shrunk to fit |
 | `--scale N` | pixels per diagram unit, instead of `--quality` |
 
 sirene refuses to write a PNG to a terminal, or to overwrite the input file. Directory and
-Markdown inputs refuse `-o -` with exit status 2.
+Markdown inputs refuse `-o -` with exit status 2. `--scale` takes a finite number above 0.
+
+`svg` and `png` refuse to replace a read-only output file, as a shell redirect would.
 
 ## Directories
 
 `sirene svg DIR` and `sirene png DIR` render every diagram file (by the extensions above, in any
-case) under DIR, skipping hidden entries and symlinked directories. Each output is written beside its diagram, or with
-`-o OUTDIR` at the same relative path under OUTDIR:
+case) under DIR, skipping hidden entries, `node_modules`, and symlinked directories. Each output
+is written beside its diagram, or with `-o OUTDIR` at the same relative path under OUTDIR:
 
 ```
 sirene png docs/                     # docs/a.mmd -> docs/a.png
 sirene svg docs/ -o site/diagrams/   # docs/x/b.mmd -> site/diagrams/x/b.svg
+```
+
+Markdown files under DIR are left alone: name each one to draw its diagrams, e.g:
+
+```
+find docs -name '*.md' -exec sirene svg {} \;
 ```
 
 One file's errors fail the run without stopping the others. When two diagrams would write the
@@ -143,16 +194,45 @@ flowchart LR
 
 Diagnostic positions are lines and columns in the Markdown file.
 
+Formulas are blocks too, in source order with the diagrams, so N counts them: a fenced block
+named `math`, `latex`, or `tex`, a `$$...$$` block, and an inline `$...$` (GitHub's rules: the
+opening `$` is not followed by a space, the closing one is not preceded by one or followed by a
+digit, `\$` is a dollar sign, and it stays on its line). Fenced and `$$` formulas are set in
+display style, `$...$` in text style. Code blocks, code spans, and diagram blocks are not read for
+formulas. `--link` links diagram blocks only, and is a usage error for
+anything but a Markdown file. In a build without the `math` feature, formulas are
+skipped with one warning per file.
+
+## LaTeX formulas
+
+`sirene svg|png|ascii|text|check FILE.tex` reads one formula: a bare formula, or one wrapped in
+`$$...$$`, `$...$`, `\[...\]`, `\(...\)`, or a `displaymath` or `math` environment. `equation`,
+`align`, `gather`, and the other math environments are passed through. `%` starts a comment. A
+file with `\documentclass` or `\begin{document}` is refused with `full LaTeX documents are not
+supported; give one formula` on its first line, unless the text between `\begin{document}` and
+`\end{document}` is one math block. A byte order mark before the formula is skipped. A formula
+that does not typeset is drawn as its source, with one error at the offending command.
+
+The math fonts (KaTeX's) cover Latin, Greek, and the math symbols. A character of another script
+(Cyrillic, CJK, Hangul, ...), e.g. in `\text{...}`, takes the room of an `M` and draws nothing
+in SVG and PNG; ASCII prints it. A formula with such characters, in a file, Markdown, or a
+diagram's label, gets one warning naming them.
+
 ## `sirene check`
 
-Prints diagnostics without rendering, for diagram files, directories (every diagram file under
-them), Markdown files (each diagram block), or stdin. It checks every
-FILE and exits 1 if any has an error, so it fits a pre-commit hook or a CI step:
+Prints diagnostics without rendering, for diagram files, Markdown files (each diagram block),
+directories (every diagram and Markdown file under them), or stdin. It checks every FILE and exits
+1 if any has an error:
 
 ```
-$ sirene check guide.md docs/
-guide.md:15:8: error: expected a node after the edge
+$ sirene check README.md docs/
+docs/guide.md:15:8: error: expected a node after the edge
 ```
+
+A Markdown file without diagrams is `NAME: no diagram blocks`, not an error, and is not mentioned
+when it is one of a directory's. A block that only includes a file, as with mdBook's
+`#include`, is passed over: check the file itself, or its directory. Warnings do not change the
+exit status.
 
 `--json` prints the diagnostics to stdout as one JSON array, for editors and CI annotations:
 
@@ -163,7 +243,63 @@ $ sirene check --json guide.md
 ]
 ```
 
+`line` and `column` are `null` for a problem with no place in the text: a file that cannot be
+read, a Visio drawing, or a Markdown file without diagrams.
+
 `--markdown` reads stdin and files of any name as Markdown.
+
+### In CI and commit hooks
+
+A GitHub Actions workflow that fails when a diagram has an error, e.g.
+`.github/workflows/diagrams.yml`:
+
+```yaml
+name: diagrams
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/sirene/main/bin/install.sh | sh
+      - run: ~/.local/bin/sirene check README.md docs/
+```
+
+When images are committed beside their diagrams, a step that draws them again catches one that is
+out of date. Pin the version (`SIRENE_VERSION=X.Y.Z sh` in the install step), as another release
+may draw a diagram differently:
+
+```yaml
+      - run: ~/.local/bin/sirene svg docs/
+      - run: git diff --exit-code
+```
+
+As a git hook, in an executable `.git/hooks/pre-commit`:
+
+```sh
+#!/bin/sh
+exec sirene check .
+```
+
+## `sirene lsp`
+
+Serves the Language Server Protocol over stdin and stdout, for completion, hover, go to
+definition, references, rename, document symbols, highlighting, and diagnostics in editors other
+than sirene's own, in diagram files and in the diagram blocks and formulas of Markdown files. See
+[Editor integration](language-server.md) for each editor's setup.
+
+## `sirene completions`
+
+Prints a completion script for `bash`, `zsh`, `fish`, `powershell`, or `elvish` on stdout, e.g:
+
+```
+sirene completions bash > ~/.local/share/bash-completion/completions/sirene
+sirene completions zsh > ~/.zfunc/_sirene        # with ~/.zfunc in $fpath
+sirene completions fish > ~/.config/fish/completions/sirene.fish
+```
+
+Each release tarball has these three under `completions/`, with the man page `sirene.1`, which
+documents every command's options; the Homebrew formula installs them.
 
 ## `sirene update`
 
@@ -199,8 +335,13 @@ wrote docs/a.png
 ## Diagnostics and exit status
 
 Problems are printed to stderr as `NAME:LINE:COL: error: MESSAGE` (or `warning:`), with LINE and
-COL counting from 1. The diagram is still drawn when there are errors. The exit status is 1 when
-there is an error (in the diagram, or reading or writing a file) and 0 otherwise. Input is read
+COL counting from 1. The diagram is still drawn when there are errors. Terminal control
+characters quoted from the source (escape sequences, bidirectional overrides) print escaped, as
+`\u{1b}`. The exit status is 1 when there is an error (in the diagram, or reading or writing a
+file), 2 for a usage error (an unknown command or option, a bad option value such as
+`--scale 0`, a `--font` that cannot be loaded, `-o -` with a directory or Markdown file, `--page`
+with a Markdown file, `--link` without one, `--watch` on stdin, `ascii` or `text` on a directory,
+or a bad `SIRENE_LOG`), and 0 otherwise. Input is read
 as UTF-8; UTF-16 or other text is an error that says so (exit 1). Each input file or stdin stream
 is limited to 64 MiB (67,108,864 bytes); larger inputs are refused with exit status 1. For a
 Markdown input, the limit applies to the whole file, not each diagram block.
@@ -208,9 +349,9 @@ Markdown input, the limit applies to the whole file, not each diagram block.
 ```
 $ printf 'flowchart TD\n  A -->\n' | sirene ascii
 <stdin>:2:8: error: expected a node after the edge
-┌───┐
-│ A │
-└───┘
++---+
+| A |
++---+
 ```
 
 ## Verbose output
@@ -222,7 +363,7 @@ stderr:
 ```
 $ sirene -v svg diagram.mmd -o diagram.svg
 [     0.0ms] DEBUG sirene: sirene 0.6.0 (linux, x86_64): ...
-[     0.1ms] DEBUG sirene: rendering 1 file(s)
+[     0.1ms] INFO  sirene: rendering 1 file(s)
 [     0.1ms] DEBUG sirene: reading diagram.mmd
 [     0.2ms] DEBUG sirene: read diagram.mmd: 23 bytes
 [     0.4ms] DEBUG sirene_core::flowchart: parsed 23 bytes, 2 lines; 0 syntax diagnostics
@@ -233,7 +374,7 @@ $ sirene -v svg diagram.mmd -o diagram.svg
 [     0.8ms] DEBUG sirene_core::scene::paint: drew a 65x145 scene of 6 elements
 [     0.9ms] DEBUG sirene: rendered 731 bytes in 327.9µs
 [     0.9ms] DEBUG sirene: writing diagram.svg
-[     1.0ms] DEBUG sirene: exit with success
+[     1.0ms] INFO  sirene: exit with success
 ```
 
 Repeat the flag (`-vv`) for trace logging. For GUI launches and scripts, logging can also be

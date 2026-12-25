@@ -1,16 +1,19 @@
 //! Lowers a DOT syntax tree to the graph model (DOT-2, DOT-3).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use rowan::TextRange;
 
 use super::parser;
 use super::x11::X11;
 use crate::diagnostic::Diagnostic;
+use crate::flowchart::formula;
 use crate::flowchart::text::decode_html_entities;
 use crate::flowchart::{
-    Arrow, Compass, Direction, Edge, EdgeOrder, Flowchart, Label, Node, RankEnd, Row, Shape,
-    Stroke, Style, Subgraph,
+    Align, Arrow, Compass, Delim, Direction, Edge, EdgeOrder, Field as RecordField, Flowchart,
+    Label, Node, RankEnd, Record, Row, Shape, Stroke, Style, Subgraph,
 };
 use crate::scene::{Color, parse_color};
 use crate::syntax::SyntaxKind::*;
@@ -24,7 +27,10 @@ pub(crate) struct Output {
 }
 
 pub(crate) fn lower(root: &SyntaxNode) -> Output {
-    let mut l = Lowerer::default();
+    let mut l = Lowerer {
+        src: root.text().to_string(),
+        ..Lowerer::default()
+    };
     let mut graphs = root.children().filter(|n| n.kind() == DOT_GRAPH);
     if let Some(g) = graphs.next() {
         l.graph(&g);
@@ -39,10 +45,11 @@ pub(crate) fn lower(root: &SyntaxNode) -> Output {
 }
 
 /// An attribute value: the text of a quoted string, name, or numeral, or of an HTML string
-/// without its outer `<` and `>`.
+/// without its outer `<` and `>`. The text is shared: defaults are copied to every node, edge,
+/// and cluster they apply to (DOT-6).
 #[derive(Debug, Clone)]
 struct Value {
-    text: String,
+    text: Rc<str>,
     html: bool,
 }
 
@@ -59,7 +66,171 @@ fn get<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a Attr> {
 }
 
 fn get_text<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
-    get(attrs, key).map(|a| a.value.text.as_str())
+    get(attrs, key).map(|a| &*a.value.text)
+}
+
+/// Attributes ignored without a warning (DOT-3), as a drawing without them has the same content:
+/// links and names for other tools, output pages and resolution, the positions a layout run
+/// writes into its output, fonts, sizes, and what tunes Graphviz's layouts.
+const QUIET_ATTRS: &[&str] = &[
+    "Damping",
+    "K",
+    "TBbalance",
+    "URL",
+    "_background",
+    "area",
+    "arrowsize",
+    "bb",
+    "beautify",
+    "center",
+    "charset",
+    "class",
+    "comment",
+    "concentrate",
+    "decorate",
+    "defaultdist",
+    "dim",
+    "dimen",
+    "diredgeconstraints",
+    "dpi",
+    "edgeURL",
+    "edgehref",
+    "edgetarget",
+    "edgetooltip",
+    "epsilon",
+    "esep",
+    "fixedsize",
+    "fontname",
+    "fontnames",
+    "fontpath",
+    "fontsize",
+    "forcelabels",
+    "gradientangle",
+    "headURL",
+    "head_lp",
+    "headclip",
+    "headhref",
+    "headtarget",
+    "headtooltip",
+    "height",
+    "href",
+    "id",
+    "imagepath",
+    "imagepos",
+    "imagescale",
+    "inputscale",
+    "labelURL",
+    "labelangle",
+    "labeldistance",
+    "labelfloat",
+    "labelfontname",
+    "labelfontsize",
+    "labelhref",
+    "labeljust",
+    "labelloc",
+    "labeltarget",
+    "labeltooltip",
+    "layout",
+    "len",
+    "levels",
+    "levelsgap",
+    "lheight",
+    "linelength",
+    "lp",
+    "lwidth",
+    "margin",
+    "maxiter",
+    "mclimit",
+    "mindist",
+    "mode",
+    "model",
+    "newrank",
+    "nodesep",
+    "nojustify",
+    "normalize",
+    "notranslate",
+    "nslimit",
+    "nslimit1",
+    "oneblock",
+    "outputorder",
+    "overlap",
+    "overlap_scaling",
+    "overlap_shrink",
+    "pack",
+    "packmode",
+    "pad",
+    "page",
+    "pagedir",
+    "pin",
+    "pos",
+    "quadtree",
+    "quantum",
+    "radius",
+    "ranksep",
+    "ratio",
+    "rects",
+    "regular",
+    "remincross",
+    "repulsiveforce",
+    "resolution",
+    "root",
+    "samehead",
+    "sametail",
+    "samplepoints",
+    "scale",
+    "searchsize",
+    "sep",
+    "showboxes",
+    "size",
+    "smoothing",
+    "sortv",
+    "splines",
+    "start",
+    "stylesheet",
+    "tailURL",
+    "tail_lp",
+    "tailclip",
+    "tailhref",
+    "tailtarget",
+    "tailtooltip",
+    "target",
+    "tooltip",
+    "truecolor",
+    "vertices",
+    "viewport",
+    "voro_margin",
+    "weight",
+    "width",
+    "xdotversion",
+    "xlp",
+    "z",
+];
+
+/// Whether `key` is one of [`QUIET_ATTRS`] or an `xdot` drawing (`_draw_`, `_ldraw_`, ...).
+fn is_quiet(key: &str) -> bool {
+    QUIET_ATTRS.contains(&key) || key.starts_with('_') && key.ends_with("draw_")
+}
+
+/// Whether a `target` reads attribute `key`: a scope passes on only these as defaults. A
+/// cluster also reads `penwidth`.
+fn is_read(target: Target, key: &str) -> bool {
+    match target {
+        Target::Graph => GRAPH_ATTRS.contains(&key) || key == "penwidth",
+        Target::Node => NODE_ATTRS.contains(&key),
+        Target::Edge => EDGE_ATTRS.contains(&key),
+    }
+}
+
+/// Sets a default in a scope's list: a later value replaces an earlier one and attributes
+/// nothing reads are dropped, so a list holds a few shared values however often it is set.
+fn set_default(list: &mut Vec<Attr>, attr: Attr, target: Target) {
+    if !is_read(target, &attr.key) {
+        return;
+    }
+    match list.iter_mut().find(|a| a.key == attr.key) {
+        Some(slot) => *slot = attr,
+        None => list.push(attr),
+    }
 }
 
 /// What a statement's attributes apply to, for knowing which are drawn.
@@ -70,7 +241,7 @@ enum Target {
     Edge,
 }
 
-const GRAPH_ATTRS: &[&str] = &[
+pub(crate) const GRAPH_ATTRS: &[&str] = &[
     "rankdir",
     "label",
     "bgcolor",
@@ -81,10 +252,13 @@ const GRAPH_ATTRS: &[&str] = &[
     "style",
     "compound",
     "ordering",
+    "peripheries",
+    "cluster",
 ];
-const NODE_ATTRS: &[&str] = &[
+pub(crate) const NODE_ATTRS: &[&str] = &[
     "label",
     "shape",
+    "sides",
     "style",
     "color",
     "fillcolor",
@@ -92,9 +266,11 @@ const NODE_ATTRS: &[&str] = &[
     "penwidth",
     "ordering",
     "group",
+    "peripheries",
 ];
-const EDGE_ATTRS: &[&str] = &[
+pub(crate) const EDGE_ATTRS: &[&str] = &[
     "label",
+    "xlabel",
     "headlabel",
     "taillabel",
     "style",
@@ -207,7 +383,7 @@ struct EdgeLabelExpansion {
 impl EdgeLabelExpansion {
     fn new(attrs: &[Attr]) -> Self {
         let mut size = Self::default();
-        for key in ["label", "taillabel", "headlabel"] {
+        for key in ["label", "xlabel", "taillabel", "headlabel"] {
             let Some(attr) = get(attrs, key) else {
                 continue;
             };
@@ -244,6 +420,51 @@ impl EdgeLabelExpansion {
     }
 }
 
+/// The graph's, nodes', and clusters' labels once their names are put in, together.
+const MAX_LABEL_BYTES: usize = 64 * 1024 * 1024;
+
+/// An upper bound on a node, cluster, or graph label's size once `\N` is put in as a name of
+/// `node` bytes and `\G` as one of `graph` bytes. Other escapes and entities do not lengthen
+/// it, and an HTML label's text is no longer than its source.
+fn label_bound(v: &Value, graph: usize, node: usize) -> usize {
+    let len = v.text.len();
+    if v.html {
+        return len;
+    }
+    let (mut n, mut g) = (0usize, 0usize);
+    for pair in v.text.as_bytes().windows(2) {
+        match pair {
+            [b'\\', b'N'] => n += 1,
+            [b'\\', b'G'] => g += 1,
+            _ => {}
+        }
+    }
+    len.saturating_add(n.saturating_mul(node))
+        .saturating_add(g.saturating_mul(graph))
+}
+
+/// The nodes a named subgraph has over all its bodies, in order.
+#[derive(Default)]
+struct Members {
+    order: Vec<usize>,
+    set: HashSet<usize>,
+}
+
+/// The nodes of a `rank` group: listed, or the first `len` of a named subgraph's, so a
+/// subgraph reopened many times holds one group.
+enum RankNodes {
+    Nodes(Vec<usize>),
+    Named(String, usize),
+}
+
+/// An edge operand: the nodes written in it, and the named subgraph whose nodes it stands for.
+struct Operand {
+    nodes: Vec<usize>,
+    named: Option<String>,
+    port: Option<Port>,
+    range: TextRange,
+}
+
 /// The count that fits, and whether each budget independently limits this product.
 fn edge_allowance(pairs: usize, used: usize, bytes: usize, cost: usize) -> (usize, bool, bool) {
     let available_edges = MAX_EDGES.saturating_sub(used);
@@ -269,24 +490,49 @@ struct Lowerer {
     node_attrs: Vec<Vec<Attr>>,
     node_cluster: Vec<Option<usize>>,
     mentions: Vec<Vec<TextRange>>,
-    /// Each node's record port names and their lines (`Edge::rows`), once it is lowered.
+    /// Each node's port names and the record field or table row of each (`Edge::rows`), once it
+    /// is lowered.
     record_ports: Vec<HashMap<String, usize>>,
+    /// The nodes whose ports are rows of an HTML table.
+    tables: HashSet<usize>,
     edges: Vec<PendingEdge>,
     edge_copy_bytes: usize,
     edge_limit_reached: bool,
     clusters: Vec<Cluster>,
     cluster_index: HashMap<String, usize>,
     /// The nodes of each named subgraph over all its bodies.
-    subgraph_nodes: HashMap<String, Vec<usize>>,
+    subgraph_nodes: HashMap<String, Members>,
     /// Nodes of each subgraph with a `rank`, its end (none for `same`), and the range of its
     /// `rank`.
-    rank_groups: Vec<(Option<RankEnd>, Vec<usize>, TextRange)>,
+    rank_groups: Vec<(Option<RankEnd>, RankNodes, TextRange)>,
+    /// The group in `rank_groups` of each named subgraph and rank end.
+    named_ranks: HashMap<(String, Option<RankEnd>), usize>,
+    /// Bytes of expanded labels so far, against `MAX_LABEL_BYTES`.
+    label_bytes: usize,
+    label_limit_reached: bool,
     /// The root graph's `compound`, which lets `lhead` and `ltail` end edges at clusters.
     compound: bool,
-    /// Whether `rankdir` is LR or RL, where record ports are drawn.
+    /// Whether `rankdir` is LR or RL, where a table's ports are drawn.
     horizontal: bool,
     /// Names already warned about, so each is reported once per file.
     warned: HashSet<String>,
+    /// The source text, to find each formula in as written.
+    src: String,
+    /// The `label` attributes (by range) whose formulas are queued, so a default that applies to
+    /// many nodes is checked once.
+    checked: HashSet<TextRange>,
+    /// Each queued label's lines, with the attribute they are written in.
+    formulas: Vec<(Vec<String>, TextRange)>,
+}
+
+/// A DOT label: `$$...$$` is a formula, set as written (a sirene extension, LEMB-1).
+fn label_of(text: impl Into<String>) -> Label {
+    Label {
+        text: text.into(),
+        markdown: false,
+        delim: Delim::DollarRaw,
+        ..Label::default()
+    }
 }
 
 fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
@@ -351,10 +597,18 @@ fn unquote(s: &str) -> String {
 
 /// The text of a `DOT_ID`: a name, numeral, or the unquoted string.
 pub(crate) fn id_text(id: &SyntaxNode) -> String {
-    value(id).text
+    text_and_html(id).0
 }
 
 fn value(id: &SyntaxNode) -> Value {
+    let (text, html) = text_and_html(id);
+    Value {
+        text: text.into(),
+        html,
+    }
+}
+
+fn text_and_html(id: &SyntaxNode) -> (String, bool) {
     let mut text = String::new();
     let mut html = false;
     for t in tokens(id) {
@@ -375,14 +629,59 @@ fn value(id: &SyntaxNode) -> Value {
             _ => {}
         }
     }
-    Value { text, html }
+    (text, html)
 }
 
 /// A label's escapes: `\n`, `\l`, and `\r` break lines, `\N` is the node's name, `\G` the
 /// graph's, `\E` the edge's, `\T` and `\H` its tail and head, and `\x` is `x`. A name's own
 /// escapes are read too, as Graphviz does: the node `"a\nb"` is labeled on two lines. HTML
 /// entities are decoded after the names are put in and before the line breaks are read.
+///
+/// A `$$...$$` formula (a sirene extension, LEMB-1) is kept as written: no escape in it is read,
+/// so `\frac` and `\neq` are TeX, not a break or a dropped backslash.
 fn escape(text: &str, names: &Names) -> String {
+    escape_lines(text, names).0
+}
+
+/// [`escape`], and how each line is aligned: `\l` ends a line on the left, `\r` one on the right,
+/// and `\n`, a line break, or the end of the label a centered one.
+fn escape_lines(text: &str, names: &Names) -> (String, Vec<Align>) {
+    let mut align = Vec::new();
+    let mut out = if has_formula(text) {
+        let mut out = String::new();
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+                align.push(Align::Center);
+            }
+            let mut from = 0;
+            for r in Delim::DollarRaw.ranges(line) {
+                out.push_str(&escape_text(&line[from..r.start], names, &mut align));
+                out.push_str(&line[r.clone()]);
+                from = r.end;
+            }
+            out.push_str(&escape_text(&line[from..], names, &mut align));
+        }
+        out
+    } else {
+        escape_text(text, names, &mut align)
+    };
+    // A final `\l` or `\n` ends the last line rather than starting another.
+    if out.ends_with('\n') {
+        out.pop();
+    }
+    (out, align)
+}
+
+/// Whether `text` has a `$$...$$` formula.
+fn has_formula(text: &str) -> bool {
+    text.split('\n')
+        .any(|l| !Delim::DollarRaw.ranges(l).is_empty())
+}
+
+/// [`escape_lines`] for text outside a formula, without its last-line rule: pushes how the line
+/// before each line break is aligned to `align`.
+fn escape_text(text: &str, names: &Names, align: &mut Vec<Align>) -> String {
     let mut named = String::new();
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -408,18 +707,24 @@ fn escape(text: &str, names: &Names) -> String {
     let mut chars = named.chars();
     while let Some(c) = chars.next() {
         if c != '\\' {
+            if c == '\n' {
+                align.push(Align::Center);
+            }
             out.push(c);
             continue;
         }
         match chars.next() {
-            Some('n' | 'l' | 'r') => out.push('\n'),
+            Some(e @ ('n' | 'l' | 'r')) => {
+                align.push(match e {
+                    'l' => Align::Left,
+                    'r' => Align::Right,
+                    _ => Align::Center,
+                });
+                out.push('\n');
+            }
             Some(c) => out.push(c),
             None => out.push('\\'),
         }
-    }
-    // A final `\l` or `\n` ends the last line rather than starting another.
-    if out.ends_with('\n') {
-        out.pop();
     }
     out
 }
@@ -625,15 +930,75 @@ fn record_fields(s: &str) -> Vec<Field> {
         push(&mut fields, &mut text, &mut port, &mut nested);
         fields
     }
-    let mut fields = group(&mut s.chars(), 0);
-    // `{a|b|c}` stacks its fields, as compartments do.
-    if let [Field::Group(g)] = fields.as_slice() {
-        fields = g.clone();
+    group(&mut s.chars(), 0)
+}
+
+/// Where the text of a record label's first field is in the label, without the space around it.
+pub(crate) fn first_field(s: &str) -> std::ops::Range<usize> {
+    let mut at = 0;
+    let mut depth = 0;
+    loop {
+        at += s[at..].len() - s[at..].trim_start().len();
+        let rest = &s[at..];
+        if rest.starts_with('{') && depth < MAX_RECORD_DEPTH {
+            depth += 1;
+            at += 1;
+        } else if rest.starts_with('<') {
+            at += rest.find('>').map_or(rest.len(), |i| i + 1);
+        } else {
+            break;
+        }
     }
+    let mut end = s.len();
+    let mut chars = s[at..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '|' | '<' | '{' => {
+                end = at + i;
+                break;
+            }
+            '}' if depth > 0 => {
+                end = at + i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    at..at + s[at..end].trim_end().len()
+}
+
+/// The fields as a record node draws them, their escapes read; `ports` names each text field a
+/// port names, counted by `count`.
+fn drawn_fields(
+    fields: &[Field],
+    names: &Names,
+    ports: &mut HashMap<String, usize>,
+    count: &mut usize,
+) -> Vec<RecordField> {
     fields
+        .iter()
+        .map(|f| match f {
+            Field::Text(t, port) => {
+                if let Some(p) = port {
+                    ports.entry(p.clone()).or_insert(*count);
+                }
+                *count += 1;
+                let (text, align) = escape_lines(t, names);
+                RecordField::Text {
+                    label: label_of(text),
+                    align,
+                }
+            }
+            Field::Group(g) => RecordField::Group(drawn_fields(g, names, ports, count)),
+        })
+        .collect()
 }
 
 /// The texts in a field and their port names, in order.
+#[cfg(test)]
 fn leaves(field: &Field, out: &mut Vec<(String, Option<String>)>) {
     match field {
         Field::Text(t, port) => out.push((t.clone(), port.clone())),
@@ -647,10 +1012,14 @@ pub(crate) fn color(value: &str) -> Option<Color> {
     let first = value.split(':').next().unwrap_or("");
     let first = first.split(';').next().unwrap_or("").trim();
     let v = first.to_ascii_lowercase();
+    // SVG's `green`, `gray`, `maroon`, and `purple` are not X11's.
+    if let Some(name) = v.strip_prefix("/svg/") {
+        return parse_color(name).filter(|_| name.bytes().all(|b| b.is_ascii_lowercase()));
+    }
     let v = match v.strip_prefix('/') {
         Some(scheme) => {
             let (scheme, name) = scheme.split_once('/')?;
-            if !matches!(scheme, "" | "x11" | "svg") {
+            if !matches!(scheme, "" | "x11") {
                 return None;
             }
             name.to_owned()
@@ -716,7 +1085,7 @@ fn style(property: &str, value: impl Into<String>) -> Style {
 }
 
 /// A node shape, or `None` for one sirene does not draw (DOT-3).
-fn shape(name: &str) -> Option<Shape> {
+pub(crate) fn shape(name: &str) -> Option<Shape> {
     Some(match name {
         "box" | "rect" | "rectangle" | "square" | "msquare" | "record" => Shape::Rect,
         "mrecord" => Shape::Rounded,
@@ -731,8 +1100,8 @@ fn shape(name: &str) -> Option<Shape> {
             Shape::Hexagon
         }
         "parallelogram" => Shape::LeanRight,
-        "trapezium" | "trapezoid" => Shape::TrapezoidBottom,
-        "invtrapezium" | "invtrapezoid" => Shape::TrapezoidTop,
+        "trapezium" | "trapezoid" | "house" => Shape::TrapezoidBottom,
+        "invtrapezium" | "invtrapezoid" | "invhouse" => Shape::TrapezoidTop,
         "triangle" => Shape::Triangle,
         "invtriangle" => Shape::FlippedTriangle,
         "note" => Shape::Note,
@@ -741,13 +1110,43 @@ fn shape(name: &str) -> Option<Shape> {
         "component" => Shape::LinedRect,
         "cds" => Shape::Flag,
         "star" => Shape::Bang,
+        "polygon" => Shape::Rect,
         _ => return None,
+    })
+}
+
+/// The shape of a `polygon` with a `sides` attribute.
+fn polygon(sides: &str) -> Shape {
+    match sides.trim().parse::<u32>() {
+        Ok(0..=2) => Shape::Ellipse,
+        Ok(3) => Shape::Triangle,
+        Ok(5..) => Shape::Hexagon,
+        _ => Shape::Rect,
+    }
+}
+
+/// How many outlines `peripheries` asks for.
+fn peripheries(attrs: &[Attr]) -> Option<u32> {
+    get_text(attrs, "peripheries")?.trim().parse().ok()
+}
+
+/// The line width of `penwidth`, else of the older `style="setlinewidth(N)"`.
+fn pen_width(attrs: &[Attr]) -> Option<f32> {
+    let number = |s: &str| {
+        let n = s.trim().parse::<f32>().ok()?;
+        (n.is_finite() && n >= 0.0).then_some(n)
+    };
+    get_text(attrs, "penwidth").and_then(number).or_else(|| {
+        get_text(attrs, "style")?.split(',').rev().find_map(|w| {
+            let arg = w.trim().strip_prefix("setlinewidth(")?.strip_suffix(')')?;
+            number(arg)
+        })
     })
 }
 
 /// The marker an arrow name draws, `Some(None)` for `none`, or `None` for an unknown name.
 /// A name may stack several shapes (`invdot`); the first is drawn.
-fn arrow(name: &str) -> Option<Option<Arrow>> {
+pub(crate) fn arrow(name: &str) -> Option<Option<Arrow>> {
     let name = match name {
         "empty" => "onormal",
         "invempty" => "oinv",
@@ -788,6 +1187,33 @@ impl Lowerer {
         self.diagnostics.push(Diagnostic::warning(range, message));
     }
 
+    /// Queues the formulas of a label's `lines`, written in the attribute at `at`, to be checked
+    /// when the graph is lowered. An attribute is queued once.
+    fn queue_formulas<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>, at: TextRange) {
+        if self.checked.contains(&at) {
+            return;
+        }
+        let lines: Vec<String> = lines
+            .into_iter()
+            .flat_map(|t| t.split('\n'))
+            .map(crate::flowchart::clean)
+            .collect();
+        if lines.iter().any(|l| formula::has(l, Delim::DollarRaw)) && self.checked.insert(at) {
+            self.formulas.push((lines, at));
+        }
+    }
+
+    /// A diagnostic for each queued formula that does not typeset (and without the `math` feature,
+    /// for each formula), on its body as written.
+    fn check_formulas(&mut self) {
+        let mut used = HashSet::new();
+        for (lines, at) in std::mem::take(&mut self.formulas) {
+            let found =
+                formula::errors_among(&self.src, lines, &[at], &mut used, at, Delim::DollarRaw);
+            self.diagnostics.extend(found);
+        }
+    }
+
     /// Warns once per file under `key`.
     fn warn_once(&mut self, key: &str, range: TextRange, message: impl Into<String>) {
         if self.warned.insert(key.to_owned()) {
@@ -804,7 +1230,7 @@ impl Lowerer {
             }
         }
         if let Some(id) = ids(g).next() {
-            self.name = value(&id).text;
+            self.name = id_text(&id);
         }
         let mut scope = Scope {
             drawn: true,
@@ -824,7 +1250,7 @@ impl Lowerer {
                     continue;
                 };
                 let attr = Attr {
-                    key: value(&k).text,
+                    key: id_text(&k),
                     value: value(&v),
                     range: a.text_range(),
                 };
@@ -852,6 +1278,9 @@ impl Lowerer {
             }
             return;
         }
+        if is_quiet(&attr.key) {
+            return;
+        }
         let what = match target {
             Target::Graph => "graph",
             Target::Node => "node",
@@ -874,7 +1303,7 @@ impl Lowerer {
                     let mut it = ids(&stmt);
                     if let (Some(k), Some(v)) = (it.next(), it.next()) {
                         let attr = Attr {
-                            key: value(&k).text,
+                            key: id_text(&k),
                             value: value(&v),
                             range: stmt.text_range(),
                         };
@@ -883,12 +1312,14 @@ impl Lowerer {
                 }
                 DOT_ATTR_STMT => match keyword(&stmt).as_deref() {
                     Some("node") => {
-                        let attrs = self.attr_lists(&stmt, Target::Node);
-                        scope.node.extend(attrs);
+                        for attr in self.attr_lists(&stmt, Target::Node) {
+                            set_default(&mut scope.node, attr, Target::Node);
+                        }
                     }
                     Some("edge") => {
-                        let attrs = self.attr_lists(&stmt, Target::Edge);
-                        scope.edge.extend(attrs);
+                        for attr in self.attr_lists(&stmt, Target::Edge) {
+                            set_default(&mut scope.edge, attr, Target::Edge);
+                        }
                     }
                     _ => {
                         for attr in self.attr_lists_unchecked(&stmt) {
@@ -907,7 +1338,7 @@ impl Lowerer {
                     mentioned.push(i);
                 }
                 DOT_EDGE_STMT => mentioned.extend(self.edge_stmt(&stmt, scope)),
-                SUBGRAPH => mentioned.extend(self.subgraph(&stmt, scope)),
+                SUBGRAPH => mentioned.extend(self.subgraph(&stmt, scope).0),
                 _ => {}
             }
         }
@@ -922,7 +1353,7 @@ impl Lowerer {
                 let mut it = ids(&a);
                 let (k, v) = (it.next()?, it.next()?);
                 Some(Attr {
-                    key: value(&k).text,
+                    key: id_text(&k),
                     value: value(&v),
                     range: a.text_range(),
                 })
@@ -946,7 +1377,7 @@ impl Lowerer {
             return;
         }
         self.check(&attr, Target::Graph);
-        scope.graph.push(attr.clone());
+        set_default(&mut scope.graph, attr.clone(), Target::Graph);
         if !scope.drawn {
             return;
         }
@@ -963,16 +1394,16 @@ impl Lowerer {
         let Some(id) = it.next() else {
             return (self.node("", n.text_range(), scope), None);
         };
-        let parts: Vec<String> = it.map(|p| value(&p).text).collect();
+        let parts: Vec<String> = it.map(|p| id_text(&p)).collect();
         let port = (!parts.is_empty()).then(|| Port {
             parts,
             range: n.text_range(),
         });
-        let name = value(&id).text;
+        let name = id_text(&id);
         (self.node(&name, id.text_range(), scope), port)
     }
 
-    /// The record line and compass point of `port` on `node`: `x` is a record port of the
+    /// The record field (or table row) and compass point of `port` on `node`: `x` is a record port of the
     /// node, else a compass point; `p:x` a record port and a compass point. An unknown
     /// record port is a warning and joins the node.
     fn port(&mut self, node: usize, port: &Port) -> (Option<usize>, Option<Compass>) {
@@ -1054,38 +1485,89 @@ impl Lowerer {
     }
 
     /// `a -> b -> {c d} [attrs]`: an edge from every node of each operand to every node of
-    /// the next. Returns the nodes mentioned.
+    /// the next. Returns the nodes mentioned: those written in it, and every node of an
+    /// operand an edge is made from or to (a named subgraph's from its other bodies too).
     fn edge_stmt(&mut self, stmt: &SyntaxNode, scope: &mut Scope) -> Vec<usize> {
-        let mut operands: Vec<(Vec<usize>, Option<Port>, TextRange)> = Vec::new();
+        let mut operands: Vec<Operand> = Vec::new();
         for n in stmt.children() {
-            match n.kind() {
+            let range = n.text_range();
+            let (nodes, named, port) = match n.kind() {
                 NODE => {
                     let (i, port) = self.node_ref(&n, scope);
-                    operands.push((vec![i], port, n.text_range()));
+                    (vec![i], None, port)
                 }
                 SUBGRAPH => {
-                    let nodes = self.subgraph(&n, scope);
-                    operands.push((nodes, None, n.text_range()));
+                    let (nodes, named) = self.subgraph(&n, scope);
+                    (nodes, named, None)
                 }
                 // A subgraph nested too deep to read: no nodes, and no edge across it.
-                ERROR => operands.push((Vec::new(), None, n.text_range())),
-                _ => {}
-            }
+                ERROR => (Vec::new(), None, None),
+                _ => continue,
+            };
+            operands.push(Operand {
+                nodes,
+                named,
+                port,
+                range,
+            });
         }
         let own_attrs = self.attr_lists(stmt, Target::Edge);
-        if self.edge_limit_reached {
-            return operands.into_iter().flat_map(|(n, _, _)| n).collect();
+        // Each operand's nodes over all its bodies, read only for a product that makes edges,
+        // so reopening a large subgraph is not a copy of it.
+        let mut full: Vec<Option<Vec<usize>>> = vec![None; operands.len()];
+        if !self.edge_limit_reached {
+            self.edge_products(&operands, &mut full, scope, own_attrs);
         }
+        operands
+            .into_iter()
+            .zip(full)
+            .flat_map(|(op, full)| full.unwrap_or(op.nodes))
+            .collect()
+    }
+
+    /// The nodes an operand stands for: a named subgraph's over all its bodies.
+    fn operand_nodes<'a>(&'a self, op: &'a Operand) -> &'a [usize] {
+        op.named
+            .as_ref()
+            .and_then(|name| self.subgraph_nodes.get(name))
+            .map_or(&op.nodes, |m| &m.order)
+    }
+
+    /// The pending edges of an edge statement's `operands`, filling in `full` for each
+    /// operand of a product that is not empty.
+    fn edge_products(
+        &mut self,
+        operands: &[Operand],
+        full: &mut [Option<Vec<usize>>],
+        scope: &Scope,
+        own_attrs: Vec<Attr>,
+    ) {
         let mut attrs = scope.edge.clone();
         let own = attrs.len();
         attrs.extend(own_attrs);
         let label_expansion = EdgeLabelExpansion::new(&attrs);
-        for pair in operands.windows(2) {
-            let ((from, tail, a), (to, head, b)) = (&pair[0], &pair[1]);
-            let range = a.cover(*b);
+        for (k, pair) in operands.windows(2).enumerate() {
+            let [a, b] = pair else {
+                continue;
+            };
             if self.edge_limit_reached {
+                break;
+            }
+            if self.operand_nodes(a).is_empty() || self.operand_nodes(b).is_empty() {
                 continue;
             }
+            for (j, op) in [(k, a), (k + 1, b)] {
+                if let Some(slot) = full.get_mut(j)
+                    && slot.is_none()
+                {
+                    *slot = Some(self.operand_nodes(op).to_vec());
+                }
+            }
+            let (Some(Some(from)), Some(Some(to))) = (full.get(k), full.get(k + 1)) else {
+                continue;
+            };
+            let (tail, head) = (&a.port, &b.port);
+            let range = a.range.cover(b.range);
             let base_cost = edge_copy_bytes(&attrs, [tail, head]);
             for &f in from {
                 for &t in to {
@@ -1129,18 +1611,37 @@ impl Lowerer {
                 }
             }
         }
-        operands.into_iter().flat_map(|(n, _, _)| n).collect()
     }
 
-    /// A subgraph: a cluster when its name starts with `cluster`; its defaults are scoped to
-    /// it. Returns the nodes mentioned in it.
-    fn subgraph(&mut self, sub: &SyntaxNode, parent: &Scope) -> Vec<usize> {
-        let name = ids(sub).next().map(|id| value(&id).text);
+    /// Whether the body of a subgraph sets `cluster=true`, which makes it a cluster whatever its
+    /// name.
+    fn says_cluster(&mut self, sub: &SyntaxNode) -> bool {
+        let lists: Vec<Attr> = (sub.children())
+            .filter(|n| n.kind() == DOT_ATTR_STMT && keyword(n).as_deref() == Some("graph"))
+            .flat_map(|n| self.attr_lists_unchecked(&n))
+            .collect();
+        let assigned = (sub.children())
+            .filter(|n| n.kind() == DOT_ASSIGN)
+            .filter_map(|n| {
+                let mut it = ids(&n);
+                let (k, v) = (it.next()?, it.next()?);
+                (id_text(&k) == "cluster").then(|| id_text(&v))
+            });
+        assigned
+            .chain(get_text(&lists, "cluster").map(str::to_owned))
+            .any(|v| boolean(&v) == Some(true))
+    }
+
+    /// A subgraph: a cluster when its name starts with `cluster`, or its body says so; its
+    /// defaults are scoped to it. Returns the nodes mentioned in this body, and the subgraph's name, under which
+    /// [`Self::operand_nodes`] finds the nodes of all its bodies.
+    fn subgraph(&mut self, sub: &SyntaxNode, parent: &Scope) -> (Vec<usize>, Option<String>) {
+        let name = ids(sub).next().map(|id| id_text(&id));
         let key = name.clone();
         let cluster = name.as_ref().is_some_and(|n| {
             n.get(..7)
                 .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
-        });
+        }) || self.says_cluster(sub);
         let mut scope = Scope {
             node: parent.node.clone(),
             edge: parent.edge.clone(),
@@ -1150,7 +1651,8 @@ impl Lowerer {
             rank: None,
         };
         if cluster {
-            let id = name.unwrap_or_default();
+            // One without a name gets a name no node or subgraph is likely to have.
+            let id = name.unwrap_or_else(|| format!("%{}", self.clusters.len()));
             let c = match self.cluster_index.get(&id) {
                 Some(&c) => c,
                 None => {
@@ -1169,26 +1671,32 @@ impl Lowerer {
             };
             scope.cluster = Some(c);
         }
-        let mut nodes = self.stmts(sub, &mut scope);
+        let nodes = self.stmts(sub, &mut scope);
         // A named subgraph keeps the nodes of every body it has had.
-        if let Some(key) = key {
-            let known = self.subgraph_nodes.entry(key).or_default();
+        let mut known_len = 0;
+        if let Some(key) = &key {
+            let known = self.subgraph_nodes.entry(key.clone()).or_default();
             for &n in &nodes {
-                if !known.contains(&n) {
-                    known.push(n);
+                if known.set.insert(n) {
+                    known.order.push(n);
                 }
             }
-            nodes = known.clone();
+            known_len = known.order.len();
         }
         if let Some(rank) = scope.rank.take() {
-            self.rank(&rank, &nodes);
+            let group = match &key {
+                Some(key) => RankNodes::Named(key.clone(), known_len),
+                None => RankNodes::Nodes(nodes.clone()),
+            };
+            self.rank(&rank, group);
         }
-        nodes
+        (nodes, key)
     }
 
     /// A subgraph's `rank`: `same` puts its nodes in one rank, and `min`, `max`, `source`, and
-    /// `sink` in the first or last (DOT-2).
-    fn rank(&mut self, attr: &Attr, nodes: &[usize]) {
+    /// `sink` in the first or last (DOT-2). A named subgraph has one group per end, of its
+    /// nodes so far.
+    fn rank(&mut self, attr: &Attr, nodes: RankNodes) {
         let value = attr.value.text.trim().to_ascii_lowercase();
         let end = match value.as_str() {
             "same" => None,
@@ -1205,12 +1713,38 @@ impl Lowerer {
                 return;
             }
         };
-        let mut group = nodes.to_vec();
+        if let RankNodes::Named(key, _) = &nodes {
+            match self.named_ranks.entry((key.clone(), end)) {
+                // A later body's group holds the earlier one's nodes.
+                Entry::Occupied(at) => {
+                    if let Some(group) = self.rank_groups.get_mut(*at.get()) {
+                        *group = (end, nodes, attr.range);
+                    }
+                    return;
+                }
+                Entry::Vacant(at) => {
+                    at.insert(self.rank_groups.len());
+                }
+            }
+        }
+        self.rank_groups.push((end, nodes, attr.range));
+    }
+
+    /// A rank group's nodes, sorted and without repeats; `None` when there are too few to
+    /// rank.
+    fn rank_group(&self, end: Option<RankEnd>, nodes: RankNodes) -> Option<Vec<usize>> {
+        let mut group = match nodes {
+            RankNodes::Nodes(nodes) => nodes,
+            RankNodes::Named(key, len) => self
+                .subgraph_nodes
+                .get(&key)
+                .and_then(|m| m.order.get(..len))
+                .unwrap_or_default()
+                .to_vec(),
+        };
         group.sort_unstable();
         group.dedup();
-        if group.len() > 1 || end.is_some() && !group.is_empty() {
-            self.rank_groups.push((end, group, attr.range));
-        }
+        (group.len() > 1 || end.is_some() && !group.is_empty()).then_some(group)
     }
 
     fn finish(mut self) -> Output {
@@ -1234,9 +1768,13 @@ impl Lowerer {
         }
         self.horizontal = matches!(chart.direction, Direction::LeftRight | Direction::RightLeft);
         if let Some(a) = get(&root, "label") {
-            let title = self.label_text(&a.value.clone(), &graph, "");
+            let title = self.budgeted_label(&a.value, &graph, "", a.range);
+            self.queue_formulas([title.as_str()], a.range);
             chart.title = Some(title).filter(|t| !t.trim().is_empty());
         }
+        // The graph's `label` reads `$$` as a node's does.
+        chart.title_delim = Delim::DollarRaw;
+        chart.title_math = true;
         let background = get(&root, "bgcolor")
             .cloned()
             .and_then(|a| self.color_of(&a));
@@ -1286,9 +1824,12 @@ impl Lowerer {
             let sub = self.lower_cluster(c, members);
             chart.subgraphs.push(sub);
         }
-        for (end, group, range) in std::mem::take(&mut self.rank_groups) {
+        for (end, nodes, range) in std::mem::take(&mut self.rank_groups) {
+            let Some(group) = self.rank_group(end, nodes) else {
+                continue;
+            };
             // Only the nodes in one cluster share a rank, as in Graphviz.
-            let cluster = self.node_cluster[group[0]];
+            let cluster = group.first().and_then(|&i| self.node_cluster[i]);
             if group.iter().any(|&i| self.node_cluster[i] != cluster) {
                 let value = match end {
                     None => "same",
@@ -1309,6 +1850,7 @@ impl Lowerer {
                 Some(end) => chart.end_ranks.push((end, ids)),
             }
         }
+        self.check_formulas();
         Output {
             flowchart: chart,
             diagnostics: self.diagnostics,
@@ -1358,9 +1900,9 @@ impl Lowerer {
         out
     }
 
-    fn label_text(&mut self, v: &Value, graph: &str, node: &str) -> String {
-        if v.html {
-            return html_text(&v.text);
+    fn label_text(&self, text: &str, html: bool, graph: &str, node: &str) -> String {
+        if html {
+            return html_text(text);
         }
         let names = Names {
             graph,
@@ -1369,7 +1911,38 @@ impl Lowerer {
             head: "",
             directed: self.directed,
         };
-        escape(&v.text, &names)
+        escape(text, &names)
+    }
+
+    /// Charges a label of at most `bytes` once expanded to the label budget (DOT-6). False when
+    /// it does not fit: it and every later label are left out, with one warning at `at`.
+    fn charge_label(&mut self, bytes: usize, at: TextRange) -> bool {
+        if self.label_limit_reached {
+            return false;
+        }
+        match self.label_bytes.checked_add(bytes) {
+            Some(total) if total <= MAX_LABEL_BYTES => {
+                self.label_bytes = total;
+                true
+            }
+            _ => {
+                self.label_limit_reached = true;
+                self.warning(
+                    at,
+                    "DOT node, cluster, and graph labels exceed 64 MiB when expanded; leaving out the rest",
+                );
+                false
+            }
+        }
+    }
+
+    /// A cluster or graph label's text, empty when the label budget is spent.
+    fn budgeted_label(&mut self, v: &Value, graph: &str, node: &str, at: TextRange) -> String {
+        if self.charge_label(label_bound(v, graph.len(), node.len()), at) {
+            self.label_text(&v.text, v.html, graph, node)
+        } else {
+            String::new()
+        }
     }
 
     /// The color `a` names. An unknown one is a warning, once however many nodes or edges
@@ -1410,7 +1983,7 @@ impl Lowerer {
         };
         let range = a.range;
         for w in words {
-            if !known.contains(&w.as_str()) {
+            if !known.contains(&w.as_str()) && w != "setlinewidth" {
                 self.warn_once(
                     &format!("style:{w}"),
                     range,
@@ -1439,6 +2012,23 @@ impl Lowerer {
                 }
             },
         };
+        if shape_name.as_deref() == Some("polygon")
+            && let Some(sides) = get_text(&attrs, "sides")
+        {
+            shape = polygon(sides);
+        }
+        if peripheries(&attrs).is_some_and(|n| n > 1) {
+            if matches!(shape, Shape::Circle | Shape::Ellipse) {
+                shape = Shape::DoubleCircle;
+            } else if shape != Shape::DoubleCircle {
+                let range = get(&attrs, "peripheries").map_or_else(TextRange::default, |a| a.range);
+                self.warn_once(
+                    "<peripheries>",
+                    range,
+                    "`peripheries` draws a second outline only around circles and ellipses",
+                );
+            }
+        }
         let record = matches!(shape_name.as_deref(), Some("record" | "mrecord"));
         let raw = get(&attrs, "label")
             .map(|a| a.value.clone())
@@ -1446,66 +2036,63 @@ impl Lowerer {
                 text: "\\N".into(),
                 html: false,
             });
+        // A record's fields and a table's cells are parts of the label, so the bound covers them.
+        let drawn = shape != Shape::FilledCircle && {
+            let at = get(&attrs, "label")
+                .map(|a| a.range)
+                .or_else(|| self.mentions[i].first().copied())
+                .unwrap_or_default();
+            self.charge_label(label_bound(&raw, graph.len(), id.len()), at)
+        };
         let mut sections = Vec::new();
-        let label = if shape == Shape::FilledCircle {
+        let mut node_record = None;
+        let label = if !drawn {
             String::new()
         } else if record && !raw.html {
-            let fields = record_fields(&raw.text);
-            let mut texts = |f: &Field| {
-                let mut out = Vec::new();
-                leaves(f, &mut out);
-                out.into_iter()
-                    .map(|(t, port)| {
-                        let text = self.label_text(
-                            &Value {
-                                text: t,
-                                html: false,
-                            },
-                            graph,
-                            &id,
-                        );
-                        (text, port)
-                    })
-                    .collect::<Vec<_>>()
+            let names = Names {
+                graph,
+                node: &id,
+                tail: "",
+                head: "",
+                directed: self.directed,
             };
-            // Each port's line: the title's lines, then the sections' rows (Edge::rows).
             let mut ports = HashMap::new();
-            let mut row = 0;
-            let mut name = |port: Option<String>, row: usize| {
-                if let Some(p) = port {
-                    ports.entry(p).or_insert(row);
-                }
+            let mut count = 0;
+            let fields = drawn_fields(&record_fields(&raw.text), &names, &mut ports, &mut count);
+            let found = Record {
+                fields,
+                across: !self.horizontal,
             };
-            let title = fields.first().map(&mut texts).unwrap_or_default();
-            for (t, port) in &title {
-                name(port.clone(), row);
-                row += t.split('\n').count();
+            let texts = found.texts();
+            let title = texts
+                .first()
+                .map(|(l, _)| l.text.clone())
+                .unwrap_or_default();
+            // One centered field is an ordinary label.
+            let aligned = texts
+                .iter()
+                .any(|(_, a)| a.iter().any(|a| *a != Align::Center));
+            if texts.len() > 1 || aligned {
+                node_record = Some(found);
+                self.record_ports[i] = ports;
+            } else {
+                self.record_ports[i] = ports.into_keys().map(|p| (p, 0)).collect();
             }
-            for f in fields.iter().skip(1) {
-                let mut rows = Vec::new();
-                for (t, port) in texts(f) {
-                    name(port, row);
-                    let lines: Vec<Row> = t.split('\n').map(Row::plain).collect();
-                    row += lines.len();
-                    rows.extend(lines);
-                }
-                sections.push(rows);
-            }
-            self.record_ports[i] = ports;
             title
-                .into_iter()
-                .map(|(t, _)| t)
-                .collect::<Vec<_>>()
-                .join("\n")
         } else if raw.html
             && let Some(mut table) = html_table(&raw.text)
         {
-            // The first row is the title, its cells a space apart; the other rows are
-            // compartment rows, one cell per column (LANGS-3).
+            // The first row is the title, its cells a space apart, unless it is empty; the
+            // other rows are compartment rows, one cell per column (LANGS-3).
             if shape == Shape::Text {
                 shape = Shape::Rect;
             }
-            let first = table[0].remove(0);
+            let blank = table[0][0].iter().all(|(t, _)| t.is_empty());
+            let first = if blank {
+                Vec::new()
+            } else {
+                table[0].remove(0)
+            };
             let mut ports = HashMap::new();
             let title = first
                 .iter()
@@ -1518,7 +2105,7 @@ impl Lowerer {
                     ports.entry(p).or_insert(0);
                 }
             }
-            let mut row = title.split('\n').count();
+            let mut row = if blank { 0 } else { title.split('\n').count() };
             for rows in table.into_iter().filter(|rows| !rows.is_empty()) {
                 let mut lines = Vec::new();
                 for cells in rows {
@@ -1539,9 +2126,31 @@ impl Lowerer {
                 sections.push(lines);
             }
             self.record_ports[i] = ports;
+            self.tables.insert(i);
             title
+        } else if !raw.html && matches!(shape, Shape::Rect | Shape::Rounded) {
+            // A box whose lines end in `\l` or `\r` is a record of one field, to keep them on
+            // that side.
+            let names = Names {
+                graph,
+                node: &id,
+                tail: "",
+                head: "",
+                directed: self.directed,
+            };
+            let (text, align) = escape_lines(&raw.text, &names);
+            if align.iter().any(|a| *a != Align::Center) {
+                node_record = Some(Record {
+                    fields: vec![RecordField::Text {
+                        label: label_of(text.clone()),
+                        align,
+                    }],
+                    across: true,
+                });
+            }
+            text
         } else {
-            self.label_text(&raw, graph, &id)
+            self.label_text(&raw.text, raw.html, graph, &id)
         };
 
         let words = Self::styles_of(&attrs);
@@ -1556,11 +2165,25 @@ impl Lowerer {
             shape = Shape::Rounded;
         }
         let styles = self.shape_styles(&attrs, &words, false);
+        if let Some(at) = get(&attrs, "label").map(|a| a.range) {
+            let cells = sections.iter().flatten().flat_map(|r| &r.cells);
+            // A record's first field is the node's label too.
+            let fields = node_record
+                .iter()
+                .flat_map(|r| r.texts().into_iter().skip(1));
+            self.queue_formulas(
+                std::iter::once(label.as_str())
+                    .chain(cells.map(String::as_str))
+                    .chain(fields.map(|(l, _)| l.text.as_str())),
+                at,
+            );
+        }
         Node {
             id,
-            label: Label::plain(label),
+            label: label_of(label),
             shape,
             sections,
+            record: node_record,
             classes: Vec::new(),
             styles,
             click: None,
@@ -1586,14 +2209,15 @@ impl Lowerer {
         } else if let Some(c) = bg {
             out.push(style("fill", hex(c)));
         }
-        if let Some(c) = stroke {
+        if peripheries(attrs) == Some(0) {
+            out.push(style("stroke", "none"));
+        } else if let Some(c) = stroke {
             out.push(style("stroke", hex(c)));
         }
         if let Some(c) = color_at("fontcolor") {
             out.push(style("color", hex(c)));
         }
-        let width = get_text(attrs, "penwidth").and_then(|w| w.trim().parse::<f32>().ok());
-        if let Some(w) = width.filter(|w| w.is_finite() && *w >= 0.0) {
+        if let Some(w) = pen_width(attrs) {
             out.push(style("stroke-width", format!("{w}px")));
         } else if has("bold") {
             out.push(style("stroke-width", "2px"));
@@ -1661,7 +2285,7 @@ impl Lowerer {
             );
             return None;
         }
-        let Some(&c) = self.cluster_index.get(&name) else {
+        let Some(&c) = self.cluster_index.get(&*name) else {
             self.warn_once(
                 &format!("{key}@{range:?}"),
                 range,
@@ -1705,7 +2329,7 @@ impl Lowerer {
                 get(attrs, key).map(|a| Port {
                     parts: match a.value.text.rsplit_once(':') {
                         Some((p, x)) => vec![p.to_owned(), x.to_owned()],
-                        None => vec![a.value.text.clone()],
+                        None => vec![a.value.text.to_string()],
                     },
                     range: a.range,
                 })
@@ -1715,18 +2339,19 @@ impl Lowerer {
                 (rows[k], ports[k]) = self.port(node, &port);
             }
         }
-        // An end clipped to a cluster joins its border, not a record line.
+        // An end clipped to a cluster joins its border, not a record field.
         if from.is_some() {
             rows[0] = None;
         }
         if to.is_some() {
             rows[1] = None;
         }
-        if rows.iter().any(Option::is_some) && !self.horizontal {
+        let table = |k: usize, node| rows[k].is_some() && self.tables.contains(&node);
+        if !self.horizontal && (table(0, e.from) || table(1, e.to)) {
             self.warn_once(
                 "<rows>",
                 e.range,
-                "record ports are drawn only when `rankdir` is LR or RL; the edge joins the node",
+                "table ports are drawn only when `rankdir` is LR or RL; the edge joins the node",
             );
         }
         let dir = match get(attrs, "dir") {
@@ -1762,15 +2387,30 @@ impl Lowerer {
         };
         let label = |key: &str| {
             get(attrs, key).map(|a| {
-                Label::plain(if a.value.html {
+                let text = if a.value.html {
                     html_text(&a.value.text)
                 } else {
                     escape(&a.value.text, &names)
-                })
+                };
+                (label_of(text), a.range)
             })
         };
-        let (label, start_label, end_label) =
-            (label("label"), label("taillabel"), label("headlabel"));
+        // The label drawn off the line in Graphviz, which its orthogonal edges need.
+        let (own, beside) = (label("label"), label("xlabel"));
+        if own.is_some()
+            && let Some((_, at)) = beside
+        {
+            self.warn_once(
+                "edge:label+xlabel",
+                at,
+                "an edge with a `label` is drawn without its `xlabel`",
+            );
+        }
+        let labels = [own.or(beside), label("taillabel"), label("headlabel")];
+        for (l, at) in labels.iter().flatten() {
+            self.queue_formulas([l.text.as_str()], *at);
+        }
+        let [label, start_label, end_label] = labels.map(|l| l.map(|(l, _)| l));
 
         let words = Self::styles_of(attrs);
         self.check_styles(
@@ -1798,8 +2438,7 @@ impl Lowerer {
         {
             styles.push(style("color", hex(c)));
         }
-        let width = get_text(attrs, "penwidth").and_then(|w| w.trim().parse::<f32>().ok());
-        if let Some(w) = width.filter(|w| w.is_finite() && *w >= 0.0) {
+        if let Some(w) = pen_width(attrs) {
             styles.push(style("stroke-width", format!("{w}px")));
         }
         let length = get_text(attrs, "minlen")
@@ -1850,20 +2489,32 @@ impl Lowerer {
         let attrs = std::mem::take(&mut self.clusters[c].attrs);
         let name = self.clusters[c].name.clone();
         let title = get(&attrs, "label")
-            .map(|a| a.value.clone())
-            .map(|v| self.label_text(&v, &name, ""))
+            .map(|a| (a.value.clone(), a.range))
+            .map(|(v, at)| (self.budgeted_label(&v, &name, "", at), at))
+            .map(|(t, at)| {
+                self.queue_formulas([t.as_str()], at);
+                t
+            })
             .unwrap_or_default();
         let words = Self::styles_of(&attrs);
-        // Clusters have no rounded corners.
         self.check_styles(
             &attrs,
             &words,
-            &["filled", "dashed", "dotted", "bold", "solid", "invis"],
+            &[
+                "filled", "rounded", "dashed", "dotted", "bold", "solid", "invis",
+            ],
         );
-        let styles = self.shape_styles(&attrs, &words, true);
+        let mut styles = self.shape_styles(&attrs, &words, true);
+        if words.iter().any(|w| w == "rounded") {
+            // Graphviz's radius: 12 points at 96 pixels an inch.
+            styles.push(Style {
+                property: "border-radius".to_owned(),
+                value: "16px".to_owned(),
+            });
+        }
         Subgraph {
             id: self.clusters[c].id.clone(),
-            title: Label::plain(title),
+            title: label_of(title),
             direction: None,
             members,
             classes: Vec::new(),
@@ -1902,6 +2553,182 @@ mod tests {
             edge_allowance(2, MAX_EDGES - 1, MAX_EDGE_COPY_BYTES - 1, 1),
             (1, true, true)
         );
+    }
+
+    /// A lowerer that has read `src`'s first graph, before `finish`.
+    fn read(src: &str) -> Lowerer {
+        let root = crate::dot::parse(src).syntax();
+        let mut l = Lowerer {
+            src: root.text().to_string(),
+            ..Lowerer::default()
+        };
+        if let Some(g) = root.children().find(|n| n.kind() == DOT_GRAPH) {
+            l.graph(&g);
+        }
+        l
+    }
+
+    fn subgraph_reopened(k: usize, m: usize, body: &str) -> String {
+        let nodes = (0..k).map(|i| format!("a{i}")).collect::<Vec<_>>();
+        let mut src = format!("digraph {{ subgraph s {{ {} }}\n", nodes.join(" "));
+        for _ in 0..m {
+            src.push_str(&format!("subgraph s {{ {body} }}\n"));
+        }
+        src.push('}');
+        src
+    }
+
+    #[test]
+    fn reopened_named_subgraph_is_not_copied_per_body() {
+        let src = subgraph_reopened(500, 500, "rank=same");
+        let root = crate::dot::parse(&src).syntax();
+        let mut l = Lowerer::default();
+        let g = root.children().find(|n| n.kind() == DOT_GRAPH).unwrap();
+        let mentioned = l.stmts(&g, &mut Scope::default());
+        // Each body hands its parent only the nodes written in it.
+        assert_eq!(mentioned.len(), 500);
+        assert_eq!(l.subgraph_nodes["s"].order.len(), 500);
+        // One group for every `rank=same` body of `s`, of all its nodes.
+        assert_eq!(l.rank_groups.len(), 1);
+        let out = l.finish();
+        assert_eq!(out.flowchart.same_rank.len(), 1);
+        assert_eq!(out.flowchart.same_rank[0].len(), 500);
+    }
+
+    #[test]
+    fn named_subgraph_rank_and_operands_keep_earlier_bodies() {
+        let same = |src: &str| lower(&crate::dot::parse(src).syntax()).flowchart.same_rank;
+        // A group is the subgraph's nodes when its `rank` is read.
+        assert_eq!(
+            same("digraph { subgraph s { rank=same; a b } subgraph s { c } }"),
+            [["a", "b"]]
+        );
+        assert_eq!(
+            same("digraph { subgraph s { rank=same; a b } subgraph s { rank=same; c } }"),
+            [["a", "b", "c"]]
+        );
+        // An edge to a reopened subgraph reaches the nodes of all its bodies, and those nodes
+        // are mentioned in the enclosing subgraph.
+        let out = lower(
+            &crate::dot::parse(
+                "digraph { subgraph s { a b } subgraph p { rank=same; x; y -> subgraph s { c } } }",
+            )
+            .syntax(),
+        )
+        .flowchart;
+        let ends: Vec<_> = out
+            .edges
+            .iter()
+            .map(|e| (e.from.as_str(), e.to.as_str()))
+            .collect();
+        assert_eq!(ends, [("y", "a"), ("y", "b"), ("y", "c")]);
+        assert_eq!(out.same_rank, [["a", "b", "x", "y", "c"]]);
+        // Without an edge, a reopened subgraph adds only the nodes written in it.
+        assert_eq!(
+            same("digraph { subgraph s { a b } subgraph p { rank=same; x; subgraph s { c } } }"),
+            [["x", "c"]]
+        );
+    }
+
+    #[test]
+    fn scope_defaults_are_shared_and_replaced() {
+        let l = read("digraph { node [label=x, label=y, bogus=1, shape=box]; a b }");
+        let label = |i: usize| get(&l.node_attrs[i], "label").unwrap().value.text.clone();
+        assert_eq!(&*label(0), "y");
+        assert!(Rc::ptr_eq(&label(0), &label(1)));
+        // One value per key, and nothing a node does not read.
+        let keys: Vec<_> = l.node_attrs[0].iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["label", "shape"]);
+        // A cluster's inherited graph attributes are shared too, `penwidth` among them.
+        let l = read(
+            "digraph { label=t; penwidth=2; label=u; subgraph cluster_a {} subgraph cluster_b {} }",
+        );
+        let keys: Vec<_> = l.clusters[0].attrs.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["label", "penwidth"]);
+        let (a, b) = (
+            &l.clusters[0].attrs[0].value.text,
+            &l.clusters[1].attrs[0].value.text,
+        );
+        assert!(Rc::ptr_eq(a, b));
+    }
+
+    fn label_warnings(out: &Output) -> usize {
+        out.diagnostics
+            .iter()
+            .filter(|d| d.message.contains("labels exceed 64 MiB"))
+            .count()
+    }
+
+    #[test]
+    fn expanded_node_labels_are_budgeted_before_allocation() {
+        // 7,000 copies of a 10,000-byte name is past the budget: left out, not built.
+        let name = "y".repeat(10_000);
+        let src = format!(
+            "digraph {{ \"{name}\" [label=\"{}\"]; later; }}",
+            r"\N".repeat(7_000)
+        );
+        let out = lower(&crate::dot::parse(&src).syntax());
+        let nodes = &out.flowchart.nodes;
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].label.text, "");
+        // Later labels are left out too, under one warning.
+        assert_eq!(nodes[1].label.text, "");
+        assert_eq!(label_warnings(&out), 1);
+        // Ordinary labels are untouched.
+        let out = lower(&crate::dot::parse("digraph { a [label=\"\\N!\"]; b }").syntax());
+        assert_eq!(out.flowchart.nodes[0].label.text, "a!");
+        assert_eq!(out.flowchart.nodes[1].label.text, "b");
+        assert_eq!(label_warnings(&out), 0);
+    }
+
+    #[test]
+    fn inherited_cluster_labels_are_budgeted() {
+        let mut l = read(
+            "digraph G { label=\"\\G title\"; subgraph cluster_a { a } subgraph cluster_b { b } }",
+        );
+        // Room for the graph's title (9 bytes at most), the nodes' (3 each), and the first
+        // cluster's (17), not the second's.
+        l.label_bytes = MAX_LABEL_BYTES - 32;
+        let out = l.finish();
+        assert_eq!(out.flowchart.title.as_deref(), Some("G title"));
+        let titles: Vec<_> = out
+            .flowchart
+            .subgraphs
+            .iter()
+            .map(|s| s.title.text.as_str())
+            .collect();
+        assert_eq!(titles, ["cluster_a title", ""]);
+        assert_eq!(label_warnings(&out), 1);
+    }
+
+    #[test]
+    fn label_bound_covers_expansion() {
+        let n = Names {
+            graph: "graph\\nname",
+            node: "node&amp;x",
+            tail: "",
+            head: "",
+            directed: true,
+        };
+        for text in [
+            r"\N \G \E \T",
+            r"\\N &amp; \n",
+            r"trailing\",
+            r"$$\N$$ \N",
+            r"\\\N",
+        ] {
+            let v = Value {
+                text: text.into(),
+                html: false,
+            };
+            let bound = label_bound(&v, n.graph.len(), n.node.len());
+            assert!(escape(text, &n).len() <= bound, "{text:?}");
+            let fields = record_fields(text);
+            let mut out = Vec::new();
+            fields.iter().for_each(|f| leaves(f, &mut out));
+            let total: usize = out.iter().map(|(t, _)| escape(t, &n).len()).sum();
+            assert!(total <= bound, "{text:?}");
+        }
     }
 
     fn names() -> Names<'static> {
@@ -2046,7 +2873,8 @@ mod tests {
         let t = |s: &str| Field::Text(s.into(), None);
         let p = |s: &str, port: &str| Field::Text(s.into(), Some(port.into()));
         assert_eq!(record_fields("a|b|c"), [t("a"), t("b"), t("c")]);
-        assert_eq!(record_fields("{a|b}"), [t("a"), t("b")]);
+        // Braces around the whole label are a group, which turns the fields.
+        assert_eq!(record_fields("{a|b}"), [Field::Group(vec![t("a"), t("b")])]);
         assert_eq!(
             record_fields("<f0> left|{<f1> mid\\|dle|x}|right"),
             [
@@ -2065,6 +2893,8 @@ mod tests {
         assert_eq!(color("LightGrey"), Some(Color::rgb(0xd3d3d3)));
         assert_eq!(color("gray50"), Some(Color::rgb(0x7f7f7f)));
         assert_eq!(color("/x11/navy"), Some(Color::rgb(0x000080)));
+        assert_eq!(color("green"), Some(Color::rgb(0x00ff00)));
+        assert_eq!(color("/svg/green"), Some(Color::rgb(0x008000)));
         assert_eq!(
             color("#ff000080"),
             Some(Color::rgb(0xff0000).with_alpha(0x80))

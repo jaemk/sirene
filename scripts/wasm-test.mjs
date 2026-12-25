@@ -34,10 +34,72 @@ for (const [name, lang, src] of sources) {
   const errors = svg.diagnostics.filter((d) => d.severity === "error");
   check(name, "diagnostics", errors.length === 0, JSON.stringify(errors));
   const ascii = sirene.render(src, { format: "ascii", lang });
-  check(name, "ascii", ascii.ok && ascii.output.length > 0, ascii.error);
+  check(name, "ascii", ascii.ok && ascii.output.length > 0 && /^[\x20-\x7e\n]*$/.test(ascii.output), ascii.error);
+  const boxed = sirene.render(src, { format: "text", lang });
+  check(name, "text", boxed.ok && boxed.output.length > 0, boxed.error);
   const png = sirene.render(src, { format: "png", lang, theme: "dark" });
   const sig = png.ok && Buffer.from(png.output.subarray(0, 4)).toString("latin1");
   check(name, "png", sig === "\x89PNG", png.error);
+}
+
+// A Visio package (the fuzz seed, two pages) is drawn from bytes, by `lang` or by its magic, and
+// `page` picks one of its pages.
+const vsdx = readFileSync("fuzz/corpus/visio/two-pages-deflated");
+for (const options of [{ lang: "visio" }, {}]) {
+  const first = sirene.render(vsdx, { format: "svg", ...options });
+  check("vsdx", "svg", first.ok && first.output.startsWith("<svg") && first.pages === 2, first.error);
+  const second = sirene.render(vsdx, { format: "svg", page: 1, ...options });
+  check("vsdx", "page 2", second.ok && second.output !== first.output, second.error);
+}
+check("vsdx", "page range", !sirene.render(vsdx, { format: "svg", page: 5 }).ok, "drew page 5");
+check("vsdx", "ascii", !sirene.render(vsdx, { format: "ascii" }).ok, "drew text");
+check("vsdx", "text", !sirene.render(vsdx, { format: "text" }).ok, "drew text");
+
+// `highlight` returns the spans to color, as offsets into the string in UTF-16 units.
+const spans = sirene.highlight("%% \u{1F600}\nflowchart LR\n  a --> b\n", { lang: "mermaid" });
+check("highlight", "comment", spans[0]?.class === "comment" && spans[0].start === 0 && spans[0].end === 5, JSON.stringify(spans));
+check("highlight", "keyword", spans.some((s) => s.class === "keyword" && s.start === 6 && s.end === 15), JSON.stringify(spans));
+check("highlight", "no spans", sirene.highlight(vsdx, { lang: "visio" }).length === 0, "colored a package");
+
+// `complete` returns the items at an offset, replacing ranges in UTF-16 units.
+const src = "%% \u{1F600}\nflowchart LR\n  su";
+const items = sirene.complete(src, src.length, { lang: "mermaid" });
+check("complete", "keyword", items.length === 1 && items[0].label === "subgraph" && items[0].kind === "keyword", JSON.stringify(items));
+check("complete", "range", items[0]?.start === src.length - 2 && items[0]?.end === src.length, JSON.stringify(items));
+check("complete", "tex", sirene.complete("\\alph", 5, { lang: "latex" })[0]?.detail === "\u03b1", "no \\alpha");
+
+// A font family and size reach the SVG.
+const styled = sirene.render("flowchart LR\n  a\n", { format: "svg", font: "Fira Code", fontSize: 20 });
+check("font", "family", styled.ok && styled.output.includes("font-family=\"'Fira Code', "), styled.output);
+check("font", "size", styled.output.includes("font-size=\"20\""), styled.output);
+const plain = sirene.render("flowchart LR\n  a\n", { format: "svg" });
+check("font", "reset", !plain.output.includes("Fira Code") && !plain.output.includes("font-size=\"20\""), plain.output);
+for (const fontSize of [3, 201, -1, "big"]) {
+  let message = "";
+  try {
+    sirene.render("flowchart LR\n  a\n", { fontSize });
+  } catch (e) {
+    message = e.message;
+  }
+  check("font", `size ${fontSize}`, message.includes("4 to 200"), message);
+}
+check("font", "size 0", sirene.render("flowchart LR\n  a\n", { fontSize: 0 }).output === plain.output, "not the default");
+
+// The theme is light unless `theme` says otherwise, as in `renderAll` and the CLI.
+const light = sirene.render("flowchart LR\n  a\n", { theme: "light" });
+const dark = sirene.render("flowchart LR\n  a\n", { theme: "dark" });
+check("theme", "default", plain.output === light.output && plain.output !== dark.output, plain.output);
+
+// The type declarations name every method, language, and format of the loader.
+const types = readFileSync("wasm/npm/sirene-wasm.d.ts", "utf8");
+const loader = readFileSync("docs/assets/sirene-wasm.js", "utf8");
+const methods = Object.keys(Object.getPrototypeOf(sirene)).filter((m) => m !== "exports");
+check("types", "methods", methods.length >= 4, methods.join());
+for (const m of methods) check("types", m, types.includes(`    ${m}(`), "not declared");
+for (const table of ["FORMATS", "LANGS", "THEMES"]) {
+  const keys = [...loader.match(new RegExp(`var ${table} = {(.*)}`))[1].matchAll(/(\w+):/g)];
+  check("types", table, keys.length > 1, "no values found");
+  for (const [, k] of keys) check("types", k, types.includes(`"${k}"`), "not declared");
 }
 
 // Diagnostics carry their 1-based line and column.
@@ -64,17 +126,20 @@ const pre = block("PRE", "", "");
 const code = block("CODE", "language-dot", "digraph { a -> b }");
 code.parentNode = pre;
 const mermaid = block("PRE", "mermaid", "flowchart LR\n  a --> b\n");
+const named = block("PRE", "mermaid", "flowchart LR\n  accTitle: Orders #amp; \"pay\" <now>\n  a\n");
 const unknown = block("CODE", "language-nope", "x");
 unknown.parentNode = block("PRE", "", "");
-doc.blocks = [code, mermaid];
-const all = sirene.renderAll(doc);
+doc.blocks = [code, mermaid, named];
+const all = sirene.renderAll(doc, { font: "Fira Code", fontSize: 20 });
 check("renderAll", "selector", doc.query.includes("pre > code.language-plantuml") && doc.query.includes("div.mermaid"), doc.query);
-check("renderAll", "drawn", all.drawn === 2 && all.failed.length === 0,
+check("renderAll", "drawn", all.drawn === 3 && all.failed.length === 0,
   `drawn ${all.drawn}, errors ${all.failed.map((f) => f.error)}`);
 const img = pre.replacedBy;
 check("renderAll", "img", img?.className === "sirene-diagram" && img.alt === "dot diagram"
   && decodeURIComponent(img.src.split(",")[1]).startsWith("<svg"), JSON.stringify(img));
+check("renderAll", "font", decodeURIComponent(img.src).includes("'Fira Code'"), img.src);
 check("renderAll", "mermaid", mermaid.replacedBy?.alt === "mermaid diagram", "not replaced");
+check("renderAll", "accTitle", named.replacedBy?.alt === 'Orders & "pay" <now>', named.replacedBy?.alt);
 // One block it cannot draw does not stop the others.
 const after = block("PRE", "mermaid", "flowchart LR\n  c\n");
 doc.blocks = [unknown, after];
@@ -87,6 +152,9 @@ check("renderAll", "failed", some.drawn === 1 && some.failed[0]?.element === unk
 const bytes = readFileSync(path);
 const fromResponse = await globalThis.SireneWasm.load(Promise.resolve(new Response(bytes)));
 check("load", "response", fromResponse.render("flowchart LR\n  a\n").ok, "did not draw");
+const like = { ok: true, status: 200, url: "", arrayBuffer: async () => new Uint8Array(bytes).buffer };
+const fromLike = await globalThis.SireneWasm.load(like);
+check("load", "response-like", fromLike.render("flowchart LR\n  a\n").ok, "did not draw");
 const missing = await globalThis.SireneWasm.load(new Response("", { status: 404 })).then(
   () => "loaded",
   (e) => e.message

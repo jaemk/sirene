@@ -15,13 +15,17 @@ categories = ["gui", "visualization"]
 anyhow = "1"
 futures = "0.3"
 # GPUI Kit: gpui-pre, its platform, gpui-base, and gpui-component, under one name.
-gpui = { package = "gpui-kit", version = "=0.9.0" }
+gpui = { package = "gpui-kit", version = "1.1.0" }
 log = "0.4.35"
+# The editor's completion and hover types (gpui-base pins this version).
+lsp-types = "=0.97.0"
 sirene-core = { workspace = true, features = ["png"] }
 tempfile = "3"
 
 [dev-dependencies]
-gpui = { package = "gpui-kit", version = "=0.9.0", features = ["test-support"] }
+gpui = { package = "gpui-kit", version = "1.1.0", features = ["test-support"] }
+# The test-only .vsdx package writer (shared with sirene-core's tests) deflates parts.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [lints]
 workspace = true

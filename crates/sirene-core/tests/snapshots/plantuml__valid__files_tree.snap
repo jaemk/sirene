@@ -1,0 +1,16 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startfiles\ntitle Layout\n.\n├── src/\n│   ├── main.rs :::highlight ## the entry point\n│   └── lib.rs\n├── docs/\n│   └── book.toml icon(none)\n└── Cargo.toml\n/tests/\n    cli.rs\n<note>\nruns the binary\n</note>\n\n3 directories, 5 files\n@endfiles\n"
+---
+
+              Layout
+
+/
+├── src/
+│   ├── main.rs    the entry point
+│   └── lib.rs
+├── docs/
+│   └── book.toml
+├── Cargo.toml
+└── tests/
+    └── cli.rs     runs the binary

@@ -9,5 +9,6 @@ sirene_gui::run(vec!["diagram.mmd".into()]);
 ```
 
 `run` opens one window per path (or a new document), and returns when the last window closes.
+It is the crate's only API.
 Most users want the `sirene` binary instead (`cargo install sirene`). The window's behavior is
 specified in the repository's `spec/gui-shell.md` and `spec/wysiwyg-editing.md`.

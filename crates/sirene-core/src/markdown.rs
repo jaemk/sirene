@@ -1,10 +1,14 @@
-//! Diagram code blocks in Markdown (MARKDO-1).
+//! Diagram code blocks and formulas in Markdown (MARKDO-1, MARKDO-5).
 
 use crate::diagram::Lang;
+
+mod math;
+pub use math::{MathBlock, MathKind, Part, parts};
 
 /// A fenced code block whose info string names a diagram language (`mermaid`, `dot`,
 /// `graphviz`, `plantuml`, or `puml`; see [`info_lang`]), at the top level or inside
 /// blockquotes and list items.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     /// The block's text, with the blockquote markers and the fence's indentation taken off
@@ -19,7 +23,8 @@ pub struct Block {
     /// The fence's indentation after `quote`, including any list item's content column: the
     /// most taken off each code line after its blockquote markers.
     pub indent: usize,
-    /// The columns taken off each code line, in order: its blockquote markers and `indent`, or
+    /// The characters taken off each code line, in order: its blockquote markers and `indent`
+    /// columns of spaces and tabs (a tab that only partly fits in them stays in the code), or
     /// less for a line indented less than the fence.
     pub strips: Vec<usize>,
     /// The byte offset just after the closing fence's line (where the block's container ends,
@@ -37,10 +42,31 @@ pub struct Block {
 }
 
 impl Block {
+    /// The block's byte range: from its opening fence to just after its closing fence's line.
+    pub fn range(&self) -> std::ops::Range<usize> {
+        self.fences.0..self.end
+    }
+
+    /// Whether the block has no diagram of its own, only directives that a site generator
+    /// replaces with a file (MARKDO-1): mdBook's `{{#include a.mmd}}`, Hugo's `{{< ... >}}` and
+    /// `{{% ... %}}`, Jekyll's `{% include a.mmd %}`, or Material for MkDocs' `--8<-- "a.mmd"`.
+    pub fn is_include(&self) -> bool {
+        let mut lines = self.code.lines().map(str::trim).filter(|l| !l.is_empty());
+        let include = |l: &str| {
+            let within = |open, close| l.starts_with(open) && l.ends_with(close);
+            within("{{", "}}") || within("{%", "%}") || l.starts_with("--8<-- ")
+        };
+        lines.next().is_some_and(include) && lines.all(include)
+    }
+
     /// Where a position in [`Block::code`] (line and column from 1) is in the Markdown.
     pub fn position(&self, line: usize, col: usize) -> (usize, usize) {
-        let strip = self.strips.get(line - 1).copied().unwrap_or(self.indent);
-        (self.line + line - 1, col + strip)
+        let strip = self
+            .strips
+            .get(line.saturating_sub(1))
+            .copied()
+            .unwrap_or(self.indent);
+        (self.line + line.saturating_sub(1), col + strip)
     }
 
     /// `src`, the Markdown this block was found in, with the block's code replaced by `code`:
@@ -175,6 +201,39 @@ fn spaces(s: &str) -> usize {
     s.len() - s.trim_start_matches(' ').len()
 }
 
+/// The width in columns of the spaces and tabs `s` starts with, where `s` starts at column
+/// `start` (from 0) and tabs stop every 4 columns, as CommonMark reads them.
+fn lead_cols(s: &str, start: usize) -> usize {
+    let mut col = start;
+    for c in s.chars() {
+        match c {
+            ' ' => col += 1,
+            '\t' => col += 4 - col % 4,
+            _ => break,
+        }
+    }
+    col - start
+}
+
+/// The bytes of the spaces and tabs `s` starts with (at column `start`) that fit in its first
+/// `cols` columns. A tab that only partly fits is kept, so the rest is still `s`'s text.
+fn strip_cols(s: &str, start: usize, cols: usize) -> usize {
+    let (mut col, mut at) = (start, 0);
+    for c in s.chars() {
+        let next = match c {
+            ' ' => col + 1,
+            '\t' => col + 4 - col % 4,
+            _ => break,
+        };
+        if next - start > cols {
+            break;
+        }
+        col = next;
+        at += 1;
+    }
+    at
+}
+
 /// The blockquote markers (up to 3 spaces, `>`, and an optional space) at the start of `line`,
 /// at most `max` of them: how many, and their length.
 fn quotes(line: &str, max: usize) -> (usize, usize) {
@@ -244,6 +303,11 @@ fn opening(line: &str) -> Option<Opening> {
 /// any `{` (`mermaid{...}`), or the first class or bare word in braces (Pandoc's `{.mermaid}`,
 /// MyST's `{mermaid}`); in any case.
 pub fn info_lang(info: &str) -> Option<Lang> {
+    Lang::of_info(&info_word(info)?)
+}
+
+/// The first word of an info string, as [`info_lang`] reads it, in lowercase.
+fn info_word(info: &str) -> Option<String> {
     let word = match info.strip_prefix('{') {
         Some(attrs) => {
             let attrs = attrs.split('}').next().unwrap_or("");
@@ -256,12 +320,14 @@ pub fn info_lang(info: &str) -> Option<Lang> {
             word.split('{').next().unwrap_or("")
         }
     };
-    Lang::of_info(&word.to_ascii_lowercase())
+    Some(word.to_ascii_lowercase())
 }
 
 /// A fenced block of any language, found by [`fenced`].
 struct Fenced {
     lang: Option<Lang>,
+    /// The opening fence's info string.
+    info: String,
     /// The index of the opening fence's line.
     open: usize,
     /// The index of the closing fence's line, if any.
@@ -311,16 +377,18 @@ fn fenced(src: &str) -> Vec<Fenced> {
             let (line_at, line) = lines[j];
             let (n, qlen) = quotes(line, q);
             let rest = &line[qlen..];
-            let lead = spaces(rest);
+            // Indentation in columns: a tab reaches the next multiple of 4 (CommonMark).
+            let lead = lead_cols(rest, qlen);
             if n < q || (lead < base && !rest.trim().is_empty()) {
                 stop = j;
                 break;
             }
-            if lead >= base && closes(&rest[base..], c, len) {
-                close = Some(line_at + qlen + lead);
+            let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            if lead >= base && lead - base <= 3 && closes(&rest[ws..], c, len) {
+                close = Some(line_at + qlen + ws);
                 break;
             }
-            let strip = lead.min(indent);
+            let strip = strip_cols(rest, qlen, indent);
             code.push_str(&rest[strip..]);
             code.push('\n');
             strips.push(qlen + strip);
@@ -328,6 +396,7 @@ fn fenced(src: &str) -> Vec<Fenced> {
         }
         blocks.push(Fenced {
             lang,
+            info: rest[base + rel + len..].trim().to_owned(),
             open: i,
             close: close.map(|_| j),
             stop,
@@ -377,34 +446,44 @@ fn closes(line: &str, c: char, len: usize) -> bool {
     run >= len && rest[run..].trim().is_empty()
 }
 
-/// The diagram blocks in `src` (see [`Block`]), in order, despite the name. Other fenced blocks
-/// are skipped whole, so a diagram fence inside one is not a block.
-pub fn mermaid_blocks(src: &str) -> Vec<Block> {
+/// The diagram blocks in `src` (see [`Block`]), in order. Other fenced blocks are skipped whole,
+/// so a diagram fence inside one is not a block.
+pub fn diagram_blocks(src: &str) -> Vec<Block> {
     let lines = lines(src);
     let offset = |i: usize| lines.get(i).map_or(src.len(), |(at, _)| *at);
     fenced(src)
         .into_iter()
-        .filter_map(|b| {
-            let lang = b.lang?;
-            let start = offset(b.open + 1);
-            let (stop, end) = match b.close {
-                Some(j) => (offset(j), offset(j + 1)),
-                None => (offset(b.stop), offset(b.stop)),
-            };
-            Some(Block {
-                code: b.code,
-                lang,
-                line: b.open + 2,
-                quote: b.quote,
-                indent: b.indent,
-                strips: b.strips,
-                end,
-                closed: b.close.is_some(),
-                body: start..stop.max(start),
-                fences: (b.runs.0, b.runs.1, b.c, b.len),
-            })
-        })
+        .filter_map(|b| diagram_block(b, &offset))
         .collect()
+}
+
+/// The diagram block for a fenced block that names a diagram language; `offset` is the byte
+/// offset of the start of a line.
+fn diagram_block(b: Fenced, offset: &impl Fn(usize) -> usize) -> Option<Block> {
+    let lang = b.lang?;
+    let start = offset(b.open + 1);
+    let (stop, end) = fence_end(&b, offset);
+    Some(Block {
+        code: b.code,
+        lang,
+        line: b.open + 2,
+        quote: b.quote,
+        indent: b.indent,
+        strips: b.strips,
+        end,
+        closed: b.close.is_some(),
+        body: start..stop.max(start),
+        fences: (b.runs.0, b.runs.1, b.c, b.len),
+    })
+}
+
+/// The offset of the start of the closing fence's line and of the line after it (or, for a
+/// block that is not closed, of the line that ended it, twice).
+fn fence_end(b: &Fenced, offset: &impl Fn(usize) -> usize) -> (usize, usize) {
+    match b.close {
+        Some(j) => (offset(j), offset(j + 1)),
+        None => (offset(b.stop), offset(b.stop)),
+    }
 }
 
 /// Whether `path` names a Markdown file (`.md` or `.markdown`).
@@ -418,9 +497,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finds_mermaid_blocks() {
+    fn finds_diagram_blocks() {
         let src = "# Doc\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\ntext\n\n```rust\n```mermaid\n```\n\n  ~~~~ mermaid title\n  graph TD\n    X\n  ~~~~\nafter\n```mermaid\nflowchart TD\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 3);
         assert_eq!(blocks[0].code, "flowchart LR\n  A --> B\n");
         assert_eq!(blocks[0].line, 4);
@@ -439,7 +518,7 @@ mod tests {
     #[test]
     fn replacing_code() {
         let src = "# Doc\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\ntext\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(&src[block.body.clone()], "flowchart LR\n  A --> B\n");
         let out = block.replace_code(src, "flowchart TD\n  X --> Y\n  Y --> Z\n");
         assert_eq!(
@@ -449,13 +528,13 @@ mod tests {
         // Round trip, and the block is found again with the new code.
         assert_eq!(block.replace_code(src, &block.code), src);
         assert_eq!(
-            mermaid_blocks(&out)[0].code,
+            diagram_blocks(&out)[0].code,
             "flowchart TD\n  X --> Y\n  Y --> Z\n"
         );
 
         // An indented fence indents the code (not blank lines); CRLF stays CRLF.
         let src = "- item\n\n  ```mermaid\r\n  graph TD\r\n    A\r\n  ```\r\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "graph TD\n  A\n");
         assert_eq!(
             block.replace_code(src, "graph TD\n\n  B\n"),
@@ -463,18 +542,18 @@ mod tests {
         );
         // An empty block, an unclosed one, and one whose fence ends the text.
         let src = "```mermaid\n```\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.body, 11..11);
         assert_eq!(
             block.replace_code(src, "graph TD"),
             "```mermaid\ngraph TD\n```\n"
         );
         let src = "```mermaid\ngraph TD";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.replace_code(src, "graph LR"), "```mermaid\ngraph LR");
         assert_eq!(block.replace_code(src, ""), "```mermaid\n");
         let src = "```mermaid";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(
             block.replace_code(src, "graph LR\n"),
             "```mermaid\ngraph LR\n"
@@ -484,7 +563,7 @@ mod tests {
     #[test]
     fn positions_in_lines_indented_less_than_the_fence() {
         let src = "   ```mermaid\n   graph TD\n A --> B\n```\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "graph TD\nA --> B\n");
         assert_eq!(block.strips, [3, 1]);
         assert_eq!(block.position(1, 1), (2, 4));
@@ -494,32 +573,32 @@ mod tests {
     #[test]
     fn code_with_a_fence_lengthens_the_fences() {
         let src = "a\n```mermaid\ngraph TD\n```\nb\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         let code = "graph TD\n```\n  A\n";
         let out = block.replace_code(src, code);
         assert_eq!(out, "a\n````mermaid\ngraph TD\n```\n  A\n````\nb\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, code);
+        assert_eq!(diagram_blocks(&out)[0].code, code);
         // Again with a longer run, from the longer fences; a fence that is not closed by the
         // code is kept as it is.
-        let block = &mermaid_blocks(&out)[0];
+        let block = &diagram_blocks(&out)[0];
         let out = block.replace_code(&out, "graph TD\n`````\n");
         assert_eq!(out, "a\n``````mermaid\ngraph TD\n`````\n``````\nb\n");
-        let block = &mermaid_blocks(&out)[0];
+        let block = &diagram_blocks(&out)[0];
         assert_eq!(
             block.replace_code(&out, "graph TD\n"),
             "a\n``````mermaid\ngraph TD\n``````\nb\n"
         );
         // Indented tildes, CRLF, and an unclosed block.
         let src = "  ~~~ dot\r\n  digraph {}\r\n  ~~~\r\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         let out = block.replace_code(src, "digraph {}\n~~~\n");
         assert_eq!(out, "  ~~~~ dot\r\n  digraph {}\r\n  ~~~\r\n  ~~~~\r\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, "digraph {}\n~~~\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "digraph {}\n~~~\n");
         let src = "```mermaid\ngraph TD\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         let out = block.replace_code(src, "graph TD\n```\n");
         assert_eq!(out, "````mermaid\ngraph TD\n```\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph TD\n```\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph TD\n```\n");
     }
 
     #[test]
@@ -538,11 +617,11 @@ mod tests {
             out,
             "# Doc\n\n````python\nx = 1\n````\n\n```mermaid\ngraph TD\n```\n"
         );
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph TD\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph TD\n");
         // Code with a fence, and CRLF.
         let out = append_block("a\r\n", "mermaid", "graph TD\n```\n");
         assert_eq!(out, "a\r\n\r\n````mermaid\r\ngraph TD\r\n```\r\n````\r\n");
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph TD\n```\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph TD\n```\n");
     }
 
     #[test]
@@ -562,7 +641,7 @@ mod tests {
     fn blocks_in_blockquotes() {
         let src =
             "> text\n>\n> ```mermaid\n> graph TD\n>   A\n>\n> ```\n\n> > ~~~dot\n> > digraph {}\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].code, "graph TD\n  A\n\n");
         assert_eq!(blocks[0].quote, "> ");
@@ -579,11 +658,11 @@ mod tests {
             out,
             "> text\n>\n> ````mermaid\n> graph LR\n>\n> ```\n> ````\n\n> > ~~~dot\n> > digraph {}\n"
         );
-        assert_eq!(mermaid_blocks(&out)[0].code, "graph LR\n\n```\n");
+        assert_eq!(diagram_blocks(&out)[0].code, "graph LR\n\n```\n");
         assert_eq!(blocks[0].replace_code(src, &blocks[0].code), src);
         // A block ends with its blockquote; the line after is read again.
         let src = "> ```mermaid\n> graph TD\n```mermaid\npie\n```\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].code, "graph TD\n");
         assert!(!blocks[0].closed);
@@ -595,14 +674,14 @@ mod tests {
         assert_eq!(blocks[1].code, "pie\n");
         // Code that only looks like a quote marker stays code.
         let src = "```mermaid\n> x\n```\n";
-        assert_eq!(mermaid_blocks(src)[0].code, "> x\n");
+        assert_eq!(diagram_blocks(src)[0].code, "> x\n");
     }
 
     #[test]
     fn blocks_in_list_items() {
         // An ordered item's content column is past its marker; a nested item's past both.
         let src = "10. step\n\n    ```mermaid\n    graph TD\n      A\n    ```\n- a\n  - b\n\n    ```dot\n    digraph {}\n    ```\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].code, "graph TD\n  A\n");
         assert_eq!(blocks[0].indent, 4);
@@ -611,7 +690,7 @@ mod tests {
         assert!(blocks[0].closed && blocks[1].closed);
         // A fence on the item's own line, and one inside a blockquote's item.
         let src = "- ```mermaid\n  pie\n  ```\n> 1) ```dot\n>    a\n>    ```\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 2);
         assert_eq!((blocks[0].indent, blocks[0].code.as_str()), (2, "pie\n"));
         assert_eq!((blocks[1].quote.as_str(), blocks[1].indent), ("> ", 3));
@@ -622,12 +701,12 @@ mod tests {
         );
         // A line less indented than the item ends it, and the block with it.
         let src = "- ```mermaid\n  graph TD\nafter\n";
-        let block = &mermaid_blocks(src)[0];
+        let block = &diagram_blocks(src)[0];
         assert_eq!(block.code, "graph TD\n");
         assert!(!block.closed);
         assert_eq!(&src[block.end..], "after\n");
         // Four columns past the item's content column is indented code, not a fence.
-        assert!(mermaid_blocks("- a\n\n      ```mermaid\n      x\n      ```\n").is_empty());
+        assert!(diagram_blocks("- a\n\n      ```mermaid\n      x\n      ```\n").is_empty());
         // Not list items: emphasis, a thematic break, and a marker with nothing after it.
         assert!(list_item("*em*").is_none());
         assert!(list_item("---").is_none());
@@ -641,7 +720,55 @@ mod tests {
             out,
             "- ```mermaid\n  graph TD\n  ```\n\n```dot\ndigraph {}\n```\n"
         );
-        assert_eq!(mermaid_blocks(&out).len(), 2);
+        assert_eq!(diagram_blocks(&out).len(), 2);
+    }
+
+    #[test]
+    fn tab_indented_lines_in_list_items() {
+        // A tab reaches column 4, past the item's content column 2: the lines stay in the block.
+        let src = "- ```mermaid\n\tflowchart LR\n\ta --> b\n  ```\nafter\n";
+        let block = &diagram_blocks(src)[0];
+        assert!(block.closed);
+        // The tab only partly fits in the 2 columns taken off, so it stays in the code.
+        assert_eq!(block.code, "\tflowchart LR\n\ta --> b\n");
+        assert_eq!(block.strips, [0, 0]);
+        assert_eq!(block.position(1, 2), (2, 2));
+        // A tab that fits is taken off whole; a closing fence after a tab closes the block.
+        let src = "1.  ```mermaid\n\tpie\n\t```\nafter\n";
+        let block = &diagram_blocks(src)[0];
+        assert_eq!(block.code, "pie\n");
+        assert_eq!(block.strips, [1]);
+        assert!(block.closed);
+        assert_eq!(&src[block.end..], "after\n");
+        assert_eq!((lead_cols(" \tx", 0), lead_cols("\tx", 2)), (4, 2));
+        assert_eq!((strip_cols(" \tx", 0, 2), strip_cols(" \tx", 0, 4)), (1, 2));
+    }
+
+    #[test]
+    fn position_of_line_zero() {
+        let block = &diagram_blocks("```mermaid\npie\n```\n")[0];
+        assert_eq!(block.position(0, 1), (2, 1));
+    }
+
+    #[test]
+    fn include_blocks() {
+        let include = |code: &str| {
+            let src = format!("> ```mermaid\n> {code}\n> ```\n");
+            diagram_blocks(&src)[0].is_include()
+        };
+        assert!(include("{{#include ../../examples/flowchart.mmd}}"));
+        assert!(include(
+            "\n>   {{#include a.mmd:3:}}\n> {{#include b.mmd}}\n>"
+        ));
+        assert!(include("{{< readfile file=\"a.mmd\" >}}"));
+        assert!(include("{% include_relative a.mmd %}"));
+        assert!(include("--8<-- \"a.mmd\""));
+        // A diagram, on its own or around an include, and an empty block.
+        assert!(!include("flowchart LR\n>   A --> B"));
+        assert!(!include("flowchart LR\n> {{#include edges.mmd}}"));
+        assert!(!include("{{#include header.mmd}}\n>   A --> B"));
+        assert!(!include("%%{init: {\"theme\": \"dark\"}}%%"));
+        assert!(!include(""));
     }
 
     #[test]
@@ -657,14 +784,14 @@ mod tests {
         assert_eq!(info_lang("{#fig}"), None);
         assert_eq!(info_lang("{.python}"), None);
         assert_eq!(info_lang(""), None);
-        let blocks = mermaid_blocks("```{.mermaid}\npie\n```\n~~~ {mermaid}\npie\n~~~\n");
+        let blocks = diagram_blocks("```{.mermaid}\npie\n```\n~~~ {mermaid}\npie\n~~~\n");
         assert_eq!(blocks.len(), 2);
     }
 
     #[test]
     fn byte_order_mark() {
         let src = "\u{feff}```mermaid\r\nflowchart LR\r\n  A\r\n```\r\n";
-        let blocks = mermaid_blocks(src);
+        let blocks = diagram_blocks(src);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].code, "flowchart LR\n  A\n");
         assert_eq!(blocks[0].line, 2);

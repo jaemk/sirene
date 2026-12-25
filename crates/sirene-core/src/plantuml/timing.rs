@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use rowan::TextRange;
 
+use super::creole::{find_outside, split_outside};
 use super::lines::{self, Common, Cursor, Line};
 use crate::diagnostic::Diagnostic;
 use crate::syntax::SyntaxNode;
@@ -58,7 +59,7 @@ fn clock_time(s: &str) -> Option<f64> {
         let p: Vec<&str> = s.split('/').collect();
         let [y, m, d] = p[..] else { return None };
         let (y, m, d) = (int(y)?, int(m)?, int(d)?);
-        if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        if !(1..=12).contains(&m) || !(1..=crate::gantt::time::days_in_month(y, m)).contains(&d) {
             return None;
         }
         return Some(days(y, m, d) as f64 * 86_400.0);
@@ -92,9 +93,18 @@ struct Lower {
     focus: Option<String>,
     /// Each signal's `has` states, by name, as indexes into its `states`.
     states: HashMap<usize, HashMap<String, usize>>,
+    /// Every drawn text, with the ranges it may be written in, for the formulas in it (PCREO-3).
+    texts: Vec<(String, Vec<TextRange>)>,
 }
 
 impl Lower {
+    /// Records `text`, written within `at`, to be checked for formulas.
+    fn text(&mut self, text: &str, at: TextRange) {
+        if text.contains('<') {
+            self.texts.push((text.to_owned(), vec![at]));
+        }
+    }
+
     /// A moment: `100`, `+50`, `-5`, `:name`, `:name+5`, `clk*2`, `2019/07/02`, or `1:15:00`.
     /// Relative moments count from `base`.
     fn moment(&mut self, s: &str, base: f64, range: TextRange) -> Option<f64> {
@@ -232,6 +242,21 @@ impl Lower {
                     }
                     i += 4;
                 }
+                // `analog "Label" between 0 and 5 as ID`: PlantUML's own order.
+                ("as", _) => {
+                    let id = words.get(i + 1).map(|w| lines::unquote(w));
+                    match id.filter(|id| !id.is_empty()) {
+                        Some(id) => s.id = id.to_owned(),
+                        None => {
+                            self.d.push(Diagnostic::new(
+                                line.range_of(words[i]),
+                                "expected a signal id after `as`",
+                            ));
+                            break;
+                        }
+                    }
+                    i += 2;
+                }
                 _ => {
                     self.d.push(Diagnostic::new(
                         line.range_of(words[i]),
@@ -268,6 +293,7 @@ impl Lower {
             self.clocks.push((i, line.range));
         }
         self.ids.insert(s.id.clone(), i);
+        self.text(&s.label, line.range);
         self.t.signals.push(s);
     }
 
@@ -287,7 +313,7 @@ impl Lower {
     /// `ID is VALUE [#color] [: note]` at `at`.
     fn change(&mut self, id: &str, value: &str, at: f64, range: TextRange) {
         let (value, note) = lines::caption(value);
-        let (value, color) = match value.find('#') {
+        let (value, color) = match find_outside(value, "#") {
             Some(i) => (value[..i].trim(), lines::color(value[i..].trim())),
             None => (value, None),
         };
@@ -295,7 +321,7 @@ impl Lower {
             "{hidden}" => Value::Hidden,
             "{-}" => Value::Undefined,
             v if v.starts_with('{') && v.ends_with('}') => Value::Undefined,
-            v => Value::State(lines::unquote(v).trim().to_owned()),
+            v => Value::State(lines::text(lines::unquote(v).trim())),
         };
         if let Value::State(s) = &v
             && s.is_empty()
@@ -322,19 +348,39 @@ impl Lower {
                 format!("an analog signal's value is a number within +-1e15, not `{s}`"),
             ));
         }
+        // A state's name is drawn as the label of a state that has none of its own, on the kinds
+        // that draw state labels.
+        let shown = match &v {
+            Value::State(s)
+                if matches!(
+                    sig.kind,
+                    SignalKind::Robust | SignalKind::Concise | SignalKind::Rectangle
+                ) =>
+            {
+                Some(s.clone())
+            }
+            _ => None,
+        };
         sig.changes.push(Change {
             at,
             value: v,
             color,
-            note,
+            note: note.clone(),
         });
+        if let Some(s) = shown {
+            self.text(&s, range);
+        }
+        if let Some(n) = note {
+            self.text(&n, range);
+        }
     }
 
     /// `A -> B : text`, `A@100 -> B@+50 : text`.
     fn message(&mut self, t: &str, range: TextRange) -> bool {
-        let Some((left, right)) = t.split_once("->") else {
+        let Some(arrow) = find_outside(t, "->") else {
             return false;
         };
+        let (left, right) = (&t[..arrow], &t[arrow + 2..]);
         if left.ends_with('<') {
             return false;
         }
@@ -369,6 +415,7 @@ impl Lower {
                 return true;
             }
         }
+        self.text(&label, range);
         self.t.messages.push(Message {
             from,
             from_at,
@@ -381,9 +428,10 @@ impl Lower {
 
     /// `A@0 <-> @50 : {50 ms}`, `@200 <-> @+150 : {150 ms}`.
     fn constraint(&mut self, t: &str, range: TextRange) -> bool {
-        let Some((left, right)) = t.split_once("<->") else {
+        let Some(arrow) = find_outside(t, "<->") else {
             return false;
         };
+        let (left, right) = (&t[..arrow], &t[arrow + 3..]);
         let (right, label) = lines::caption(right);
         let label = label.unwrap_or_default();
         let label = label
@@ -419,6 +467,7 @@ impl Lower {
             ));
             return true;
         };
+        self.text(&label, range);
         self.t.constraints.push(Constraint {
             signal,
             from,
@@ -440,7 +489,7 @@ impl Lower {
         };
         let from = &rest[..to_at];
         let after = rest[to_at + 4..].trim();
-        let (to, color) = match after.find('#') {
+        let (to, color) = match find_outside(after, "#") {
             Some(i) => (
                 &after[..i],
                 lines::color(after[i..].split(';').next().unwrap_or("")),
@@ -454,6 +503,7 @@ impl Lower {
         let Some(to) = self.moment(to, from, range) else {
             return;
         };
+        self.text(&label, range);
         self.t.highlights.push(Highlight {
             from,
             to,
@@ -472,16 +522,21 @@ impl Lower {
         let sig = &mut self.t.signals[si];
         let at = self.states.entry(si).or_default();
         let mut states = Vec::new();
-        for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        for part in split_outside(rest, ',')
+            .into_iter()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
             let (label, name) = match lines::keyword_split(part, "as") {
-                Some((l, n)) => (lines::unquote(l.trim()).to_owned(), n.trim().to_owned()),
-                None => (
-                    lines::unquote(part).to_owned(),
-                    lines::unquote(part).to_owned(),
-                ),
+                Some((l, n)) => (lines::text(lines::unquote(l.trim())), n.trim().to_owned()),
+                None => {
+                    let name = lines::text(lines::unquote(part));
+                    (name.clone(), name)
+                }
             };
             states.push((name, label));
         }
+        let labels: Vec<String> = states.iter().map(|(_, l)| l.clone()).collect();
         for (name, label) in states {
             match at.get(&name) {
                 Some(&i) => sig.states[i].1 = label,
@@ -490,6 +545,9 @@ impl Lower {
                     sig.states.push((name, label));
                 }
             }
+        }
+        for label in labels {
+            self.text(&label, range);
         }
     }
 
@@ -506,6 +564,7 @@ impl Lower {
                 "expected `note top of X` or `note bottom of X`",
             ));
         };
+        let mut at = vec![line.range];
         let (id, text) = match after.split_once(':') {
             Some((id, text)) => (id.trim(), lines::text(text.trim())),
             None => {
@@ -517,12 +576,18 @@ impl Lower {
                     ));
                 }
                 let text: Vec<&str> = body.iter().map(|l| l.text.as_str()).collect();
+                at = body.iter().map(|l| l.range).collect();
                 (after.trim(), text.join("\n"))
             }
         };
         let id = lines::id_of(id);
-        if let Some(sig) = self.signal_mut(&id, line.range) {
-            sig.notes.push(Note { above, text });
+        if self.signal_mut(&id, line.range).is_some() {
+            if text.contains('<') {
+                self.texts.push((text.clone(), at));
+            }
+            if let Some(sig) = self.signal_mut(&id, line.range) {
+                sig.notes.push(Note { above, text });
+            }
         }
     }
 
@@ -552,7 +617,7 @@ impl Lower {
             }
             _ => {}
         }
-        if t.contains("<->") {
+        if find_outside(t, "<->").is_some() {
             self.constraint(t, line.range);
             return;
         }
@@ -626,7 +691,10 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Timing, Vec<Diagnostic>) {
         clocks: Vec::new(),
         focus: None,
         states: HashMap::new(),
+        texts: Vec::new(),
     };
+    l.t.tags = true;
+    let mut title = None;
     let mut cursor = Cursor::new(lines::read(root));
     while let Some(line) = cursor.next() {
         if !matches!(
@@ -636,6 +704,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Timing, Vec<Diagnostic>) {
             match lines::common(&line, &mut cursor, &mut l.d) {
                 Common::No => {}
                 Common::Title(t) => {
+                    title = Some(t.clone());
                     l.t.title = Some(t);
                     continue;
                 }
@@ -661,6 +730,11 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Timing, Vec<Diagnostic>) {
             }
         }
     }
+    // The title has no range of its own, so its formulas are looked for in the whole source,
+    // after the texts that have one have taken the places they are written in.
+    let mut texts = std::mem::take(&mut l.texts);
+    texts.extend(title.map(|t| (t, vec![root.text_range()])));
+    l.d.extend(super::creole::check_texts(root, texts));
     (l.t, l.d)
 }
 
@@ -676,6 +750,18 @@ mod tests {
         assert_eq!(clock_time("1:75"), None);
         assert_eq!(clock_time("2019/13/01"), None);
         assert_eq!(clock_time("100"), None);
+    }
+
+    #[test]
+    fn a_date_past_the_months_end_is_not_a_moment() {
+        assert_eq!(clock_time("2019/02/30"), None);
+        assert_eq!(clock_time("2019/02/29"), None);
+        assert_eq!(clock_time("2019/04/31"), None);
+        assert!(clock_time("2020/02/29").is_some());
+        assert!(clock_time("2019/03/31").is_some());
+        let (_, d) =
+            lower_src("robust \"Web\" as WB\n@2019/02/30\nWB is Idle\n@2019/03/02\nWB is Busy");
+        assert!(!d.is_empty(), "{d:?}");
     }
 
     fn lower_src(body: &str) -> (Timing, Vec<String>) {
@@ -723,6 +809,35 @@ mod tests {
             d,
             ["expected `between LOW and HIGH`, numbers within +-1e15"]
         );
+    }
+
+    #[test]
+    fn analog_id_after_the_range() {
+        // plantuml.com/timing-diagram, "Scaling analog signal".
+        let (t, d) =
+            lower_src("analog \"Analog\" between 350 and 450 as A\n@0\nA is 360\n@10\nA is 440");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.signals[0].id, "A");
+        assert_eq!(t.signals[0].label, "Analog");
+        assert_eq!(t.signals[0].scale, Some((350.0, 450.0)));
+        assert_eq!(t.signals[0].changes.len(), 2);
+        let (t, d) =
+            lower_src("analog \"VCC\" between -4.5 and 6.5 as VCC\nclock \"C\" with period 2 as C");
+        assert!(d.is_empty(), "{d:?}");
+        let ids: Vec<&str> = t.signals.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["VCC", "C"]);
+        let (_, d) = lower_src("analog a between 1 and 2 as");
+        assert_eq!(d, ["expected a signal id after `as`"]);
+    }
+
+    #[test]
+    fn has_with_many_states_is_linear() {
+        let states = vec!["a"; 64_000].join(",");
+        let start = cpu_time::ThreadTime::now();
+        let (t, d) = lower_src(&format!("concise R\nR has {states},b\n@0\nR is a"));
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.signals[0].states.len(), 2);
     }
 
     #[test]

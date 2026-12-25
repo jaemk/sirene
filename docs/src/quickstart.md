@@ -12,7 +12,7 @@ flowchart LR
 Save it as `diagram.mmd`, then:
 
 ```
-sirene ascii diagram.mmd     # print it in the terminal
+sirene text diagram.mmd      # print it in the terminal (`sirene ascii` for plain ASCII)
 sirene svg diagram.mmd -o diagram.svg
 sirene png diagram.mmd       # writes diagram.png
 sirene diagram.mmd           # open it in the editor
@@ -45,7 +45,8 @@ writes a `.png` beside each diagram file (`.mmd`, `.puml`, `.dot`, and the other
 
 ## Other languages
 
-PlantUML and Graphviz DOT files render the same way, with the drawing read-only in the editor:
+PlantUML and Graphviz DOT files render the same way; their pages list the drawing edits each
+kind takes in the editor:
 
 ```plantuml
 @startuml
@@ -55,8 +56,31 @@ Bob --> Alice : hi
 ```
 
 ```
-sirene ascii hello.puml
-printf 'digraph { a -> b -> c }\n' | sirene ascii
+sirene text hello.puml
+printf 'digraph { a -> b -> c }\n' | sirene text
 ```
 
-See [PlantUML](plantuml.md) and [Graphviz DOT](dot.md).
+See [PlantUML](plantuml.md) and [Graphviz DOT](dot.md). A Visio `.vsdx` drawing renders to SVG
+and PNG too (`sirene png plan.vsdx`); see [Visio drawings](visio.md).
+
+## From JavaScript
+
+```
+npm install @jaemk/sirene
+```
+
+```js
+// hello.mjs
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const SireneWasm = require("@jaemk/sirene");
+
+const sirene = await SireneWasm.load(readFileSync(require.resolve("@jaemk/sirene/sirene.wasm")));
+const r = sirene.render("flowchart LR\n  A --> B\n", { format: "svg", theme: "light" });
+console.log(r.output);
+```
+
+In a web page, `sirene.renderAll(document)` replaces each diagram code block with its drawing.
+See [JavaScript library](embedding.md) for examples.

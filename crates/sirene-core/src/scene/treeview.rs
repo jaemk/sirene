@@ -54,6 +54,7 @@ impl<'a, M: TextMetrics> Draw<'a, M> {
             dash: None,
         };
         self.lines.push(el(Primitive::Path {
+            clip: None,
             segments: vec![
                 Segment::Move(Pt::new(a.x + self.left, a.y)),
                 Segment::Line(Pt::new(b.x + self.left, b.y)),
@@ -144,6 +145,7 @@ impl<'a, M: TextMetrics> Draw<'a, M> {
                     p(0.2, 0.92),
                 ];
                 self.labels.push(el(Primitive::Path {
+                    clip: None,
                     segments: shapes::polygon(&pts),
                     fill: None,
                     stroke: Some(Stroke {
@@ -163,6 +165,7 @@ impl<'a, M: TextMetrics> Draw<'a, M> {
                     p(0.06, 0.84),
                 ];
                 self.labels.push(el(Primitive::Path {
+                    clip: None,
                     segments: shapes::polygon(&pts),
                     fill: Some(ICON),
                     stroke: None,
@@ -221,8 +224,10 @@ pub fn treeview(view: &TreeView, metrics: &impl TextMetrics, theme: &Theme) -> S
     // Highlights span to the right edge, behind everything.
     let mut highlights = Vec::new();
     let h = LABEL_H + view.config.padding_y * 2.0;
+    // All highlights end at the same right edge.
+    let right = d.width + 8.0;
     for r in d.rows.iter().filter(|r| r.entry.highlighted()) {
-        let w = d.width - r.x + 8.0;
+        let w = right - r.x;
         let b = BoxF {
             x: r.x + d.left,
             y: r.y + 1.0,
@@ -230,6 +235,7 @@ pub fn treeview(view: &TreeView, metrics: &impl TextMetrics, theme: &Theme) -> S
             h: h - 2.0,
         };
         highlights.push(el(Primitive::Path {
+            clip: None,
             segments: shapes::rounded(b, 3.0),
             fill: Some(HIGHLIGHT.with_alpha(38)),
             stroke: Some(Stroke {
@@ -238,17 +244,14 @@ pub fn treeview(view: &TreeView, metrics: &impl TextMetrics, theme: &Theme) -> S
                 dash: None,
             }),
         }));
-        d.width = d.width.max(r.x + w + 2.0);
+    }
+    if !highlights.is_empty() {
+        d.width = d.width.max(right + 2.0);
     }
     let mut elements = highlights;
     elements.append(&mut d.lines);
     elements.append(&mut d.labels);
-    Scene {
-        width: d.width,
-        height: d.height,
-        background: theme.background,
-        elements,
-    }
+    Scene::new(d.width, d.height, theme.background, elements)
 }
 
 #[cfg(test)]
@@ -308,5 +311,31 @@ mod tests {
             .collect();
         assert_eq!(fills[0], Some(HIGHLIGHT.with_alpha(38)));
         assert!(texts(&s).iter().any(|(t, ..)| t == "?"));
+    }
+
+    #[test]
+    fn highlights_share_a_right_edge() {
+        let s = draw("treeView-beta\n  a :::highlight\n  b :::highlight\n  c :::highlight\n");
+        let rights: Vec<f32> = (s.elements.iter())
+            .filter_map(|e| match &e.primitive {
+                Primitive::Path {
+                    segments,
+                    fill: Some(f),
+                    ..
+                } if *f == HIGHLIGHT.with_alpha(38) => Some(
+                    shapes::flatten(segments)
+                        .iter()
+                        .map(|p| p.x)
+                        .fold(f32::MIN, f32::max),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rights.len(), 3);
+        assert!(
+            rights.iter().all(|r| (r - rights[0]).abs() < 0.01),
+            "{rights:?}"
+        );
+        assert!(rights[0] <= s.width);
     }
 }

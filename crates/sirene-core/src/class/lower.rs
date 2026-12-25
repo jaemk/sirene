@@ -6,11 +6,11 @@ use rowan::TextRange;
 
 use super::parser::opens;
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::text;
 use crate::flowchart::{
-    Arrow, ClassDef, Click, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Row, Shape,
-    Stroke, Style, Subgraph,
+    Arrow, ClassDef, Direction, Edge, Flowchart, Label, Node, Note, NoteSide, Row, Shape, Stroke,
+    Style, Subgraph,
 };
+use crate::flowchart::{formula, text};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -62,108 +62,6 @@ fn generics(s: &str) -> String {
     out
 }
 
-/// The pieces after a class id in a `click` line: `"strings"` (unquoted) and bare words.
-fn click_pieces(s: &str) -> Vec<(bool, &str)> {
-    let mut out = Vec::new();
-    let mut r = s.trim_start();
-    while !r.is_empty() {
-        if let Some(body) = r.strip_prefix('"') {
-            let end = body.find('"').unwrap_or(body.len());
-            out.push((true, &body[..end]));
-            r = body.get(end + 1..).unwrap_or("");
-        } else {
-            let end = r.find(char::is_whitespace).unwrap_or(r.len());
-            out.push((false, &r[..end]));
-            r = &r[end..];
-        }
-        r = r.trim_start();
-    }
-    out
-}
-
-/// The class id, action, and tooltip of a `click`, `link`, or `callback` line (MCLASS-6).
-fn parse_click(kw: &str, s: &str) -> Option<(String, Click, Option<String>)> {
-    let s = s.trim();
-    let (id, rest) = match s.strip_prefix('`') {
-        Some(t) => {
-            let end = t.find('`')?;
-            (&t[..end], &t[end + 1..])
-        }
-        None => s.split_at(s.find(char::is_whitespace).unwrap_or(s.len())),
-    };
-    if id.is_empty() {
-        return None;
-    }
-    let rest = rest.trim_start();
-    let first_word = rest.split_whitespace().next().unwrap_or("");
-    let link = |rest: &str| {
-        let pieces = click_pieces(rest);
-        let (true, url) = *pieces.first()? else {
-            return None;
-        };
-        let tooltip = pieces.iter().skip(1).find(|p| p.0).map(|p| p.1.to_owned());
-        let target = pieces
-            .iter()
-            .skip(1)
-            .find(|p| !p.0 && p.1.starts_with('_'))
-            .map(|p| p.1.to_owned());
-        Some((
-            Click::Link {
-                url: url.to_owned(),
-                target,
-            },
-            tooltip,
-        ))
-    };
-    let (click, tooltip) = match kw {
-        "link" => link(rest)?,
-        "callback" => {
-            let pieces = click_pieces(rest);
-            let (true, name) = *pieces.first()? else {
-                return None;
-            };
-            let tooltip = pieces.get(1).filter(|p| p.0).map(|p| p.1.to_owned());
-            let click = Click::Callback {
-                name: name.to_owned(),
-                args: Vec::new(),
-            };
-            (click, tooltip)
-        }
-        _ if first_word.eq_ignore_ascii_case("href") => link(&rest[4..])?,
-        _ => {
-            // `call fn(args)` or a bare `fn`, then an optional tooltip.
-            let call = rest
-                .get(..4)
-                .is_some_and(|w| w.eq_ignore_ascii_case("call"))
-                && first_word.len() == 4;
-            let r = if call { rest[4..].trim_start() } else { rest };
-            let name_end = r
-                .find(|c: char| c == '(' || c.is_whitespace())
-                .unwrap_or(r.len());
-            let (name, mut after) = r.split_at(name_end);
-            if name.is_empty() {
-                return None;
-            }
-            let mut args = Vec::new();
-            if let Some(inner) = after.strip_prefix('(') {
-                let close = inner.rfind(')')?;
-                args = text::callback_args(&inner[..close]);
-                after = &inner[close + 1..];
-            }
-            let tooltip = click_pieces(after)
-                .into_iter()
-                .find(|p| p.0)
-                .map(|p| p.1.to_owned());
-            let click = Click::Callback {
-                name: name.to_owned(),
-                args,
-            };
-            (click, tooltip)
-        }
-    };
-    Some((id.to_owned(), click, tooltip))
-}
-
 /// A class id without the backticks around it.
 fn unticked(id: &str) -> &str {
     id.strip_prefix('`')
@@ -211,9 +109,10 @@ pub(crate) fn member(raw: &str) -> (bool, Row) {
         None => generics(t),
     };
     let row = Row {
-        cells: vec![cell],
+        cells: vec![text::drop_icons(&cell).into_owned()],
         italic,
         underline,
+        ..Row::default()
     };
     (method, row)
 }
@@ -234,8 +133,9 @@ struct Lowerer {
     namespaces: Vec<Subgraph>,
     /// The index in `namespaces` of each namespace id.
     namespace_index: HashMap<String, usize>,
-    /// The namespace each class was last placed in by `join`.
-    home: HashMap<String, usize>,
+    /// The namespace each class was last placed in by `join`, and its index in that
+    /// namespace's members; `finish` drops the stale entries.
+    home: HashMap<String, (usize, usize)>,
     /// The index in `chart.classes` of each `classDef` name.
     class_index: HashMap<String, usize>,
     /// `:::`, `cssClass`, and `style`, applied once every class exists.
@@ -263,6 +163,7 @@ impl Lowerer {
             label: Label::plain(id),
             shape: Shape::Rect,
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,
@@ -278,10 +179,11 @@ impl Lowerer {
     /// Moves class `id` into namespace `n`, out of any other: a `class` declaration in a
     /// namespace places it there, wherever the class was first mentioned.
     fn join(&mut self, id: &str, n: usize) {
-        if let Some(old) = self.home.insert(id.to_owned(), n) {
-            self.namespaces[old].members.retain(|m| m != id);
-        }
-        self.namespaces[n].members.push(id.to_owned());
+        let Some(s) = self.namespaces.get_mut(n) else {
+            return;
+        };
+        self.home.insert(id.to_owned(), (n, s.members.len()));
+        s.members.push(id.to_owned());
     }
 
     /// The class a `CLASS_REF` names, with its generics and `:::` class.
@@ -307,12 +209,21 @@ impl Lowerer {
         Some(i)
     }
 
-    fn add_member(&mut self, i: usize, raw: &str) {
-        let raw = raw.trim();
+    /// Reports each formula of `label`, read from `tok`, that does not typeset (LEMB-5).
+    fn check(&mut self, tok: &SyntaxToken, label: &Label) {
+        self.diagnostics
+            .extend(formula::check_label(Some(tok), label, tok.text_range()));
+    }
+
+    fn add_member(&mut self, i: usize, tok: &SyntaxToken) {
+        let raw = tok.text().trim();
         if raw.is_empty() {
             return;
         }
         let (method, row) = member(raw);
+        for cell in &row.cells {
+            self.check(tok, &Label::plain(cell.as_str()));
+        }
         let class = &mut self.classes[i];
         if method {
             class.methods.push(row);
@@ -338,9 +249,10 @@ impl Lowerer {
                 }
                 CLASS_DECL => self.class_decl(&stmt, namespace),
                 MEMBER_STMT => {
-                    if let Some(i) = child(&stmt, CLASS_REF).and_then(|r| self.reference(&r)) {
-                        let raw = text_of(&stmt, MEMBER).unwrap_or_default();
-                        self.add_member(i, &raw);
+                    if let Some(i) = child(&stmt, CLASS_REF).and_then(|r| self.reference(&r))
+                        && let Some(t) = token(&stmt, MEMBER)
+                    {
+                        self.add_member(i, &t);
                     }
                 }
                 ANNOTATION_STMT => {
@@ -368,7 +280,7 @@ impl Lowerer {
     fn click(&mut self, stmt: &SyntaxNode) {
         let kw = text_of(stmt, CLICK_KW).unwrap_or_default();
         let rest = text_of(stmt, TEXT).unwrap_or_default();
-        let Some((id, click, tooltip)) = parse_click(&kw.to_ascii_lowercase(), &rest) else {
+        let Some((id, click, tooltip)) = text::click(&kw.to_ascii_lowercase(), &rest) else {
             self.warning(
                 stmt.text_range(),
                 format!("expected a class and a link or callback after `{kw}`; ignoring it"),
@@ -377,10 +289,14 @@ impl Lowerer {
         };
         match self.node_index.get(&id) {
             Some(&i) => {
+                let problem = click.problem();
                 let node = &mut self.chart.nodes[i];
                 node.click = Some(click);
                 if tooltip.is_some() {
                     node.tooltip = tooltip;
+                }
+                if let Some(message) = problem {
+                    self.warning(stmt.text_range(), message);
                 }
             }
             None => self.warning(
@@ -399,11 +315,22 @@ impl Lowerer {
             self.join(&id, n);
         }
         if let Some(s) = token(stmt, STRING) {
-            self.chart.nodes[i].label = text::label(text::unquote(s.text()), false);
+            let l = text::label(text::unquote(s.text()), false);
+            self.check(&s, &l);
+            self.chart.nodes[i].label = l;
+        }
+        // `class A["Label"]:::name`; one before the label is the reference's.
+        let class = tokens(stmt)
+            .skip_while(|t| t.kind() != TRIPLE_COLON)
+            .find(|t| t.kind() == IDENT);
+        if let Some(c) = class {
+            let id = self.chart.nodes[i].id.clone();
+            self.styling
+                .push((id, Styling::Class(c.text().to_owned()), stmt.text_range()));
         }
         for t in tokens(stmt) {
             match t.kind() {
-                MEMBER => self.add_member(i, t.text()),
+                MEMBER => self.add_member(i, &t),
                 STEREOTYPE => self.classes[i].annotation = Some(t.text().trim().to_owned()),
                 _ => {}
             }
@@ -440,16 +367,20 @@ impl Lowerer {
         let mut start_label = None;
         let mut end_label = None;
         for s in tokens(stmt).filter(|t| t.kind() == STRING) {
-            let l = Some(Label::plain(text::unquote(s.text())));
+            let l = Label::plain(text::drop_icons(text::unquote(s.text())));
+            self.check(&s, &l);
             if rel_at.is_some_and(|at| s.text_range().start() < at) {
-                start_label = l;
+                start_label = Some(l);
             } else {
-                end_label = l;
+                end_label = Some(l);
             }
         }
-        let label = text_of(stmt, TEXT)
-            .filter(|t| !t.is_empty())
-            .map(|t| text::label(&t, false));
+        let label = token(stmt, TEXT).and_then(|tok| {
+            let text = tok.text().trim();
+            let label = (!text.is_empty()).then(|| text::label(text, false))?;
+            self.check(&tok, &label);
+            Some(label)
+        });
         self.chart.edges.push(Edge {
             id: None,
             from: self.chart.nodes[a].id.clone(),
@@ -495,19 +426,30 @@ impl Lowerer {
                     region: false,
                 });
                 if let Some(p) = parent {
-                    self.namespaces[p].members.push(id);
+                    self.namespaces[p]
+                        .members
+                        .push(format!("{NAMESPACE_MEMBER}{id}"));
                 }
                 self.namespaces.len() - 1
             }
         };
+        if let Some(s) = token(stmt, STRING) {
+            let title = text::label(text::unquote(s.text()), false);
+            self.check(&s, &title);
+            self.namespaces[k].title = title;
+        }
         self.block(stmt, Some(k));
     }
 
     fn note(&mut self, stmt: &SyntaxNode) {
-        let body = token(stmt, STRING).map(|s| text::unquote(s.text()).replace("\\n", "\n"));
-        let Some(body) = body else {
+        let tok = token(stmt, STRING);
+        let body = tok
+            .as_ref()
+            .map(|s| text::unquote(s.text()).replace("\\n", "\n"));
+        let (Some(body), Some(tok)) = (body, tok) else {
             return;
         };
+        self.check(&tok, &text::label(&body, false));
         let Some(target) = text_of(stmt, IDENT).map(|t| unticked(&t).to_owned()) else {
             // A note on its own is a node that no relation can name: `:` never appears in a
             // class name.
@@ -517,6 +459,7 @@ impl Lowerer {
                 label: text::label(&body, false),
                 shape: Shape::Note,
                 sections: Vec::new(),
+                record: None,
                 classes: Vec::new(),
                 styles: Vec::new(),
                 click: None,
@@ -532,6 +475,7 @@ impl Lowerer {
             target,
             side: NoteSide::After,
             label: text::label(&body, false),
+            styles: Vec::new(),
             range: stmt.text_range(),
         });
     }
@@ -618,10 +562,49 @@ impl Lowerer {
                 node.sections = vec![class.attributes, class.methods];
             }
         }
+        // A class stays only where `join` last placed it.
+        for (k, s) in self.namespaces.iter_mut().enumerate() {
+            let mut i = 0;
+            s.members.retain(|m| {
+                let keep = m.starts_with(NAMESPACE_MEMBER) || self.home.get(m) == Some(&(k, i));
+                i += 1;
+                keep
+            });
+        }
+        // Namespace ids and class ids are apart: a namespace whose id is also a class's takes
+        // one no class can have, and the namespaces holding it name it so.
+        let ids: Vec<String> = self
+            .namespaces
+            .iter()
+            .map(|s| {
+                if self.node_index.contains_key(&s.id) {
+                    format!("{NAMESPACE_MEMBER}{}", s.id)
+                } else {
+                    s.id.clone()
+                }
+            })
+            .collect();
+        for s in &mut self.namespaces {
+            for m in &mut s.members {
+                let id = m
+                    .strip_prefix(NAMESPACE_MEMBER)
+                    .and_then(|n| self.namespace_index.get(n))
+                    .and_then(|&k| ids.get(k));
+                if let Some(id) = id {
+                    *m = id.clone();
+                }
+            }
+        }
+        for (s, id) in self.namespaces.iter_mut().zip(ids) {
+            s.id = id;
+        }
         self.chart.subgraphs = self.namespaces;
         (self.chart, self.diagnostics)
     }
 }
+
+/// Marks a namespace in another's members until `finish`; `:` never appears in a class name.
+const NAMESPACE_MEMBER: &str = "namespace:";
 
 #[cfg(test)]
 mod tests {
@@ -661,5 +644,79 @@ mod tests {
         assert_eq!(m("é"), (false, "é".into(), false, false));
         assert_eq!(m("run()é"), (true, "run() : é".into(), false, false));
         assert_eq!(m("  "), (false, String::new(), false, false));
+    }
+
+    #[test]
+    fn namespace_and_class_with_one_id() {
+        let chart = |src: &str| crate::class::parse(src).lower().flowchart;
+        let members = |c: &Flowchart, title: &str| -> (String, Vec<String>) {
+            let s = c.subgraphs.iter().find(|s| s.title.text == title);
+            s.map(|s| (s.id.clone(), s.members.clone()))
+                .unwrap_or_default()
+        };
+        let c = chart("classDiagram\n  namespace A {\n    class A\n  }\n");
+        assert_eq!(
+            members(&c, "A"),
+            ("namespace:A".to_owned(), vec!["A".to_owned()])
+        );
+        let c = chart(
+            "classDiagram\n  namespace A {\n    class B\n  }\n  namespace B {\n    class A\n  }\n",
+        );
+        assert_eq!(members(&c, "A").1, ["B"]);
+        assert_eq!(members(&c, "B").1, ["A"]);
+        // Without a clash, namespaces keep their ids, nested ones too.
+        let c = chart(
+            "classDiagram\n  namespace P {\n    namespace Q {\n      class C\n    }\n    class D\n  }\n",
+        );
+        assert_eq!(
+            members(&c, "P"),
+            ("P".to_owned(), vec!["Q".to_owned(), "D".to_owned()])
+        );
+        assert_eq!(members(&c, "Q"), ("Q".to_owned(), vec!["C".to_owned()]));
+    }
+
+    #[test]
+    fn a_class_declared_again_moves_to_its_last_namespace() {
+        let c = crate::class::parse(
+            "classDiagram\n  namespace A {\n    class X\n    class Y\n  }\n  namespace B {\n    \
+             class X\n  }\n  namespace A {\n    class Y\n    class Z\n  }\n",
+        )
+        .lower()
+        .flowchart;
+        let members: Vec<(&str, Vec<&str>)> = c
+            .subgraphs
+            .iter()
+            .map(|s| {
+                (
+                    s.id.as_str(),
+                    s.members.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(members, [("A", vec!["Y", "Z"]), ("B", vec!["X"])]);
+    }
+
+    #[test]
+    fn namespaces_declared_again_lower_quickly() {
+        // 16000 classes declared in `A`, again in `A`, then in `B`: over 10 s when each
+        // declaration scanned the old namespace's members.
+        let block = |name: &str| {
+            let mut s = format!("  namespace {name} {{\n");
+            for i in 0..16_000 {
+                s.push_str(&format!("    class C{i}\n"));
+            }
+            s.push_str("  }\n");
+            s
+        };
+        let src = format!("classDiagram\n{}{}{}", block("A"), block("A"), block("B"));
+        let started = cpu_time::ThreadTime::now();
+        let c = crate::class::parse(&src).lower().flowchart;
+        let elapsed = started.elapsed();
+        assert_eq!(c.subgraphs[0].members.len(), 0);
+        assert_eq!(c.subgraphs[1].members.len(), 16_000);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "lowering took {elapsed:?}"
+        );
     }
 }

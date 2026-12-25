@@ -12,11 +12,11 @@ expression: "@startuml\ncloud Internet\nnode Gateway #lightblue\nframe Cluster {
  │ Gateway │   │ app.jar │
  └────┬────┘   └────┬────┘
       │             ┆
-      └──┐        ┌┄┘
-         │        ┆
-      routes   deploys
-         │        ┆
-         └─┐   ┌┄┄┘
+      │        ┌┄┄┄┄┘
+      │        ┆
+   routes   deploys
+      │        ┆
+      └────┐   ┆
            │   ┆
    ┌───────┼───┼─── Cluster ──┐
    │       ▼   ▼              │
@@ -25,10 +25,8 @@ expression: "@startuml\ncloud Internet\nnode Gateway #lightblue\nframe Cluster {
    │    │   x3   │   │ Jobs │ │
    │    └──┬───┬─┘   ╰──────╯ │
    │       │   │              │
-   │      ┌┘   └─┐            │
-   │      │      │            │
-   │      │      │            │
-   │     ┌┘      │            │
+   │     ┌─┘   └─┐            │
+   │     │       │            │
    │     ▼       │            │
    │ ╭───────╮   │            │
    │ │ Cache │   │            │

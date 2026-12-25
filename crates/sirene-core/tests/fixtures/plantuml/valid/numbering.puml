@@ -1,0 +1,25 @@
+@startuml
+title Numbers and labels
+autonumber "<b>[000]"
+hide unlinked
+participant Shop [
+  =Shop
+  orders and stock
+]
+participant Nobody
+actor User [[https://example.com]]
+User -> Shop : order
+Shop -> "Order store" as Store ++ : save
+note right : kept as %autonumber%
+return saved
+autonumber 15 5 "<font color=red>Step 0:"
+Shop ->(10) User [[https://example.com/mail]] : mail
+note over User : reads
+/ note over Shop : waits
+autonumber 1.1
+{ask} User -> Shop : ask
+autonumber inc A
+User -> Shop : ask again
+autonumber stop
+Shop --> User : answer
+@enduml

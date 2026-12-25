@@ -39,7 +39,7 @@ short form (`(x)`, `[x]`, `:x:`, `() x`), or a link with a `(x)` or `[x]` end (P
 | `person` | person |
 | `label` | text |
 
-After the name, `<<stereotype>>` adds a «stereotype» line above it, `#color` fills it, and
+After the name, `<<stereotype>>` adds a «stereotype» line above it, `#color` (PSKIN-4) fills it, and
 `[text]` (or lines up to a `]` line) is a description drawn in place of the name. A `/` after
 the keyword or bracket (PlantUML's business variants) is drawn alike. `skinparam actorStyle
 awesome` or `hollow` draws the actors in that style. A word such as `Card` that starts a link
@@ -71,7 +71,8 @@ PlantUML draws it.
 
 Notes follow PCLS-8: `note left|right|top|bottom of X : text` or a block to `end note`, where
 `X` may be a short form such as `(Use)`; a note after a declaration with no `of`;
-`note "text" as N`; and `note on link`. A note may be on a container.
+`note "text" as N`; and `note on link`. Notes can attach to containers, including unnamed
+containers when the note has no `of` and the container was the last declaration.
 
 ## PDSC-7 Diagnostics
 

@@ -1,4 +1,4 @@
-//! The entry point for every Mermaid diagram type sirene draws (LANGS-2).
+//! The entry point for every diagram sirene draws (LANGS-2).
 
 use std::borrow::Cow;
 
@@ -7,7 +7,9 @@ use crate::ascii::{self, Options};
 use crate::block::{self, Block};
 use crate::c4::{self, C4};
 use crate::cynefin::{self, Cynefin};
+use crate::decor::Decorated;
 use crate::diagnostic::{Diagnostic, Severity};
+use crate::equation::Equation;
 use crate::eventmodel::{self, EventModel};
 use crate::flowchart::{self, Flowchart};
 use crate::gantt::{self, Gantt};
@@ -22,20 +24,26 @@ use crate::pie::{self, Pie};
 use crate::quadrant::{self, QuadrantChart};
 use crate::radar::{self, Radar};
 use crate::railroad::{self, Railroad};
+use crate::salt::Wireframe;
 use crate::sankey::{self, Sankey};
-use crate::scene::{self, Scene, TextMetrics, Theme};
+use crate::scene::{self, Accessible, Scene, TextMetrics, Theme};
 use crate::sequence::{self, Sequence};
+use crate::syntax::SyntaxNode;
 use crate::theme::ThemeConfig;
 use crate::timeline::{self, Timeline};
 use crate::timing::Timing;
 use crate::treemap::{self, Treemap};
 use crate::treeview::{self, TreeView};
 use crate::venn::{self, Venn};
+use crate::visio::Visio;
 use crate::wardley::{self, Wardley};
 use crate::xychart::{self, XyChart};
 use crate::{class, dot, er, plantuml, requirement, state, usecase, zenuml};
+use rowan::TextRange;
 
-/// A Mermaid diagram type sirene draws, picked by the header keyword (LANGS-1).
+/// The type of diagram a source is. Mermaid's header keyword picks it (LANGS-1); a DOT or PlantUML
+/// source is the type its drawing uses.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
     #[default]
@@ -79,9 +87,14 @@ pub enum Kind {
     Dot,
     /// A PlantUML sequence diagram (PSEQ-1), detected by its `@start` line (LANGS-1).
     PlantUml,
+    /// One TeX formula (LEMB-3), from a `.tex` file or `--lang latex`.
+    Latex,
+    /// A Visio `.vsdx` drawing (VISIO-12), read from bytes.
+    Visio,
 }
 
 /// A diagram language (LANGS-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Mermaid,
@@ -89,18 +102,25 @@ pub enum Lang {
     Dot,
     /// PlantUML (PSEQ-7).
     PlantUml,
+    /// One TeX formula, drawn as an equation (LEMB-3).
+    Latex,
+    /// A Visio `.vsdx` drawing, read from bytes (VISIO-12).
+    Visio,
 }
 
 impl Lang {
     /// The language a diagram file's extension names: `.mmd` or `.mermaid` for Mermaid, `.dot`
-    /// or `.gv` for DOT, and `.puml`, `.plantuml`, `.pu`, or `.iuml` for PlantUML, in any case
-    /// (DOT-5, PSEQ-7).
+    /// or `.gv` for DOT, `.puml`, `.plantuml`, `.pu`, or `.iuml` for PlantUML, and `.tex` or
+    /// `.latex` for one TeX formula, and `.vsdx` for a Visio drawing, in any case (DOT-5, PSEQ-7,
+    /// LEMB-3, VISIO-12).
     pub fn of_path(path: &std::path::Path) -> Option<Lang> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "mmd" | "mermaid" => Some(Lang::Mermaid),
             "dot" | "gv" => Some(Lang::Dot),
             "puml" | "plantuml" | "pu" | "iuml" => Some(Lang::PlantUml),
+            "tex" | "latex" => Some(Lang::Latex),
+            "vsdx" => Some(Lang::Visio),
             _ => None,
         }
     }
@@ -114,6 +134,13 @@ impl Lang {
             "plantuml" | "puml" => Some(Lang::PlantUml),
             _ => None,
         }
+    }
+}
+
+/// The type's [`name`](Kind::name).
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
     }
 }
 
@@ -156,6 +183,8 @@ impl Kind {
         Kind::Agentflow,
         Kind::Dot,
         Kind::PlantUml,
+        Kind::Latex,
+        Kind::Visio,
     ];
 
     /// The language this type is written in.
@@ -163,6 +192,8 @@ impl Kind {
         match self {
             Kind::Dot => Lang::Dot,
             Kind::PlantUml => Lang::PlantUml,
+            Kind::Latex => Lang::Latex,
+            Kind::Visio => Lang::Visio,
             _ => Lang::Mermaid,
         }
     }
@@ -206,6 +237,8 @@ impl Kind {
             Kind::Agentflow => "agentflow diagram",
             Kind::Dot => "DOT graph",
             Kind::PlantUml => "PlantUML diagram",
+            Kind::Latex => "LaTeX formula",
+            Kind::Visio => "Visio drawing",
         }
     }
 
@@ -219,6 +252,52 @@ impl Kind {
     /// whatever the source looks like, or a Mermaid type even when it starts like a DOT graph.
     pub fn of_lang(src: &str, lang: Option<Lang>) -> Kind {
         prepare(src, lang).0
+    }
+
+    /// Every header word [`Kind::mermaid_word`] reads, with the type it names (LSP-2).
+    pub(crate) fn mermaid_headers() -> Vec<(&'static str, Kind)> {
+        let mut out: Vec<(&'static str, Kind)> = ["flowchart", "graph", "flowchart-elk"]
+            .into_iter()
+            .map(|h| (h, Kind::Flowchart))
+            .collect();
+        out.push((flowchart::SWIMLANE, Kind::Swimlane));
+        out.push((flowchart::AGENTFLOW, Kind::Agentflow));
+        for (headers, kind) in [
+            (sequence::HEADERS, Kind::Sequence),
+            (state::HEADERS, Kind::State),
+            (class::HEADERS, Kind::Class),
+            (er::HEADERS, Kind::Er),
+            (git::HEADERS, Kind::Git),
+            (timeline::HEADERS, Kind::Timeline),
+            (pie::HEADERS, Kind::Pie),
+            (gantt::HEADERS, Kind::Gantt),
+            (mindmap::HEADERS, Kind::Mindmap),
+            (journey::HEADERS, Kind::Journey),
+            (quadrant::HEADERS, Kind::Quadrant),
+            (xychart::HEADERS, Kind::XyChart),
+            (requirement::HEADERS, Kind::Requirement),
+            (kanban::HEADERS, Kind::Kanban),
+            (packet::HEADERS, Kind::Packet),
+            (radar::HEADERS, Kind::Radar),
+            (sankey::HEADERS, Kind::Sankey),
+            (treemap::HEADERS, Kind::Treemap),
+            (block::HEADERS, Kind::Block),
+            (architecture::HEADERS, Kind::Architecture),
+            (c4::HEADERS, Kind::C4),
+            (zenuml::HEADERS, Kind::ZenUml),
+            (info::HEADERS, Kind::Info),
+            (ishikawa::HEADERS, Kind::Ishikawa),
+            (venn::HEADERS, Kind::Venn),
+            (wardley::HEADERS, Kind::Wardley),
+            (treeview::HEADERS, Kind::TreeView),
+            (usecase::HEADERS, Kind::UseCase),
+            (railroad::HEADERS, Kind::Railroad),
+            (cynefin::HEADERS, Kind::Cynefin),
+            (eventmodel::HEADERS, Kind::EventModel),
+        ] {
+            out.extend(headers.iter().map(|&h| (h, kind)));
+        }
+        out
     }
 
     fn mermaid_word(word: &str) -> Kind {
@@ -297,10 +376,20 @@ impl Kind {
 }
 
 /// The Mermaid types sirene draws, for messages about the others (LANGS-4).
+#[doc(hidden)]
 pub const DRAWN: &str = "flowchart, sequence, state, class, ER, git graph, timeline, pie, gantt, \
      mindmap, journey, quadrant, XY, requirement, kanban, packet, radar, sankey, treemap, block, architecture, C4, ZenUML, info, ishikawa, venn, Wardley, tree view, use case, railroad, swimlane, Cynefin, event modeling, and agentflow diagrams";
 
+/// Why a Visio drawing is not drawn as text (VISIO-12).
+#[doc(hidden)]
+pub const NO_TEXT_FORM: &str = "a Visio drawing has no text form";
+
 /// A lowered diagram of any type (LANGS-2).
+///
+/// Only [`Diagram::Graph`] holds a model from the documented API ([`crate::flowchart`]); the
+/// other variants' models are implementation details, not covered by semver. Draw any variant
+/// with [`Diagram::scene`] and [`Diagram::ascii`].
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Diagram {
     /// Flowcharts, and the state, class, and ER diagrams lowered to the graph model.
@@ -327,10 +416,21 @@ pub enum Diagram {
     Venn(Venn),
     Wardley(Wardley),
     TreeView(TreeView),
+    Wireframe(Wireframe),
+    /// A PlantUML wire diagram (PWIRE-2).
+    Wire(crate::wire::Wire),
+    Ditaa(crate::ditaa::Drawing),
     Railroad(Railroad),
     Cynefin(Cynefin),
     EventModel(EventModel),
     Timing(Timing),
+    /// One formula: a PlantUML `@startlatex` document (PCREO-3), a TeX file, or a Markdown
+    /// formula (LEMB-3).
+    Equation(Equation),
+    /// A PlantUML diagram with a `header`, `footer`, `caption`, or `legend` (PCOM-1).
+    Decorated(Box<Decorated>),
+    /// A Visio drawing and the page drawn (VISIO-11).
+    Visio(Visio),
 }
 
 impl Default for Diagram {
@@ -344,6 +444,7 @@ impl Diagram {
     pub fn graph(&self) -> Option<&Flowchart> {
         match self {
             Diagram::Graph(f) => Some(f),
+            Diagram::Decorated(d) => d.diagram.graph(),
             _ => None,
         }
     }
@@ -352,6 +453,7 @@ impl Diagram {
     pub fn into_graph(self) -> Flowchart {
         match self {
             Diagram::Graph(f) => f,
+            Diagram::Decorated(d) => d.diagram.into_graph(),
             _ => Flowchart::default(),
         }
     }
@@ -383,16 +485,27 @@ impl Diagram {
             Diagram::Venn(v) => scene::venn(v, metrics, theme),
             Diagram::Wardley(w) => scene::wardley(w, metrics, theme),
             Diagram::TreeView(t) => scene::treeview(t, metrics, theme),
+            Diagram::Wireframe(w) => scene::salt(w, metrics, theme),
+            Diagram::Wire(w) => scene::wire(w, metrics, theme),
+            Diagram::Ditaa(d) => scene::ditaa(d, metrics, theme),
             Diagram::Railroad(r) => scene::railroad(r, metrics, theme),
             Diagram::Cynefin(c) => scene::cynefin(c, metrics, theme),
             Diagram::EventModel(c) => scene::eventmodel(c, metrics, theme),
             Diagram::Timing(t) => scene::timing(t, metrics, theme),
+            Diagram::Equation(e) => scene::equation(e, metrics, theme),
+            Diagram::Decorated(d) => return scene::decorated(d, metrics, theme),
+            Diagram::Visio(v) => return scene::visio(v, metrics, theme),
         })
     }
 
-    /// The drawing as text (ASCIIR-1).
+    /// The drawing as text (ASCIIR-1), with control characters from labels replaced
+    /// (ASCIIR-2).
     pub fn ascii(&self, options: &Options) -> crate::Result<String> {
         let _phase = crate::profile::Phase::start("ascii");
+        self.ascii_unsanitized(options).map(ascii::sanitize)
+    }
+
+    fn ascii_unsanitized(&self, options: &Options) -> crate::Result<String> {
         Ok(match self {
             Diagram::Graph(f) => return ascii::render(f, options),
             Diagram::Sequence(s) => ascii::sequence(s, options),
@@ -417,15 +530,22 @@ impl Diagram {
             Diagram::Venn(v) => ascii::venn(v, options),
             Diagram::Wardley(w) => ascii::wardley(w, options),
             Diagram::TreeView(t) => ascii::treeview(t, options),
+            Diagram::Wireframe(w) => ascii::salt(w, options),
+            Diagram::Wire(w) => ascii::wire(w, options),
+            Diagram::Ditaa(d) => ascii::ditaa(d, options),
             Diagram::Railroad(r) => ascii::railroad(r, options),
             Diagram::Cynefin(c) => ascii::cynefin(c, options),
             Diagram::EventModel(c) => ascii::eventmodel(c, options),
             Diagram::Timing(t) => ascii::timing(t, options),
+            Diagram::Equation(e) => ascii::equation(e, options),
+            Diagram::Decorated(d) => return ascii::decorated(d, options),
+            Diagram::Visio(_) => return Err(crate::Error::new(NO_TEXT_FORM)),
         })
     }
 }
 
 /// A diagram and the problems found reading it.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lowered {
     pub diagram: Diagram,
@@ -434,16 +554,54 @@ pub struct Lowered {
     pub theme: ThemeConfig,
     /// The type the source was read as (LANGS-1); [`Kind::lang`] is its language.
     pub kind: Kind,
+    /// The diagram's `accTitle` and `accDescr` (DISPLA-15), which [`Lowered::scene`] keeps.
+    pub accessible: Accessible,
 }
 
 impl Lowered {
+    /// The problems that are errors. `svg`, `png`, and `ascii` still draw what was read when
+    /// there are some.
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+    }
+
+    /// Whether reading the source found an error.
+    pub fn has_errors(&self) -> bool {
+        self.errors().next().is_some()
+    }
+
+    /// The number of pages the drawing has as outputs (VISIO-11): one for every type but a Visio
+    /// drawing, which has each of its non-background pages.
+    pub fn page_count(&self) -> usize {
+        match &self.diagram {
+            Diagram::Visio(v) => v.page_count(),
+            _ => 1,
+        }
+    }
+
+    /// This drawing showing output page `n` (0-based), or `None` when there is no such page.
+    pub fn with_page(&self, n: usize) -> Option<Lowered> {
+        match &self.diagram {
+            Diagram::Visio(v) => Some(Lowered {
+                diagram: Diagram::Visio(v.with_page(n)?),
+                ..self.clone()
+            }),
+            _ => (n == 0).then(|| self.clone()),
+        }
+    }
+
     /// The drawing in `theme` with the diagram's own theme settings applied over it, as
     /// `sirene svg` and `sirene png` draw it.
     pub fn scene(&self, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Scene> {
-        self.diagram.scene(metrics, &self.theme.apply(theme))
+        let mut scene = self.diagram.scene(metrics, &self.theme.apply(theme))?;
+        scene.accessible = self.accessible.clone();
+        Ok(scene)
     }
 
-    /// The drawing as text, as `sirene ascii` prints it.
+    /// The drawing as text, as `sirene ascii` prints it with the default options, or `sirene text`
+    /// with `Options::UNICODE`.
     pub fn ascii(&self, options: &Options) -> crate::Result<String> {
         self.diagram.ascii(options)
     }
@@ -467,6 +625,36 @@ impl Lowered {
         let scene = self.scene(&scene::png::FontMetrics, theme)?;
         let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
         scene::png::write(&scene, scene::png::Options { scale, quality })
+    }
+
+    /// [`svg`](Self::svg) with text in the font `family` (named, not embedded), still measured
+    /// by [`scene::Approx`].
+    pub fn svg_in_family(&self, theme: &Theme, family: &str) -> crate::Result<String> {
+        Ok(scene::svg::write_with_font(
+            &self.scene(&scene::Approx, theme)?,
+            family,
+        ))
+    }
+
+    /// [`svg`](Self::svg), laid out and written in `font`.
+    #[cfg(feature = "png")]
+    pub fn svg_with_font(&self, theme: &Theme, font: &scene::font::Font) -> crate::Result<String> {
+        let scene = self.scene(font, theme)?;
+        Ok(scene::svg::write_with_font(&scene, font.family()))
+    }
+
+    /// [`png`](Self::png), laid out and drawn in `font`.
+    #[cfg(feature = "png")]
+    pub fn png_with_font(
+        &self,
+        theme: &Theme,
+        quality: scene::png::Quality,
+        scale: Option<f32>,
+        font: &scene::font::Font,
+    ) -> crate::Result<Vec<u8>> {
+        let scene = self.scene(font, theme)?;
+        let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
+        scene::png::write_with_font(&scene, scene::png::Options { scale, quality }, font)
     }
 }
 
@@ -495,6 +683,8 @@ fn prepare(src: &str, lang: Option<Lang>) -> (Kind, Cow<'_, str>) {
     match lang {
         Some(Lang::Dot) => return (Kind::Dot, Cow::Borrowed(src)),
         Some(Lang::PlantUml) => return (Kind::PlantUml, Cow::Borrowed(src)),
+        Some(Lang::Latex) => return (Kind::Latex, Cow::Borrowed(src)),
+        Some(Lang::Visio) => return (Kind::Visio, Cow::Borrowed(src)),
         None if dot::is_dot(src) => return (Kind::Dot, Cow::Borrowed(src)),
         _ => {}
     }
@@ -516,10 +706,12 @@ fn prepare(src: &str, lang: Option<Lang>) -> (Kind, Cow<'_, str>) {
 // The same kind-to-parser mapping drives model lowering and syntax-only theme extraction.
 // Graph parsers use their existing Lowered conversion. Others name their Diagram variant.
 macro_rules! dispatch {
-    ($kind:expr, $mermaid:ident, $dot:expr, $plantuml:expr) => {
+    ($kind:expr, $mermaid:ident, $dot:expr, $plantuml:expr, $latex:expr, $visio:expr) => {
         match $kind {
             Kind::Dot => $dot,
             Kind::PlantUml => $plantuml,
+            Kind::Latex => $latex,
+            Kind::Visio => $visio,
             Kind::Flowchart | Kind::Swimlane | Kind::Agentflow => $mermaid!(flowchart),
             Kind::State => $mermaid!(state),
             Kind::Class => $mermaid!(class),
@@ -554,6 +746,32 @@ macro_rules! dispatch {
             Kind::EventModel => $mermaid!(eventmodel, EventModel),
         }
     };
+}
+
+/// The syntax of a source, for highlighting it.
+pub(crate) enum Syntax {
+    /// A lossless tree, and whether it is PlantUML's.
+    Tree(SyntaxNode, bool),
+    Tex,
+    None,
+}
+
+/// Parses `src` with the parser its header picks, without lowering it.
+pub(crate) fn syntax(src: &str, lang: Option<Lang>) -> Syntax {
+    let (kind, src) = prepare(src, lang);
+    macro_rules! tree {
+        ($module:ident $(, $variant:ident)?) => {
+            Syntax::Tree($module::parse(&src).syntax(), false)
+        };
+    }
+    dispatch!(
+        kind,
+        tree,
+        Syntax::Tree(dot::parse(&src).syntax(), false),
+        Syntax::Tree(plantuml::parse(&src).syntax(), true),
+        Syntax::Tex,
+        Syntax::None
+    )
 }
 
 /// Parses and lowers `src` with the parser its header picks (LANGS-2), and reads its theme
@@ -613,7 +831,14 @@ pub(crate) fn read_theme(src: &str) -> ThemeConfig {
             ThemeConfig::from_syntax(&$module::parse(&src).syntax())
         };
     }
-    dispatch!(kind, read, ThemeConfig::default(), ThemeConfig::default())
+    dispatch!(
+        kind,
+        read,
+        ThemeConfig::default(),
+        ThemeConfig::default(),
+        ThemeConfig::default(),
+        ThemeConfig::default()
+    )
 }
 
 /// A DOT graph (DOT-2), its `bgcolor` as the theme's background.
@@ -629,6 +854,7 @@ fn lower_dot(src: &str) -> Lowered {
         diagnostics: l.diagnostics,
         theme,
         kind: Kind::Dot,
+        ..Default::default()
     }
 }
 
@@ -651,20 +877,107 @@ fn lower_prepared(src: &str, kind: Kind) -> Lowered {
         ($module:ident $(, $variant:ident)?) => {{
             let parsed = $module::parse(src);
             let mut lowered = into_lowered!(parsed.lower() $(, $variant)?);
-            lowered.theme = ThemeConfig::from_syntax(&parsed.syntax());
+            let root = parsed.syntax();
+            lowered.theme = ThemeConfig::from_syntax(&root);
+            // Few diagrams have it, so the tree is walked only for those that may.
+            if src.contains("acc") {
+                lowered.accessible = Accessible::from_syntax(&root);
+            }
             lowered.diagnostics.extend(lowered.theme.diagnostics());
             lowered
         }};
     }
 
-    dispatch!(kind, lower, lower_dot(src), {
-        let (diagram, diagnostics) = plantuml::parse(src).lower();
+    dispatch!(
+        kind,
+        lower,
+        lower_dot(src),
+        {
+            let (diagram, diagnostics, theme) = plantuml::parse(src).lower_themed();
+            Lowered {
+                diagram,
+                diagnostics,
+                theme,
+                ..Default::default()
+            }
+        },
+        lowered_equation(Equation::tex(src)),
         Lowered {
-            diagram,
-            diagnostics,
+            diagnostics: vec![Diagnostic::new(
+                TextRange::default(),
+                "a Visio drawing is read from bytes, not text",
+            )],
+            kind: Kind::Visio,
             ..Default::default()
         }
-    })
+    )
+}
+
+/// An equation read from TeX, as a lowered diagram.
+fn lowered_equation((equation, diagnostics): (Equation, Vec<Diagnostic>)) -> Lowered {
+    Lowered {
+        diagram: Diagram::Equation(equation),
+        diagnostics,
+        kind: Kind::Latex,
+        ..Default::default()
+    }
+}
+
+/// Reads `bytes` as `lang` when given, else as a Visio package when they start with the ZIP
+/// magic `PK\x03\x04`, else as UTF-8 text in its detected language (VISIO-12). A package that
+/// cannot be read is one error diagnostic and an empty drawing; the drawing is the first page,
+/// and [`Lowered::with_page`] picks another.
+pub fn lower_bytes(bytes: &[u8], lang: Option<Lang>) -> Lowered {
+    let visio = lang == Some(Lang::Visio) || (lang.is_none() && bytes.starts_with(b"PK\x03\x04"));
+    if !visio {
+        return match std::str::from_utf8(bytes) {
+            Ok(src) => lower_as(src, lang),
+            Err(e) => Lowered {
+                diagnostics: vec![Diagnostic::new(
+                    TextRange::default(),
+                    format!(
+                        "not UTF-8 text (invalid byte at offset {})",
+                        e.valid_up_to()
+                    ),
+                )],
+                ..Default::default()
+            },
+        };
+    }
+    let _phase = crate::profile::Phase::start("lower");
+    match crate::visio::read(bytes) {
+        Ok((v, mut diagnostics)) => {
+            for d in v.problems() {
+                if !diagnostics.contains(&d) {
+                    diagnostics.push(d);
+                }
+            }
+            cap(&mut diagnostics);
+            Lowered {
+                diagram: Diagram::Visio(v),
+                diagnostics,
+                kind: Kind::Visio,
+                ..Default::default()
+            }
+        }
+        Err(e) => Lowered {
+            diagnostics: vec![Diagnostic::new(TextRange::default(), e.report())],
+            kind: Kind::Visio,
+            ..Default::default()
+        },
+    }
+}
+
+/// The formula `src` as written (a Markdown `$...$` or `$$...$$` body), in text style when
+/// `inline`, otherwise display style (LEMB-3). Diagnostics are positioned in `src`.
+pub fn lower_formula(src: &str, inline: bool) -> Lowered {
+    if let Some(diagnostic) = crate::lines::source_limit(src, u32::MAX as usize) {
+        return Lowered {
+            diagnostics: vec![diagnostic],
+            ..Default::default()
+        };
+    }
+    lowered_equation(Equation::formula(src, inline))
 }
 
 #[cfg(test)]
@@ -1090,6 +1403,7 @@ mod tests {
         }
         assert_eq!(Kind::Dot.lang(), Lang::Dot);
         assert_eq!(Kind::PlantUml.lang(), Lang::PlantUml);
+        assert_eq!(Kind::Latex.lang(), Lang::Latex);
         assert_eq!(Kind::Gantt.lang(), Lang::Mermaid);
         // A source over the limit is not read as anything but the default.
         assert_eq!(lower_as_with_limit("pie\n", None, 1).kind, Kind::Flowchart);

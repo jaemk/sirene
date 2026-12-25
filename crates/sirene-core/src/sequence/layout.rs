@@ -2,6 +2,7 @@
 //! Units are the renderer's: pixels for the scene, cells for text.
 
 use super::{Event, NoteSide, Sequence};
+use crate::scene::Color;
 
 /// Spacing, in the renderer's units.
 pub(crate) struct Spacing {
@@ -43,6 +44,9 @@ pub(crate) struct Sizes {
     pub events: Vec<(f32, f32)>,
     /// The title's height, or 0.
     pub title_h: f32,
+    /// The height of the row a group's title is on, at least the spacing's when a group has a
+    /// title (a tall formula makes it taller).
+    pub group_title_h: f32,
     /// The narrowest each group can be, to fit its title.
     pub groups: Vec<f32>,
 }
@@ -79,6 +83,7 @@ pub(crate) struct Bar {
     pub x: f32,
     pub y0: f32,
     pub y1: f32,
+    pub color: Option<Color>,
 }
 
 /// A block's frame; `event` is its `Start`.
@@ -135,8 +140,8 @@ struct OpenFrame {
 struct Rows<'a> {
     s: &'a Spacing,
     x: Vec<f32>,
-    /// The open activation bars on each participant, by their top.
-    stacks: Vec<Vec<f32>>,
+    /// The open activation bars on each participant: their tops and colors.
+    stacks: Vec<Vec<(f32, Option<Color>)>>,
     bars: Vec<Bar>,
     open: Vec<OpenFrame>,
     frames: Vec<Frame>,
@@ -158,18 +163,19 @@ impl Rows<'_> {
         self.bar_x(p, depth) + if right { half } else { -half }
     }
 
-    fn activate(&mut self, p: usize, y: f32) {
-        self.stacks[p].push(y);
+    fn activate(&mut self, p: usize, y: f32, color: Option<Color>) {
+        self.stacks[p].push((y, color));
     }
 
     fn deactivate(&mut self, p: usize, y: f32) {
         let depth = self.stacks[p].len();
-        if let Some(y0) = self.stacks[p].pop() {
+        if let Some((y0, color)) = self.stacks[p].pop() {
             self.bars.push(Bar {
                 participant: p,
                 x: self.bar_x(p, depth),
                 y0,
                 y1: y,
+                color,
             });
         }
     }
@@ -212,24 +218,40 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     let hw = |i: usize| sizes.headers[i].0;
     let header_h = sizes.headers.iter().map(|h| h.1).fold(0.0, f32::max);
     let grouped = |i: usize| seq.participants[i].group;
-    let group_pad = |i: usize| {
-        if grouped(i).is_some() {
-            s.group_pad
-        } else {
-            0.0
-        }
+    let parent = |g: usize| {
+        let around = seq.groups.get(g).and_then(|group| group.parent);
+        around.filter(|&p| p < g)
     };
+    // The room the group borders between two participants (or one and the edge) take.
+    let group_pad = |mut a: Option<usize>, mut b: Option<usize>| {
+        let mut borders = 0;
+        while a != b {
+            // The later group cannot hold the earlier one, so its border is between them.
+            if a > b {
+                a = a.and_then(parent);
+            } else {
+                b = b.and_then(parent);
+            }
+            borders += 1;
+        }
+        borders as f32 * s.group_pad
+    };
+    let mut levels = 0;
+    let mut depth: Vec<usize> = Vec::with_capacity(seq.groups.len());
+    for g in 0..seq.groups.len() {
+        depth.push(parent(g).map_or(0, |p| depth[p] + 1));
+        levels = levels.max(depth[g] + 1);
+    }
 
     // Columns: `x[b] - x[a] >= d` for each pair, and room at each edge.
     let mut pairs: Vec<(usize, usize, f32)> = Vec::new();
-    let mut left: Vec<f32> = (0..n).map(|i| hw(i) / 2.0 + group_pad(i)).collect();
+    let mut left: Vec<f32> = (0..n)
+        .map(|i| hw(i) / 2.0 + group_pad(None, grouped(i)))
+        .collect();
     let mut right = left.clone();
     for i in 1..n {
-        let mut d = hw(i - 1) / 2.0 + hw(i) / 2.0 + s.col_gap;
-        if grouped(i - 1) != grouped(i) {
-            d += group_pad(i - 1) + group_pad(i);
-        }
-        pairs.push((i - 1, i, d));
+        let d = hw(i - 1) / 2.0 + hw(i) / 2.0 + s.col_gap;
+        pairs.push((i - 1, i, d + group_pad(grouped(i - 1), grouped(i))));
     }
     let mut spans: Vec<(usize, usize, f32)> = Vec::new();
     // Room beside participant `p`: to its right when `after`, else to its left.
@@ -297,11 +319,14 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     // Rows.
     let any_title = seq.groups.iter().any(|g| g.title.is_some());
     let groups_top = s.margin + sizes.title_h;
-    let top = if seq.groups.is_empty() {
-        groups_top
-    } else {
-        groups_top + s.group_pad + if any_title { s.group_title_h } else { 0.0 }
-    };
+    // From a group's top to the top of what is in it.
+    let group_top = s.group_pad
+        + if any_title {
+            s.group_title_h.max(sizes.group_title_h)
+        } else {
+            0.0
+        };
+    let top = groups_top + levels as f32 * group_top;
     let mut head_y = vec![top; n];
     let mut life_end = vec![0.0; n];
     let mut destroyed = vec![false; n];
@@ -318,16 +343,35 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     let mut y = top + header_h + s.row_gap;
     // The arrow of the event just before, where an `activate` after it begins.
     let mut last_arrow: Option<f32> = None;
+    // The top of the latest row of a message or note, and its arrow, for one that shares it.
+    let mut row: Option<(f32, Option<f32>)> = None;
     // The widest separator or delay label, which the diagram must fit.
     let mut band_w: f32 = 0.0;
     for (k, e) in seq.events.iter().enumerate() {
         let (w, h) = sizes.events[k];
         let mut arrow = None;
         let mut place = Placed::None;
+        let shares = match e {
+            Event::Message(m) => m.parallel,
+            Event::Note(n) => n.parallel,
+            // These draw nothing between the rows.
+            Event::Activate(..) | Event::Deactivate(_) | Event::Destroy(_) => false,
+            _ => {
+                row = None;
+                false
+            }
+        };
+        let shared = row.filter(|_| shares);
+        // The bottom of the row being shared.
+        let bottom = shared.map(|(top, _)| std::mem::replace(&mut y, top));
         match e {
             Event::Message(m) => {
-                let label_y = y;
-                let ay = y + h + if h > 0.0 { s.label_gap } else { 0.0 };
+                let above = h + if h > 0.0 { s.label_gap } else { 0.0 };
+                // Arrows in one row are level where the labels let them.
+                let ay = (shared.and_then(|(_, arrow)| arrow))
+                    .map_or(y + above, |arrow| arrow.max(y + above));
+                let label_y = ay - above;
+                row = Some((y, Some(ay)));
                 let from_depth = rows.stacks[m.from].len();
                 if m.from == m.to {
                     let x0 = rows.edge(m.from, from_depth, true);
@@ -367,7 +411,7 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                     rows.deactivate(m.from, at);
                 }
                 if m.activate {
-                    rows.activate(m.to, at);
+                    rows.activate(m.to, at, m.bar);
                 }
             }
             Event::Note(note) => {
@@ -388,6 +432,7 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 };
                 rows.extend(nx, nx + nw);
                 place = Placed::Note { x: nx, y, w: nw, h };
+                row = Some((y, shared.and_then(|(_, arrow)| arrow)));
                 y += h + s.row_gap;
             }
             Event::Ref { participants, .. } => {
@@ -417,8 +462,8 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 place = Placed::Band { y, h };
                 y += h;
             }
-            Event::Activate(p) => {
-                rows.activate(*p, last_arrow.unwrap_or(y));
+            Event::Activate(p, color) => {
+                rows.activate(*p, last_arrow.unwrap_or(y), *color);
                 placed.push(place);
                 continue;
             }
@@ -449,10 +494,16 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
                 y += s.frame_end;
             }
             Event::Create(p) => {
+                // A header drawn inside a frame widens it.
+                let half = hw(*p) / 2.0;
+                rows.extend(x[*p] - half, x[*p] + half);
                 head_y[*p] = y;
                 y += header_h + s.row_gap;
             }
             Event::Destroy(p) => doomed[*p] = true,
+        }
+        if let Some(bottom) = bottom {
+            y = y.max(bottom);
         }
         last_arrow = arrow;
         placed.push(place);
@@ -484,35 +535,36 @@ pub(crate) fn layout(seq: &Sequence, sizes: &Sizes, s: &Spacing) -> Layout {
     let mut bottom = footer_y + footbox_h;
 
     let mut groups = Vec::new();
-    let mut by_group: Vec<Vec<usize>> = vec![Vec::new(); seq.groups.len()];
-    for i in 0..n {
-        if let Some(list) = grouped(i).and_then(|g| by_group.get_mut(g)) {
-            list.push(i);
+    // What each group holds: its participants, then the groups in it.
+    let mut held: Vec<Option<(f32, f32)>> = vec![None; seq.groups.len()];
+    let hold = |held: &mut Option<(f32, f32)>, x0: f32, x1: f32| {
+        *held = Some(held.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
+    };
+    for (i, &x) in x.iter().enumerate() {
+        if let Some(held) = grouped(i).and_then(|g| held.get_mut(g)) {
+            hold(held, x - hw(i) / 2.0, x + hw(i) / 2.0);
         }
     }
-    for (g, members) in by_group.into_iter().enumerate() {
-        if members.is_empty() {
-            continue;
-        }
-        let x0 = members
-            .iter()
-            .map(|&i| x[i] - hw(i) / 2.0)
-            .fold(f32::INFINITY, f32::min);
-        let x1 = members
-            .iter()
-            .map(|&i| x[i] + hw(i) / 2.0)
-            .fold(f32::NEG_INFINITY, f32::max);
+    for g in (0..seq.groups.len()).rev() {
+        let Some((x0, x1)) = held[g] else { continue };
         let min_w = sizes.groups.get(g).copied().unwrap_or(0.0);
+        let x0 = x0 - s.group_pad;
+        let x1 = (x1 + s.group_pad).max(x0 + min_w);
+        if let Some(p) = parent(g) {
+            hold(&mut held[p], x0, x1);
+        }
         groups.push(GroupBox {
             group: g,
-            x0: x0 - s.group_pad,
-            x1: (x1 + s.group_pad).max(x0 - s.group_pad + min_w),
-            y0: groups_top,
-            y1: footer_y + footbox_h + s.group_pad,
+            x0,
+            x1,
+            y0: groups_top + depth[g] as f32 * group_top,
+            y1: footer_y + footbox_h + (levels - depth[g]) as f32 * s.group_pad,
         });
     }
+    // The outer ones first, to draw the inner ones over them.
+    groups.reverse();
     if !groups.is_empty() {
-        bottom += s.group_pad;
+        bottom += levels as f32 * s.group_pad;
     }
 
     // Shift right when a frame or note reaches past the left margin.
@@ -620,6 +672,7 @@ mod tests {
                 })
                 .collect(),
             title_h: 0.0,
+            group_title_h: 0.0,
             groups: Vec::new(),
         };
         let l = layout(&seq, &sizes, &SPACING);
@@ -657,6 +710,73 @@ mod tests {
         assert!(f.x0 < l.x[0] && f.x1 > l.x[1]);
     }
 
+    /// A message that shares a row has its arrow level with the one before it, and the next
+    /// row clears both.
+    #[test]
+    fn parallel_messages_share_a_row() {
+        let src = "sequenceDiagram\n  A->>B: x\n  C->>D: y\n  A->>B: z\n";
+        let (mut seq, apart) = place(src);
+        let Event::Message(m) = &mut seq.events[1] else {
+            panic!()
+        };
+        m.parallel = true;
+        let sizes = Sizes {
+            headers: vec![(5.0, 3.0); 4],
+            events: vec![(1.0, 1.0), (1.0, 3.0), (1.0, 1.0)],
+            title_h: 0.0,
+            group_title_h: 0.0,
+            groups: Vec::new(),
+        };
+        let l = layout(&seq, &sizes, &SPACING);
+        let y = |l: &Layout, k: usize| match l.events[k] {
+            Placed::Message { y, label_y, .. } => (label_y, y),
+            _ => panic!(),
+        };
+        assert_eq!(y(&l, 0), y(&apart, 0));
+        // The taller label starts at the row's top.
+        assert_eq!(y(&l, 1).0, y(&l, 0).0);
+        assert!(y(&l, 2).0 > y(&l, 1).1);
+        // A shorter label is lowered to the arrow before it.
+        let sizes = Sizes {
+            events: vec![(1.0, 3.0), (1.0, 1.0), (1.0, 1.0)],
+            ..sizes
+        };
+        let l = layout(&seq, &sizes, &SPACING);
+        assert_eq!(y(&l, 1).1, y(&l, 0).1);
+        assert_eq!(y(&l, 1).0, y(&l, 1).1 - 1.0);
+    }
+
+    #[test]
+    fn a_group_is_inside_its_parent() {
+        let (mut seq, apart) = place(
+            "sequenceDiagram\n  box Out\n  participant A\n  end\n  box In\n  participant B\n  end\n  \
+             participant C\n  A->>B: x\n",
+        );
+        seq.groups[1].parent = Some(0);
+        let sizes = Sizes {
+            headers: vec![(5.0, 3.0); 3],
+            events: vec![(1.0, 1.0)],
+            title_h: 0.0,
+            group_title_h: 0.0,
+            groups: vec![0.0, 0.0],
+        };
+        let l = layout(&seq, &sizes, &SPACING);
+        let [out, inner] = &l.groups[..] else {
+            panic!("{:?}", l.groups)
+        };
+        assert_eq!((out.group, inner.group), (0, 1));
+        assert!(out.x0 < l.x[0] && out.x1 == inner.x1 + SPACING.group_pad);
+        assert!(out.y0 < inner.y0 && inner.y1 < out.y1 && out.y1 <= l.height);
+        // One border between A and B, two between B and C.
+        assert_eq!(l.x[1] - l.x[0], apart.x[1] - apart.x[0] - SPACING.group_pad);
+        assert_eq!(l.x[2] - l.x[1], apart.x[2] - apart.x[1] + SPACING.group_pad);
+        // The headers are below both titles.
+        assert!(l.head_y[0] > inner.y0 + SPACING.group_title_h);
+        // A parent that is not an earlier group is ignored.
+        seq.groups[1].parent = Some(1);
+        assert_eq!(layout(&seq, &sizes, &SPACING).x, apart.x);
+    }
+
     #[test]
     fn created_and_destroyed() {
         let (_, l) = place(
@@ -666,6 +786,17 @@ mod tests {
         assert!(l.destroyed[2] && !l.destroyed[0]);
         assert!(l.life_end[2] < l.footer_y);
         assert_eq!(l.life_end[0], l.footer_y);
+    }
+
+    #[test]
+    fn a_frame_holds_a_header_created_inside_it() {
+        let (_, l) = place(
+            "sequenceDiagram\n  A->>B: x\n  alt c\n  create participant R\n  B->>R: new\n  end\n",
+        );
+        let f = &l.frames[0];
+        // Headers 5 wide, so 2.5 each side of the lifeline, then the pad.
+        assert!(f.x1 >= l.x[2] + 2.5 + SPACING.frame_pad, "{f:?} {:?}", l.x);
+        assert!(f.x0 <= l.x[1] - SPACING.frame_pad);
     }
 
     #[test]

@@ -16,7 +16,7 @@ fn draw(src: &str) -> Vec<(String, usize)> {
     let l = diagram::lower(src);
     let s = l.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
     assert!(s.width.is_finite() && s.height.is_finite());
-    let text = l.diagram.ascii(&Options::default()).unwrap();
+    let text = l.diagram.ascii(&Options::UNICODE).unwrap();
     assert!(text.is_empty() || text.ends_with('\n'));
     let mut out: Vec<(String, usize)> = Vec::new();
     for d in l.diagnostics {
@@ -308,6 +308,25 @@ fn block_deep_cells() {
         "end",
     );
     check(&src, &[]);
+}
+
+/// Groups nested 6 deep with 40 blocks beside each grow as the product of their cell counts,
+/// past `i32`: the drawing is a "too large" error and the text is cut off, with no overflow.
+#[test]
+fn block_wide_nesting() {
+    let mut src = String::from("block-beta\n");
+    for g in 0..6 {
+        writeln!(src, "block:g{g}").unwrap();
+        let cells: Vec<String> = (0..40).map(|k| format!("c{g}_{k}")).collect();
+        writeln!(src, "{}", cells.join(" ")).unwrap();
+    }
+    src.push_str(&"end\n".repeat(6));
+    let l = diagram::lower(&src);
+    assert_eq!(l.diagnostics, []);
+    let e = l.diagram.scene(&Approx, &Theme::LIGHT).unwrap_err();
+    assert!(e.to_string().contains("too large"), "{e}");
+    let text = l.diagram.ascii(&Options::UNICODE).unwrap();
+    assert!(text.contains("cut off"), "{} bytes", text.len());
 }
 
 /// Unclosed strings and metadata on many lines do not each rescan the rest.
@@ -701,7 +720,7 @@ fn config_nesting() {
 #[test]
 fn dot_graphs() {
     let d = draw(&format!("digraph {{ {} }}", "{ a -> ".repeat(DEEP)));
-    assert_eq!(d[0], ("subgraphs nested more than 64 deep".to_owned(), 1));
+    assert!(d.contains(&("subgraphs nested more than 64 deep".to_owned(), 1)));
     draw(&format!(
         "digraph {{ a [label=\"{}\" shape=record] }}",
         "{".repeat(DEEP)

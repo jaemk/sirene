@@ -1,7 +1,11 @@
 //! C4 diagram to scene (MC4-3): elements as filled boxes, cylinders, and pipes in Mermaid's C4
 //! colors with their type, label, technology, and description; boundaries as dashed boxes
-//! headed at the top left; relations as straight arrows between centers, clipped to the ends.
+//! headed at the top left. The relations rank the elements as a flowchart's edges do, or the
+//! elements fill rows, with straight relations, as in Mermaid.
 
+use std::collections::HashMap;
+
+use super::packet::break_text;
 use super::paint::{self, Px};
 use super::shapes::BoxF;
 use super::style::parse_color;
@@ -11,8 +15,8 @@ use super::{
 };
 use crate::c4::layout::{self, Sizes};
 use crate::c4::{Base, Body, C4};
-use crate::flowchart::{Label, Measure, Shape, Style};
-use crate::layout::{Layout, Point, Rect, Route, Size};
+use crate::flowchart::{Edge, Flowchart, Label, Measure, Node, Shape, Style, Subgraph};
+use crate::layout::{Config, Layout, Rect, Route, Size, Spacing};
 
 /// An element's width, as in Mermaid.
 const WIDTH: f32 = 216.0;
@@ -61,9 +65,14 @@ impl<M: TextMetrics> Text<'_, M> {
         l.size * self.theme.line_height / self.theme.font_size
     }
 
-    /// `text` broken at spaces to fit `max`, each line in `size` and `style`.
+    /// `text` broken at spaces to fit `max`, and a word wider than `max` broken between
+    /// characters, each line in `size` and `style`.
     fn wrap(&self, text: &str, size: f32, style: TextStyle, max: f32) -> Vec<Line> {
         let mut out = Vec::new();
+        let mut push = |line: String| {
+            let parts = break_text(self.metrics, &line, size, style, max);
+            out.extend(parts.into_iter().map(|text| Line { text, size, style }));
+        };
         for para in text.lines() {
             let mut cur = String::new();
             for word in para.split_whitespace() {
@@ -73,20 +82,12 @@ impl<M: TextMetrics> Text<'_, M> {
                     format!("{cur} {word}")
                 };
                 if !cur.is_empty() && self.metrics.styled_width(&next, size, style) > max {
-                    out.push(Line {
-                        text: std::mem::replace(&mut cur, word.to_owned()),
-                        size,
-                        style,
-                    });
+                    push(std::mem::replace(&mut cur, word.to_owned()));
                 } else {
                     cur = next;
                 }
             }
-            out.push(Line {
-                text: cur,
-                size,
-                style,
-            });
+            push(cur);
         }
         out
     }
@@ -105,8 +106,55 @@ const ITALIC: TextStyle = TextStyle {
     italic: true,
 };
 
+/// The gaps between ranks and within them, wider than a flowchart's for the larger boxes.
+const CONFIG: Config = Config {
+    vertical: Spacing {
+        node_gap: 50,
+        rank_gap: 36,
+        cluster_cross_pad: 20,
+        cluster_main_pad: 20,
+        ..paint::CONFIG.vertical
+    },
+    ..paint::CONFIG
+};
+
+/// The sizes the layered layout asks for: the elements' and boundary headings' own, by id.
+struct Boxes<'a, M> {
+    px: &'a Px<'a, M>,
+    nodes: HashMap<&'a str, Size>,
+    headings: HashMap<&'a str, Size>,
+}
+
+impl<M: TextMetrics> Measure for Boxes<'_, M> {
+    fn node(&self, node: &Node) -> Size {
+        self.nodes
+            .get(node.id.as_str())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn edge_label(&self, label: &Label) -> Option<Size> {
+        self.px.edge_label(label)
+    }
+
+    fn leads(&self, edge: &Edge) -> [i32; 2] {
+        self.px.leads(edge)
+    }
+
+    fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
+        self.headings
+            .get(subgraph.id.as_str())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn note(&self, label: &Label) -> Size {
+        self.px.note(label)
+    }
+}
+
 pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Scene> {
-    let px = Px { metrics, theme };
+    let px = Px::new(metrics, theme);
     let t = Text { metrics, theme };
     let inner = WIDTH - 2.0 * PAD;
     // Each element's lines, above and below the person icon.
@@ -188,91 +236,23 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
             e.styles.push(style("color", v));
         }
     }
-    // Elements side by side in a row are spread apart to fit the label of a relation between them.
-    let mut seen = std::collections::HashMap::new();
-    let rows: Vec<_> = c
-        .node_parent
-        .iter()
-        .map(|&parent| {
-            let k = seen.entry(parent).or_insert(0usize);
-            *k += 1;
-            (parent, (*k - 1) / c.shapes_in_row)
-        })
-        .collect();
-    let row = |i: usize| rows[i];
-    let mut first = std::collections::HashMap::new();
-    for (i, n) in c.chart.nodes.iter().enumerate() {
-        first.entry(n.id.as_str()).or_insert(i);
-    }
-    let index = |id: &str| first.get(id).copied();
-    let gap_x = chart
-        .edges
-        .iter()
-        .filter(|e| match (index(&e.from), index(&e.to)) {
-            (Some(a), Some(b)) => a != b && row(a) == row(b),
-            _ => false,
-        })
-        .filter_map(|e| px.edge_label(e.label.as_ref()?))
-        .map(|s| f64::from(s.w) + 20.0)
-        .fold(50.0, f64::max);
-    let placed = layout::layout(
-        c,
-        &Sizes {
-            node: &node_size,
-            title: &title,
-            gap_x,
-            gap_y: 50.0,
-            pad: 20.0,
-        },
-    );
-
-    let rect = |r: layout::Rect| Rect {
-        x: r.x.round() as i32,
-        y: r.y.round() as i32,
-        w: r.w.round() as i32 + 1,
-        h: r.h.round() as i32 + 1,
+    let size = |(w, h): (f64, f64)| Size::new(paint::cells(w as f32), paint::cells(h as f32));
+    let mut layout = if c.rows || c.chart.edges.is_empty() {
+        rows(c, &chart, &px, &node_size, &title)
+    } else {
+        let boxes = Boxes {
+            px: &px,
+            nodes: (c.chart.nodes.iter().enumerate())
+                .map(|(i, n)| (n.id.as_str(), size(node_size(i))))
+                .collect(),
+            headings: (c.chart.subgraphs.iter().enumerate())
+                .map(|(g, b)| (b.id.as_str(), size(title(g))))
+                .collect(),
+        };
+        crate::layout::layout(&chart.layout_graph(&boxes)?, &CONFIG)?
     };
-    let nodes: Vec<Rect> = placed.nodes.iter().map(|&r| rect(r)).collect();
-    let clusters: Vec<Rect> = placed.boundaries.iter().map(|&r| rect(r)).collect();
-    let rects = super::block::ids(&c.chart, &nodes, &clusters);
-    let center = |id: &str| -> Option<Point> {
-        let r = *rects.get(id)?;
-        Some(Point::new(r.x + (r.w - 1) / 2, r.y + (r.h - 1) / 2))
-    };
-    let edges = chart
-        .edges
-        .iter()
-        .map(|e| {
-            let (a, z) = (center(&e.from)?, center(&e.to)?);
-            if a == z {
-                return None;
-            }
-            let label = e.label.as_ref().and_then(|l| px.edge_label(l)).map(|s| {
-                let mid = Point::new((a.x + z.x) / 2, (a.y + z.y) / 2);
-                Rect {
-                    x: mid.x - s.w / 2,
-                    y: mid.y - s.h / 2,
-                    w: s.w,
-                    h: s.h,
-                }
-            });
-            Some(Route {
-                points: vec![a, z],
-                label,
-            })
-        })
-        .collect();
-    let layout = Layout {
-        size: Size::new(
-            placed.width.round() as i32 + 1,
-            placed.height.round() as i32 + 1,
-        ),
-        nodes,
-        clusters,
-        titles: vec![None; c.chart.subgraphs.len()],
-        edges,
-        notes: Vec::new(),
-    };
+    // The headings are drawn below, at the left of the room the layout keeps for them.
+    let titles = std::mem::replace(&mut layout.titles, vec![None; c.chart.subgraphs.len()]);
     // Elements and boundaries are filled and outlined by the painter; their text is added below.
     for (n, e) in chart.nodes.iter_mut().zip(&c.elements) {
         let (fill, border, _) = palette(e.base, e.external);
@@ -300,12 +280,12 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
         scene.elements.push(Element { owner, primitive });
     };
     for (i, e) in c.elements.iter().enumerate() {
-        let r = placed.nodes[i];
+        let r = layout.nodes[i];
         let b = BoxF {
             x: r.x as f32 + off.x,
             y: r.y as f32 + off.y,
-            w: r.w as f32,
-            h: r.h as f32,
+            w: (r.w - 1) as f32,
+            h: (r.h - 1) as f32,
         };
         let (_, _, text) = palette(e.base, e.external);
         let color = e
@@ -333,6 +313,7 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
             push(
                 owner,
                 Primitive::Path {
+                    clip: None,
                     segments: body,
                     fill: Some(fill),
                     stroke,
@@ -341,6 +322,7 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
             push(
                 owner,
                 Primitive::Path {
+                    clip: None,
                     segments: end,
                     fill: None,
                     stroke,
@@ -377,9 +359,9 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
         lines(below, &mut y, &mut push);
     }
     for (g, ls) in headings.iter().enumerate() {
-        let r = placed.boundaries[g];
-        let x = r.x as f32 + off.x + 20.0;
-        let mut y = r.y as f32 + off.y + 20.0;
+        let Some(r) = titles[g] else { continue };
+        let x = r.x as f32 + off.x;
+        let mut y = r.y as f32 + off.y;
         for l in ls {
             let h = t.height(l);
             push(
@@ -400,6 +382,102 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
         .elements
         .sort_by_key(|e| matches!(e.owner, Owner::Edge(_)));
     Ok(scene)
+}
+
+/// Space inside a boundary's border when the elements fill rows.
+const PAD_IN: f64 = 20.0;
+
+/// Mermaid's layout: the elements in rows, and the relations of `chart` straight between them.
+fn rows<M: TextMetrics>(
+    c: &C4,
+    chart: &Flowchart,
+    px: &Px<'_, M>,
+    node_size: &dyn Fn(usize) -> (f64, f64),
+    title: &dyn Fn(usize) -> (f64, f64),
+) -> Layout {
+    // Elements side by side in a row are spread apart to fit the label of a relation between them.
+    let mut seen = HashMap::new();
+    let rows: Vec<_> = c
+        .node_parent
+        .iter()
+        .map(|&parent| {
+            let k = seen.entry(parent).or_insert(0usize);
+            *k += 1;
+            (parent, (*k - 1) / c.shapes_in_row.max(1))
+        })
+        .collect();
+    let row = |i: usize| rows[i];
+    let mut first = HashMap::new();
+    for (i, n) in c.chart.nodes.iter().enumerate() {
+        first.entry(n.id.as_str()).or_insert(i);
+    }
+    let index = |id: &str| first.get(id).copied();
+    let gap_x = chart
+        .edges
+        .iter()
+        .filter(|e| match (index(&e.from), index(&e.to)) {
+            (Some(a), Some(b)) => a != b && row(a) == row(b),
+            _ => false,
+        })
+        .filter_map(|e| px.edge_label(e.label.as_ref()?))
+        .map(|s| f64::from(s.w) + 20.0)
+        .fold(50.0, f64::max);
+    let placed = layout::layout(
+        c,
+        &Sizes {
+            node: node_size,
+            title,
+            gap_x,
+            gap_y: 50.0,
+            pad: PAD_IN,
+        },
+    );
+
+    let cells = |r: layout::Rect| super::block::rect(r.x, r.y, r.w, r.h);
+    let nodes: Vec<Rect> = placed.nodes.iter().map(|&r| cells(r)).collect();
+    let clusters: Vec<Rect> = placed.boundaries.iter().map(|&r| cells(r)).collect();
+    let rects = super::block::ids(&c.chart, &nodes, &clusters);
+    let center = |id: &str| rects.get(id).map(|&r| super::block::center(r));
+    let edges = chart
+        .edges
+        .iter()
+        .map(|e| {
+            let (a, z) = (center(&e.from)?, center(&e.to)?);
+            if a == z {
+                return None;
+            }
+            let label = e
+                .label
+                .as_ref()
+                .and_then(|l| px.edge_label(l))
+                .map(|s| super::block::label_at(a, z, s));
+            Some(Route {
+                points: vec![a, z],
+                label,
+            })
+        })
+        .collect();
+    let size = super::block::rect(0.0, 0.0, placed.width, placed.height);
+    // A heading is inside the boundary's padding.
+    let titles = (clusters.iter().enumerate())
+        .map(|(g, r)| {
+            let (w, h) = title(g);
+            Some(super::block::rect(
+                f64::from(r.x) + PAD_IN,
+                f64::from(r.y) + PAD_IN,
+                w,
+                h,
+            ))
+        })
+        .collect();
+    Layout {
+        size: Size::new(size.w, size.h),
+        nodes,
+        clusters,
+        titles,
+        edges,
+        notes: Vec::new(),
+    }
 }
 
 fn style(property: &str, value: &str) -> Style {
@@ -460,14 +538,109 @@ fn person(top: Pt, color: Color) -> Vec<Primitive> {
     ];
     vec![
         Primitive::Path {
+            clip: None,
             segments: shapes::ellipse(head, r, r),
             fill: Some(color),
             stroke: None,
         },
         Primitive::Path {
+            clip: None,
             segments: shoulders,
             fill: Some(color),
             stroke: None,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    #[test]
+    fn long_words_stay_inside_the_element() {
+        let word = "Supercalifragilisticexpialidocious_service_with_a_very_long_identifier";
+        let src = format!(
+            "C4Context\n  System(a, \"A\", \"Short\")\n  System(b, \"{word}\", \"https://example.com/a/really/long/path/without/any/spaces\")\n"
+        );
+        let (c, _) = crate::c4::parse(&src).lower();
+        let scene = c4(&c, &Approx, &Theme::LIGHT).unwrap();
+        let mut pieces = 0;
+        for e in &scene.elements {
+            if let (
+                Owner::Node(1),
+                Primitive::Text {
+                    text,
+                    center,
+                    size,
+                    style,
+                    ..
+                },
+            ) = (e.owner, &e.primitive)
+            {
+                pieces += usize::from(word.contains(text.as_str()));
+                let w = Approx.styled_width(text, *size, *style);
+                assert!(w <= WIDTH - 2.0 * PAD + 0.01, "{text}");
+                assert!(center.x - w / 2.0 >= 0.0 && center.x + w / 2.0 <= scene.width);
+            }
+        }
+        assert!(pieces > 1);
+    }
+
+    /// The boxes of the elements, by owner.
+    fn boxes(scene: &Scene, n: usize) -> Vec<BoxF> {
+        (0..n)
+            .map(|i| {
+                let (a, z) = scene.bounds(Owner::Node(i)).unwrap();
+                BoxF {
+                    x: a.x,
+                    y: a.y,
+                    w: z.x - a.x,
+                    h: z.y - a.y,
+                }
+            })
+            .collect()
+    }
+
+    /// Relations rank the elements and go around the others, unless `UpdateLayoutConfig` asks
+    /// for rows.
+    #[test]
+    fn relations_place_the_elements() {
+        let src = "C4Context\nPerson(a, A)\nSystem(b, B)\nSystem(d, D)\nSystem_Boundary(g, G) {\n  System(e, E)\n}\n\
+                   Rel(a, b, Uses)\nRel(b, d, Reads)\nRel(a, d, Asks)\nRel(d, e, Calls)\n";
+        let (c, _) = crate::c4::parse(src).lower();
+        let scene = c4(&c, &Approx, &Theme::LIGHT).unwrap();
+        let b = boxes(&scene, 4);
+        assert!(b.windows(2).all(|w| w[0].bottom() < w[1].y), "{b:?}");
+        // The relation past B does not cross it.
+        for e in &scene.elements {
+            if let (Owner::Edge(2), Primitive::Path { segments, .. }) = (e.owner, &e.primitive) {
+                for p in shapes::flatten(segments) {
+                    let inside =
+                        p.x > b[1].x && p.x < b[1].right() && p.y > b[1].y && p.y < b[1].bottom();
+                    assert!(!inside, "{p:?} is in {:?}", b[1]);
+                }
+            }
+        }
+        // The heading is inside its boundary, above the element.
+        let (top, _) = scene.bounds(Owner::Cluster(0)).unwrap();
+        let heading = (scene.elements.iter())
+            .find_map(|e| match (&e.owner, &e.primitive) {
+                (Owner::Cluster(0), Primitive::Text { center, .. }) => Some(*center),
+                _ => None,
+            })
+            .unwrap();
+        assert!(top.y < heading.y && heading.y < b[3].y);
+
+        let (c, _) = crate::c4::parse(&format!("{src}UpdateLayoutConfig()\n")).lower();
+        let b = boxes(&c4(&c, &Approx, &Theme::LIGHT).unwrap(), 3);
+        assert!(b.iter().all(|x| x.y == b[0].y), "{b:?}");
+    }
+
+    #[test]
+    fn zero_shapes_in_row_does_not_divide_by_zero() {
+        let (mut c, _) = crate::c4::parse("C4Context\n  System(a, \"A\")\n").lower();
+        c.shapes_in_row = 0;
+        assert!(c4(&c, &Approx, &Theme::LIGHT).is_ok());
+    }
 }

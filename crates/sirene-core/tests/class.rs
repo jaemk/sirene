@@ -34,10 +34,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -63,9 +60,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -79,13 +74,7 @@ fn snapshots() {
 fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let chart = diagram::lower(&src).diagram.into_graph();
-        let out = ascii::render(
-            &chart,
-            &Options {
-                charset: Charset::Ascii,
-            },
-        )
-        .unwrap();
+        let out = ascii::render(&chart, &Options::new(Charset::Ascii)).unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
 }
@@ -154,7 +143,7 @@ fn links_and_callbacks() {
         click("A"),
         (link("https://a", Some("_blank")), Some("tip a".into()))
     );
-    assert_eq!(click("B"), (link("https://b", None), None));
+    assert_eq!(click("B"), (link("https://b", Some("_blank")), None));
     assert_eq!(click("C"), (call("onC", &[]), Some("tip c".into())));
     assert_eq!(
         click("D"),
@@ -341,7 +330,7 @@ fn drawing() {
             if *f == Theme::LIGHT.background)
     });
     assert!(hollow);
-    let out = ascii::render(&c, &Options::default()).unwrap();
+    let out = ascii::render(&c, &Options::UNICODE).unwrap();
     for want in ["◆", "◇", "△", "1", "many"] {
         assert!(out.contains(want), "{want}:\n{out}");
     }
@@ -384,13 +373,7 @@ fn floating_notes() {
         Some(Theme::LIGHT.cluster_fill),
         "drawn in the note colors"
     );
-    let text = ascii::render(
-        &c,
-        &Options {
-            charset: Charset::Unicode,
-        },
-    )
-    .unwrap();
+    let text = ascii::render(&c, &Options::new(Charset::Unicode)).unwrap();
     assert!(text.contains("on its own") && text.contains('╮'), "{text}");
 }
 
@@ -442,6 +425,6 @@ fn syntax_errors() {
     assert_eq!(errors("flowchart\n").len(), 0);
     assert_eq!(
         errors("classDiagramX\n").first().map(String::as_str),
-        Some("expected `flowchart` or `graph` header")
+        Some("unknown diagram type `classDiagramX`; did you mean `classDiagram`?")
     );
 }

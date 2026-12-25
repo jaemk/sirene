@@ -1,0 +1,17 @@
+@startuml
+class "**Order**" as Order {
+  <b>id</b> : UUID
+  //total()// : <color:red>Money</color>
+}
+class Item
+Order "1" *-- "**many**" Item : //contains//
+note right of Order
+  = Rules
+  * at least one **item**
+  * one currency
+  ** set by the //shop//
+  ----
+  |= state |= next |
+  | open | paid |
+end note
+@enduml

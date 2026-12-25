@@ -1,0 +1,18 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startuml\nbox \"Group <latex>\\alpha_1</latex>\" #LightBlue\nparticipant A\nparticipant B\nend box\nA -> B : go\n@enduml\n"
+---
++ Group alpha_1 +
+:               :
+: +---+   +---+ :
+: | A |   | B | :
+: +-+-+   +-+-+ :
+:   |       |   :
+:   |  go   |   :
+:   +------>|   :
+:   |       |   :
+: +-+-+   +-+-+ :
+: | A |   | B | :
+: +---+   +---+ :
+:               :
++...............+

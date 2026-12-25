@@ -5,7 +5,7 @@ use rowan::TextRange;
 
 use super::lines::{self, Common, Cursor, Line};
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{self, Arrow, Direction, Edge, Flowchart, Label, Style};
+use crate::flowchart::{self, Arrow, Delim, Direction, Edge, Flowchart, Label, Style, formula};
 use crate::lines::MAX_DEPTH;
 use crate::mindmap::{self, Mindmap};
 use crate::syntax::SyntaxNode;
@@ -68,7 +68,11 @@ impl Reader {
         if wbs && t.starts_with('(') && self.arrow(line) {
             return;
         }
-        let Some(c) = t.chars().next().filter(|c| matches!(c, '*' | '+' | '-')) else {
+        let Some(c) = t
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '*' | '+' | '-' | '#'))
+        else {
             return self.d.push(Diagnostic::new(line.range, STATEMENT));
         };
         let stars = t.len() - t.trim_start_matches(c).len();
@@ -261,6 +265,8 @@ pub(crate) fn lower_mindmap(root: &SyntaxNode) -> (Mindmap, Vec<Diagnostic>) {
     };
     // Item index to node index.
     let mut at: Vec<Option<usize>> = Vec::with_capacity(r.items.len());
+    // Formula bodies already found in the source, so equal formulas take their own places.
+    let mut used = std::collections::HashSet::new();
     for (item, parent) in r.items.iter().zip(parents) {
         let parent = match parent {
             Some(Some(p)) => match at[p] {
@@ -276,12 +282,6 @@ pub(crate) fn lower_mindmap(root: &SyntaxNode) -> (Mindmap, Vec<Diagnostic>) {
                 continue;
             }
         };
-        if item.color.is_some() {
-            r.d.push(Diagnostic::warning(
-                item.range,
-                "node colors are not drawn in mindmaps; ignoring it",
-            ));
-        }
         let i = map.nodes.len();
         let (depth, section) = match parent {
             Some(p) => {
@@ -290,9 +290,24 @@ pub(crate) fn lower_mindmap(root: &SyntaxNode) -> (Mindmap, Vec<Diagnostic>) {
             }
             None => (0, None),
         };
+        // A node's text is PlantUML text: `<latex>` and `<math>` are formulas (LEMB-2).
+        let label = Label {
+            delim: Delim::Latex,
+            ..Label::plain(&item.text)
+        };
+        if label.has_formula() {
+            r.d.extend(formula::errors_among(
+                &r.src,
+                label.text.split('\n').map(flowchart::clean),
+                &[item.range],
+                &mut used,
+                item.range,
+                Delim::Latex,
+            ));
+        }
         map.nodes.push(mindmap::Node {
             id: None,
-            label: Label::plain(&item.text),
+            label,
             shape: if item.boxless {
                 mindmap::Shape::Default
             } else {
@@ -304,6 +319,7 @@ pub(crate) fn lower_mindmap(root: &SyntaxNode) -> (Mindmap, Vec<Diagnostic>) {
             children: Vec::new(),
             depth,
             section,
+            color: item.color.clone(),
         });
         if let Some(p) = parent {
             map.nodes[p].children.push(i);
@@ -423,6 +439,24 @@ mod tests {
         };
         assert_eq!(m.nodes[0].children, [1, 3]);
         assert_eq!(m.nodes[1].children, [2]);
+    }
+
+    #[test]
+    fn mindmap_headings_and_colors() {
+        let (diagram, d) =
+            lower("@startmindmap\n# r\n##[#Orange] a\n###[#red]_ b\n## c\n@endmindmap\n");
+        assert!(d.is_empty(), "{d:?}");
+        let Diagram::Mindmap(m) = &diagram else {
+            panic!("not a mindmap")
+        };
+        assert_eq!(m.nodes[0].children, [1, 3]);
+        assert_eq!(m.nodes[1].children, [2]);
+        let colors: Vec<_> = m.nodes.iter().map(|n| n.color.as_deref()).collect();
+        assert_eq!(colors, [None, Some("#ffa500"), Some("#ff0000"), None]);
+        let theme = &crate::scene::Theme::LIGHT;
+        let scene = diagram.scene(&crate::scene::Approx, theme).unwrap();
+        let svg = crate::scene::svg::write(&scene);
+        assert!(svg.contains("#ffa500") && svg.contains("#ff0000"), "{svg}");
     }
 
     #[test]
@@ -586,7 +620,7 @@ mod tests {
             src.push_str(&format!("({i}) -> (0)\n"));
         }
         src.push_str("@endwbs\n");
-        let start = std::time::Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let (_, d) = lower(&src);
         assert!(d.is_empty(), "{d:?}");
         assert!(start.elapsed().as_secs() < 20);

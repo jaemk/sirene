@@ -158,7 +158,7 @@ fn scale(c: &mut Criterion) {
                 b.iter(|| l.diagram.scene(&Approx, &Theme::LIGHT).unwrap());
             });
             group.bench_with_input(BenchmarkId::new("ascii", n), &lowered, |b, l| {
-                b.iter(|| l.diagram.ascii(&Options::default()).unwrap());
+                b.iter(|| l.diagram.ascii(&Options::UNICODE).unwrap());
             });
         }
         group.finish();
@@ -205,6 +205,8 @@ fn layout_scale(c: &mut Criterion) {
                     to: Item::Node(i),
                     min_len: 1,
                     label: None,
+                    ends: Default::default(),
+                    leads: [0, 0],
                     constraint: true,
                     ports: [None; 2],
                     anchors: [None; 2],
@@ -235,7 +237,7 @@ fn route_scale(c: &mut Criterion) {
             })
             .collect();
         group.bench_with_input(BenchmarkId::new("disjoint", n), &disjoint, |b, jogs| {
-            b.iter(|| route::tracks(black_box(jogs)))
+            b.iter(|| route::tracks(black_box(jogs), 0))
         });
         let overlapping: Vec<_> = (0..n)
             .map(|i| route::Jog {
@@ -247,7 +249,7 @@ fn route_scale(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("overlapping", n),
             &overlapping,
-            |b, jogs| b.iter(|| route::tracks(black_box(jogs))),
+            |b, jogs| b.iter(|| route::tracks(black_box(jogs), 0)),
         );
     }
     group.finish();

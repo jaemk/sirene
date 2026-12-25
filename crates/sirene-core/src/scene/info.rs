@@ -44,10 +44,5 @@ pub fn info(info: &Info, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
         push(t.to_owned(), title_size, theme.line_height + 16.0, &mut y);
     }
     push(text, SIZE, SIZE * 2.0, &mut y);
-    Scene {
-        width,
-        height: y + MARGIN,
-        background: theme.background,
-        elements,
-    }
+    Scene::new(width, y + MARGIN, theme.background, elements)
 }

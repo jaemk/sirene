@@ -1,0 +1,20 @@
+@startuml
+participant Web <<spa>> #LightBlue
+actor User #gold
+box "Backend" #WhiteSmoke
+  participant API
+  database Store #palegreen
+end box
+User -[#green]> Web : open
+& API -[#gray,dashed]> Store : warm up
+Web -[#blue,bold]> API ++ #lavender : load
+note right of API #pink : cached
+alt#Gold #LightCyan found
+  API --> Web : data
+else #MistyRose missing
+  API -[#red]>x Web : 404
+end
+API -> Store
+& note left of Web #yellow : waiting
+return done
+@enduml

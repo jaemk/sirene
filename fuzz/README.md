@@ -18,6 +18,27 @@ includes frontmatter, BOMs, directives, and PlantUML embedded formats. Run it wi
 corpus copy and `cargo +nightly fuzz run document /tmp/sirene-document-smoke -- -runs=1000
 -seed=1 -max_len=4096`; failures are saved under `fuzz/artifacts/document/`.
 
+`render` draws a document as `sirene svg`, `sirene text`, and `sirene png` do: lowering,
+layout, the scene, its SVG, the text drawing, and the PNG. Its first byte picks the language
+(detected, Mermaid, DOT, PlantUML, or LaTeX), with its high bit the dark theme at font size 20,
+and with both of bits 5 and 6 set a draft-quality PNG (PNG font metrics, then resvg). It checks
+that the scene has a finite size and that the SVG and PNG are whole, and rejects inputs over
+2048 bytes. Its corpus has a seed for each docs diagram kind; failures are saved under
+`fuzz/artifacts/render/`.
+
+`math` typesets arbitrary UTF-8 as LaTeX in display and text style and draws the result.
+`asciimath` translates arbitrary UTF-8 from AsciiMath to TeX, then typesets and draws it. Both
+check that error spans are on character boundaries. `visio` reads arbitrary bytes as a `.vsdx`
+package and draws up to four pages, checking that the diagnostics stay bounded.
+
+`ide` asks `sirene_core::ide` for completions, hover, references, the definition, and symbols
+(LSP-1 to LSP-5). Its first byte picks the language (detected, Mermaid, DOT, PlantUML, LaTeX, or Markdown),
+the next two the offset, which may fall inside a character or past the end, and the rest is the
+source. It checks that every range is on character boundaries, that completions replace text
+before the offset, and that the definition is the first reference; for Markdown, also that
+diagnostics and highlighting spans are in the text and in order. CI seeds it with the
+`document` corpus and its own Markdown seeds, whose first byte picks Markdown; failures are saved under `fuzz/artifacts/ide/`.
+
 Install [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) and a Rust nightly toolchain, then
 from the repository root run a bounded smoke test on a disposable corpus copy:
 

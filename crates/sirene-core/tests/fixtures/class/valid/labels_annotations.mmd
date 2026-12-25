@@ -1,0 +1,20 @@
+classDiagram
+    namespace Auth["Authentication Service"] {
+        class UserService {
+            +login()
+        }
+    }
+    class Shape <<interface>>
+    class Empty <<service>> {
+        +run()
+    }
+    class C1["Class 1 with
+    a second line"]:::hot {
+        +x
+    }
+    classDef hot fill:#f96
+    note for Shape "New shapes only
+    need to implement area()"
+    note "A note
+    on its own"
+    Shape <|.. C1

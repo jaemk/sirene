@@ -1,10 +1,14 @@
-//! PNG export of scenes with an embedded font (DISPLA-11).
+//! PNG export of scenes with an embedded font (DISPLA-11), and installed fonts for the characters
+//! it lacks.
 
 use std::sync::{Arc, OnceLock};
 
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb};
 
+use super::fallback::Fonts;
+pub use super::fallback::missing_glyphs;
+use super::font::Font;
 use super::{Approx, Scene, TextMetrics, TextStyle};
 
 /// Noto Sans Regular, the font of unstyled PNG text.
@@ -13,7 +17,7 @@ pub const FONT: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf");
 pub const BOLD: &[u8] = include_bytes!("../../fonts/NotoSans-Bold.ttf");
 pub const ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-Italic.ttf");
 pub const BOLD_ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-BoldItalic.ttf");
-const FAMILY: &str = "Noto Sans";
+pub(super) const FAMILY: &str = "Noto Sans";
 /// The largest image side, in pixels.
 pub const MAX_SIDE: u32 = 16384;
 
@@ -42,7 +46,28 @@ fn face(style: TextStyle) -> Option<&'static ttf_parser::Face<'static>> {
     faces[i].as_ref()
 }
 
-fn fonts() -> Arc<fontdb::Database> {
+/// The formula fonts that have the arrows and math symbols Noto Sans lacks, in the order the
+/// renderer looks for a character.
+#[cfg(feature = "math")]
+const SYMBOLS: [crate::math::metrics_data::Face; 2] = [
+    crate::math::metrics_data::Face::MainRegular,
+    crate::math::metrics_data::Face::AmsRegular,
+];
+
+/// The advance in ems of a symbol that only [`SYMBOLS`] draw.
+fn symbol_advance(c: char) -> Option<f32> {
+    #[cfg(feature = "math")]
+    for face in SYMBOLS {
+        let font = crate::math::fonts::font(face)?;
+        if let Some(advance) = font.glyph_index(c).and_then(|g| font.glyph_hor_advance(g)) {
+            return Some(f32::from(advance) / f32::from(font.units_per_em()));
+        }
+    }
+    let _ = c;
+    None
+}
+
+pub(super) fn fonts() -> Arc<fontdb::Database> {
     static DB: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
@@ -50,6 +75,10 @@ fn fonts() -> Arc<fontdb::Database> {
             for italic in [false, true] {
                 db.load_font_data(font(TextStyle { bold, italic }).to_vec());
             }
+        }
+        #[cfg(feature = "math")]
+        for face in SYMBOLS {
+            db.load_font_data(crate::math::fonts::bytes(face).to_vec());
         }
         db.set_sans_serif_family(FAMILY);
         Arc::new(db)
@@ -81,16 +110,16 @@ impl TextMetrics for FontMetrics {
             .map(|c| {
                 face.glyph_index(c)
                     .and_then(|g| face.glyph_hor_advance(g))
-                    .map_or_else(
-                        || Approx.width(c.encode_utf8(&mut buf), size),
-                        |a| f32::from(a) * size / em,
-                    )
+                    .map(|a| f32::from(a) / em)
+                    .or_else(|| symbol_advance(c))
+                    .map_or_else(|| Approx.width(c.encode_utf8(&mut buf), size), |a| a * size)
             })
             .sum()
     }
 }
 
 /// How finely an image is drawn.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Quality {
     /// 1 pixel per unit, without anti-aliasing.
@@ -131,6 +160,7 @@ impl Quality {
 }
 
 /// How `write` draws: pixels per scene unit, and anti-aliasing from the quality.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     pub scale: f32,
@@ -144,6 +174,11 @@ impl Options {
             scale: quality.scale(),
             quality,
         }
+    }
+
+    /// These options at `scale` pixels per scene unit.
+    pub fn with_scale(self, scale: f32) -> Options {
+        Options { scale, ..self }
     }
 }
 
@@ -165,8 +200,20 @@ pub fn fit(scene: &Scene, scale: f32) -> f32 {
     fitted
 }
 
-/// Draws `scene` as a PNG with `options.scale` pixels per scene unit.
+/// Draws `scene` as a PNG with `options.scale` pixels per scene unit. A character the embedded
+/// font lacks is drawn with an installed font that has it; [`missing_glyphs`] lists those that
+/// none has.
 pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
+    draw(scene, options, None)
+}
+
+/// [`write()`] with text in `font`. The scene should have been laid out with `font` as its
+/// [`TextMetrics`].
+pub fn write_with_font(scene: &Scene, options: Options, font: &Font) -> crate::Result<Vec<u8>> {
+    draw(scene, options, Some(font))
+}
+
+fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<Vec<u8>> {
     let _phase = crate::profile::Phase::start("png");
     let Options { scale, quality } = options;
     if !(scale.is_finite() && scale > 0.0) {
@@ -182,15 +229,22 @@ pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
         )));
     }
     let (shape_rendering, text_rendering) = quality.rendering();
+    let phase = crate::profile::Phase::start("png.fonts");
+    let fonts = Fonts::new(scene, font);
+    drop(phase);
     let options = usvg::Options {
         font_family: FAMILY.to_owned(),
-        fontdb: fonts(),
+        fontdb: fonts.db.clone(),
+        font_resolver: fonts.resolver(),
         shape_rendering,
         text_rendering,
         ..usvg::Options::default()
     };
     let phase = crate::profile::Phase::start("png.svg");
-    let svg = super::svg::write(scene);
+    let families = super::svg::families(font.map_or("", Font::family));
+    let svg = super::svg::document(scene, &[], &families, &|text, style| {
+        fonts.markup(text, style)
+    });
     drop(phase);
     let phase = crate::profile::Phase::start("png.parse");
     let tree = usvg::Tree::from_str(&svg, &options)
@@ -215,4 +269,66 @@ pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
         bytes.len()
     );
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Color, Element, Owner, Primitive, Pt, Rect, Segment};
+
+    /// A 20x20 scene with a black square over (0,0)-(20,20), clipped to `clip`.
+    fn square(clip: Option<Rect>) -> Scene {
+        let (a, b) = (Pt::new(0.0, 0.0), Pt::new(20.0, 20.0));
+        Scene::new(
+            20.0,
+            20.0,
+            Color::rgb(0xffffff),
+            vec![Element {
+                owner: Owner::Diagram,
+                primitive: Primitive::Path {
+                    segments: vec![
+                        Segment::Move(a),
+                        Segment::Line(Pt::new(b.x, a.y)),
+                        Segment::Line(b),
+                        Segment::Line(Pt::new(a.x, b.y)),
+                        Segment::Close,
+                    ],
+                    fill: Some(Color::rgb(0)),
+                    stroke: None,
+                    clip,
+                },
+            }],
+        )
+    }
+
+    fn dark(pixmap: &Pixmap, x: u32, y: u32) -> bool {
+        pixmap.pixel(x, y).is_some_and(|p| p.red() < 128)
+    }
+
+    fn render(scene: &Scene) -> Pixmap {
+        let bytes = write(scene, Options::default()).unwrap();
+        Pixmap::decode_png(&bytes).unwrap()
+    }
+
+    #[test]
+    fn clipped_path_draws_only_inside_the_clip() {
+        let pixmap = render(&square(Some(Rect::new(5.0, 5.0, 10.0, 10.0))));
+        let scale = Options::default().scale;
+        let at = |v: f32| (v * scale) as u32;
+        assert!(dark(&pixmap, at(10.0), at(10.0)));
+        assert!(dark(&pixmap, at(6.0), at(14.0)));
+        assert!(!dark(&pixmap, at(2.0), at(2.0)));
+        assert!(!dark(&pixmap, at(10.0), at(2.0)));
+        assert!(!dark(&pixmap, at(18.0), at(10.0)));
+        assert!(!dark(&pixmap, at(18.0), at(18.0)));
+    }
+
+    #[test]
+    fn unclipped_path_fills_everywhere() {
+        let pixmap = render(&square(None));
+        let scale = Options::default().scale;
+        let at = |v: f32| (v * scale) as u32;
+        assert!(dark(&pixmap, at(2.0), at(2.0)));
+        assert!(dark(&pixmap, at(18.0), at(18.0)));
+    }
 }

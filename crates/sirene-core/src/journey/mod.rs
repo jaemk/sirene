@@ -4,6 +4,8 @@ pub mod edit;
 mod lower;
 mod parser;
 
+use std::collections::HashSet;
+
 use rowan::GreenNode;
 
 pub(crate) use parser::HEADERS;
@@ -51,9 +53,10 @@ impl Journey {
     /// Every actor once, in the order they first appear.
     pub fn actors(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for (_, t) in self.tasks() {
             for a in &t.actors {
-                if !out.contains(&a.as_str()) {
+                if seen.insert(a) {
                     out.push(a);
                 }
             }
@@ -98,4 +101,40 @@ impl Parse {
 pub fn parse(src: &str) -> Parse {
     let (green, diagnostics) = parser::parse(src);
     Parse { green, diagnostics }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_actors_are_listed_quickly() {
+        // Two tasks of 40000 actors: over 10 s when each mention scanned the list so far.
+        let actors: Vec<String> = (0..40_000).map(|i| format!("a{i}")).collect();
+        let task = Task {
+            name: "t".into(),
+            score: 3.0,
+            actors: actors.clone(),
+        };
+        let mut reversed = task.clone();
+        reversed.actors.reverse();
+        reversed.actors.push("b".into());
+        let journey = Journey {
+            sections: vec![Section {
+                name: None,
+                tasks: vec![task, reversed],
+            }],
+            ..Journey::default()
+        };
+        let started = cpu_time::ThreadTime::now();
+        let listed = journey.actors();
+        let elapsed = started.elapsed();
+        assert_eq!(listed.len(), 40_001);
+        assert_eq!(listed[..2], ["a0", "a1"]);
+        assert_eq!(listed[40_000], "b");
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "listing took {elapsed:?}"
+        );
+    }
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::{Align, Architecture, Item, Port, Side};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::lower::label_of;
-use crate::flowchart::{Arrow, Edge, Label, Node, Shape, Stroke, Subgraph, text};
+use crate::flowchart::{Arrow, Edge, Label, Node, Shape, Stroke, Subgraph, formula, text};
 use crate::lines::{MAX_DEPTH, too_deep};
 use crate::syntax::SyntaxKind::{self, *};
 use crate::syntax::{SyntaxNode, SyntaxToken};
@@ -19,6 +19,9 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Architecture, Vec<Diagnostic>) {
             l.arch.chart.title = text::frontmatter_title(tok.text());
         }
     }
+    // As Mermaid's `populateDb`: groups first, then services and junctions, then edges and
+    // `align`, so those may name what is declared below them. A group's parent is still
+    // looked up in order.
     for stmt in root.children() {
         match stmt.kind() {
             TITLE_STMT => {
@@ -32,13 +35,42 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Architecture, Vec<Diagnostic>) {
             ACC_DESCR_STMT => {
                 l.arch.chart.acc_descr = token(&stmt, ACC_TEXT).map(|t| t.text().trim().to_owned());
             }
-            ENTITY => l.declaration(&stmt),
+            ENTITY if is_group(&stmt) => l.declaration(&stmt),
+            _ => {}
+        }
+    }
+    for stmt in root.children() {
+        if stmt.kind() == ENTITY && !is_group(&stmt) {
+            l.declaration(&stmt);
+        }
+    }
+    for stmt in root.children() {
+        match stmt.kind() {
             RELATION_STMT => l.edge(&stmt),
             SETTING_STMT => l.align(&stmt),
             _ => {}
         }
     }
+    for n in root.descendants() {
+        if matches!(n.kind(), LABEL | EDGE_LABEL) {
+            l.diagnostics.extend(formula::icons_under(&n));
+        }
+    }
     (l.arch, l.diagnostics)
+}
+
+/// The label of a `LABEL` or `EDGE_LABEL` node: a string in either quote, with `\` escapes, or
+/// text.
+fn label(node: &SyntaxNode) -> Label {
+    match token(node, STRING) {
+        Some(s) => text::label(&crate::lines::unquote_escaped(s.text()), false),
+        None => label_of(node),
+    }
+}
+
+/// Whether a declaration is a `group`.
+fn is_group(stmt: &SyntaxNode) -> bool {
+    token(stmt, REQ_KW).is_some_and(|kw| kw.text() == "group")
 }
 
 #[derive(Default)]
@@ -101,6 +133,7 @@ impl Lowerer {
             ));
             return;
         }
+        // Every group is read before any service, so only a group's parent must be above it.
         let parent = parent_tok.and_then(|p| match self.groups.get(p.text()) {
             Some(&g) => Some(g),
             None => {
@@ -118,7 +151,7 @@ impl Lowerer {
             .and_then(|s| token(&s, TEXT))
             .map(|t| t.text().trim().to_owned())
             .filter(|t| !t.is_empty());
-        let label = child(stmt, LABEL).map(|l| label_of(&l)).unwrap_or_default();
+        let label = child(stmt, LABEL).map(|l| label(&l)).unwrap_or_default();
         if kw.text() == "group" {
             // LANGS-8: the groups around `parent`, itself included; never more than the limit.
             let around = |mut g: usize| {
@@ -166,6 +199,7 @@ impl Lowerer {
                 label: if junction { Label::default() } else { label },
                 shape: if junction { Shape::Text } else { Shape::Rect },
                 sections: Vec::new(),
+                record: None,
                 classes: Vec::new(),
                 styles: Vec::new(),
                 click: None,
@@ -247,7 +281,7 @@ impl Lowerer {
             .any(|t| t.text() == ">")
             .then_some(Arrow::Point);
         let label = child(&link, EDGE_LABEL)
-            .map(|l| label_of(&l))
+            .map(|l| label(&l))
             .filter(|l| !l.text.trim().is_empty());
         let id_of = |n: usize, group: bool, parent: Option<usize>| match (group, parent) {
             (true, Some(g)) => self.arch.chart.subgraphs[g].id.clone(),
@@ -310,5 +344,42 @@ impl Lowerer {
             return;
         }
         self.arch.aligns.push(Align { row, nodes });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diagnostic::Severity;
+
+    /// Services, junctions, and edges may name what is declared below them; a group's parent
+    /// must be above it, as in Mermaid.
+    #[test]
+    fn later_declarations_are_found() {
+        let src = "architecture-beta\n\
+                   service x(server)[X] in later\n\
+                   y:R -- L:x{group}\n\
+                   align row y j\n\
+                   group inner in outer\n\
+                   group later(cloud)[Later]\n\
+                   group outer\n\
+                   service y(disk)[Y]\n\
+                   junction j in later\n";
+        let (a, d) = super::super::parse(src).lower();
+        let errors: Vec<&str> = d
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            errors,
+            ["no group `outer` declared above; drawing `inner` outside any group"]
+        );
+        let later = a.chart.subgraphs.iter().position(|s| s.id == "later");
+        assert_eq!(a.node_parent, [later, None, later]);
+        assert_eq!(
+            (a.chart.edges[0].from.as_str(), a.chart.edges[0].to.as_str()),
+            ("y", "later")
+        );
+        assert_eq!(a.aligns.len(), 1);
     }
 }

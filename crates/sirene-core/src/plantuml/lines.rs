@@ -4,7 +4,7 @@
 use rowan::{TextRange, TextSize};
 
 use crate::diagnostic::Diagnostic;
-use crate::flowchart::{Direction, Flowchart, Label, NoteSide};
+use crate::flowchart::{Direction, Flowchart, Label, NoteSide, Style};
 use crate::syntax::{SyntaxKind, SyntaxNode};
 
 /// One statement line, trimmed, with its range in the source.
@@ -68,6 +68,25 @@ pub(crate) fn keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
         .then(|| s[w.len()..].trim_start())
 }
 
+/// The name in `url of NAME is [[url]]` (or with `for`, or without `is`), which gives an element
+/// a link. It is read and not drawn.
+pub(crate) fn url_of(line: &str) -> Option<&str> {
+    let rest = (["url", "urlof", "urlfor"].iter()).find_map(|kw| keyword(line, kw))?;
+    let rest = (["of", "for"].iter())
+        .find_map(|kw| keyword(rest, kw))
+        .unwrap_or(rest);
+    let (name, url) = rest.split_once("[[")?;
+    let name = match name.trim_end().rsplit_once(char::is_whitespace) {
+        Some((name, is)) if is.eq_ignore_ascii_case("is") => name.trim_end(),
+        _ => name.trim_end(),
+    };
+    let quoted = (name.strip_prefix('"').and_then(|n| n.strip_suffix('"')))
+        .is_some_and(|n| !n.is_empty() && !n.contains('"'));
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+    let named = quoted || (!name.is_empty() && name.chars().all(plain));
+    (named && url.trim_end().ends_with("]]")).then_some(name)
+}
+
 /// `s` split around its first standalone word `kw` (in any case, outside quotes, not at the
 /// start): the text before it and the text after it, trimmed.
 pub(crate) fn keyword_split<'a>(s: &'a str, kw: &str) -> Option<(&'a str, &'a str)> {
@@ -95,8 +114,11 @@ pub(crate) fn keyword_split<'a>(s: &'a str, kw: &str) -> Option<(&'a str, &'a st
 /// anchors and `1:15` times stay): the text before it, and the caption.
 pub(crate) fn caption(s: &str) -> (&str, Option<String>) {
     let b = s.as_bytes();
+    // A `:` written in a formula is not a caption's.
+    let formulas = super::creole::latex_tags(s);
     for (i, c) in s.char_indices() {
         if c == ':'
+            && !formulas.iter().any(|r| r.contains(&i))
             && !b
                 .get(i + 1)
                 .is_some_and(|n| n.is_ascii_alphanumeric() || *n == b'_')
@@ -153,12 +175,21 @@ pub(crate) fn color(s: &str) -> Option<String> {
     if matches!(s.len(), 3 | 6 | 8) && s.chars().all(|c| c.is_ascii_hexdigit()) {
         return crate::dot::lower::color(&format!("#{s}")).map(crate::dot::lower::hex);
     }
-    crate::dot::lower::color(s).map(crate::dot::lower::hex)
+    // The CSS names win over X11's: `green` is dark.
+    crate::scene::parse_color(s)
+        .or_else(|| crate::dot::lower::color(s))
+        .map(crate::dot::lower::hex)
 }
 
-/// `\n` in PlantUML text breaks the line; other escapes are kept as written.
+/// [`color`] as a scene's color.
+pub(crate) fn color_of(s: &str) -> Option<crate::scene::Color> {
+    crate::scene::parse_color(&color(s)?)
+}
+
+/// `\n` in PlantUML text breaks the line, except inside a `<latex>` or `<math>` formula; other escapes are
+/// kept as written.
 pub(crate) fn text(s: &str) -> String {
-    s.replace("\\n", "\n")
+    super::creole::newlines(s)
 }
 
 /// A `"quoted"` string's contents, or `s` itself.
@@ -278,12 +309,28 @@ pub(crate) fn stereotype(s: &str) -> String {
 }
 
 /// Reads a statement's lines one at a time.
+#[derive(Clone)]
 pub(crate) struct Cursor {
     lines: Vec<Line>,
     at: usize,
 }
 
 impl Cursor {
+    /// The ranges of the lines read since `from` (a [`Cursor::position`]).
+    pub fn ranges_since(&self, from: usize) -> Vec<TextRange> {
+        self.lines
+            .get(from..self.at.min(self.lines.len()))
+            .unwrap_or_default()
+            .iter()
+            .map(|l| l.range)
+            .collect()
+    }
+
+    /// How many lines have been read.
+    pub fn position(&self) -> usize {
+        self.at
+    }
+
     pub fn new(lines: Vec<Line>) -> Self {
         Self { lines, at: 0 }
     }
@@ -292,6 +339,40 @@ impl Cursor {
         let line = self.lines.get(self.at).cloned();
         self.at += 1;
         line
+    }
+
+    /// The line `n` lines after the next one.
+    pub fn peek(&self, n: usize) -> Option<&Line> {
+        self.lines.get(self.at + n)
+    }
+
+    /// Reads past the lines of a JSON value that starts in `first`, up to the one that closes its
+    /// last bracket; `false` when the input ends before it.
+    pub fn skip_json(&mut self, first: &str) -> bool {
+        let mut depth = 0i64;
+        let mut line = first.to_owned();
+        loop {
+            let mut quoted = false;
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if quoted => {
+                        chars.next();
+                    }
+                    '"' => quoted = !quoted,
+                    '{' | '[' if !quoted => depth += 1,
+                    '}' | ']' if !quoted => depth -= 1,
+                    _ => {}
+                }
+            }
+            if depth <= 0 {
+                return true;
+            }
+            match self.next() {
+                Some(next) => line = next.text,
+                None => return false,
+            }
+        }
     }
 
     /// The lines up to one whose squeezed text is one of `closers`, and that closer; `None` for
@@ -308,6 +389,31 @@ impl Cursor {
     }
 }
 
+/// Reads past a `json Name { ... }` object that starts on `line`, with a warning: they are not
+/// drawn. `false` when `line` is something else.
+pub(crate) fn json_object(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) -> bool {
+    let Some(rest) = keyword(&line.text, "json") else {
+        return false;
+    };
+    let Some(at) = rest.find(['{', '[']) else {
+        return false;
+    };
+    if super::link::link(&rest[..at]).is_some() {
+        return false;
+    }
+    if !cursor.skip_json(&rest[at..]) {
+        d.push(Diagnostic::new(
+            line.range,
+            "unclosed `json` body: expected `}`",
+        ));
+    }
+    d.push(Diagnostic::warning(
+        line.range,
+        "`json` objects are not drawn yet; ignoring it",
+    ));
+    true
+}
+
 /// A `note` statement, which the line-read kinds read alike (PCLS-8, PSTA-6, PDSC-6).
 #[derive(Debug, PartialEq)]
 pub(crate) enum NoteStmt {
@@ -315,6 +421,7 @@ pub(crate) enum NoteStmt {
     Free {
         id: Option<String>,
         text: String,
+        styles: Vec<Style>,
         range: TextRange,
     },
     /// `note on link : text`: more label for the last link.
@@ -325,8 +432,38 @@ pub(crate) enum NoteStmt {
         side: NoteSide,
         target: Option<String>,
         text: String,
+        styles: Vec<Style>,
         range: TextRange,
     },
+}
+
+/// The inline style at the start of `s` (PSKIN-4), and what follows it.
+pub(crate) fn leading_color<'a>(
+    line: &Line,
+    s: &'a str,
+    d: &mut Vec<Diagnostic>,
+) -> (Vec<Style>, &'a str) {
+    if !s.starts_with('#') {
+        return (Vec::new(), s);
+    }
+    let (spec, rest) = super::inline::split(s);
+    let styles = super::inline::element(spec, line.range_of(spec), d);
+    (styles, rest.trim_start())
+}
+
+/// `color` as a fill; `None`, with a warning at `at`, for one that is not known.
+pub(crate) fn fill(value: &str, at: TextRange, d: &mut Vec<Diagnostic>) -> Option<Style> {
+    let Some(c) = color(value) else {
+        d.push(Diagnostic::warning(
+            at,
+            format!("unknown color `{value}`; drawing the default"),
+        ));
+        return None;
+    };
+    Some(Style {
+        property: "fill".into(),
+        value: c,
+    })
 }
 
 /// The end of a note's target at the start of `s`: a bracketed `(x)`, `[x]`, `:x:`, a quoted
@@ -367,12 +504,8 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
         _ => (None, r),
     };
     let r = link_rest.unwrap_or(r);
-    // A `#color` is not drawn.
-    let r = match r.strip_prefix('#') {
-        Some(c) => c[c.find([' ', ':']).unwrap_or(c.len())..].trim_start(),
-        None => r,
-    };
-    let mut block = || {
+    let (mut styles, r) = leading_color(line, r, d);
+    let block = |cursor: &mut Cursor, d: &mut Vec<Diagnostic>| {
         let (body, end) = cursor.until(&["end note", "endnote"]);
         let Some(end) = end else {
             d.push(Diagnostic::new(
@@ -392,19 +525,32 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
         } else {
             (None, keyword(r, "as"))
         };
+        // `as N #color`
+        let alias = alias.map(|a| match a.find('#') {
+            Some(i) => {
+                styles.extend(leading_color(line, &a[i..], d).0);
+                &a[..i]
+            }
+            None => a,
+        });
         let (text, range) = match inline {
             Some(t) => (t, line.range),
-            None => block()?,
+            None => block(cursor, d)?,
         };
         let id = alias
             .map(str::trim)
             .filter(|a| !a.is_empty())
             .map(str::to_owned);
-        return Some(NoteStmt::Free { id, text, range });
+        return Some(NoteStmt::Free {
+            id,
+            text,
+            styles,
+            range,
+        });
     }
     let (text, range) = match r.strip_prefix(':') {
         Some(t) => (text(t.trim()), line.range),
-        None => block()?,
+        None => block(cursor, d)?,
     };
     if on_link {
         return Some(NoteStmt::OnLink { text });
@@ -413,11 +559,25 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
         side: side.unwrap_or(NoteSide::After),
         target,
         text,
+        styles,
         range,
     })
 }
 
 pub(crate) const LINK_NOTE: &str = "a note on a link needs a link before it; ignoring it";
+
+/// The message for a statement that cannot be read: `expected`, unless it stops at an arrow.
+pub(crate) fn unread(text: &str, expected: &str) -> String {
+    match text.trim_end().rsplit_once(char::is_whitespace) {
+        Some((_, last)) if is_arrow(last) => format!("expected a name after `{last}`"),
+        _ => expected.to_owned(),
+    }
+}
+
+/// Whether `s` is a link's arrow, such as `-->`, `..`, or `<|--`.
+pub(crate) fn is_arrow(s: &str) -> bool {
+    s.len() > 1 && s.contains(['-', '.']) && s.chars().all(|c| "-.<>|*o#+^()".contains(c))
+}
 
 /// Adds a `note on link` to the last edge's label; `false` with no edge.
 pub(crate) fn link_note(chart: &mut Flowchart, text: String) -> bool {
@@ -441,6 +601,81 @@ pub(crate) enum Common {
     Direction(Direction),
 }
 
+/// Whether `!name` changes nothing that is drawn: PlantUML's own engine settings, a message to
+/// its log, and the parts of a file that others can include.
+pub(crate) fn silent(name: &str) -> bool {
+    ["pragma", "option", "log", "startsub", "endsub"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Whether the setting `line` asks for what is drawn without it: a sequence diagram's footer
+/// boxes hidden in another kind, dots in names that open no packages, elements of several kinds.
+fn no_effect(line: &Line) -> bool {
+    matches!(
+        line.squeezed().as_str(),
+        "hide footbox"
+            | "set separator none"
+            | "set namespaceseparator none"
+            | "allowmixing"
+            | "allow_mixing"
+    )
+}
+
+/// Whether `line` is a setting [`common`] reads in a body of text or of another language, where
+/// a line may start with any of its words: a `!` directive, `<style>`, `skinparam` with a name,
+/// or `scale` with a size (`1.5`, `2/3`, `max 800*600`, `200 width`).
+pub(crate) fn is_setting(line: &Line) -> bool {
+    let t = line.text.as_str();
+    if let Some(directive) = t.strip_prefix('!') {
+        let name = word(directive).to_ascii_lowercase();
+        return silent(&name) || ["theme", "assume"].contains(&name.as_str()) || is_include(&name);
+    }
+    if is_style(t) {
+        return true;
+    }
+    let rest = &t[word(t).len()..];
+    if !rest.starts_with(char::is_whitespace) || rest.trim().is_empty() {
+        return false;
+    }
+    match line.word().as_str() {
+        "skinparam" => true,
+        "scale" => {
+            let size = rest.to_ascii_lowercase();
+            let size = size.trim();
+            let size = size.strip_prefix("max").unwrap_or(size);
+            let number = |s: &str| {
+                let s = s.trim();
+                s.starts_with(|c: char| c.is_ascii_digit() || c == '.') && s.parse::<f32>().is_ok()
+            };
+            match size.split_once(['/', '*', 'x']) {
+                Some((a, b)) => number(a) && number(b),
+                None => number(size.trim_end_matches("width").trim_end_matches("height")),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Whether `!name` reads another file.
+fn is_include(name: &str) -> bool {
+    [
+        "include",
+        "includeurl",
+        "includesub",
+        "import",
+        "include_many",
+        "include_once",
+    ]
+    .contains(&name)
+}
+
+/// Whether `line` starts a `<style>` block.
+fn is_style(line: &str) -> bool {
+    line.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("<style>"))
+}
+
 /// Reads a statement every kind accepts (PSEQ-6, PUML-4): `title`, the settings that are not
 /// drawn (`header`, `footer`, `caption`, `legend`, `skinparam`, `scale`, ...), preprocessor
 /// directives, and `left to right direction` / `top to bottom direction`.
@@ -450,21 +685,12 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
     if let Some(directive) = t.strip_prefix('!') {
         let name = word(directive).to_ascii_lowercase();
         let r = line.range_of(t);
-        if [
-            "include",
-            "includeurl",
-            "includesub",
-            "import",
-            "include_many",
-            "include_once",
-        ]
-        .contains(&name.as_str())
-        {
+        if is_include(&name) {
             d.push(Diagnostic::new(
                 r,
                 format!("`!{name}` reads other files and is not supported"),
             ));
-        } else {
+        } else if !silent(&name) {
             // `!$a = 1` is named by its whole first token, not an empty directive.
             let shown = t.split_whitespace().next().unwrap_or(t);
             d.push(Diagnostic::warning(
@@ -511,6 +737,16 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
     if setting && (is_link || is_member) {
         return Common::No;
     }
+    // `header`, `footer`, `caption`, and `legend` are drawn around the diagram (PCOM-1).
+    if matches!(
+        w.as_str(),
+        "header" | "footer" | "caption" | "legend" | "left" | "right" | "center"
+    ) && !is_link
+        && let Some(item) = super::decor::statement(line, cursor, d)
+    {
+        super::decor::record(item);
+        return Common::Done;
+    }
     match w.as_str() {
         "title" => {
             let rest = line.after_word();
@@ -523,7 +759,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                     ));
                 }
                 let lines: Vec<&str> = body.iter().map(|l| l.text.as_str()).collect();
-                return Common::Title(lines.join("\n"));
+                return Common::Title(text(&lines.join("\n")));
             }
             Common::Title(text(rest.strip_prefix(':').unwrap_or(rest).trim()))
         }
@@ -564,29 +800,31 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                     depth -= next.text.matches('}').count().min(depth);
                 }
             }
-            d.push(Diagnostic::warning(
-                line.range_of(word(t)),
-                format!("`{w}` is not drawn yet; ignoring it"),
-            ));
+            // `skinparam` settings are reported one by one (PSKIN-1).
+            if w != "skinparam" && !no_effect(line) {
+                d.push(Diagnostic::warning(
+                    line.range_of(word(t)),
+                    format!("`{w}` is not drawn yet; ignoring it"),
+                ));
+            }
             Common::Done
         }
-        _ if t
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("<style>")) =>
-        {
+        _ if is_style(t) => {
             if !t.to_ascii_lowercase().contains("</style>") {
-                let (_, end) = cursor.until(&["</style>"]);
-                if end.is_none() {
+                let mut closed = false;
+                while let Some(l) = cursor.next() {
+                    if l.squeezed().to_ascii_lowercase().contains("</style>") {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
                     d.push(Diagnostic::new(
                         line.range,
                         "unclosed `<style>`: expected `</style>`",
                     ));
                 }
             }
-            d.push(Diagnostic::warning(
-                line.range,
-                "`<style>` is not drawn yet; ignoring it",
-            ));
             Common::Done
         }
         _ => Common::No,
@@ -596,6 +834,71 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_in_a_body_of_text() {
+        let is = |text: &str| {
+            is_setting(&Line {
+                text: text.to_owned(),
+                range: TextRange::default(),
+            })
+        };
+        for s in [
+            "!theme plain",
+            "!pragma layout smetana",
+            "!option useDescriptiveNames true",
+            "!include x.puml",
+            "<style>",
+            "<STYLE> node { } </style>",
+            "skinparam backgroundColor red",
+            "SkinParam {",
+            "scale 1.5",
+            "scale 2/3",
+            "scale 200*100",
+            "Scale max 1024 width",
+            "scale 300 height",
+        ] {
+            assert!(is(s), "{s}");
+        }
+        for s in [
+            "!important",
+            "!",
+            "<styles>",
+            "skinparam",
+            "skinparam|x",
+            "scale",
+            "scale up",
+            "scale(1)",
+            "scale 10x",
+            "scale model",
+            "hide it",
+            "title x",
+        ] {
+            assert!(!is(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn urls_of_elements() {
+        for (line, name) in [
+            ("url of A is [[https://a.b/c]]", "A"),
+            ("URL for a.B is [[https://a.b/c{tip} text]]", "a.B"),
+            ("urlof \"A b\" [[https://a.b/c]]", "\"A b\""),
+            ("url is [[https://a.b/c]]", "is"),
+        ] {
+            assert_eq!(url_of(line), Some(name), "{line}");
+        }
+        for line in [
+            "url of A is https://a.b/c",
+            "url of [[https://a.b/c]]",
+            "url --> A [[https://a.b/c]]",
+            "url : see [[https://a.b/c]]",
+            "url [[https://a.b/c]]",
+            "urls of A is [[https://a.b/c]]",
+        ] {
+            assert_eq!(url_of(line), None, "{line}");
+        }
+    }
 
     #[test]
     fn helpers() {
@@ -687,7 +990,8 @@ mod tests {
             Common::Done
         ));
         assert!(c.next().is_some());
-        assert_eq!(d.len(), 1);
+        // The settings are reported by `skin`, one by one.
+        assert!(d.is_empty());
         let mut d = Vec::new();
         common(&ln("<style>"), &mut cursor(&["a"]), &mut d);
         assert!(d.iter().any(|x| x.message.contains("unclosed `<style>`")));

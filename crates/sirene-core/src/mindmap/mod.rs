@@ -77,6 +77,8 @@ pub struct Node {
     /// The index of the root's child this node descends from, which picks its color; `None`
     /// for the root.
     pub section: Option<usize>,
+    /// The fill as a CSS color, over its section's (PlantUML, PMIND-2).
+    pub color: Option<String>,
 }
 
 /// A mindmap (MMIND-2). The first node is the root; each node comes after its parent.

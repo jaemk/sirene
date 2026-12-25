@@ -1,0 +1,6 @@
+@startsalt
+{#
+. | a | b
+c | d | e
+}
+@endsalt

@@ -1,0 +1,18 @@
+@startuml
+box "Platform" #LightBlue
+  box "Edge" #LightGreen
+    participant Gateway
+    participant Auth
+  end box
+  participant Orders
+  box
+    database Replica
+  end box
+end box
+database DB
+Gateway -> Auth : check token
+Auth --> Gateway : ok
+Gateway -> Orders : create
+Orders -> DB : insert
+DB -> Replica : copy
+@enduml

@@ -12,7 +12,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header();
-    Base::block(&mut p, 0, "block", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -138,7 +138,10 @@ impl Parser<'_> {
     fn entry(&mut self, word: &str, values: bool) -> bool {
         let n = id_len(self.rest());
         if n == 0 {
-            self.fail(&format!("expected an {word} id such as `a`"));
+            self.fail(&format!(
+                "expected {} id such as `a`",
+                crate::lines::with_article(word)
+            ));
             return false;
         }
         self.start(ENTRY);

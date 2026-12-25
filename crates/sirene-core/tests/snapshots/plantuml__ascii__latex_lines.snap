@@ -1,0 +1,5 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startlatex\n  e^{i\\pi}\n    + 1 = 0\n@endlatex\n"
+---
+e^(i pi) + 1 = 0

@@ -12,7 +12,7 @@ fn sirene() -> Command {
 fn logging_environment_and_verbose_precedence() {
     let source = "flowchart TD\nA --> B\n";
     sirene()
-        .arg("ascii")
+        .arg("text")
         .env("SIRENE_LOG", "debug")
         .write_stdin(source)
         .assert()
@@ -20,16 +20,17 @@ fn logging_environment_and_verbose_precedence() {
         .stdout(AB)
         .stderr(predicate::str::contains("DEBUG sirene: sirene "));
     sirene()
-        .arg("ascii")
+        .arg("text")
         .env("RUST_LOG", "sirene=debug")
         .write_stdin(source)
         .assert()
         .success()
         .stdout(AB)
-        .stderr(predicate::str::contains("reading <stdin>"));
+        .stderr(predicate::str::contains("reading <stdin>"))
+        .stderr(predicate::str::contains("DEBUG sirene_core").not());
     for quiet in ["", "off"] {
         sirene()
-            .arg("ascii")
+            .arg("text")
             .env("SIRENE_LOG", quiet)
             .env("RUST_LOG", "trace")
             .write_stdin(source)
@@ -39,7 +40,7 @@ fn logging_environment_and_verbose_precedence() {
             .stderr("");
     }
     sirene()
-        .args(["-v", "ascii"])
+        .args(["-v", "text"])
         .env("SIRENE_LOG", "off,sirene_core=off")
         .write_stdin(source)
         .assert()
@@ -48,14 +49,14 @@ fn logging_environment_and_verbose_precedence() {
         .stderr(predicate::str::contains("reading <stdin>"))
         .stderr(predicate::str::contains("sirene_core").not());
     sirene()
-        .args(["ascii", "-vv"])
+        .args(["text", "-vv"])
         .write_stdin(source)
         .assert()
         .success()
         .stdout(AB)
         .stderr(predicate::str::contains("TRACE sirene: lowering"));
     sirene()
-        .arg("ascii")
+        .arg("text")
         .env("SIRENE_LOG", "off,sirene_core::flowchart=debug")
         .write_stdin(source)
         .assert()
@@ -70,7 +71,7 @@ fn logging_environment_and_verbose_precedence() {
 fn phase_timings_follow_their_target() {
     let source = "flowchart TD\nA --> B\n";
     sirene()
-        .arg("ascii")
+        .arg("text")
         .env("SIRENE_LOG", "off,sirene_core::profile=trace")
         .write_stdin(source)
         .assert()
@@ -84,7 +85,7 @@ fn phase_timings_follow_their_target() {
         ))
         .stderr(predicate::str::contains("reading <stdin>").not());
     sirene()
-        .arg("ascii")
+        .arg("text")
         .env("SIRENE_LOG", "trace,sirene_core::profile=off")
         .write_stdin(source)
         .assert()
@@ -225,11 +226,58 @@ fn prints_help() {
         ));
 }
 
+/// CLI-19: a completion script per shell, naming the commands.
+#[test]
+fn prints_completions() {
+    for (shell, marker) in [
+        ("bash", "_sirene()"),
+        ("zsh", "#compdef sirene"),
+        ("fish", "complete -c sirene"),
+        ("powershell", "Register-ArgumentCompleter"),
+        ("elvish", "edit:completion:arg-completer[sirene]"),
+    ] {
+        sirene()
+            .args(["completions", shell])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(marker).and(predicate::str::contains("check")))
+            .stderr("");
+    }
+    sirene()
+        .args(["completions", "tcsh"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("invalid value 'tcsh'"));
+}
+
+/// CLI-20: the man page, which `--help` does not list.
+#[test]
+fn prints_the_man_page() {
+    sirene()
+        .arg("man")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::starts_with(".ie")
+                .and(predicate::str::contains(".TH sirene 1"))
+                .and(predicate::str::contains("completions"))
+                .and(predicate::str::contains(".SS \"sirene png\""))
+                .and(predicate::str::contains("\\-\\-quality"))
+                .and(predicate::str::contains("(1)").not()),
+        )
+        .stderr("");
+    sirene()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\n  man ").not());
+}
+
 /// `--verbose` (before or after the command) reports each step on stderr and leaves stdout
 /// alone; without it nothing extra is printed.
 #[test]
 fn verbose_reports_each_step() {
-    for args in [["-v", "ascii"], ["ascii", "--verbose"]] {
+    for args in [["-v", "text"], ["text", "--verbose"]] {
         let out = sirene()
             .args(args)
             .write_stdin("flowchart TD\nA --> B\n")
@@ -279,7 +327,7 @@ fn verbose_reports_each_step() {
     }
 
     sirene()
-        .args(["-v", "ascii", "missing.mmd"])
+        .args(["-v", "text", "missing.mmd"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("reading missing.mmd"))
@@ -308,14 +356,14 @@ const AB: &str = "\
 #[test]
 fn ascii_reads_stdin() {
     sirene()
-        .arg("ascii")
+        .arg("text")
         .write_stdin("flowchart TD\nA --> B\n")
         .assert()
         .success()
         .stdout(AB)
         .stderr("");
     sirene()
-        .args(["ascii", "-"])
+        .args(["text", "-"])
         .write_stdin("flowchart TD\nA --> B\n")
         .assert()
         .success()
@@ -331,6 +379,16 @@ fn readme_example() {
         .assert()
         .success()
         .stdout(concat!(
+            "+-------+    /-----\\       +------+\n",
+            "| Start +--->| Ok? +--yes->| Done |\n",
+            "+-------+    \\-----/       +------+\n",
+        ));
+    sirene()
+        .arg("text")
+        .write_stdin("flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n")
+        .assert()
+        .success()
+        .stdout(concat!(
             "┌───────┐    ╱─────╲       ┌──────┐\n",
             "│ Start ├───►│ Ok? ├──yes─►│ Done │\n",
             "└───────┘    ╲─────╱       └──────┘\n",
@@ -340,10 +398,37 @@ fn readme_example() {
 #[test]
 fn ascii_reads_a_file() {
     sirene()
-        .args(["ascii", &fixture("accessibility")])
+        .args(["text", &fixture("accessibility")])
         .assert()
         .success()
         .stdout("┌───┐    ┌───┐\n│ A ├───►│ B │\n└───┘    └───┘\n");
+}
+
+/// `ascii` draws plain ASCII and `text` box-drawing characters; `--charset` overrides either.
+#[test]
+fn ascii_and_text_default_charsets() {
+    let ascii = "+---+    +---+\n| A +--->| B |\n+---+    +---+\n";
+    let unicode = "┌───┐    ┌───┐\n│ A ├───►│ B │\n└───┘    └───┘\n";
+    let source = "flowchart LR\nA --> B\n";
+    for (args, want) in [
+        (&["ascii"][..], ascii),
+        (&["ascii", "--charset", "unicode"], unicode),
+        (&["text"], unicode),
+        (&["text", "--charset", "ascii"], ascii),
+    ] {
+        sirene()
+            .args(args)
+            .write_stdin(source)
+            .assert()
+            .success()
+            .stdout(want)
+            .stderr("");
+    }
+    sirene()
+        .args(["text", "--charset", "ebcdic"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("ebcdic"));
 }
 
 #[test]
@@ -360,6 +445,36 @@ fn ascii_charset() {
         .stderr(predicate::str::contains("ebcdic"));
 }
 
+fn ascii_stdout(charset: &str, source: &str) -> String {
+    let out = sirene()
+        .args(["ascii", "--charset", charset])
+        .write_stdin(source)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8(out).expect("utf-8 output")
+}
+
+#[test]
+fn ascii_charset_sets_formulas() {
+    let sources = [
+        "flowchart LR\nA[\"$$\\sqrt{x^2} \\le \\alpha$$\"] --> B\n",
+        "sequenceDiagram\nA->>B: $$\\sqrt{x^2} \\le \\alpha$$\n",
+    ];
+    for source in sources {
+        let ascii = ascii_stdout("ascii", source);
+        assert!(ascii.is_ascii(), "{ascii}");
+        assert!(ascii.contains("\\/x^2 <= alpha"), "{ascii}");
+        let unicode = ascii_stdout("unicode", source);
+        assert!(unicode.contains("\\/x^2 <= \u{3b1}"), "{unicode}");
+        assert!(!unicode.contains('\u{221a}'), "{unicode}");
+        let rich = ascii_stdout("unicode-math", source);
+        assert!(rich.contains("\u{221a}x\u{b2} \u{2264} \u{3b1}"), "{rich}");
+    }
+}
+
 #[test]
 fn ascii_reports_warnings() {
     sirene()
@@ -374,7 +489,7 @@ fn ascii_reports_warnings() {
 #[test]
 fn ascii_reports_errors_and_still_renders() {
     sirene()
-        .arg("ascii")
+        .arg("text")
         .write_stdin("flowchart TD\nA --> B\nlinkStyle 5 color:red\n")
         .assert()
         .failure()
@@ -506,8 +621,8 @@ fn output_matches_the_library() {
             output.stdout
         };
         assert_eq!(
-            out(&["ascii", file]),
-            lowered.ascii(&Options::default()).unwrap().into_bytes(),
+            out(&["text", file]),
+            lowered.ascii(&Options::UNICODE).unwrap().into_bytes(),
             "{name}"
         );
         assert_eq!(
@@ -676,13 +791,17 @@ fn png_from_stdin() {
 
 #[test]
 fn png_failures() {
-    sirene()
-        .args(["png", "--scale", "0", "-"])
-        .write_stdin("flowchart\nA\n")
-        .assert()
-        .failure()
-        .stdout("")
-        .stderr("error: scale must be a positive number, not 0\n");
+    // A bad scale is a usage error, before stdin is read.
+    for scale in ["0", "-1", "NaN", "inf"] {
+        sirene()
+            .args(["png", &format!("--scale={scale}"), "-"])
+            .assert()
+            .code(2)
+            .stdout("")
+            .stderr(predicate::str::contains(format!(
+                "invalid value '{scale}' for '--scale <SCALE>': expected a positive number"
+            )));
+    }
     sirene()
         .args(["png", "-o", "does/not/exist.png", "-"])
         .write_stdin("flowchart\nA\n")
@@ -698,6 +817,112 @@ fn png_failures() {
         .stderr(predicate::str::starts_with(
             "error: cannot read does/not/exist.mmd: ",
         ));
+}
+
+/// CLI-5: a missing output directory is named, never the temporary file, and a read-only output
+/// is refused and kept.
+#[test]
+fn write_errors_name_the_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("missing/dir/a.svg");
+    sirene()
+        .args(["svg", "-o"])
+        .arg(&out)
+        .write_stdin("flowchart\nA\n")
+        .assert()
+        .code(1)
+        .stderr(format!(
+            "error: cannot write {}: the directory {} does not exist\n",
+            out.display(),
+            tmp.path().join("missing/dir").display()
+        ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro = tmp.path().join("ro.svg");
+        std::fs::write(&ro, "old").unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Root may write a read-only file; then so may sirene.
+        if std::fs::OpenOptions::new().write(true).open(&ro).is_err() {
+            sirene()
+                .args(["svg", "-o"])
+                .arg(&ro)
+                .write_stdin("flowchart\nA\n")
+                .assert()
+                .code(1)
+                .stderr(
+                    predicate::str::starts_with(format!("error: cannot write {}: ", ro.display()))
+                        .and(predicate::str::contains("ermission denied"))
+                        .and(predicate::str::contains(".sirene-").not()),
+                );
+            assert_eq!(std::fs::read_to_string(&ro).unwrap(), "old");
+        }
+    }
+}
+
+/// CLI-9: in a directory, a file that reads but cannot be drawn is named.
+#[test]
+fn directory_render_errors_name_the_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("in");
+    std::fs::create_dir(&dir).unwrap();
+    for name in ["a.mmd", "b.mmd"] {
+        std::fs::write(dir.join(name), "flowchart\nA\n").unwrap();
+    }
+    sirene()
+        .arg("svg")
+        .arg(&dir)
+        .args(["--page", "2", "-o"])
+        .arg(tmp.path().join("out"))
+        .assert()
+        .code(1)
+        .stderr(format!(
+            "error: cannot render {}: --page 2 is out of range; the drawing has 1 page\n\
+             error: cannot render {}: --page 2 is out of range; the drawing has 1 page\n",
+            dir.join("a.mmd").display(),
+            dir.join("b.mmd").display()
+        ));
+}
+
+/// `--page` with a Markdown file is a usage error, not ignored.
+#[test]
+fn page_with_markdown_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let md = tmp.path().join("doc.md");
+    std::fs::write(&md, "```mermaid\nflowchart\nA\n```\n").unwrap();
+    for command in ["svg", "png"] {
+        sirene()
+            .arg(command)
+            .arg(&md)
+            .args(["--page", "5", "-o"])
+            .arg(tmp.path().join("out"))
+            .assert()
+            .code(2)
+            .stderr(format!(
+                "error: --page picks a page of a Visio drawing; {} is a Markdown file\n",
+                md.display()
+            ));
+    }
+    assert!(!tmp.path().join("out").exists());
+}
+
+/// CLI-3: source text quoted in a diagnostic prints its terminal controls escaped.
+#[test]
+fn diagnostics_escape_terminal_controls() {
+    let out = sirene()
+        .args(["check", "-"])
+        .write_stdin("classDiagram\n  class A\n  cssClass \"\x1b]0;pwned\x07\x1b[31mRED\u{202e}\x1b[2J\" hot\n")
+        .assert()
+        .get_output()
+        .stderr
+        .clone();
+    let err = String::from_utf8(out).unwrap();
+    assert!(err.contains("<stdin>:3:"), "{err}");
+    assert!(
+        err.contains("\\u{1b}]0;pwned\\u{7}\\u{1b}[31mRED\\u{202e}\\u{1b}[2J"),
+        "{err}"
+    );
+    assert!(!err.contains(['\x1b', '\x07', '\u{202e}']), "{err:?}");
 }
 
 /// Output never replaces its own source: PNG by default or with `--output`,
@@ -786,16 +1011,16 @@ fn directories() {
         .assert()
         .failure()
         .stderr(format!(
-            "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, or .iuml files in {}\n",
+            "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, or .vsdx files in {}\n",
             empty.display()
         ));
     sirene()
         .arg("ascii")
         .arg(&dir)
         .assert()
-        .failure()
+        .code(2)
         .stderr(format!(
-            "error: {} is a directory; ascii reads one file\n",
+            "error: {} is a directory; ascii and text read one file\n",
             dir.display()
         ));
 
@@ -937,7 +1162,7 @@ fn watch_needs_a_path() {
             .args([cmd, "--watch", "-"])
             .write_stdin("flowchart\nA\n")
             .assert()
-            .failure()
+            .code(2)
             .stderr("error: --watch needs a FILE or directory, not stdin\n");
     }
 }
@@ -1102,7 +1327,8 @@ fn check() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, or .iuml files in",
+            "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, .vsdx, .md, or \
+             .markdown files in",
         ));
     // Stdin.
     sirene()
@@ -1152,6 +1378,61 @@ fn check() {
         .stderr(predicate::str::contains("doc.md: no diagram blocks"));
     // `check` needs a file.
     sirene().arg("check").assert().failure();
+}
+
+/// A directory's Markdown files are checked as its diagram files are. Ones without diagrams are
+/// passed over, as are installed packages.
+#[test]
+fn check_markdown_in_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    std::fs::create_dir_all(docs.join("node_modules/x")).unwrap();
+    std::fs::create_dir_all(docs.join("guide")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(docs.join(name), text).unwrap();
+    let check = |args: &[&str]| sirene().arg("check").args(args).arg(&docs).assert();
+    write("plain.md", "# Plain\n");
+    // No diagrams at all is most likely the wrong directory.
+    let none = format!("{}: no diagram blocks\n", docs.display());
+    check(&[]).success().stdout("").stderr(none);
+    check(&["--json"])
+        .success()
+        .stdout(predicate::str::contains(
+            r#""severity":"warning","message":"no diagram blocks""#,
+        ));
+
+    let bad = "# Bad\n\n```mermaid\nflowchart TD\n  A -->\n```\n";
+    write("node_modules/x/README.md", bad);
+    write("good.markdown", "```dot\ndigraph { a -> b }\n```\n");
+    check(&[]).success().stderr("");
+    check(&["--json"]).success().stdout("[]\n");
+
+    // A block that a site generator fills with a file has nothing to check.
+    write("include.md", "```mermaid\n{{#include good.mmd}}\n```\n");
+    check(&[]).success().stderr("");
+    let include = docs.join("include.md");
+    let assert = sirene().arg("check").arg(&include).assert();
+    assert.success().stderr("");
+
+    write("guide/bad.md", bad);
+    write("guide/bad.mmd", "flowchart\nA -->\n");
+    let start = format!("{}:", docs.join("guide/bad.md").display());
+    check(&[]).code(1).stderr(
+        predicate::str::starts_with(&start)
+            .and(predicate::str::contains(
+                "bad.md:5:8: error: expected a node after the edge",
+            ))
+            .and(predicate::str::contains(
+                "bad.mmd:2:6: error: expected a node after the edge",
+            )),
+    );
+    // Images are written only for the Markdown files named.
+    sirene().arg("svg").arg(&docs).assert().code(1);
+    let mut written: Vec<_> = std::fs::read_dir(docs.join("guide"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    written.sort();
+    assert_eq!(written, ["bad.md", "bad.mmd", "bad.svg"]);
 }
 
 /// `--link` with `-o` outside the Markdown file's directory links the images from that
@@ -1315,7 +1596,7 @@ fn check_json() {
     );
     assert!(
         lines[3].starts_with(&format!(
-            r#"  {{"file":null,"line":null,"column":null,"severity":"error","message":"cannot read {}"#,
+            r#"  {{"file":"{0}","line":null,"column":null,"severity":"error","message":"cannot read {0}"#,
             json_path(&missing)
         )),
         "{stdout}"
@@ -1329,6 +1610,41 @@ fn check_json() {
         .success()
         .stdout("[]\n")
         .stderr("");
+
+    // A directory without diagrams is named too.
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let out = sirene()
+        .args(["check", "--json"])
+        .arg(&empty)
+        .assert()
+        .code(1);
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let start = format!("[\n  {{\"file\":\"{}\",\"line\":null,", json_path(&empty));
+    assert!(stdout.starts_with(&start), "{stdout}");
+}
+
+/// `--link` is refused where there is no Markdown file to change.
+#[test]
+fn link_needs_a_markdown_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a.mmd");
+    std::fs::write(&file, "flowchart LR\n  A --> B\n").unwrap();
+    for command in ["svg", "png"] {
+        for input in [&file, tmp.path()] as [&std::path::Path; 2] {
+            sirene()
+                .args([command, "--link"])
+                .arg(input)
+                .assert()
+                .code(2)
+                .stdout("")
+                .stderr(format!(
+                    "error: --link adds links to a Markdown file; {} is not one\n",
+                    input.display()
+                ));
+        }
+    }
+    assert!(!tmp.path().join("a.png").exists());
 }
 
 #[test]
@@ -1370,7 +1686,7 @@ fn markdown_stdin() {
     sirene()
         .args(["ascii", "--markdown", "--watch"])
         .assert()
-        .failure()
+        .code(2)
         .stderr("error: --watch needs a FILE or directory, not stdin\n");
 }
 
@@ -1543,11 +1859,10 @@ fn watch_markdown() {
 #[cfg(not(feature = "gui"))]
 #[test]
 fn no_gui() {
-    sirene()
-        .arg("diagram.mmd")
-        .assert()
-        .failure()
-        .stderr("error: built without the GUI; see sirene --help\n");
+    sirene().arg("diagram.mmd").assert().failure().stderr(
+        "error: built without the GUI; draw diagrams with 'sirene text', 'sirene svg', or \
+             'sirene png' (see sirene --help)\n",
+    );
 }
 
 /// A mistyped command is an error instead of a window for a file that does not exist (CLI-1).
@@ -1561,6 +1876,15 @@ fn suggests_a_misspelled_command() {
         .stderr(
             "error: no file or command named 'asci'; did you mean 'sirene ascii'? \
              (to open a new file with that name, use './asci')\n",
+        );
+    sirene()
+        .args(["render", "diagram.mmd"])
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(
+            "error: no file or command named 'render'; see sirene --help \
+             (to open a new file with that name, use './render')\n",
         );
 }
 
@@ -1701,14 +2025,14 @@ fn plantuml_sequences() {
         .stderr("");
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("a.puml"), src).unwrap();
-    std::fs::write(tmp.path().join("b.pu"), "@startsalt\n{\n}\n@endsalt\n").unwrap();
+    std::fs::write(tmp.path().join("b.pu"), "@startsdl\n@endsdl\n").unwrap();
     sirene()
         .arg("check")
         .arg(tmp.path())
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "b.pu:1:1: error: `@startsalt` diagrams are not supported yet",
+            "b.pu:1:1: error: `@startsdl` diagrams are not supported yet",
         ));
     let md = tmp.path().join("doc.md");
     std::fs::write(
@@ -2108,7 +2432,7 @@ fn xy_charts() {
 #[test]
 fn quadrant_charts() {
     sirene()
-        .arg("ascii")
+        .arg("text")
         .write_stdin("quadrantChart\n  quadrant-1 Do\n  A: [0.75, 0.75]\n")
         .assert()
         .success()
@@ -2330,7 +2654,7 @@ fn state_diagrams() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "<stdin>:2:3: warning: `click` is not supported in state diagrams",
+            "<stdin>:2:3: warning: `click` refers to unknown state `a`",
         ));
     let tmp = tempfile::tempdir().unwrap();
     let md = tmp.path().join("doc.md");
@@ -2397,4 +2721,47 @@ fn rejects_unknown_flag() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("--bogus"));
+}
+
+#[test]
+fn svg_and_png_take_a_font_and_size() {
+    let font = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sirene-core/fonts/katex/KaTeX_Typewriter-Regular.ttf"
+    );
+    sirene()
+        .args(["svg", "--font", font, "--font-size", "24"])
+        .write_stdin("flowchart LR\n  A --> B\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "font-family=\"'KaTeX_Typewriter', ",
+        ))
+        .stdout(predicate::str::contains("font-size=\"24\""));
+    sirene()
+        .args(["png", "--font", "no such family 4f1c"])
+        .write_stdin("flowchart LR\n  A --> B\n")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no installed font family"));
+    sirene()
+        .args(["svg", "--font-size", "0"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("from 4 to 200"));
+}
+
+#[test]
+fn png_names_characters_no_font_has() {
+    let png = |label: &str| {
+        sirene()
+            .args(["png", "--quality", "draft", "-"])
+            .write_stdin(format!("flowchart LR\n  A[\"{label}\"]\n"))
+            .assert()
+            .success()
+    };
+    png("a \u{10fffd} b").stderr(predicate::str::contains(
+        "warning: no installed font has '\u{10fffd}' (U+10FFFD)",
+    ));
+    png("caf\u{e9} \u{2192} \u{2264}").stderr(predicate::str::is_empty());
 }

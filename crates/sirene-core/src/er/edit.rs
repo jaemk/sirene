@@ -6,7 +6,9 @@
 
 use super::lower::relationship;
 use super::parser::id_len;
-use crate::edits::{append, combine, fresh_id, label_source, normalize, span, statement_span};
+use crate::edits::{
+    append, combine, fresh_id, insert_at_end, normalize, quoted, span, statement_span,
+};
 use crate::flowchart::edit::TextEdit;
 use crate::flowchart::{Arrow, Flowchart, Stroke, text};
 use crate::syntax::SyntaxKind::*;
@@ -88,9 +90,21 @@ fn refs(stmt: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
     stmt.children().filter(|n| n.kind() == ENTITY_REF)
 }
 
-/// Entity `id` as source: quoted unless it is a plain name.
+/// The words that start a statement other than an entity or relationship.
+const KEYWORDS: &[&str] = &[
+    "direction",
+    "classDef",
+    "class",
+    "style",
+    "accTitle",
+    "accDescr",
+    "subgraph",
+    "end",
+];
+
+/// Entity `id` as source: quoted unless it is a plain name and no statement keyword.
 fn source_id(id: &str) -> String {
-    if !id.is_empty() && id_len(id) == id.len() {
+    if !id.is_empty() && id_len(id) == id.len() && !KEYWORDS.contains(&id) {
         id.to_owned()
     } else {
         format!("\"{}\"", id.replace('"', "'"))
@@ -114,6 +128,8 @@ fn symbol(marker: Arrow, left: bool) -> &'static str {
         (Arrow::ZeroMany, false) => "o{",
         (Arrow::OneMany, true) => "}|",
         (Arrow::OneMany, false) => "|{",
+        // A parent is written at the start only.
+        (Arrow::Diamond, true) => "u",
         _ => "||",
     }
 }
@@ -189,25 +205,21 @@ pub fn set_entity_label(src: &str, id: &str, label: &str) -> Option<TextEdit> {
 pub fn set_relationship_label(src: &str, edge: usize, label: &str) -> Option<TextEdit> {
     let doc = Doc::new(src);
     let stmt = doc.relationship(edge)?;
-    let text = format!("\"{}\"", label_source(label).replace('"', "#quot;"));
+    let text = quoted(label);
     let edit = match crate::edits::token(&stmt, TEXT) {
         Some(t) => TextEdit {
             range: span(t.text_range()),
             text,
         },
         None => {
-            let end = usize::from(stmt.text_range().end());
-            let end = src[..end].trim_end().len();
             let colon = crate::edits::token(&stmt, COLON).is_some();
             let text = if colon {
                 format!(" {text}")
             } else {
                 format!(" : {text}")
             };
-            TextEdit {
-                range: end..end,
-                text,
-            }
+            // After the last entity or `:`.
+            insert_at_end(src, &stmt, &text)?
         }
     };
     (edit.apply(src) != src).then_some(edit)
@@ -382,6 +394,42 @@ mod tests {
             "erDiagram\n    A ||--o{ B : \"has\"\n"
         );
         assert!(set_relationship_label(SRC, 9, "x").is_none());
+    }
+
+    #[test]
+    fn relationship_labels_read_back() {
+        for label in crate::edits::HOSTILE_LABELS {
+            let out = apply(SRC, set_relationship_label(SRC, 0, label));
+            let c = chart(&out);
+            assert_eq!(
+                c.edges[0].label.as_ref().map(|l| l.text.as_str()),
+                Some(*label),
+                "{out}"
+            );
+            assert!(!c.edges[0].label.as_ref().unwrap().markdown, "{out}");
+        }
+    }
+
+    #[test]
+    fn keyword_entities_are_quoted() {
+        let src = "erDiagram\n    \"style\"\n    B\n";
+        let out = apply(src, add_relationship(src, "style", "B"));
+        assert!(out.ends_with("    \"style\" ||--o{ B : \"\"\n"), "{out}");
+        let lowered = super::super::parse(&out).lower();
+        assert!(lowered.diagnostics.is_empty(), "{out}");
+        assert_eq!(lowered.flowchart.edges[0].from, "style");
+        for kw in KEYWORDS {
+            assert_eq!(source_id(kw), format!("\"{kw}\""));
+        }
+    }
+
+    #[test]
+    fn labels_a_relationship_ahead_of_a_comment() {
+        let src = "erDiagram\n    A ||--o{ B %% x\n";
+        let out = apply(src, set_relationship_label(src, 0, "has"));
+        // A comment after the label would be part of it: it moves to its own line.
+        assert_eq!(out, "erDiagram\n    A ||--o{ B : \"has\"\n    %% x\n");
+        assert_eq!(chart(&out).edges[0].label.as_ref().unwrap().text, "has");
     }
 
     #[test]

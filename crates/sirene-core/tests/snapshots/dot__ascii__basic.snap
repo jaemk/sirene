@@ -9,6 +9,6 @@ expression: "// A pipeline, left to right.\ndigraph pipeline {\n  rankdir=LR\n  
 +-------+    |         +-+       +.+      +--->| ship |
 | fetch +--->| compile |<..retry.+ +------+    +------+
 +-------+    |         +-+
-             +---------+ +-also--+ +------+
-                                 +>| lint |
+             +---------+ |         +------+
+                         +-also--->| lint |
                                    +------+

@@ -1,0 +1,17 @@
+@startfiles
+title Layout
+.
+├── src/
+│   ├── main.rs :::highlight ## the entry point
+│   └── lib.rs
+├── docs/
+│   └── book.toml icon(none)
+└── Cargo.toml
+/tests/
+    cli.rs
+<note>
+runs the binary
+</note>
+
+3 directories, 5 files
+@endfiles

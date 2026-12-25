@@ -29,10 +29,20 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/sources"
+# FILE SHA URL...: the first URL that answers; the build checks SHA before use, so a mirror must
+# serve the same bytes.
 download_source() {
-    local file="$1" sha="$2" url="$3"
-    curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$work/sources/$file" "$url"
-    printf '%s  %s\n' "$sha" "$file" >> "$work/sources/SHA256SUMS"
+    local file="$1" sha="$2" url
+    shift 2
+    for url in "$@"; do
+        if curl --proto '=https' --tlsv1.2 --retry 3 --connect-timeout 30 -fsSL \
+            -o "$work/sources/$file" "$url"; then
+            printf '%s  %s\n' "$sha" "$file" >> "$work/sources/SHA256SUMS"
+            return 0
+        fi
+        echo "cannot download $file from $url" >&2
+    done
+    return 1
 }
 download_source type2-runtime.tar.gz 70129e551d44571a438b06640cd12ea3b6db67f31b142b607dcccf66d5dbc320 \
     https://codeload.github.com/AppImage/type2-runtime/legacy.tar.gz/dd6cebedcbddde9c82f89b011e8e1d40b6e43868
@@ -43,7 +53,8 @@ download_source squashfuse-0.5.2.tar.gz db0238c5981dabbd80ee09ae15387f390091668c
 download_source zstd-1.5.7.tar.gz eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3 \
     https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
 download_source musl-1.2.5.tar.gz a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 \
-    https://musl.libc.org/releases/musl-1.2.5.tar.gz
+    https://musl.libc.org/releases/musl-1.2.5.tar.gz \
+    https://distfiles.alpinelinux.org/distfiles/v3.21/musl-1.2.5.tar.gz
 
 cp "$script_dir/appimage-runtime.sh" "$work/build-runtime.sh"
 # The compiler and musl system toolchain run inside Alpine. Corresponding

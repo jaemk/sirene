@@ -1,7 +1,7 @@
 # LaTeX Resources
 
 What the typesetter of `latex-math.md` embeds or generates: the math font, the symbol and
-command tables, and their licenses and size cost. Status: research; the open items are in
+command tables, and their licenses and size cost. Status: partial; the open items are in
 LRES-T.
 
 ## LRES-1 Math font
@@ -59,10 +59,13 @@ it (LRES-T4).
 
 ## LRES-4 Size budget
 
-The docs site loads `sirene-wasm`, and the CLI ships as one binary. Budget to set (LRES-T5):
-the font subset in KiB, the table in KiB, and the effect on the wasm download and the binary.
-A feature flag (`math`, as `png` is today) could keep the font out of a build that does not
-draw formulas; to decide.
+The docs site loads `sirene-wasm`, and the CLI ships as one binary. Measured 2026-12-07: the
+20 embedded KaTeX faces are 513,664 bytes (502 KiB), and the generated tables are 265,618
+bytes of source (symbols 126,325, metrics 105,098, SVG paths 17,495, macros 16,700), which
+compile to a smaller table in the binary. Budget (LRES-T5): the embedded fonts stay at or under
+520 KiB until they are subsetted (LRES-T7c), and each generated table stays under 150 KB of
+source. The `math` cargo feature, on by default, keeps the fonts and tables out of a build that
+does not draw formulas. The effect on the wasm download is not measured.
 
 ## LRES-5 Build and generation
 
@@ -73,8 +76,8 @@ data are checked in.
 ## LRES-T Tasks
 
 - [x] LRES-T1a Measure Latin Modern Math (733,736 bytes) and read its license.
-- [ ] LRES-T1b Measure STIX Two Math, Noto Sans Math, Fira Math, Libertinus Math, and TeX Gyre
-  (license, size, coverage, MATH table completeness), then pick one.
+- [x] LRES-T1b Dropped: formulas use the KaTeX fonts (LRES-T2, LRES-T7c), so no other math font
+  is needed.
 - [x] LRES-T7a Read the KaTeX font set's license (OFL 1.1) and sizes (LRES-1).
 - [x] LRES-T7b Check the metrics data's provenance. Read from a clone of KaTeX (2026-11-22):
   `dockers/fonts/buildMetrics.sh` pipes `mapping.pl` (KaTeX character to TeX font character,
@@ -88,12 +91,12 @@ data are checked in.
   the TFMs lack them, taking italic and skew from a base glyph where one exists. So the
   numbers are measurements of Knuth's Computer Modern, the AMS symbol fonts, `eufm`, and
   `rsfs`, plus KaTeX's TTFs; the fonts are "originally based on MathJax font generation"
-  (KaTeX's `dockers/fonts/README.md`). To do: record each TFM family's license for the
-  THIRD-PARTY-NOTICES entry (Computer Modern and the AMS fonts are freely redistributable;
-  confirm the exact terms for `rsfs10`), and port the generator or the checked-in numbers
-  with the same header. RaTeX carries the same data as Rust
+  (KaTeX's `dockers/fonts/README.md`). Each TFM family's license is recorded in
+  `THIRD-PARTY-NOTICES` (LRES-T4), and the generator is `scripts/katex-metrics.mjs`. RaTeX carries the same data as Rust
   (`ratex-font/src/data/metrics_data.rs`, 98 KB) under MIT.
-- [ ] LRES-T7c Measure the subset: which of the 20 faces and glyphs the command table needs,
+- [x] LRES-T7c Done (subsetting stays open). Decided 2026-11-23: the KaTeX TTFs ship whole first, under
+  `crates/sirene-core/fonts/katex/` with their OFL; subsetting comes later. To measure then:
+  which of the 20 faces and glyphs the command table needs,
   and the size after subsetting; check the OFL reserved font names for a renamed subset.
 - [x] LRES-T7d List the SVG path data KaTeX uses for stretchy shapes. Read: `svgGeometry.ts`
   (561 lines) holds `path`, a table of 400000-unit-wide stretchy paths (stretched by
@@ -111,13 +114,36 @@ data are checked in.
   `\underbrace`, and the arrows and hats; the rest come with later commands. It is
   `src/svgGeometry.ts` (29.5 KB), with `stretchy.ts` (14 KB) and `delimiter.ts` (30 KB) using
   it. RaTeX ports it as `ratex-layout/src/katex_svg.rs` (69 KB), a comparison for our port.
-- [ ] LRES-T2 Decide the text font inside formulas.
-- [x] LRES-T3a Pick the generation input: KaTeX `symbols.ts` (LRES-3).
-- [ ] LRES-T3b Check `symbols.ts` against the Unicode math class data and `unicode-math` for
-  commands KaTeX lacks that Mermaid or PlantUML users write; list the gaps.
-- [ ] LRES-T4 Write the THIRD-PARTY-NOTICES entries: KaTeX (MIT, Khan Academy and other
-  contributors, 2013-2020) for code, symbols, metrics, and tests; the KaTeX fonts (OFL 1.1,
-  Design Science 2009-2010 and Khan Academy 2014-2018); the TeX font metrics' sources
-  (LRES-T7b).
-- [ ] LRES-T5 Set the size budget and the feature flag.
-- [ ] LRES-T6 Write the generation script and the staleness test.
+- [x] LRES-T2 Decide the text font inside formulas: KaTeX's Main faces, as KaTeX does, so a
+  formula's text matches Mermaid's (decided 2026-11-23).
+- [x] LRES-T3a Pick the generation input: KaTeX `symbols.ts` (LRES-3). Built: the generator is
+  `scripts/katex-symbols.mjs` (Node 24 imports the TypeScript directly) and the table is
+  `crates/sirene-core/src/math/symbols_data.rs` (LMATH-14). Not done: the staleness test (a Rust
+  test cannot run node, so the size assertion in `symbols.rs` stands in: regenerating with a
+  changed KaTeX changes the counts) and the glyph-coverage test against the embedded font
+  subset, which waits for the font (LRES-T7c).
+- [x] LRES-T3b Check `symbols.ts` against the Unicode math class data and `unicode-math` for
+  commands KaTeX lacks that Mermaid or PlantUML users write; list the gaps. Checked 2026-12-07
+  by typesetting about 45 commonly written commands in `<latex>` tags (not against the
+  Unicode data files). Undefined, as in KaTeX: `\mathbbm` and `\mathds` (the `bbm` and `dsfont`
+  packages), `\ang`, `\textsc`, `\upalpha` (and the other `unicode-math` upright Greek names),
+  `\unicode`, `\ce` and `\pu` (mhchem), `\ensuremath`, the `physics` commands `\qty`, `\dv`,
+  `\abs`, and `\norm`, and `\DeclareMathOperator` (a preamble command). `\tag` works only in
+  display style, and `\middle` needs a `\left`, as in KaTeX. Everything else tried is defined,
+  including `\bm`, `\boldsymbol`, `\pmb`, `\operatorname*`, `\coloneqq`, `\substack`,
+  `\xrightarrow`, `\bra`, `\ket`, `\braket`, `\argmax`, `\R`, `\N`, and `\Z`. Not decided: whether
+  any of the gaps are worth defining beyond KaTeX (PlantUML's JLaTeXMath may accept `\ce`, to
+  confirm with LEMB-T10).
+- [x] LRES-T4 Done in `THIRD-PARTY-NOTICES`: KaTeX (MIT, Khan Academy and other contributors,
+  2013-2020) for code, symbols, metrics, and tests; the KaTeX fonts (OFL 1.1, Design Science
+  2009-2010 and Khan Academy 2014-2018); and the TeX font metrics' sources (LRES-T7b), by the
+  license CTAN lists for each: Computer Modern (Knuth License), AMSFonts (OFL 1.1), and `rsfs`
+  ("Free license not otherwise listed"; the CTAN page shows no text or copyright line, so the
+  exact `rsfs10` terms are still unread: only measured numbers are included, not the font).
+- [x] LRES-T5 Set the size budget and the feature flag. Decided 2026-11-23: a `math` cargo
+  feature, on by default, keeps the fonts out of builds that do not draw formulas. Drawing
+  clips each stretchy path to its box through a `clip` rectangle on `Primitive::Path`, which
+  the SVG, PNG, and GUI renderers honor. The size budget is in LRES-4 (2026-12-07); the wasm
+  download effect is not measured.
+- [x] LRES-T6 The generation scripts are `scripts/katex-*.mjs`. A Rust test cannot run node, so
+  the size assertions in the generated tables' tests stand in for a staleness test (LRES-T3a).

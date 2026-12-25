@@ -1,20 +1,22 @@
 //! Mindmaps as text (MMIND-4): an outline of the tree, each node in its shape's delimiters.
 
-use super::{Charset, Options, width};
+use super::mathtext::Rows;
+use super::{Charset, Options, lines_in, title_over, width};
+use crate::flowchart::Delim;
 use crate::mindmap::{Mindmap, Node};
 
 /// The branch, last branch, continuing, and blank prefixes.
 fn glyphs(charset: Charset) -> [&'static str; 4] {
     match charset {
-        Charset::Unicode => ["├── ", "└── ", "│   ", "    "],
+        Charset::Unicode | Charset::UnicodeMath => ["├── ", "└── ", "│   ", "    "],
         Charset::Ascii => ["+-- ", "`-- ", "|   ", "    "],
     }
 }
 
 /// A node's display lines, the first opened and the last closed by its shape's delimiters.
-fn label(node: &Node) -> Vec<String> {
+fn label(node: &Node, rows: &Rows) -> Vec<String> {
     let (open, close) = node.shape.delimiters();
-    let mut lines = node.label.lines();
+    let mut lines = lines_in(rows, &node.label);
     if lines.is_empty() {
         lines.push(String::new());
     }
@@ -40,9 +42,10 @@ fn label(node: &Node) -> Vec<String> {
 /// Renders `mindmap` as text (MMIND-4).
 pub fn render(mindmap: &Mindmap, options: &Options) -> String {
     let [branch, last, through, blank] = glyphs(options.charset);
+    let formulas = Rows::new(options.charset);
     let mut rows: Vec<String> = Vec::new();
     if let Some(root) = mindmap.nodes.first() {
-        rows.extend(label(root));
+        rows.extend(label(root, &formulas));
         // Depth-first: each entry is a node and the prefix of its line.
         let mut stack: Vec<(usize, usize, String)> = Vec::new();
         let push_kids = |stack: &mut Vec<(usize, usize, String)>, i: usize, prefix: &str| {
@@ -61,7 +64,7 @@ pub fn render(mindmap: &Mindmap, options: &Options) -> String {
             };
             // Continuation lines line up with the first, under the node's own prefix.
             let child_prefix = format!("{prefix}{rest}");
-            for (k, l) in label(node).into_iter().enumerate() {
+            for (k, l) in label(node, &formulas).into_iter().enumerate() {
                 if k == 0 {
                     rows.push(format!("{prefix}{head}{l}"));
                 } else {
@@ -72,17 +75,12 @@ pub fn render(mindmap: &Mindmap, options: &Options) -> String {
         }
     }
     let mut out = String::new();
-    if let Some(t) = mindmap
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        let w = rows.iter().map(|r| width(r)).max().unwrap_or(0);
-        let pad = (w - width(t)).max(0) / 2;
-        out.push_str(&" ".repeat(pad as usize));
-        out.push_str(t);
-        out.push('\n');
+    let w = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+    // PlantUML's nodes and title are both Creole.
+    let plantuml = (mindmap.nodes.first()).is_some_and(|n| n.label.delim == Delim::Latex);
+    let delim = plantuml.then_some(Delim::Latex);
+    if let Some(t) = title_over(&formulas, mindmap.title.as_deref(), delim, w) {
+        out.push_str(&t);
         if !rows.is_empty() {
             out.push('\n');
         }

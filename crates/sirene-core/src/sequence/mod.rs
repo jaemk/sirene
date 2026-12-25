@@ -10,6 +10,7 @@ use rowan::GreenNode;
 pub(crate) use parser::HEADERS;
 
 use crate::diagnostic::Diagnostic;
+use crate::scene::Color;
 use crate::syntax::SyntaxNode;
 
 /// Text split into lines at `<br>`.
@@ -48,22 +49,43 @@ impl ParticipantKind {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Participant {
     pub id: String,
     /// The alias, or the id.
     pub label: Text,
     pub kind: ParticipantKind,
-    /// The `box` it was declared in, an index into [`Sequence::boxes`].
+    /// The `box` it was declared in, an index into [`Sequence::groups`].
     pub group: Option<usize>,
+    /// The fill of its header, else the theme's (PSEQ-2).
+    pub color: Option<Color>,
+}
+
+impl Participant {
+    /// A participant of `kind` in no `box`.
+    pub fn new(id: impl Into<String>, label: Text, kind: ParticipantKind) -> Self {
+        Self {
+            id: id.into(),
+            label,
+            kind,
+            group: None,
+            color: None,
+        }
+    }
 }
 
 /// A `box` around participants (MSEQ-1).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Group {
     /// The CSS color it was given, as written.
     pub color: Option<String>,
+    /// Its lines are separated by `\n`, as are those of a block's or divider's label.
     pub title: Option<String>,
+    /// Index in [`Sequence::groups`] of the group around this one, always a lower index.
+    /// Only PlantUML nests them.
+    pub parent: Option<usize>,
 }
 
 /// The line of a message arrow.
@@ -84,6 +106,14 @@ pub enum Head {
     Cross,
     /// `-)` and `--)`, an async message.
     Open,
+    /// `-|\`: the half of a filled head above the line, whichever way the message runs.
+    HalfTop,
+    /// `-|/`: the half of a filled head below the line.
+    HalfBottom,
+    /// `-\\`: the stroke of an open head above the line.
+    StickTop,
+    /// `-//`: the stroke of an open head below the line.
+    StickBottom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +122,34 @@ pub struct Arrow {
     pub head: Head,
     /// `<<->>` and `<<-->>`: a filled head at both ends.
     pub both: bool,
+    /// `/|-` and the like: the head is at the sender's end.
+    pub reversed: bool,
 }
 
 impl Arrow {
     /// The arrow `s` spells, one of the parser's arrows.
     pub fn parse(s: &str) -> Option<Arrow> {
+        // The half heads, with the dashes after them when reversed.
+        if s.starts_with(['/', '\\']) {
+            let head = match s.trim_end_matches('-') {
+                "/|" => Head::HalfTop,
+                "\\|" => Head::HalfBottom,
+                "//" => Head::StickTop,
+                "\\\\" => Head::StickBottom,
+                _ => return None,
+            };
+            let line = if s.ends_with("--") {
+                LineStyle::Dotted
+            } else {
+                LineStyle::Solid
+            };
+            return Some(Arrow {
+                line,
+                head,
+                both: false,
+                reversed: true,
+            });
+        }
         let both = s.starts_with("<<");
         let body = s.trim_start_matches('<');
         let line = if body.starts_with("--") {
@@ -109,12 +162,65 @@ impl Arrow {
             ">>" => Head::Filled,
             "x" => Head::Cross,
             ")" => Head::Open,
+            "|\\" => Head::HalfTop,
+            "|/" => Head::HalfBottom,
+            "\\\\" => Head::StickTop,
+            "//" => Head::StickBottom,
             _ => return None,
         };
-        Some(Arrow { line, head, both })
+        Some(Arrow {
+            line,
+            head,
+            both,
+            reversed: false,
+        })
     }
 }
 
+/// A message's `autonumber` number, in hundredths: Mermaid counts in steps such as `0.01`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Number(pub u64);
+
+impl Number {
+    pub fn whole(n: u32) -> Number {
+        Number(u64::from(n) * 100)
+    }
+
+    /// `10`, `10.5`, or `.01`: at most two decimals, as in Mermaid.
+    pub fn parse(s: &str) -> Option<Number> {
+        let (whole, part) = s.split_once('.').map_or((s, None), |(w, p)| (w, Some(p)));
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        if !digits(whole) || (whole.is_empty() && part.is_none()) {
+            return None;
+        }
+        let whole: u32 = if whole.is_empty() {
+            0
+        } else {
+            whole.parse().ok()?
+        };
+        let hundredths = match part {
+            None => 0,
+            Some(p) if digits(p) && p.len() == 1 => p.parse::<u64>().ok()? * 10,
+            Some(p) if digits(p) && p.len() == 2 => p.parse().ok()?,
+            Some(_) => return None,
+        };
+        Some(Number(u64::from(whole) * 100 + hundredths))
+    }
+}
+
+/// Without trailing zeros: `10`, `10.5`, `10.01`.
+impl std::fmt::Display for Number {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (whole, part) = (self.0 / 100, self.0 % 100);
+        match part {
+            0 => write!(f, "{whole}"),
+            p if p % 10 == 0 => write!(f, "{whole}.{}", p / 10),
+            p => write!(f, "{whole}.{p:02}"),
+        }
+    }
+}
+
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub from: usize,
@@ -125,8 +231,38 @@ pub struct Message {
     pub activate: bool,
     /// `-` after the arrow: the sender stops being active.
     pub deactivate: bool,
+    /// `()` beside the sender and beside the target: a small circle on that lifeline.
+    pub circles: [bool; 2],
     /// The number `autonumber` gives it.
-    pub number: Option<u32>,
+    pub number: Option<Number>,
+    /// The color of its line and heads, else the theme's (PSEQ-3).
+    pub color: Option<Color>,
+    /// Whether its line is drawn thick.
+    pub bold: bool,
+    /// The fill of the activation bar it opens.
+    pub bar: Option<Color>,
+    /// Whether it shares the row of the message or note before it.
+    pub parallel: bool,
+}
+
+impl Message {
+    /// A message without a number that activates nothing.
+    pub fn new(from: usize, to: usize, arrow: Arrow, text: Text) -> Self {
+        Self {
+            from,
+            to,
+            arrow,
+            text,
+            activate: false,
+            deactivate: false,
+            circles: [false; 2],
+            number: None,
+            color: None,
+            bold: false,
+            bar: None,
+            parallel: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,12 +272,71 @@ pub enum NoteSide {
     Over,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub side: NoteSide,
     /// One participant, or two for a note over both.
     pub participants: Vec<usize>,
     pub text: Text,
+    /// Its fill, else the theme's (PSEQ-4).
+    pub color: Option<Color>,
+    /// Whether it shares the row of the message or note before it.
+    pub parallel: bool,
+}
+
+impl Note {
+    pub fn new(side: NoteSide, participants: Vec<usize>, text: Text) -> Self {
+        Self {
+            side,
+            participants,
+            text,
+            color: None,
+            parallel: false,
+        }
+    }
+}
+
+/// The opening of a block.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub kind: BlockKind,
+    /// Its lines, separated by `\n`.
+    pub label: String,
+    /// The fill of its tab, and of its body up to the first divider (PSEQ-4).
+    pub tab: Option<Color>,
+    pub fill: Option<Color>,
+}
+
+impl Block {
+    pub fn new(kind: BlockKind, label: impl Into<String>) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            tab: None,
+            fill: None,
+        }
+    }
+}
+
+/// `else`, `and`, or `option` in a block.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Divider {
+    /// Its lines, separated by `\n`.
+    pub label: String,
+    /// The fill of the part of the block below it.
+    pub fill: Option<Color>,
+}
+
+impl Divider {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            fill: None,
+        }
+    }
 }
 
 /// The kind of a block (MSEQ-1).
@@ -202,24 +397,25 @@ impl BlockKind {
 }
 
 /// One step of a sequence diagram, in order (MSEQ-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Message(Message),
     Note(Note),
-    Activate(usize),
+    /// `activate`, and the fill of its bar when one is given.
+    Activate(usize, Option<Color>),
     Deactivate(usize),
-    /// The opening of a block, with its label.
-    Start(BlockKind, String),
-    /// `else`, `and`, or `option`, with its label.
-    Divider(String),
+    Start(Block),
+    Divider(Divider),
     End,
     /// `create`: the participant's header is drawn here instead of at the top.
     Create(usize),
     /// `destroy`: the participant's lifeline ends at its next message, or here.
     Destroy(usize),
-    /// PlantUML's `== text ==`: a rule across the diagram with the text in the middle.
+    /// PlantUML's `== text ==`: a rule across the diagram with the text, whose lines `\n`
+    /// separates, in the middle.
     Separator(String),
-    /// PlantUML's `...` or `... text ...`: a gap with dotted lifelines.
+    /// PlantUML's `...` or `... text ...`: a gap with dotted lifelines, and the text as above.
     Delay(Option<String>),
     /// PlantUML's `|||` (`None`, a blank row) or `||N||` (`N` pixels).
     Space(Option<u32>),
@@ -231,6 +427,7 @@ pub enum Event {
 }
 
 /// A sequence diagram (MSEQ-2).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sequence {
     pub title: Option<String>,
@@ -241,6 +438,10 @@ pub struct Sequence {
     pub events: Vec<Event>,
     /// PlantUML's `hide footbox`: no headers at the bottom.
     pub hide_footbox: bool,
+    /// The delimiters of a formula in participant labels, message text, and notes: `$$...$$` for
+    /// Mermaid (LEMB-1), `<latex>...</latex>` for PlantUML (LEMB-2); none reads no formulas. The
+    /// text keeps the formula's source; [`crate::flowchart::formula`] reads it.
+    pub math: Option<crate::flowchart::Delim>,
 }
 
 impl Sequence {
@@ -295,6 +496,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers() {
+        for (s, n, shown) in [
+            ("10", 1000, "10"),
+            ("10.1", 1010, "10.1"),
+            ("10.10", 1010, "10.1"),
+            (".01", 1, "0.01"),
+            ("0.5", 50, "0.5"),
+            ("4294967295", 429_496_729_500, "4294967295"),
+        ] {
+            assert_eq!(Number::parse(s), Some(Number(n)), "{s}");
+            assert_eq!(Number(n).to_string(), shown);
+        }
+        for s in ["", ".", "1.", "1.001", "-1", "+1", "1e3", "x", "4294967296"] {
+            assert_eq!(Number::parse(s), None, "{s}");
+        }
+    }
+
+    #[test]
     fn arrows() {
         for (s, line, head, both) in [
             ("->", LineStyle::Solid, Head::None, false),
@@ -308,8 +527,38 @@ mod tests {
             ("<<->>", LineStyle::Solid, Head::Filled, true),
             ("<<-->>", LineStyle::Dotted, Head::Filled, true),
         ] {
-            assert_eq!(Arrow::parse(s), Some(Arrow { line, head, both }), "{s}");
+            let reversed = false;
+            let arrow = Arrow {
+                line,
+                head,
+                both,
+                reversed,
+            };
+            assert_eq!(Arrow::parse(s), Some(arrow), "{s}");
         }
+        for (end, start, head) in [
+            ("|\\", "/|", Head::HalfTop),
+            ("|/", "\\|", Head::HalfBottom),
+            ("\\\\", "//", Head::StickTop),
+            ("//", "\\\\", Head::StickBottom),
+        ] {
+            for (dashes, line) in [("-", LineStyle::Solid), ("--", LineStyle::Dotted)] {
+                for (s, reversed) in [
+                    (format!("{dashes}{end}"), false),
+                    (format!("{start}{dashes}"), true),
+                ] {
+                    let arrow = Arrow {
+                        line,
+                        head,
+                        both: false,
+                        reversed,
+                    };
+                    assert_eq!(Arrow::parse(&s), Some(arrow), "{s}");
+                    assert!(parser::ARROWS.contains(&s.as_str()), "{s}");
+                }
+            }
+        }
+        assert_eq!(Arrow::parse("/-"), None);
         assert_eq!(Arrow::parse("=>"), None);
         assert_eq!(
             ParticipantKind::from_type("Database"),

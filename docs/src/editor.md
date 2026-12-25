@@ -2,12 +2,20 @@
 
 `sirene FILE` opens a window with the source on the left and a live drawing on the right.
 Secondary below is Cmd on macOS and Ctrl elsewhere. Every action is also in the menus: the menu
-bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all.
+bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all. Help
+opens these docs or the issue tracker, and sirene > About sirene shows the version.
 
 ## Source and drawing
 
+- Mermaid, DOT, PlantUML, and TeX source is syntax highlighted, in light or dark colors.
 - Every change to the source redraws the diagram. Errors and warnings are underlined in the
-  source and the first one is shown in the status bar, with the zoom.
+  source and the first one is shown in the status bar (red for an error, yellow for a warning),
+  with the zoom. Click it to put the cursor there.
+- The source pane completes as you type (ctrl-space asks): diagram headers, keywords, the names
+  the diagram defines, shapes, `classDef` names, themes, DOT attributes and values, PlantUML
+  directives and settings, colors, and TeX commands in formulas. Hovering a word describes it,
+  and secondary-click on a name (or Go to Definition in the right-click menu) jumps to its first
+  mention. Other editors get the same through [`sirene lsp`](language-server.md).
 - Secondary-e shows or hides the source pane; the divider between the panes drags.
 - Click the drawing to give it the keyboard. It shows a frame in the accent color while it has
   it; keys such as enter, backspace, the arrows, and tab go to the drawing only then.
@@ -20,11 +28,12 @@ spacing, and statement order are kept, and secondary-z undoes it.
 - Select: click a node or edge; shift-click adds or removes. Escape or a click on empty space
   clears the selection. Selecting one item highlights its source.
 - Rename: double-click an item, or press enter with one selected, to edit its label in place.
-  `<br>` is a line break. Enter applies, escape cancels. An empty edge label removes it.
+  `<br>` is a line break. Enter applies, escape cancels; enter on an unchanged label changes
+  nothing. An empty edge label removes it.
 - Add: secondary-shift-n adds a node labeled `New node`, linked from the selected node when
   there is one, and opens its label. Double-click empty space to add a node there.
-- Shape bar: the buttons at the top left of the drawing add a node of that shape, linked from
-  the selected node when there is one.
+- Shape bar: in a flowchart, the buttons at the top left of the drawing add a node of that
+  shape, linked from the selected node when there is one.
 - Connect: drag from one node to another (or to itself). Drag from a node to empty space to add
   a new node linked from it.
 - Delete: backspace or delete removes the selection, with the edges that touch removed nodes.
@@ -33,6 +42,26 @@ spacing, and statement order are kept, and secondary-z undoes it.
 
 New nodes get the first unused id of `A` to `Z`, then `n1`, `n2`, ..., and are appended at the
 end of the document (or of the subgraph they were added in).
+
+## Diagrams other than flowcharts
+
+Flowcharts take every edit on this page. These take some of them:
+
+| Diagram | Edits on the drawing |
+|---|---|
+| [Sequence](sequence.md) | add, rename, move, and delete participants and messages; set message arrows |
+| [State](state.md) | add, rename, connect, and delete states and transitions; drag a state into a composite state |
+| [Class](class.md) | add, rename, connect, and delete classes and relations; set relation kinds; add and remove members |
+| [ER](er.md) | add, rename, connect, and delete entities and relationships; set cardinalities |
+| [Requirement](requirement.md) | add, rename, connect, and delete requirements, elements, and relationships; set relationship types |
+| [Mindmap](mindmap.md) | add, rename, and delete nodes |
+| [Timeline](timeline.md) | add, rename, and delete time periods and events |
+| [Pie](pie.md), [quadrant](quadrant.md), [journey](journey.md), [gantt](gantt.md), [kanban](kanban.md), [packet](packet.md) | add, rename, and delete slices, points, tasks, cards and columns, or fields |
+| [DOT](dot.md) | add, rename, connect, and delete nodes and edges |
+| [PlantUML](plantuml.md) use case, component, and deployment | add, rename, connect, and delete elements and links |
+
+The others are edited in the source pane, with the drawing following. An edit a diagram does not
+take is disabled in the menus, with the reason.
 
 ## The right-click menu
 
@@ -88,7 +117,8 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 - Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further.
 - Secondary-scroll zooms. Secondary-= and secondary-- zoom in and out, secondary-0 is 100%,
   secondary-9 fits the window, secondary-8 fits the selection.
-- Tab and shift-tab step through the nodes in source order.
+- Tab and shift-tab step through the nodes in source order: participants, mindmap nodes,
+  timeline periods, and chart items too.
 - A drawing larger than the window is zoomed to fit when it is first shown.
 
 ## Files
@@ -98,8 +128,9 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 - The window title says `(edited)` while there are unsaved changes, and closing or quitting asks
   whether to save them.
 - A file changed on disk is reloaded when there are no unsaved edits. Otherwise the status bar
-  says so; Reload (secondary-r) asks before discarding the edits, and Save asks before
-  overwriting the newer file.
+  says so until the file goes back to the saved text; Reload (secondary-r) asks before
+  discarding the edits, and Save asks before overwriting the newer file. Untitled documents
+  have nothing to reload.
 - File > Open Recent lists the last 10 files.
 
 ## Markdown files
@@ -127,3 +158,10 @@ into that block; the rest of the file is not touched. Save writes the whole file
 
 View > Appearance follows the system's light or dark mode by default, or forces Light or Dark
 for every window. See [Settings](settings.md).
+
+## Fonts
+
+View > Show or Hide Fonts opens a panel with a searchable list of installed families and a text
+size, for the source pane and for the diagram. The diagram's font also applies to exports and
+copied images. An exported SVG only names the family, so its viewer needs it installed. See
+[Settings](settings.md).

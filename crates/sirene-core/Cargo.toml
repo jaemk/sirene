@@ -4,7 +4,8 @@ description = "Mermaid, PlantUML, and Graphviz DOT parsing, layout, and ASCII/SV
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Lower than the app's, which GPUI sets.
+rust-version = "1.92"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -14,19 +15,37 @@ categories = ["parser-implementations", "visualization"]
 [lints]
 workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
-## PNG output (`scene::png`), with an embedded font.
+default = ["math"]
+## Formula typesetting with embedded KaTeX fonts; without it a formula is drawn as its source,
+## with a warning.
+math = ["dep:ttf-parser"]
+## PNG output (`scene::png`) with an embedded font, and chosen fonts (`scene::font`).
 png = ["dep:resvg", "dep:ttf-parser"]
 
 [dependencies]
 log = "0.4.35"
-resvg = { version = "0.46.0", default-features = false, features = ["text"], optional = true }
+resvg = { version = "0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+roxmltree = "0.21.2"
 rowan = "0.17.0"
 ttf-parser = { version = "0.25.1", optional = true }
 unicode-width = "0.2.3"
 
+# Emoji fonts of bitmaps are drawn with it. A wasm module reads no installed fonts.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+resvg = { version = "0.49.0", default-features = false, features = ["raster-images"], optional = true }
+
 [[test]]
 name = "png"
+required-features = ["png"]
+
+[[test]]
+name = "font"
 required-features = ["png"]
 
 [[test]]
@@ -43,6 +62,9 @@ harness = false
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+# Tests with a time limit count the processor time of their thread, which a busy machine
+# does not add to.
+cpu-time = "1.0.0"
 insta = "1.49.0"
 proptest = "1.11.0"
-roxmltree = "0.21.2"
+serde_json = "1.0.154"

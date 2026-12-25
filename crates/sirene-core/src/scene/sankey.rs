@@ -111,11 +111,7 @@ pub fn sankey(sankey: &Sankey, metrics: &impl TextMetrics, theme: &Theme) -> Sce
     let at = |x: f32, y: f32| Pt::new(left + x, top + y);
 
     let owner = Owner::Diagram;
-    let mut p = Painter {
-        theme,
-        metrics,
-        elements: Vec::new(),
-    };
+    let mut p = Painter::new(theme, metrics);
     let text = |p: &mut Painter, s: &str, center: Pt, size: f32| {
         p.elements.push(Element {
             owner,
@@ -206,12 +202,7 @@ pub fn sankey(sankey: &Sankey, metrics: &impl TextMetrics, theme: &Theme) -> Sce
         text(&mut p, &label, Pt::new(x, (a.y + b.y) / 2.0), small);
     }
 
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 #[cfg(test)]

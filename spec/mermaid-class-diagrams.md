@@ -7,18 +7,19 @@ corpus under `crates/sirene-core/tests/fixtures/class/` (LANGS-6).
 
 ## MCLASS-1 Syntax
 
-- Classes: `class A`, `class A["Label"]`, generics `class List~T~`, members in a body (one per
+- Classes: `class A`, `class A["Label"]` (a label may span lines), generics `class List~T~`, members in a body (one per
   line, `class A {` ... `}`) or one at a time `A : +int id`.
 - Members: visibility `+ - # ~`, `$` static, `*` abstract (at the end, or right after a method's
   `)`); a member with `(` is a method, with its return type after `)`. `~T~` in a member is
   `<T>`.
-- Annotations: `<<interface>>`, `<<abstract>>`, `<<service>>`, `<<enumeration>>`, in the body or
-  `<<interface>> A`.
+- Annotations: `<<interface>>`, `<<abstract>>`, `<<service>>`, `<<enumeration>>`, in the body,
+  after the class (`class A <<interface>>`), or `<<interface>> A`.
 - Relations: `<|--` inheritance, `*--` composition, `o--` aggregation, `-->` association, `--`
   link, `..>` dependency, `..|>` realization, `..` dashed link; either direction and both ends
   (`<|--|>`); cardinality `A "1" --> "*" B`; label `: text`. A relation needs space around an
   `o` end, so `ClassA o-- B`, not `ClassAo--B`.
-- `namespace N { ... }`, `note for A "text"` (`\n` breaks lines), `direction`.
+- `namespace N { ... }` and `namespace N["Label"] { ... }`, `note for A "text"` (`\n` and line
+  breaks start a line; a quote left open does not run on to the next string), `direction`.
 - Styling: `classDef`, `cssClass "A,B" name`, `class A:::name`, `A:::name` in a relation,
   `style`; applied once every class exists.
 - Comments, directives, frontmatter `title`, `accTitle`, `accDescr`.
@@ -57,10 +58,13 @@ warnings (LANGS-6). Tests: `unsupported_is_a_warning`.
 A class belongs to the namespace whose body declares it with `class`, wherever it was first
 mentioned; a later declaration in another namespace moves it. A relation or `A : member` line
 inside a namespace body is a warning (Mermaid rejects it) and places nothing in the namespace.
+A namespace and a class may share an id (`namespace A { class A }`): the namespace's cluster
+then takes the id `namespace:A`, keeping its title, so each is drawn where it is declared.
 Tests: `namespace_membership`.
 
 ## MCLASS-6 Links and callbacks
 
-`link A "url"` and `click A href "url"` set the class's link, `callback A "fn"`, `click A call
-fn(args)`, and `click A fn` its callback (`Node::click`, as FLOWMO-14), each with an optional
-tooltip string after; a link may name a target (`_blank`). Tests: `links_and_callbacks`.
+`link A "url"`, `click A "url"`, and `click A href "url"` set the class's link, `callback A "fn"`,
+`click A call fn(args)`, and `click A fn` its callback (`Node::click`, as FLOWMO-14), each with an
+optional tooltip string after. A link may name a target, and opens in a new tab (`_blank`) without
+one, as in Mermaid. SVG output draws links (DISPLA-14). Tests: `links_and_callbacks`.

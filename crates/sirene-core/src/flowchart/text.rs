@@ -1,6 +1,10 @@
 //! Text decoding helpers for lowering: labels, styles, metadata, and click arguments.
 
-use super::model::{Label, Style};
+use std::borrow::Cow;
+use std::ops::Range;
+
+use super::model::{Click, Label, Style};
+use crate::theme::strip_yaml_comment;
 
 /// Content of a `STRING` or `MD_STRING` token, without its quotes (which may be missing when
 /// the string is unclosed).
@@ -19,13 +23,100 @@ pub(crate) fn unquote(token: &str) -> &str {
 /// italic (making the label markdown), and other HTML tags are dropped.
 pub(crate) fn label(raw: &str, markdown: bool) -> Label {
     let (text, emphasis) = replace_html(raw, !markdown);
-    decode_lines(&text, markdown || emphasis)
+    decode_lines(&drop_icons(&text), markdown || emphasis)
+}
+
+/// Like [`label`] of a label that is not markdown, but icons stay as text: the kinds where
+/// Mermaid does not read them.
+pub(crate) fn label_with_icons(raw: &str) -> Label {
+    let (text, emphasis) = replace_html(raw, true);
+    decode_lines(&text, emphasis)
+}
+
+/// The Font Awesome icons in `s` as Mermaid finds them (`fa:fa-car`, `fab:fa-github`), each with
+/// where it is and the name after `fa-`.
+pub(crate) fn icons(s: &str) -> Vec<(Range<usize>, &str)> {
+    let mut out: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = s[from..].find(":fa-") {
+        let colon = from + i;
+        from = colon + ":fa-".len();
+        let head = &s[..colon];
+        let start = head
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric())
+            .len();
+        let len = s[from..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+            .unwrap_or(s.len() - from);
+        let prefix = matches!(
+            &s[start..colon],
+            "fa" | "fab" | "fak" | "fal" | "far" | "fas"
+        );
+        if prefix && len > 0 {
+            out.push((start..from + len, &s[from..from + len]));
+        }
+        from += len;
+    }
+    out
+}
+
+/// `text` without its icons, which are not drawn. A line of icons only is dropped, and a label of
+/// icons only is their names.
+pub(crate) fn drop_icons(text: &str) -> Cow<'_, str> {
+    if icons(text).is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let found = icons(line);
+        let mut out = String::new();
+        let mut from = 0;
+        for (r, _) in &found {
+            out.push_str(&line[from..r.start]);
+            // The icon goes with the space after it.
+            let rest = &line[r.end..];
+            from = r.end + (rest.len() - rest.trim_start_matches(' ').len());
+        }
+        out.push_str(&line[from..]);
+        if found.is_empty() || !out.trim().is_empty() {
+            lines.push(out);
+        }
+    }
+    if lines.iter().all(|l| l.trim().is_empty()) {
+        let names = icons(text).into_iter().map(|(_, n)| n.replace('-', " "));
+        return Cow::Owned(names.collect::<Vec<_>>().join(" "));
+    }
+    Cow::Owned(lines.join("\n"))
 }
 
 /// Like [`label`], but `<br>` is the only tag read: the label's text as written.
 pub(crate) fn plain_label(raw: &str, markdown: bool) -> Label {
     let (text, _) = replace_html(raw, false);
     decode_lines(&text, markdown)
+}
+
+/// A tooltip's text: as [`label`], without markers for emphasis.
+pub(crate) fn tooltip(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let known = |name: &str| {
+            matches!(name, "b" | "strong" | "i" | "em") || DROPPED_TAGS.contains(&name)
+        };
+        let (n, text) = if let Some(n) = br_len(tail) {
+            (n, "\n")
+        } else if let Some((n, _, _)) = tag(tail).filter(|(_, name, _)| known(name)) {
+            (n, "")
+        } else {
+            (1, "<")
+        };
+        out.push_str(text);
+        rest = &tail[n..];
+    }
+    out.push_str(rest);
+    decode_lines(&out, false).text
 }
 
 fn decode_lines(text: &str, markdown: bool) -> Label {
@@ -38,6 +129,7 @@ fn decode_lines(text: &str, markdown: bool) -> Label {
     Label {
         text: decode_entities(&text),
         markdown,
+        ..Label::default()
     }
 }
 
@@ -244,12 +336,16 @@ pub(crate) fn styles(text: &str) -> (Vec<Style>, Vec<String>) {
     (decls, invalid)
 }
 
-/// Splits `s` at `sep` characters outside quotes. `'` quotes count only when `single` is set.
-fn split_unquoted(s: &str, is_sep: impl Fn(char) -> bool, single: bool) -> Vec<&str> {
+/// Splits `s` at `sep` characters outside quotes. With `yaml` set (a flow mapping), `'` quotes
+/// too, and a quote opens only as the first non-blank character of a key or value (after the
+/// start, a separator, or a `:`), as js-yaml reads it; inside a plain scalar it is literal.
+fn split_unquoted(s: &str, is_sep: impl Fn(char) -> bool, yaml: bool) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut quote = None;
     let mut escaped = false;
     let mut start = 0;
+    // Whether only blanks follow the start, the last separator, or the last `:`.
+    let mut scalar_start = true;
     for (i, c) in s.char_indices() {
         match quote {
             Some(q) => {
@@ -261,11 +357,17 @@ fn split_unquoted(s: &str, is_sep: impl Fn(char) -> bool, single: bool) -> Vec<&
                     quote = None;
                 }
             }
-            None if c == '"' || (single && c == '\'') => quote = Some(c),
+            None if (c == '"' || (yaml && c == '\'')) && (!yaml || scalar_start) => {
+                quote = Some(c);
+                scalar_start = false;
+            }
             None if is_sep(c) => {
                 parts.push(&s[start..i]);
                 start = i + c.len_utf8();
+                scalar_start = true;
             }
+            None if c == ':' => scalar_start = true,
+            None if !c.is_whitespace() => scalar_start = false,
             None => {}
         }
     }
@@ -483,11 +585,19 @@ pub(crate) fn callback_args(s: &str) -> Vec<String> {
 }
 
 /// The top-level `title:` value of a frontmatter block, including its `---` lines (FLOWMO-3).
+/// A value over several lines, a `|` or `>` block among them, is one line, as Mermaid draws it.
 pub(crate) fn frontmatter_title(block: &str) -> Option<String> {
-    block.lines().find_map(|line| {
-        let value = line.strip_prefix("title:")?;
-        Some(yaml_scalar(value.trim())).filter(|t| !t.is_empty())
-    })
+    let mut lines = crate::lines::frontmatter_lines(block).skip_while(|l| !l.starts_with("title:"));
+    let mut value = strip_yaml_comment(lines.next()?.strip_prefix("title:")?)
+        .trim()
+        .to_owned();
+    for line in lines.take_while(|l| l.trim().is_empty() || l.starts_with([' ', '\t'])) {
+        value.push('\n');
+        value.push_str(line);
+    }
+    let title = yaml_value(&value);
+    let words: Vec<&str> = title.lines().map(str::trim).collect();
+    Some(words.join(" ").trim().to_owned()).filter(|t| !t.is_empty())
 }
 
 /// The `key: value` lines under `config:` and then `section:` (such as `gantt:`) in a
@@ -509,13 +619,15 @@ pub(crate) fn frontmatter_config(block: &str, section: &str) -> Vec<(String, Str
     let mut config_child = None;
     let mut in_section = false;
     let mut section_child = None;
-    for line in block.lines() {
+    for line in crate::lines::frontmatter_lines(block) {
         if line.trim().is_empty() || line.trim() == "---" || line.trim_start().starts_with('#') {
             continue;
         }
+        // A section header without its comment; a value's comment is taken off below.
+        let head = strip_yaml_comment(line);
         let at = indent(line);
         if at == 0 {
-            in_config = line.trim_end() == "config:";
+            in_config = head.trim_end() == "config:";
             config_child = None;
             in_section = false;
             section_child = None;
@@ -526,12 +638,13 @@ pub(crate) fn frontmatter_config(block: &str, section: &str) -> Vec<(String, Str
         }
         let config_child = *config_child.get_or_insert(at);
         if at == config_child {
-            in_section = line.trim() == header;
+            in_section = head.trim() == header;
             section_child = None;
         } else if in_section
             && at > config_child
             && at == *section_child.get_or_insert(at)
             && let Some((k, v)) = line.trim().split_once(':')
+            && let v = strip_yaml_comment(v)
             && !v.trim().is_empty()
         {
             out.push((unquote(k), unquote(v)));
@@ -540,8 +653,121 @@ pub(crate) fn frontmatter_config(block: &str, section: &str) -> Vec<(String, Str
     out
 }
 
+/// The pieces after the id in a `click` line: `"strings"` (unquoted) and bare words.
+fn click_pieces(s: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let mut r = s.trim_start();
+    while !r.is_empty() {
+        if let Some(body) = r.strip_prefix('"') {
+            let end = body.find('"').unwrap_or(body.len());
+            out.push((true, &body[..end]));
+            r = body.get(end + 1..).unwrap_or("");
+        } else {
+            let end = r.find(char::is_whitespace).unwrap_or(r.len());
+            out.push((false, &r[..end]));
+            r = &r[end..];
+        }
+        r = r.trim_start();
+    }
+    out
+}
+
+/// The id, action, and tooltip of a `click`, `link`, or `callback` line of a class (MCLASS-6) or
+/// state diagram (MSTATE-5), where a link opens in a new tab unless it names a target.
+pub(crate) fn click(kw: &str, s: &str) -> Option<(String, Click, Option<String>)> {
+    let s = s.trim();
+    let (id, rest) = match s.strip_prefix('`') {
+        Some(t) => {
+            let end = t.find('`')?;
+            (&t[..end], &t[end + 1..])
+        }
+        None => s.split_at(s.find(char::is_whitespace).unwrap_or(s.len())),
+    };
+    if id.is_empty() {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let first_word = rest.split_whitespace().next().unwrap_or("");
+    let link = |rest: &str| {
+        let pieces = click_pieces(rest);
+        let (true, url) = *pieces.first()? else {
+            return None;
+        };
+        let tooltip = pieces.iter().skip(1).find(|p| p.0).map(|p| p.1.to_owned());
+        let target = pieces
+            .iter()
+            .skip(1)
+            .find(|p| !p.0 && p.1.starts_with('_'))
+            .map_or("_blank", |p| p.1);
+        Some((
+            Click::Link {
+                url: url.to_owned(),
+                target: Some(target.to_owned()),
+            },
+            tooltip,
+        ))
+    };
+    let (click, tooltip) = match kw {
+        "link" => link(rest)?,
+        "callback" => {
+            let pieces = click_pieces(rest);
+            let (true, name) = *pieces.first()? else {
+                return None;
+            };
+            let tooltip = pieces.get(1).filter(|p| p.0).map(|p| p.1.to_owned());
+            let click = Click::Callback {
+                name: name.to_owned(),
+                args: Vec::new(),
+            };
+            (click, tooltip)
+        }
+        _ if first_word.eq_ignore_ascii_case("href") => link(&rest[4..])?,
+        _ if rest.starts_with('"') => link(rest)?,
+        _ => {
+            // `call fn(args)` or a bare `fn`, then an optional tooltip.
+            let call = rest
+                .get(..4)
+                .is_some_and(|w| w.eq_ignore_ascii_case("call"))
+                && first_word.len() == 4;
+            let r = if call { rest[4..].trim_start() } else { rest };
+            let name_end = r
+                .find(|c: char| c == '(' || c.is_whitespace())
+                .unwrap_or(r.len());
+            let (name, mut after) = r.split_at(name_end);
+            if name.is_empty() {
+                return None;
+            }
+            let mut args = Vec::new();
+            if let Some(inner) = after.strip_prefix('(') {
+                let close = inner.rfind(')')?;
+                args = callback_args(&inner[..close]);
+                after = &inner[close + 1..];
+            }
+            let tooltip = click_pieces(after)
+                .into_iter()
+                .find(|p| p.0)
+                .map(|p| p.1.to_owned());
+            let click = Click::Callback {
+                name: name.to_owned(),
+                args,
+            };
+            (click, tooltip)
+        }
+    };
+    Some((id.to_owned(), click, tooltip))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tooltips_drop_tags() {
+        assert_eq!(
+            tooltip("Visit <strong>the</strong> <a href='x'>docs</a><br>now #amp; a < b"),
+            "Visit the docs\nnow & a < b"
+        );
+        assert_eq!(tooltip("<"), "<");
+    }
+
     use super::*;
 
     fn style(p: &str, v: &str) -> Style {
@@ -603,6 +829,27 @@ mod tests {
         assert_eq!(label("<bx>", false).text, "<bx>");
         assert!(label("x", true).markdown);
         assert!(!label("x", false).markdown);
+    }
+
+    #[test]
+    fn leaves_out_icons() {
+        let of = |raw: &str| label(raw, false).text;
+        assert_eq!(of("fa:fa-car Car"), "Car");
+        assert_eq!(of("A fa:fa-camera-retro perhaps?"), "A perhaps?");
+        assert_eq!(of("1051 AAA fab:fa-check"), "1051 AAA");
+        assert_eq!(of("fa:fa-car<br>Car"), "Car");
+        assert_eq!(of("Car<br><br>Go"), "Car\n\nGo");
+        // Nothing else to show: the icon's name.
+        assert_eq!(of("fa:fa-camera-retro"), "camera retro");
+        assert_eq!(of("fa:fa-car fas:fa-user"), "car user");
+        assert_eq!(label("fa:fa-ban **no**", true).text, "**no**");
+        assert_eq!(
+            label_with_icons("fa:fa-car <b>Car</b>").text,
+            "fa:fa-car **Car**"
+        );
+        for text in ["sofa:fa-x", "x:fa-car", "fa:fa-", "fa:car", ":fa-car"] {
+            assert_eq!(of(text), text);
+        }
     }
 
     #[test]
@@ -755,6 +1002,45 @@ mod tests {
         assert_eq!(entries, [("a".to_owned(), r#""x\ny\tz\"#.to_owned())]);
         let (entries, _) = metadata(r#"a: "\n\t\q\""#);
         assert_eq!(entries, [("a".to_owned(), "\n\tq\\".to_owned())]);
+    }
+
+    #[test]
+    fn a_quote_inside_a_plain_value_is_text() {
+        let want = [
+            ("label".to_owned(), "Bob's node".to_owned()),
+            ("shape".to_owned(), "circle".to_owned()),
+        ];
+        assert_eq!(metadata("label: Bob's node, shape: circle").0, want);
+        assert_eq!(metadata(r#"label: say "hi, x", shape: circle"#).0.len(), 2);
+        let (entries, _) = metadata("shape: circle, label: Bob's node");
+        assert_eq!(entries[1], want[0]);
+        // A quote that starts a key or value still quotes its commas.
+        let (entries, _) = metadata("label:  'a, b', 'k,1': x");
+        assert_eq!(
+            entries,
+            [
+                ("label".to_owned(), "a, b".to_owned()),
+                ("'k,1'".to_owned(), "x".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn frontmatter_comments_are_dropped() {
+        let block = "---\ntitle: My chart # c\nconfig: # c\n  gantt: # g\n    \
+                     barHeight: 30 # px\n    axisFormat: \"%d #1\" # c\n---";
+        assert_eq!(frontmatter_title(block).as_deref(), Some("My chart"));
+        assert_eq!(
+            frontmatter_config(block, "gantt"),
+            [
+                ("barHeight".to_owned(), "30".to_owned()),
+                ("axisFormat".to_owned(), "%d #1".to_owned())
+            ]
+        );
+        assert_eq!(
+            frontmatter_title("---\ntitle: \"a # b\" # c\n---").as_deref(),
+            Some("a # b")
+        );
     }
 
     #[test]

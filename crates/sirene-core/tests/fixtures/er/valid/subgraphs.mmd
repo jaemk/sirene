@@ -1,0 +1,21 @@
+erDiagram
+    direction LR
+    subgraph sales [Sales team]
+        direction TB
+        CUSTOMER ||--o{ ORDER : places
+        CUSTOMER {
+            string name
+        }
+    end
+    subgraph "Back office"
+        INVOICE
+        subgraph ledger
+            ENTRY
+        end
+    end
+    sales ||--|| ledger : posts
+    ORDER ||--|| INVOICE : bills
+    classDef hot fill:#f96
+    classDef bold stroke-width:3px
+    class ORDER, INVOICE hot, bold
+    style sales fill:#eef

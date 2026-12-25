@@ -34,7 +34,7 @@ expression: "@startuml\nhide footbox\nbox \"Front\" #LightBlue\nparticipant A\np
               ┆   │       │   ┆     │
               ┆   │  ┌─────────┐    │
               ┆   │  │ several │    │
-              ┆   │  │  lines  │    │
+              ┆   │  │ lines   │    │
               ┆   │  └─────────┘    │
               ┆   │       │   ┆     │
    from outside   │       │   ┆     │

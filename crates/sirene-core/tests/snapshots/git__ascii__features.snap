@@ -11,6 +11,6 @@ x | |  fix
 | +-#  feat
 * | |  hotfix [v1.0.1]
 | @-+  M1
-* |    6-813e0fc [cherry-pick:dev-1]
-@-+    release [v2.0]
-*      8-8f13c86 [picked]
+*-+ |  [cherry-pick:dev-1]
+@-+ |  release [v2.0]
+*---+  [picked]

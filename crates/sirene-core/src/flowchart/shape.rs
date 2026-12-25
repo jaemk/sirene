@@ -4,6 +4,7 @@ macro_rules! shapes {
     ($($variant:ident => $name:literal $([$($alias:literal),*])?,)*) => {
         /// A node shape. Every variant except `Ellipse` and the use case shapes has a mermaid
         /// `@{ shape }` name.
+        #[non_exhaustive]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Shape {
             $($variant,)*
@@ -112,10 +113,44 @@ shapes! {
     LinedDocument => "lin-doc" ["lined-document"],
 }
 
+/// Names Mermaid reads and does not document.
+const UNDOCUMENTED: &[(&str, Shape)] = &[
+    ("anchor", Shape::FilledCircle),
+    ("choice", Shape::Diamond),
+    ("doublecircle", Shape::DoubleCircle),
+    ("note", Shape::Note),
+    ("state", Shape::Rounded),
+];
+
 impl Shape {
+    /// Every documented `@{ shape }` name and alias, in documentation order, each name before its aliases.
+    pub(crate) fn names() -> &'static [(&'static str, Shape)] {
+        NAMES
+    }
+
     /// Looks up an `@{ shape }` name or alias. Names are case sensitive, as in mermaid.
     pub fn from_name(name: &str) -> Option<Shape> {
-        NAMES.iter().find(|(n, _)| *n == name).map(|&(_, s)| s)
+        NAMES
+            .iter()
+            .chain(UNDOCUMENTED)
+            .find(|(n, _)| *n == name)
+            .map(|&(_, s)| s)
+    }
+
+    /// The name or alias that `name` is a misspelling of: the fewest edits away.
+    pub(crate) fn similar_name(name: &str) -> Option<&'static str> {
+        if !(3..=40).contains(&name.len()) {
+            return None;
+        }
+        let name = name.to_lowercase().replace('_', "-");
+        let most = if name.len() < 5 { 1 } else { 2 };
+        NAMES
+            .iter()
+            .filter(|(n, _)| n.len().abs_diff(name.len()) <= most)
+            .map(|&(n, _)| (crate::words::edits(&name, n), n))
+            .filter(|&(edits, _)| edits <= most)
+            .min_by_key(|&(edits, _)| edits)
+            .map(|(_, n)| n)
     }
 
     /// The classic delimiters that draw the shape, e.g. `("([", "])")` for `Stadium`; `None`
@@ -205,6 +240,18 @@ mod tests {
         );
         assert_eq!(Shape::from_name("Rect"), None);
         assert_eq!(Shape::from_name("nope"), None);
+        assert_eq!(Shape::from_name("note"), Some(Shape::Note));
+        assert_eq!(Shape::from_name("doublecircle"), Some(Shape::DoubleCircle));
+        for (name, like) in [
+            ("cylindar", Some("cylinder")),
+            ("Diamond", Some("diamond")),
+            ("lean_right", Some("lean-right")),
+            ("daimond", Some("diamond")),
+            ("squiggle", None),
+            ("x", None),
+        ] {
+            assert_eq!(Shape::similar_name(name), like, "{name}");
+        }
     }
 
     #[test]

@@ -4,12 +4,16 @@
 // is a plain script that sets `globalThis.SireneWasm` (and `module.exports` under CommonJS).
 //
 //   var sirene = await SireneWasm.load(fetch("sirene.wasm"));
-//   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "dark" });
-//   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics
+//   var r = sirene.render(source, { format: "svg", lang: "mermaid", theme: "light" });
+//   // r.ok, r.output (a string, or a Uint8Array for "png"), r.error, r.diagnostics, r.pages
+//   // r.diagnostics: [{ severity, line, column, message }], column in UTF-16 units from 1
+//   // options.font names a font family for the SVG's text, and options.fontSize sets its pixels.
+//   sirene.highlight(source, { lang: "mermaid" }); // [{ start, end, class }], to color source
+//   sirene.complete(source, offset, { lang: "mermaid" }); // [{ label, kind, detail, start, end }]
 //   sirene.renderAll(); // replaces each diagram block on the page with its drawing
 (function (root) {
-  var FORMATS = { svg: 0, ascii: 1, png: 2 };
-  var LANGS = { detect: 0, mermaid: 1, dot: 2, graphviz: 2, plantuml: 3, puml: 3 };
+  var FORMATS = { svg: 0, ascii: 1, png: 2, text: 3 };
+  var LANGS = { detect: 0, mermaid: 1, dot: 2, graphviz: 2, plantuml: 3, puml: 3, latex: 4, tex: 4, visio: 5, vsdx: 5 };
   var THEMES = { light: 0, dark: 1 };
 
   function code(table, name, what) {
@@ -33,14 +37,28 @@
     options = options || {};
     var format = code(FORMATS, options.format || "svg", "format");
     var lang = code(LANGS, options.lang || "detect", "language");
-    var theme = code(THEMES, options.theme || "dark", "theme");
-    var bytes = new TextEncoder().encode(source);
+    var theme = code(THEMES, options.theme || "light", "theme");
+    var size = options.fontSize || 0; // 0 is the default, as "" is for the other options.
+    if (size && !(size >= 4 && size <= 200)) {
+      throw new Error("sirene: fontSize is 4 to 200, not " + size);
+    }
+    // A Visio .vsdx is binary: pass its bytes (a Uint8Array) with lang "visio", or let the
+    // "PK" magic detect it. `page` (from 0) picks one of its pages; `pages` is the count.
+    var bytes = typeof source === "string" ? new TextEncoder().encode(source) : new Uint8Array(source);
     var x = this.exports();
     var status;
+    var pages;
     try {
       var at = x.input(bytes.length);
       new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
+      x.set_page(options.page || 0);
+      var family = new TextEncoder().encode(options.font || "");
+      // `font` may grow memory, detaching an earlier `memory.buffer`: call it first.
+      var fp = x.font(family.length);
+      new Uint8Array(x.memory.buffer, fp, family.length).set(family);
+      x.set_font_size(size);
       status = x.render(format, lang, theme);
+      pages = x.page_count();
     } catch (e) {
       // A panic traps and may leave the instance's state half-written: start a new one.
       this.instance = null;
@@ -57,8 +75,60 @@
       output: status === 0 ? (text === null ? out : text) : null,
       error: status === 0 ? null : text,
       diagnostics: diagnostics,
+      pages: pages,
     };
   };
+
+  // The spans of `source` to color: `[{ start, end, class }]`, in order, with `start` and `end`
+  // offsets into the string (UTF-16 code units) and `class` `keyword`, `comment`, `meta`,
+  // `string`, `number`, `operator`, `punctuation`, `name`, or `attribute`. Text between spans is
+  // plain. `options.lang` is as for `render`, except that `visio` has no spans.
+  Sirene.prototype.highlight = function (source, options) {
+    options = options || {};
+    var lang = code(LANGS, options.lang || "detect", "language");
+    var bytes = new TextEncoder().encode(source);
+    var x = this.exports();
+    try {
+      var at = x.input(bytes.length);
+      new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
+      x.highlight(lang);
+    } catch (e) {
+      this.instance = null;
+      return [];
+    }
+    var json = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.highlight_ptr(), x.highlight_len()));
+    return JSON.parse(json).map(function (s) {
+      return { start: s[0], end: s[1], class: s[2] };
+    });
+  };
+
+  // The completions at `offset` in `source` (LSP-9): `[{ label, kind, detail, start, end }]`,
+  // where `start..end` is the text before `offset` that `label` replaces, both offsets into the
+  // string (UTF-16 code units), `kind` names what the item is (`keyword`, `name`, `shape`,
+  // `attribute`, `command`, ...), and `detail` is one line about it or null. `options.lang` is as
+  // for `highlight`.
+  Sirene.prototype.complete = function (source, offset, options) {
+    options = options || {};
+    var lang = code(LANGS, options.lang || "detect", "language");
+    var bytes = new TextEncoder().encode(source);
+    var x = this.exports();
+    try {
+      var at = x.input(bytes.length);
+      new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
+      x.complete(lang, offset);
+    } catch (e) {
+      this.instance = null;
+      return [];
+    }
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.complete_ptr(), x.complete_len())));
+  };
+
+  // The diagram's `accTitle`, which `svg` has as the root's title.
+  function accessibleTitle(svg) {
+    var title = /^<svg [^>]*>\s*<title>([^<]*)<\/title>/.exec(svg);
+    var chars = { lt: "<", gt: ">", quot: '"', amp: "&" };
+    return title && title[1].replace(/&(lt|gt|quot|amp);/g, function (_, name) { return chars[name]; });
+  }
 
   // The diagram blocks `renderAll` draws: Markdown renderers' `<pre><code class="language-X">`,
   // and mermaid.js's `<pre class="mermaid">` and `<div class="mermaid">`.
@@ -73,8 +143,8 @@
   ].join(", ");
 
   // Replaces each diagram block under `scope` (default: the document) with an
-  // `<img class="sirene-diagram">` of its SVG, in `options.theme` (default "light"). A block
-  // sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
+  // `<img class="sirene-diagram">` of its SVG, with `options.theme`, `font`, and `fontSize` as for
+  // `render`. A block sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
   // Returns { drawn, failed: [{ element, error }] }.
   Sirene.prototype.renderAll = function (scope, options) {
     options = options || {};
@@ -87,7 +157,12 @@
       var lang = isCode ? el.className.match(/language-(\w+)/)[1] : "mermaid";
       var r;
       try {
-        r = self.render(el.textContent, { format: "svg", lang: lang, theme: options.theme || "light" });
+        r = self.render(el.textContent, {
+          lang: lang,
+          theme: options.theme,
+          font: options.font,
+          fontSize: options.fontSize,
+        });
       } catch (e) {
         r = { ok: false, error: e.message };
       }
@@ -98,7 +173,7 @@
       }
       var img = block.ownerDocument.createElement("img");
       img.className = "sirene-diagram";
-      img.alt = lang + " diagram";
+      img.alt = accessibleTitle(r.output) || lang + " diagram";
       img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(r.output);
       block.replaceWith(img);
       drawn++;
@@ -112,8 +187,9 @@
     load: async function (source) {
       source = await source;
       var bytes = source;
-      if (typeof Response !== "undefined" && source instanceof Response) {
-        if (!source.ok) throw new Error("sirene: could not fetch " + source.url + ": " + source.status);
+      // A Response, whichever realm or fetch it comes from, or a Blob.
+      if (source && typeof source.arrayBuffer === "function") {
+        if (source.ok === false) throw new Error("sirene: could not fetch " + source.url + ": " + source.status);
         bytes = await source.arrayBuffer();
       }
       return new Sirene(await WebAssembly.compile(bytes));

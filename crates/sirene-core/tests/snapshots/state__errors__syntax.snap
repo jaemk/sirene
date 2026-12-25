@@ -9,7 +9,7 @@ expression: "stateDiagram-v2\n    A --> : missing target\n    }\n    direction u
 6:19: error: expected `as`
 7:10: error: expected `left of` or `right of`
 8:13: error: expected the end of the line
-11:1: error: unclosed composite state: expected `}`
+9:16: error: unclosed composite state: expected `}`
 
         ┌─ Open ─┐
         │        │

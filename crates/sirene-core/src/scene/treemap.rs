@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use super::Theme;
-use super::git::scale_color;
-use super::paint::Painter;
+use super::git::{ink, scale_color};
+use super::paint::{Painter, contrast};
 use super::shapes;
 use super::style;
 use super::{Color, Element, Owner, Primitive, Pt, Scene, Stroke, TextMetrics, TextStyle};
@@ -57,6 +57,11 @@ impl Sizes {
     fn value_for(&self, label: f32) -> f32 {
         (label * 0.6).round().clamp(self.min_value, self.value)
     }
+
+    /// The space between a label of `label` and its value, clear of the label's descenders.
+    fn gap_for(&self, label: f32) -> f32 {
+        (label * 0.15).max(self.gap)
+    }
 }
 
 /// The label size and, when it fits under it, the value size for a `w` by `h` leaf; `None` when
@@ -84,7 +89,7 @@ fn fit_leaf(
     if let Some(v) = value {
         while size >= s.min_label {
             let vs = s.value_for(size);
-            let top = h / 2.0 + size / 2.0 + s.gap;
+            let top = h / 2.0 + size / 2.0 + s.gap_for(size);
             if metrics.width(v, vs) <= aw && top + vs <= h - s.padding {
                 return Some((size, Some(vs)));
             }
@@ -152,6 +157,15 @@ const ITALIC: TextStyle = TextStyle {
     italic: true,
 };
 
+/// The theme's text color, or white or near-black where that is hard to read on `fill`.
+fn text_on(fill: Color, theme: &Theme) -> Color {
+    if contrast(theme.text, fill) >= 3.0 {
+        theme.text
+    } else {
+        ink(fill)
+    }
+}
+
 fn alpha(c: Color, a: f32) -> Color {
     c.with_alpha((f32::from(c.a) * a).round() as u8)
 }
@@ -179,11 +193,7 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
     };
 
     let owner = Owner::Diagram;
-    let mut p = Painter {
-        theme,
-        metrics,
-        elements: Vec::new(),
-    };
+    let mut p = Painter::new(theme, metrics);
     let text = |p: &mut Painter, s: &str, center: Pt, size: f32, color: Color, style| {
         p.elements.push(Element {
             owner,
@@ -232,22 +242,26 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
     }
     let rect = |a: Pt, b: Pt| shapes::polygon(&[(a.x, a.y), (b.x, a.y), (b.x, b.y), (a.x, b.y)]);
 
+    // What each section looks like behind its text and items; an outer one comes first.
+    let mut behind = vec![theme.background; treemap.items.len()];
     for &i in &order {
         let item = &treemap.items[i];
         let (a, b) = at(&cells[i]);
         let r = style::resolve(&item.styles, &[], &[], &style::Defs::default());
         let c = colors[item.name.as_str()];
+        let fill = alpha(r.fill.unwrap_or(c), SECTION_ALPHA);
+        behind[i] = fill.over(item.parent.map_or(theme.background, |p| behind[p]));
         p.path(
             owner,
             rect(a, b),
-            Some(alpha(r.fill.unwrap_or(c), SECTION_ALPHA)),
+            Some(fill),
             Some(Stroke {
                 width: r.stroke_width.unwrap_or(2.0),
                 color: r.stroke.unwrap_or(alpha(c, 0.4)),
                 dash: None,
             }),
         );
-        let ink = r.color.unwrap_or(theme.text);
+        let ink = r.color.unwrap_or_else(|| text_on(behind[i], theme));
         let w = b.x - a.x;
         let value =
             (treemap.show_values && values[i] > 0.0).then(|| treemap.format_value(values[i]));
@@ -339,7 +353,9 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
         else {
             continue;
         };
-        let ink = r.color.unwrap_or(theme.text);
+        let below = item.parent.map_or(theme.background, |p| behind[p]);
+        let below = fill.map_or(below, |f| f.over(below));
+        let ink = r.color.unwrap_or_else(|| text_on(below, theme));
         let cy = (a.y + b.y) / 2.0;
         text(
             &mut p,
@@ -350,7 +366,7 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
             TextStyle::default(),
         );
         if let (Some(v), Some(vs)) = (value, value_size) {
-            let y = cy + size / 2.0 + sizes.gap + vs / 2.0;
+            let y = cy + size / 2.0 + sizes.gap_for(size) + vs / 2.0;
             text(
                 &mut p,
                 &v,
@@ -362,18 +378,13 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
     }
 
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Approx;
+    use crate::scene::{Approx, Segment};
 
     #[test]
     fn leaf_labels_shrink_to_fit() {
@@ -399,6 +410,46 @@ mod tests {
             ),
             Some((38.0, None))
         );
+    }
+
+    #[test]
+    fn text_reads_on_its_fill() {
+        let src = "treemap-beta\n\"a\"\n  \"b\"\n    \"c\": 9\n  \"d\"\n    \"e\": 8\n";
+        let (t, _) = crate::treemap::parse(src).lower();
+        for theme in [Theme::LIGHT, Theme::DARK] {
+            let scene = treemap(&t, &Approx, &theme);
+            // Each box's fill, by two of its corners.
+            let mut fills: Vec<(Pt, Pt, Color)> = Vec::new();
+            let mut texts = 0;
+            for e in &scene.elements {
+                match &e.primitive {
+                    Primitive::Path {
+                        segments,
+                        fill: Some(f),
+                        ..
+                    } => {
+                        let [Segment::Move(a), Segment::Line(_), Segment::Line(b), ..] =
+                            segments[..]
+                        else {
+                            panic!("{segments:?}");
+                        };
+                        fills.push((a, b, *f));
+                    }
+                    Primitive::Text { center, color, .. } => {
+                        let on = fills
+                            .iter()
+                            .filter(|(a, b, _)| {
+                                (a.x..b.x).contains(&center.x) && (a.y..b.y).contains(&center.y)
+                            })
+                            .fold(theme.background, |below, (.., f)| f.over(below));
+                        assert!(contrast(*color, on) >= 3.0, "{color:?} on {on:?}");
+                        texts += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(texts, 10);
+        }
     }
 
     #[test]

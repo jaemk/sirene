@@ -45,6 +45,84 @@ fn distance_to_outline(p: Pt, polygon: &[Pt]) -> f32 {
         .fold(f32::INFINITY, f32::min)
 }
 
+/// `font-weight` and `font-style` reach the text of nodes, compartments, subgraph titles, and edge
+/// labels, which are measured in them; `rx` rounds a box (DISPLA-6).
+#[test]
+fn font_styles_and_corners() {
+    let styles = |src: &str| -> Vec<(String, TextStyle)> {
+        let lowered = crate::diagram::lower(src);
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        let scene = lowered.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
+        (scene.elements.into_iter())
+            .filter_map(|e| match e.primitive {
+                Primitive::Text { text, style, .. } => Some((text, style)),
+                _ => None,
+            })
+            .collect()
+    };
+    let bold = TextStyle::BOLD;
+    let both = TextStyle {
+        italic: true,
+        ..bold
+    };
+    let got = styles(
+        "flowchart LR\nclassDef strong font-weight:bold\nsubgraph S [Group]\na:::strong -- yes --> b\nend\n\
+         style b font-weight:700,font-style:italic\nstyle S font-style:italic\n\
+         linkStyle 0 font-weight:bold\nc\nstyle c font-weight:normal\n",
+    );
+    for (text, style) in [
+        ("a", bold),
+        ("b", both),
+        ("Group", TextStyle::ITALIC),
+        ("yes", bold),
+        ("c", TextStyle::default()),
+    ] {
+        assert!(got.contains(&(text.to_owned(), style)), "{text}: {got:?}");
+    }
+    let got = styles("classDiagram\nclass A {\n+int id\n}\nstyle A font-weight:bold\n");
+    assert!(
+        got.len() == 2 && got.iter().all(|(_, s)| *s == bold),
+        "{got:?}"
+    );
+
+    // Bold text is wider here, so its box is too.
+    struct Wide;
+    impl TextMetrics for Wide {
+        fn width(&self, text: &str, size: f32) -> f32 {
+            text.len() as f32 * size
+        }
+        fn styled_width(&self, text: &str, size: f32, style: TextStyle) -> f32 {
+            self.width(text, size) * if style.bold { 2.0 } else { 1.0 }
+        }
+    }
+    let width = |src: &str| {
+        let chart = crate::flowchart::parse(src).lower().flowchart;
+        flowchart(&chart, &Wide, &Theme::LIGHT).unwrap().width
+    };
+    let (plain, wide) = (
+        width("flowchart LR\nwords\n"),
+        width("flowchart LR\nwords\nstyle words font-weight:bold\n"),
+    );
+    assert_eq!(wide - plain, 5.0 * Theme::LIGHT.font_size);
+
+    let arcs = |src: &str| {
+        (draw(src).elements.iter())
+            .filter(|e| match &e.primitive {
+                Primitive::Path { segments, .. } => {
+                    segments.iter().any(|s| matches!(s, Segment::Arc { .. }))
+                }
+                Primitive::Text { .. } => false,
+            })
+            .count()
+    };
+    let src = "flowchart LR\nsubgraph S\na\nend\n";
+    assert_eq!(arcs(src), 0);
+    assert_eq!(
+        arcs(&format!("{src}style a rx:5,ry:5\nstyle S rx:8px\n")),
+        2
+    );
+}
+
 #[test]
 fn sequence_owners() {
     let seq = crate::sequence::parse(
@@ -73,6 +151,16 @@ fn sequence_owners() {
     let (lo, hi) = s.bounds(Owner::Edge(0)).unwrap();
     let mid = Pt::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
     assert_eq!(s.hit(mid, 4.0), Some(Owner::Edge(0)));
+}
+
+#[test]
+fn font_size_scales_lines_and_ignores_non_positive_sizes() {
+    let t = Theme::LIGHT.with_font_size(28.0);
+    assert_eq!((t.font_size, t.line_height), (28.0, 40.0));
+    for size in [0.0, -3.0, f32::NAN, f32::INFINITY] {
+        let t = Theme::LIGHT.with_font_size(size);
+        assert_eq!((t.font_size, t.line_height), (14.0, 20.0), "{size}");
+    }
 }
 
 #[test]
@@ -657,6 +745,118 @@ fn end_labels_stay_inside() {
     }
 }
 
+/// Edges below an actor stop at its name instead of running through it (MUSE-8).
+#[test]
+fn edges_are_clear_of_actor_names() {
+    for src in [
+        "@startuml\nactor User\nrectangle Web\nUser --> Web\n@enduml",
+        "@startuml\nactor User\nrectangle Web\nUser <-- Web\n@enduml",
+        "usecase-beta\ndirection TB\nactor User\nWeb(Browse)\nUser --> Web\n",
+        "usecase-beta\ndirection BT\nactor User\nWeb(Browse)\nWeb --> User\n",
+    ] {
+        let chart = crate::diagram::lower(src).diagram.into_graph();
+        let s = flowchart(&chart, &Approx, &Theme::LIGHT).unwrap();
+        let name = (s.elements.iter())
+            .find_map(|e| match &e.primitive {
+                Primitive::Text { text, center, .. } if text == "User" => Some(*center),
+                _ => None,
+            })
+            .expect(src);
+        let mut lines = 0;
+        for e in &s.elements {
+            let Primitive::Path { segments, .. } = &e.primitive else {
+                continue;
+            };
+            for w in shapes::flatten(segments).windows(2) {
+                lines += 1;
+                let (top, bottom) = (w[0].y.min(w[1].y), w[0].y.max(w[1].y));
+                let (left, right) = (w[0].x.min(w[1].x), w[0].x.max(w[1].x));
+                let over = left < name.x + 5.0
+                    && right > name.x - 5.0
+                    && top < name.y + 5.0
+                    && bottom > name.y - 5.0;
+                assert!(!over, "{src}: {w:?} crosses the name at {name:?}");
+            }
+        }
+        assert!(lines > 0, "{src}");
+    }
+}
+
+/// Labels at the ends of edges, such as multiplicities, are clear of every other text, of the
+/// nodes, and of the lines (LAYOUT-7, LAYOUT-8).
+#[test]
+fn end_labels_are_clear() {
+    let hub = "Order \"1\" --> \"0..*\" Line\nOrder \"1\" *-- \"one or more\" Customer\n\
+         Order --> Address\nOrder \"0..1\" --> \"many\" Coupon : uses\n\
+         Line \"0..*\" --> \"1\" Product : of\nCustomer \"1\" o-- \"0..*\" Address : has\n";
+    let pair = "A \"1\" --> \"1..*\" B : buys many\nA \"at least one\" <|-- \"x\" C\n";
+    let nested =
+        "namespace N {\nclass A\nclass B\n}\nA \"1\" --> \"*\" B : has\nB \"1\" --> \"0..*\" C\n";
+    let overlap =
+        |a: (Pt, Pt), b: (Pt, Pt)| a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y;
+    for body in [hub, pair, nested] {
+        for dir in ["TB", "LR", "BT", "RL"] {
+            let src = format!("classDiagram\ndirection {dir}\n{body}");
+            let chart = crate::diagram::lower(&src).diagram.into_graph();
+            let s = flowchart(&chart, &Approx, &Theme::LIGHT).unwrap();
+            let mut texts = Vec::new();
+            for e in &s.elements {
+                if let Primitive::Text { text, center, .. } = &e.primitive {
+                    let half = Pt::new(Approx.width(text, Theme::LIGHT.font_size) / 2.0, 7.0);
+                    let at =
+                        |sign: f32| Pt::new(center.x + sign * half.x, center.y + sign * half.y);
+                    texts.push((text, (at(-1.0), at(1.0))));
+                }
+            }
+            for (i, (a, box_a)) in texts.iter().enumerate() {
+                for (b, box_b) in &texts[i + 1..] {
+                    assert!(!overlap(*box_a, *box_b), "{src}: `{a}` is over `{b}`");
+                }
+            }
+            let ends: Vec<&String> = (chart.edges.iter())
+                .flat_map(|e| [&e.start_label, &e.end_label])
+                .flatten()
+                .map(|l| &l.text)
+                .collect();
+            for (text, area) in texts.iter().filter(|(t, _)| ends.contains(t)) {
+                for e in &s.elements {
+                    let Primitive::Path {
+                        segments,
+                        fill,
+                        stroke,
+                        ..
+                    } = &e.primitive
+                    else {
+                        continue;
+                    };
+                    let points = shapes::flatten(segments);
+                    for w in points.windows(2) {
+                        let (lo, hi) = (
+                            Pt::new(w[0].x.min(w[1].x), w[0].y.min(w[1].y)),
+                            Pt::new(w[0].x.max(w[1].x), w[0].y.max(w[1].y)),
+                        );
+                        // Edges run along the axes but for their corners.
+                        let line = matches!(e.owner, Owner::Edge(_)) && stroke.is_some();
+                        assert!(
+                            !(line && overlap(*area, (lo, hi))),
+                            "{src}: a line is over `{text}`"
+                        );
+                    }
+                    if fill.is_some() && !matches!(e.owner, Owner::Cluster(_)) {
+                        let at = |f: fn(f32, f32) -> f32, from: f32| {
+                            points.iter().fold(Pt::new(from, from), |m, p| {
+                                Pt::new(f(m.x, p.x), f(m.y, p.y))
+                            })
+                        };
+                        let bounds = (at(f32::min, f32::MAX), at(f32::max, f32::MIN));
+                        assert!(!overlap(*area, bounds), "{src}: `{text}` is covered");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A line wider than the margin, with the markers that scale with it, stays inside
 /// (DISPLA-1), and no line is wider than 32px (DISPLA-6).
 #[test]
@@ -774,14 +974,15 @@ fn ray_hits() {
 
 #[test]
 fn svg_details() {
-    let scene = Scene {
-        width: 10.5,
-        height: -0.001,
-        background: Color::rgb(0x102030).with_alpha(128),
-        elements: vec![
+    let scene = Scene::new(
+        10.5,
+        -0.001,
+        Color::rgb(0x102030).with_alpha(128),
+        vec![
             Element {
                 owner: Owner::Diagram,
                 primitive: Primitive::Path {
+                    clip: None,
                     segments: vec![
                         Segment::Move(Pt::new(1.0, 2.0)),
                         Segment::Cubic {
@@ -829,11 +1030,12 @@ fn svg_details() {
                 },
             },
         ],
-    };
+    );
     assert_eq!(
         svg::write(&scene),
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10.5\" height=\"0\" \
-         viewBox=\"0 0 10.5 0\" font-family=\"trebuchet ms, verdana, arial, sans-serif\">\n\
+         viewBox=\"0 0 10.5 0\" font-family=\"trebuchet ms, verdana, arial, sans-serif\" \
+         xml:space=\"preserve\">\n\
          <rect width=\"100%\" height=\"100%\" fill=\"#102030\" fill-opacity=\"0.5\"/>\n\
          <path d=\"M1 2 C1 3 2 3 2 2 A1 1 0 1 0 1 2 Z\" fill=\"none\" stroke=\"#ff0000\" \
          stroke-width=\"1.25\" stroke-dasharray=\"2 1\"/>\n\
@@ -843,4 +1045,88 @@ fn svg_details() {
          text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"#000000\">b</text>\n\
          </svg>\n"
     );
+}
+
+/// A collapsed subgraph's rule is one dashed path however wide the node, so a huge title
+/// neither loops forever nor pushes a path per dash (LANGS-8).
+#[test]
+fn collapsed_rule_is_one_dashed_path() {
+    let b = shapes::BoxF {
+        x: 0.0,
+        y: 0.0,
+        w: 4.0e8,
+        h: 80.0,
+    };
+    let o = shapes::outline(Shape::Collapsed, b);
+    assert_eq!(o.dashed.len(), 1);
+    assert!(o.lines.is_empty());
+    let s = draw(
+        "flowchart LR\n  subgraph S[a long collapsed title]\n    A\n  end\n  S@{ view: collapsed }\n",
+    );
+    let dashed: Vec<_> = s
+        .elements
+        .iter()
+        .filter_map(|e| match &e.primitive {
+            Primitive::Path {
+                segments,
+                stroke: Some(st),
+                ..
+            } if st.dash == Some((3.0, 3.0)) => Some(segments),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dashed.len(), 1, "{:?}", s.elements);
+    let pts = shapes::flatten(dashed[0]);
+    assert_eq!(pts.len(), 2);
+    assert!(pts[1].x - pts[0].x > 50.0, "{pts:?}");
+}
+
+/// Sizes past `i32` saturate instead of overflowing, and stay small enough for the layout to
+/// add to.
+#[test]
+fn cells_saturate() {
+    assert_eq!(paint::cells(9.2), 11);
+    assert_eq!(paint::cells(3.0e9), paint::MAX_CELLS);
+    assert_eq!(paint::cells(f32::MAX), paint::MAX_CELLS);
+    assert_eq!(paint::cells(f32::INFINITY), paint::MAX_CELLS);
+    assert!(paint::MAX_CELLS.checked_mul(64).is_some());
+}
+
+/// A clipped formula path moves with its clip rectangle when the scene grows left or up for
+/// an end label (DISPLA-1).
+#[cfg(feature = "math")]
+#[test]
+fn clipped_formulas_move_with_a_grown_scene() {
+    let radical = |s: &Scene| {
+        s.elements
+            .iter()
+            .find_map(|e| match &e.primitive {
+                Primitive::Path {
+                    segments,
+                    clip: Some(r),
+                    ..
+                } => Some((shapes::flatten(segments), *r)),
+                _ => None,
+            })
+            .expect("a radical is clipped")
+    };
+    let mut moved = false;
+    for dir in ["TD", "LR", "BT", "RL"] {
+        let mut c = chart(&format!("flowchart {dir}\nA[\"$$\\sqrt{{x}}$$\"] --> B\n"));
+        let plain = flowchart(&c, &Approx, &Theme::LIGHT).unwrap();
+        c.edges[0].start_label = Some(flowchart::Label::plain(
+            "a very very very very very long label at the tail",
+        ));
+        c.edges[0].end_label = Some(flowchart::Label::plain("one\nat\nthe\nhead"));
+        let s = flowchart(&c, &Approx, &Theme::LIGHT).unwrap();
+        let (pts, r) = radical(&s);
+        let lo = pts.iter().fold(f32::MAX, |m, p| m.min(p.x));
+        let hi = pts.iter().fold(f32::MIN, |m, p| m.max(p.x));
+        assert!(lo <= r.x + r.w && hi >= r.x, "{dir}: {lo}..{hi} vs {r:?}");
+        let top = pts.iter().fold(f32::MAX, |m, p| m.min(p.y));
+        assert!(top <= r.y + r.h, "{dir}: {top} vs {r:?}");
+        let (before, _) = radical(&plain);
+        moved |= before.first() != pts.first();
+    }
+    assert!(moved, "no direction grew the scene left or up");
 }

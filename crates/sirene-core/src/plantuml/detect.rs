@@ -45,7 +45,7 @@ impl Kind {
 }
 
 /// The `@start...` kinds other than `@startuml`, by the word after `@start`.
-const START_KINDS: &[(&str, Kind)] = &[
+pub(crate) const START_KINDS: &[(&str, Kind)] = &[
     ("mindmap", Kind::Mindmap),
     ("wbs", Kind::Wbs),
     ("gantt", Kind::Gantt),
@@ -79,6 +79,18 @@ pub(crate) fn start_kind(word: &str) -> Option<Kind> {
             .find(|(w, _)| w.eq_ignore_ascii_case(word))
             .map_or(Kind::Other("unknown"), |&(_, k)| k),
     )
+}
+
+/// The word after `@start` that `word`, which names no kind, is one edit from.
+pub(super) fn similar_start(word: &str) -> Option<&'static str> {
+    let word = word.to_ascii_lowercase();
+    let known = START_KINDS
+        .iter()
+        .filter(|(w, k)| super::supported(*k) && *w != word);
+    std::iter::once("uml")
+        .chain(known.map(|(w, _)| *w))
+        .filter(|_| word.len() <= 20)
+        .find(|w| crate::words::edits(&word, w) <= 1)
 }
 
 /// Keywords only one kind starts a statement with, matched without regard to case.
@@ -224,6 +236,12 @@ fn word_len(s: &str) -> usize {
         .unwrap_or(s.len())
 }
 
+/// Whether `word` is the whole first end of a link line, so a name, not a keyword:
+/// `File --> Server : bytes` is a message from `File`.
+fn first_end(line: &str, word: &str) -> bool {
+    super::link::link(line).is_some_and(|l| (if l.turned { l.to } else { l.from }) == word)
+}
+
 /// What one statement line says about the kind: a kind it alone belongs to, or one it hints at.
 fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
     let word = &line[..word_len(line)];
@@ -255,7 +273,9 @@ fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
         }
         return strong(Kind::Activity);
     }
-    if line.starts_with('|') && !line.starts_with("||") {
+    // A lane, or an item of a list of actions.
+    let item = line.starts_with("- ") || line.starts_with("* ");
+    if item || line.starts_with('|') && !line.starts_with("||") {
         return strong(Kind::Activity);
     }
     if line.starts_with("==") || line.starts_with("...") || line.starts_with("||") {
@@ -313,7 +333,9 @@ fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
     if word.eq_ignore_ascii_case("note") && rest.to_ascii_lowercase().starts_with("over") {
         return strong(Kind::Sequence);
     }
-    if let Some(&(_, k)) = STRONG.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)) {
+    if let Some(&(_, k)) = STRONG.iter().find(|(w, _)| w.eq_ignore_ascii_case(word))
+        && !first_end(line, word)
+    {
         return strong(k);
     }
     if description_link(line) {
@@ -496,6 +518,8 @@ mod tests {
         assert_eq!(k(":multi\nline;"), Kind::Activity);
         assert_eq!(k("if (x) then\nendif"), Kind::Activity);
         assert_eq!(k("|Lane|\n:a;"), Kind::Activity);
+        assert_eq!(k("- a\n- b"), Kind::Activity);
+        assert_eq!(k("class A {\n- b\n}"), Kind::Class);
         assert_eq!(k("class A\nA -> B"), Kind::Class);
         assert_eq!(k("A -> B\ninterface I"), Kind::Class);
         assert_eq!(k("A <|-- B"), Kind::Class);
@@ -522,6 +546,27 @@ mod tests {
         assert_eq!(kind("@startsalt\n{}\n@endsalt\n"), Kind::Other("salt"));
         assert_eq!(kind("start\n:a;\n"), Kind::Activity);
         assert_eq!(kind("text\n@startuml\nstate A\n@enduml\n"), Kind::State);
+    }
+
+    #[test]
+    fn keyword_named_participants_are_messages() {
+        let k = |s: &str| kind(&format!("@startuml\n{s}\n@enduml\n"));
+        assert_eq!(
+            k("Browser -> Server\nServer -> File : read\nFile --> Server : bytes"),
+            Kind::Sequence
+        );
+        assert_eq!(k("Node -> B : hi"), Kind::Sequence);
+        assert_eq!(
+            k("Client -> Server\nState -> Server : read"),
+            Kind::Sequence
+        );
+        assert_eq!(k("participant Start\nStart -> Stop : go"), Kind::Sequence);
+        assert_eq!(k("Person ->x B\nB <- Card"), Kind::Sequence);
+        assert_eq!(k("Node <-up- B"), Kind::Sequence);
+        // A keyword before a name still decides.
+        assert_eq!(k("node N\nN -> M"), Kind::Description);
+        assert_eq!(k("state A --> B"), Kind::State);
+        assert_eq!(k("file -> b\nstart"), Kind::Activity);
     }
 
     #[test]
@@ -757,7 +802,7 @@ mod tests {
     #[test]
     fn description_link_is_linear() {
         let line = format!("a -> {}", "( ".repeat(20_000));
-        let t = std::time::Instant::now();
+        let t = cpu_time::ThreadTime::now();
         assert!(!description_link(&line));
         assert!(t.elapsed() < std::time::Duration::from_millis(500));
         assert!(description_link("a -> (b)"));

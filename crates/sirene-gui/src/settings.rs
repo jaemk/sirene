@@ -1,5 +1,5 @@
-//! Settings kept between launches: the appearance, recent files, the window size, and the
-//! source pane (GUISHE-10, GUISHE-11).
+//! Settings kept between launches: the appearance, fonts, recent files, the window size, and the
+//! source pane (GUISHE-10, GUISHE-11, GUISHE-14).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,9 @@ pub const SOURCE_WIDTH: f32 = 480.0;
 pub const SOURCE_MIN: f32 = 160.0;
 /// The width a new window leaves the drawing beside a remembered source pane.
 pub const DRAWING_MIN: f32 = 240.0;
+/// The largest remembered window side or source pane width, in pixels; past it a hand-edited
+/// value is skipped, as a window that large can't be shown when no display size is known.
+pub const MAX_SIDE: f32 = 32_768.0;
 
 /// The remembered window size `want`, shrunk to fit a screen of `screen` (when known).
 pub fn fit_window(want: (f32, f32), screen: Option<(f32, f32)>) -> (f32, f32) {
@@ -68,10 +71,53 @@ impl Appearance {
     }
 }
 
+/// The text sizes a font setting may have, in pixels.
+pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
+
+/// A chosen font family and text size; `None` keeps the default.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FontChoice {
+    pub family: Option<String>,
+    pub size: Option<f32>,
+}
+
+impl FontChoice {
+    /// Reads a `NAME_font` value (`key` is empty) or a `NAME_font_size` one.
+    fn read(&mut self, key: &str, value: &str) {
+        match key {
+            "" if !value.is_empty() => self.family = Some(value.to_owned()),
+            "_size" => {
+                if let Ok(size) = value.parse::<f32>()
+                    && FONT_SIZES.contains(&size)
+                {
+                    self.size = Some(size);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn write(&self, name: &str, out: &mut String) {
+        if let Some(family) = &self.family
+            && !family.contains(['\n', '\r'])
+            && family.trim() == family
+        {
+            out.push_str(&format!("{name}_font = {family}\n"));
+        }
+        if let Some(size) = self.size {
+            out.push_str(&format!("{name}_font_size = {size}\n"));
+        }
+    }
+}
+
 /// The settings, and the file they are kept in (none keeps them in memory only).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub appearance: Appearance,
+    /// The source pane's font.
+    pub editor_font: FontChoice,
+    /// The drawing's and its exports' font.
+    pub diagram_font: FontChoice,
     /// Most recent first.
     pub recent: Vec<PathBuf>,
     /// The last window size, in pixels.
@@ -85,6 +131,8 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             appearance: Appearance::System,
+            editor_font: FontChoice::default(),
+            diagram_font: FontChoice::default(),
             recent: Vec::new(),
             window: None,
             show_source: true,
@@ -134,14 +182,20 @@ impl Settings {
                         s.appearance = a;
                     }
                 }
+                "editor_font" | "editor_font_size" => {
+                    s.editor_font.read(&key["editor_font".len()..], value);
+                }
+                "diagram_font" | "diagram_font_size" => {
+                    s.diagram_font.read(&key["diagram_font".len()..], value);
+                }
                 "recent" if !value.is_empty() && s.recent.len() < RECENT => {
                     s.recent.push(PathBuf::from(value));
                 }
                 "window" => {
                     let size = value.split_once('x').and_then(|(w, h)| {
                         let (w, h) = (w.parse::<f32>().ok()?, h.parse::<f32>().ok()?);
-                        (w.is_finite() && h.is_finite() && w >= 100.0 && h >= 100.0)
-                            .then_some((w, h))
+                        let side = 100.0..=MAX_SIDE;
+                        (side.contains(&w) && side.contains(&h)).then_some((w, h))
                     });
                     if size.is_some() {
                         s.window = size;
@@ -154,8 +208,7 @@ impl Settings {
                 },
                 "source_width" => {
                     if let Ok(w) = value.parse::<f32>()
-                        && w.is_finite()
-                        && w >= 100.0
+                        && (100.0..=MAX_SIDE).contains(&w)
                     {
                         s.source_width = w;
                     }
@@ -170,6 +223,8 @@ impl Settings {
     /// out.
     pub fn to_text(&self) -> String {
         let mut out = format!("appearance = {}\n", self.appearance.name());
+        self.editor_font.write("editor", &mut out);
+        self.diagram_font.write("diagram", &mut out);
         if let Some((w, h)) = self.window {
             out.push_str(&format!("window = {w:.0}x{h:.0}\n"));
         }
@@ -217,16 +272,29 @@ impl Settings {
         let Some(file) = &self.file else {
             return Ok(());
         };
-        // Create an exclusive temporary file beside the destination, then atomically replace it.
-        let parent = file
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
         let written = (|| -> std::io::Result<()> {
+            // A symlink is followed, so the link stays and its target changes; a dangling one is
+            // never replaced.
+            let target = match std::fs::canonicalize(file) {
+                Ok(target) => target,
+                Err(e) if std::fs::symlink_metadata(file).is_ok_and(|m| m.is_symlink()) => {
+                    return Err(e);
+                }
+                Err(_) => file.clone(),
+            };
+            // Create an exclusive temporary file beside the destination, then atomically
+            // replace it, keeping the destination's permissions.
+            let parent = target
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             std::fs::create_dir_all(parent)?;
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            if let Ok(meta) = std::fs::metadata(&target) {
+                temp.as_file().set_permissions(meta.permissions())?;
+            }
             temp.write_all(self.to_text().as_bytes())?;
-            temp.persist(file).map_err(|e| e.error)?;
+            temp.persist(&target).map_err(|e| e.error)?;
             Ok(())
         })();
         written.map_err(|e| {
@@ -336,6 +404,14 @@ mod tests {
     fn round_trips() {
         let s = Settings {
             appearance: Appearance::Dark,
+            editor_font: FontChoice {
+                family: Some("Fira Code".to_owned()),
+                size: Some(16.0),
+            },
+            diagram_font: FontChoice {
+                family: None,
+                size: Some(12.5),
+            },
             recent: vec![PathBuf::from("/a b/c.mmd"), PathBuf::from("/d.mmd")],
             window: Some((900.0, 600.0)),
             show_source: false,
@@ -352,8 +428,9 @@ mod tests {
     #[test]
     fn skips_what_it_cannot_read() {
         let s = Settings::parse(
-            "appearance = purple\nwindow = 10x10\nwindow = axb\nsource = maybe\n\
-             source_width = NaN\nrecent =\nnonsense\nfuture = 1\n",
+            "appearance = purple\nwindow = 10x10\nwindow = axb\nwindow = 1e30x900\n\
+             source = maybe\nsource_width = NaN\nsource_width = inf\nsource_width = 1e9\nrecent =\nnonsense\nfuture = 1\n\
+             editor_font =\neditor_font_size = 0\ndiagram_font_size = NaN\n",
         );
         assert_eq!(s, Settings::default());
         let many: String = (0..20).map(|i| format!("recent = /f{i}.mmd\n")).collect();
@@ -469,6 +546,43 @@ mod tests {
         s.appearance = Appearance::Dark;
         s.save().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"appearance = light\n\xff\n");
+    }
+
+    /// A symlinked settings file stays a link: the save writes its target, keeping its mode, and
+    /// a dangling link is not replaced.
+    #[cfg(unix)]
+    #[test]
+    fn save_writes_through_a_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        std::fs::create_dir(&dotfiles).unwrap();
+        let target = dotfiles.join("sirene-settings");
+        std::fs::write(&target, "appearance = dark\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let conf = dir.path().join("conf");
+        std::fs::create_dir(&conf).unwrap();
+        let link = conf.join("settings");
+        symlink(&target, &link).unwrap();
+        let mut s = Settings::load(link.clone());
+        assert_eq!(s.appearance, Appearance::Dark);
+        s.appearance = Appearance::Light;
+        s.save().unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(Settings::load(target.clone()).appearance, Appearance::Light);
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
+        assert_eq!(std::fs::read_dir(&conf).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&dotfiles).unwrap().count(), 1);
+
+        let dangling = conf.join("dangling");
+        symlink(dir.path().join("missing"), &dangling).unwrap();
+        let s = Settings {
+            file: Some(dangling.clone()),
+            ..Settings::default()
+        };
+        assert!(s.save().is_err());
+        assert!(std::fs::symlink_metadata(&dangling).unwrap().is_symlink());
     }
 
     #[cfg(unix)]

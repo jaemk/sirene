@@ -12,8 +12,5 @@ expression: "---\nconfig:\n  treemap:\n    valueFormat: \"abc\"\n    padding: -1
 13:3: error: unclosed `"`: expected a closing `"` on the same line
 14:3: error: expected an item such as `"Section"` or `"Leaf": 10`, `classDef`, or `title`
 
-Full   4  ████████████████████████
-├─ B   4  ████████████████████████
-└─ C   0
-
-Empty  0
+Full  4  ████████████████████████
+└─ B  4  ████████████████████████

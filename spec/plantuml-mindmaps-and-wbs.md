@@ -11,7 +11,7 @@ fixtures `mindmap.puml`, `wbs.puml`, and `errors/mindmap.puml` with
 
 ## PMIND-1 Node lines
 
-Each node is a line of `*`, `+`, or `-` marks, as many as its depth (`* root`, `** child`);
+Each node is a line of `*`, `#`, `+`, or `-` marks, as many as its depth (`* root`, `** child`);
 `+` and `-` (PlantUML's right and left sides) nest alike, and `left side` and `right side`
 lines are accepted, since the layout picks the sides. A single `*` on indented lines nests by
 indentation (`* root`, then `  * child`). After the marks, `_` draws the node without a box,
@@ -23,8 +23,8 @@ as in PACT-9.
 ## PMIND-2 Mindmaps
 
 A `@startmindmap` document is a mindmap: boxed nodes are rounded, and boxless ones are drawn
-as the default shape (text over a line). A color is a warning ("node colors are not drawn in
-mindmaps"), and a direction (`top to bottom direction`) is a warning.
+as the default shape (text over a line). A color fills its node in place of its branch's color,
+which its lines keep. A direction (`top to bottom direction`) is a warning.
 
 ## PMIND-3 WBS
 

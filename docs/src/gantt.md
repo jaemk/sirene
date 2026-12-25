@@ -14,7 +14,8 @@ gantt
         another task    :24d
 ```
 
-In the editor a gantt chart is read-only on the drawing side.
+In the editor the drawing side takes adding, renaming, and deleting tasks. A new task is
+`NAME : 1d`, after the task before it.
 
 ## Tasks
 
@@ -26,6 +27,9 @@ START, END`.
 | tags | `active`, `done`, `crit`, `milestone` (a diamond), `vert` (a line across the chart) |
 | START | a date, or `after ID ID...` (the latest of their ends); left out, the end of the task before |
 | END | a date, a duration (`3d`, `1.5h`, `2w`, `30m`, `10s`, `500ms`, `1M`, `1y`), or `until ID ID...` |
+
+`click ID href "https://example.com"` makes a task a [link](syntax.md#links) in SVG output, and
+`click a1,a2 href "..."` several.
 
 ## Settings
 
@@ -66,8 +70,8 @@ gantt
 
 An unknown `after` or `until` id, tasks that wait on each other, an id used twice, an unreadable
 date or duration, a task with no start and no task before it, and an unknown `weekday`, `weekend`,
-or `tickInterval` are errors; the task or setting is skipped and the rest is drawn. `click` is a
-warning and ignored.
+or `tickInterval` are errors; the task or setting is skipped and the rest is drawn. A `click` with a
+callback (`call fn()`) or an unknown id is a warning.
 
 ## Not drawn
 

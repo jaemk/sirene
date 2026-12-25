@@ -1,7 +1,9 @@
 //! Timelines as text (TIMELI-4).
 
 use super::canvas::{Canvas, Line, glyph};
-use super::{Options, draw_box, draw_lines, width};
+use super::mathtext::{Rows, tag_rows};
+use super::{Options, draw_box, draw_lines, title_over, width};
+use crate::flowchart::Delim;
 use crate::layout::Rect;
 use crate::timeline::{Direction, Text, Timeline};
 
@@ -27,6 +29,15 @@ fn wrap(text: &Text) -> Vec<String> {
     out
 }
 
+/// `text` as the rows of its formulas, when `tags` says `<latex>` and `<math>` tags are formulas
+/// and it holds one (not wrapped: a formula is rows, not words); else wrapped as `wrap` does.
+fn wrap_tags(text: &Text, tags: bool, rows: &Rows) -> Vec<String> {
+    match tag_rows(rows, &text.join("\n"), tags) {
+        Some((rows, _)) => rows,
+        None => wrap(text),
+    }
+}
+
 /// The width of a box around `lines`: the text, a space each side, and the borders.
 fn box_w(lines: &[String]) -> i32 {
     lines.iter().map(|l| width(l)).max().unwrap_or(0) + 4
@@ -45,6 +56,9 @@ fn boxed(canvas: &mut Canvas, r: Rect, lines: &[String]) {
 
 /// Renders `timeline` as text (TIMELI-4).
 pub fn render(timeline: &Timeline, options: &Options) -> String {
+    let formulas = Rows::new(options.charset);
+    let tags = timeline.tags;
+    let wrap = |text: &Text| wrap_tags(text, tags, &formulas);
     let periods: Vec<(usize, Vec<String>, Vec<Vec<String>>)> = timeline
         .periods()
         .map(|(s, p)| (s, wrap(&p.label), p.events.iter().map(wrap).collect()))
@@ -112,10 +126,12 @@ pub fn render(timeline: &Timeline, options: &Options) -> String {
         for (i, (_, label, events)) in periods.iter().enumerate() {
             let center = col_x[i] + col_w[i] / 2;
             boxes.push((Rect::new(col_x[i], section_h, col_w[i], period_h), label));
-            // Joined in the gaps only: the period to the first event across the arrow, then
-            // each event to the next.
-            let mut y = axis + 1;
             let mut above = axis - 1;
+            if events.is_empty() {
+                vlines.push((center, above, axis));
+            }
+            // Join the period to the first event across the arrow, then each event to the next.
+            let mut y = axis + 1;
             for e in events {
                 vlines.push((center, above, y));
                 boxes.push((Rect::new(col_x[i], y, col_w[i], box_h(e)), e));
@@ -171,6 +187,9 @@ pub fn render(timeline: &Timeline, options: &Options) -> String {
             let mid = row_y[i] + row_h[i] / 2;
             let mut x = events_x;
             let mut left = period_x + period_w - 1;
+            if events.is_empty() {
+                hlines.push((left, axis, mid));
+            }
             for e in events {
                 hlines.push((left, x, mid));
                 boxes.push((Rect::new(x, mid - box_h(e) / 2, box_w(e), box_h(e)), e));
@@ -207,16 +226,9 @@ pub fn render(timeline: &Timeline, options: &Options) -> String {
     }
     canvas.arrow(arrow.0, arrow.1, arrow.2);
     let body = canvas.render(options.charset);
-    match timeline
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        Some(t) => {
-            let pad = (right + 1 - width(t)).max(0) / 2;
-            format!("{}{t}\n\n{body}", " ".repeat(pad as usize))
-        }
+    let delim = tags.then_some(Delim::Latex);
+    match title_over(&formulas, timeline.title.as_deref(), delim, right + 1) {
+        Some(title) => format!("{title}\n{body}"),
         None => body,
     }
 }
@@ -230,6 +242,21 @@ mod tests {
         let long = vec!["one two three four five six seven eight".to_owned()];
         assert_eq!(wrap(&long), ["one two three four five", "six seven eight"]);
         assert_eq!(wrap(&vec!["a".to_owned(), "b".to_owned()]), ["a", "b"]);
+    }
+
+    #[test]
+    fn periods_without_events_connect_to_the_axis() {
+        for (src, unicode, ascii) in [
+            ("timeline LR\nA\n", "└─┬─┘\n──┴", "+-+-+\n--+"),
+            ("timeline TD\nA\n", "│ A ├─┤", "| A +-+"),
+        ] {
+            let (timeline, diagnostics) = crate::timeline::parse(src).lower();
+            assert!(diagnostics.is_empty());
+            for (options, connection) in [(Options::UNICODE, unicode), (Options::ASCII, ascii)] {
+                let rendered = render(&timeline, &options);
+                assert!(rendered.contains(connection), "{rendered}");
+            }
+        }
     }
 
     #[test]

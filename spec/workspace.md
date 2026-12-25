@@ -31,10 +31,10 @@ fail CI.
 
 ## WORKSP-4
 
-`rust-toolchain.toml` pins the development toolchain to Rust `1.99.1`, with `rustfmt`, `clippy`,
+`rust-toolchain.toml` pins the development toolchain to Rust `1.100.1`, with `rustfmt`, `clippy`,
 and `llvm-tools-preview`. This is separate from the workspace's minimum supported Rust version,
-`rust-version = "1.92"`, the newest minimum any locked dependency declares (from GPUI Kit's
-tree).
+`rust-version = "1.100"`, the newest minimum any locked dependency declares (from GPUI Kit's
+tree). `sirene-core` does not use GPUI and declares its own, `1.92`.
 
 ## WORKSP-5
 
@@ -49,8 +49,8 @@ that drops below the threshold fails.
 
 ## WORKSP-7
 
-CI (GitHub Actions) runs on pushes to `main` and on pull requests, on both `ubuntu-24.04` (pinned, as
-in the release workflow) and `macos-latest`. On Linux, gpui needs the XCB, xkbcommon, Wayland, fontconfig, and Vulkan
+CI (GitHub Actions) runs on pushes to `main` and on pull requests, on both `ubuntu-24.04` and
+`macos-15` (pinned, as in the release workflow). On Linux, gpui needs the XCB, xkbcommon, Wayland, fontconfig, and Vulkan
 development packages installed first. An `audit` job runs `cargo audit` against `Cargo.lock` on
 the same triggers and weekly, with the ignores in `.cargo/audit.toml`.
 
@@ -64,8 +64,9 @@ patch's `-dev` version. To release, set the version (`[workspace.package]` and t
 a re-run of a version whose `vX.Y.Z` tag exists fails in `decide` unless `main` is at the
 tagged commit):
 
-1. `decide`: `bin/check-versions.sh` requires every dependency between publishable members to pin
-   exactly that member's version, and no stable crate to depend on a pre-release. A `-dev`
+1. `decide`: `bin/check-versions.sh` requires every publishable member to carry the root
+   version, every dependency between publishable members to pin exactly that member's version,
+   and no stable crate to depend on a pre-release. A `-dev`
    version, or one whose `vX.Y.Z` GitHub release exists, ends the run there. A release also
    needs its changelog section (`bin/changelog-section.sh`).
 2. `ci` (Linux) and `ci-macos` run `scripts/ci.sh`; `audit` runs the RustSec scan, with the
@@ -89,11 +90,13 @@ tagged commit):
 5. `publish`, in the `release` environment (approval required): `bin/publish.sh` publishes
    `sirene-core`, `sirene-gui`, then `sirene` with `--no-verify` (step 3 verified them, and a
    build here would run every build script with the token in its environment), treating an
-   already-published version as a skip and any other failure as fatal. Then one commit to
-   `main` writes `Formula/sirene.rb` (`bin/update-formula.sh`), `Casks/sirene.rb`, and, if
-   `main` is still on `X.Y.Z`, the next `-dev` version (`bin/bump-dev.sh`). Last,
+   already-published version as a skip and any other failure as fatal. Then
    `bin/npm-publish.sh` publishes `@jaemk/sirene` `X.Y.Z` with provenance, skipping a version
-   already on npm.
+   already on npm. Last, one commit to `main` writes `Formula/sirene.rb`
+   (`bin/update-formula.sh`), `Casks/sirene.rb`, and, if `main` is still on `X.Y.Z`, the next
+   `-dev` version (`bin/bump-dev.sh`); it comes after every publish because a dispatched re-run
+   finds nothing to release once `main` is on `-dev`. A failure inside `publish` is retried with
+   "Re-run failed jobs" on the same run.
 
 crates.io authentication is trusted publishing (`rust-lang/crates-io-auth-action`) only, and so
 is npm's: the `@jaemk/sirene` trusted publisher names `release.yml` and the `release`
@@ -107,7 +110,8 @@ Each release carries `sirene` for `aarch64-apple-darwin`, `x86_64-apple-darwin`,
 `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`, which are statically linked and
 built without it (`--no-default-features`, CLI-7).
 
-The repository is a Homebrew tap. `Formula/sirene.rb` installs the macOS and gnu binaries;
+The repository is a Homebrew tap. `Formula/sirene.rb` installs the macOS and gnu binaries,
+with the man page and the bash, zsh, and fish completions each tarball carries (CLI-20);
 `Casks/sirene.rb` installs `Sirene.app` (MACOSP-5). The gnu binaries are also packed as an
 `.rpm` and an AppImage for each architecture. Both packages use the same GNU executable
 and require glibc 2.39 or later (`spec/linux-packaging.md`).
@@ -115,7 +119,9 @@ and require glibc 2.39 or later (`spec/linux-packaging.md`).
 `bin/install.sh` installs the binary for the host into `SIRENE_INSTALL_DIR` (default
 `~/.local/bin`): the latest release unless `SIRENE_VERSION` is set (a leading `v` is dropped),
 and the musl build on Linux unless `SIRENE_TARGET` names another. If a release has no musl
-build and `SIRENE_TARGET` is unset, Linux falls back once to the gnu build. It refuses an unsupported OS or architecture before any request, and a tarball
+build (its `SHA256SUMS` lists none) and `SIRENE_TARGET` is unset, Linux uses the gnu build; a
+failed download of a listed build is an error. A signal ends the script through its cleanup. It
+refuses an unsupported OS or architecture before any request, and a tarball
 whose checksum is not in `SHA256SUMS` or does not match. When `gh` is present it checks the
 build provenance attestation, reporting but not failing on a mismatch.
 The verified executable is copied to an exclusively created temporary file in the install
@@ -131,8 +137,8 @@ most 64 MiB (`source::MAX_INPUT`), naming UTF-16 or the first invalid byte other
 and the editor read files and stdin through it. `diagram::lower_as` reads a source, with
 `Lang::of_path` picking DOT or PlantUML from a file extension. `Lowered::ascii`, `Lowered::svg`,
 and `Lowered::png` (feature `png`) apply the diagram's own theme settings over the given theme
-and return what `sirene ascii`, `sirene svg`, and `sirene png` write for the same file and
-options; the CLI calls them. `markdown::mermaid_blocks` finds a Markdown file's diagram blocks,
+and return what `sirene text`, `sirene svg`, and `sirene png` write for the same file and
+options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
 each lowered with `lower_as(&block.code, Some(block.lang))`. Choosing output paths and
 Markdown image links stay in the CLI.
 
@@ -147,34 +153,42 @@ date).
 UTF-8 source into its memory (`input(len)` returns where), calls `render(format, lang, theme)`
 (SVG, ASCII, or PNG with feature `png`; detected, Mermaid, DOT, or PlantUML; light or dark),
 and reads the drawing or an error message, and the diagnostics as a JSON array with 1-based
-line and column (`output_ptr`/`output_len`, `diagnostics_ptr`/`diagnostics_len`). A panic traps;
+line and column, the column in UTF-16 code units, as JavaScript counts a string, and not
+counting a leading byte order mark (`output_ptr`/`output_len`,
+`diagnostics_ptr`/`diagnostics_len`). `font(len)` and
+`set_font_size(px)` choose the font family named in a drawn SVG and its text size (empty and 0
+keep the defaults), and `highlight(lang)` writes the source's spans as a JSON array of
+`[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`). A panic traps;
 `docs/assets/sirene-wasm.js`, the loader, then starts a new instance for the next call. The
 `wasm` cargo profile builds it small, without `png`, for the docs site and releases.
 
 The loader is a plain script that sets `globalThis.SireneWasm`, and `module.exports` under
 CommonJS. `load` compiles the module from
-its bytes, a fetch `Response`, or a promise of either (a failed fetch is an error naming the URL
-and status). `render(source, {format, lang, theme})` returns `{ok, output, error,
-diagnostics}`. `renderAll(scope, {theme})` replaces each `<pre><code class="language-X">` (X
+its bytes, a fetch `Response` (or anything with its `arrayBuffer`), or a promise of either (a
+failed fetch is an error naming the URL and status). `render(source, {format, lang, theme, page,
+font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by default;
+an unknown name or a size outside 4 to 200 throws. `renderAll(scope, {theme, font, fontSize})`
+replaces each `<pre><code class="language-X">` (X
 one of `mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), `<pre class="mermaid">`, and
 `<div class="mermaid">` under `scope` with an `<img class="sirene-diagram">` of its SVG as a
 `data:` URL, theme `light` by default; a block it cannot draw stays, with the error in
 `data-sirene-error`. It returns `{drawn, failed}`.
 
 Each release attaches `sirene-wasm-X.Y.Z.tar.gz` (WORKSP-8): a `sirene-wasm-X.Y.Z/` directory
-with `sirene.wasm` (the `wasm` profile), `sirene-wasm.js`, `LICENSE-MIT`, `LICENSE-APACHE`, and
+with `sirene.wasm` (the `wasm` profile), `sirene-wasm.js`, its TypeScript types
+`sirene-wasm.d.ts` (`wasm/npm/sirene-wasm.d.ts`), `LICENSE-MIT`, `LICENSE-APACHE`, and
 `THIRD-PARTY-NOTICES`. `examples/web/index.html` is a page that draws its blocks with them.
-The `@jaemk/sirene` npm package (`wasm/npm/`, version `X.Y.Z`) holds the same five files, with
+The `@jaemk/sirene` npm package (`wasm/npm/`, version `X.Y.Z`) holds the same six files, with
 `sirene-wasm.js` as its main entry and `sirene.wasm` exported as `@jaemk/sirene/sirene.wasm`.
 
 CI's `wasm` job builds `sirene-wasm` with `png` for the target and runs `scripts/wasm-test.mjs`
 under Node: through the loader, it renders each file in `examples/` and a gantt chart as SVG,
-ASCII, and PNG, requires no error diagnostics, and checks a diagnostic's line. Any failure fails
-the job.
+ASCII, and PNG, requires no error diagnostics, checks a diagnostic's line, and checks that the
+types name every method, language, format, and theme of the loader. Any failure fails the job.
 
 The docs site (`.github/workflows/pages.yml`) serves the module as `wasm/sirene.wasm`.
 `docs/assets/custom.js` fetches it on first use: an `edit` button on each sample `samples.py`
-draws swaps the code block for an editor and redraws the drawing and `sirene ascii` text as it
+draws swaps the code block for an editor and redraws the drawing and `sirene text` output as it
 changes, showing the first diagnostics; the playground page does the same for Mermaid,
 PlantUML, or DOT, keeping the language and source in the URL fragment (`#lang:base64url`).
 
@@ -184,4 +198,24 @@ CI's `semver` job runs `cargo semver-checks` on `sirene-core` with all features,
 latest crates.io release, on pull requests and pushes to `main`. A change that breaks the API
 bumps the workspace `-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`; a major once
 past 1.0) in the same change, which the check accepts. `sirene-gui` and `sirene` are not checked:
-the editor's API serves the binary only.
+`sirene-gui` exports only `run`, which the binary calls, and its window tests are unit tests
+(`crates/sirene-gui/src/window_tests/`).
+
+`sirene-core`'s documented API is the crate root and its `ascii`, `diagnostic`, `diagram`,
+`error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
+The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `scene`'s
+per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
+tests, and outside the semver check. docs.rs builds the reference with all features
+(`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
+names the `math` and `png` features. Items of the documented modules that only sirene's other
+crates use, or whose types come from a crate before 1.0 (`flowchart::Parse::syntax`), are hidden
+the same way.
+
+Types that grow with new syntax or options are `#[non_exhaustive]`: `Kind`, `Lang`,
+`Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown::Block`,
+`theme::ThemeConfig`, `ide`'s `Completion`, `Hover`, and `Symbol`, the types of the `flowchart`
+model, `scene`'s display list and `Theme`, and the `ascii` and `scene::png` options. Those a
+caller builds have a constructor or a value to start from. `Segment`, `Direction`, `Compass`,
+`Style`, and the geometry types are closed: a renderer cannot leave out a segment it does not
+know.
+Tests: `crates/sirene-core/tests/root_api.rs`.

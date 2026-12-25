@@ -2,14 +2,17 @@
 
 use std::collections::HashMap;
 
+use super::mathtext::{self, Formulas, Title, style_of};
 use super::shapes::{self, BoxF, Outline};
 use super::style::{self, Resolved};
 use super::{
-    Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
+    Accessible, Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics,
+    TextStyle, Theme,
 };
+use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Arrow, Edge, Flowchart, Label, Measure, Node, Origin, Row, Shape, Span, Stroke as Line,
-    Subgraph,
+    Align, Arrow, Click, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
+    Stroke as Line, Subgraph, formula,
 };
 use crate::layout::{self, Config, Layout, Rect, Size, Spacing};
 
@@ -24,6 +27,7 @@ pub const CONFIG: Config = Config {
         cluster_main_pad: 12,
         port_inset: 10,
         loop_size: 20,
+        turn: SWING as i32,
         loop_inset: 8,
     },
     horizontal: Spacing {
@@ -35,9 +39,14 @@ pub const CONFIG: Config = Config {
         cluster_main_pad: 16,
         port_inset: 8,
         loop_size: 20,
+        turn: SWING as i32,
         loop_inset: 8,
     },
 };
+
+/// The room beside an end label's text: its distance from the line and the node, and a little
+/// space on its far side.
+const END_ROOM: Pt = Pt::new(16.0, 12.0);
 
 /// Space around the drawing.
 const MARGIN: f32 = 16.0;
@@ -57,10 +66,26 @@ const LEAD: f32 = 4.0;
 pub(super) struct Px<'a, M> {
     pub metrics: &'a M,
     pub theme: &'a Theme,
+    /// The formulas typeset so far in this render.
+    pub formulas: Formulas,
 }
 
-fn cells(v: f32) -> i32 {
-    v.ceil() as i32 + 1
+impl<'a, M> Px<'a, M> {
+    pub(super) fn new(metrics: &'a M, theme: &'a Theme) -> Self {
+        Px {
+            metrics,
+            theme,
+            formulas: Formulas::default(),
+        }
+    }
+}
+
+/// The most cells a size is given, leaving the layout room to add gaps and positions without
+/// overflowing `i32`; wider text runs past its box.
+pub(super) const MAX_CELLS: i32 = 1 << 24;
+
+pub(super) fn cells(v: f32) -> i32 {
+    (v.ceil() as i32).saturating_add(1).min(MAX_CELLS)
 }
 
 /// Labels wider than this wrap at spaces, as in mermaid.
@@ -68,21 +93,23 @@ const WRAP: f32 = 200.0;
 /// One-line labels of diamond-like shapes wider than this wrap to keep the shape compact.
 const SQUARE_WRAP: f32 = 120.0;
 
-fn style_of(s: &Span) -> TextStyle {
-    TextStyle {
-        bold: s.bold,
-        italic: s.italic,
-    }
-}
-
 /// Appends `text` in the style of `like` to `line`, merging it into the last span when the style
 /// matches.
 fn push_span(line: &mut Vec<Span>, text: &str, like: &Span) {
     match line.last_mut() {
-        Some(s) if s.bold == like.bold && s.italic == like.italic => s.text.push_str(text),
+        Some(s)
+            if !s.math && (s.bold, s.italic, s.color) == (like.bold, like.italic, like.color) =>
+        {
+            s.text.push_str(text);
+        }
+        // The style alone: cloning `like` would copy its text, the whole line when wrapping.
         _ => line.push(Span {
             text: text.to_owned(),
-            ..like.clone()
+            bold: like.bold,
+            italic: like.italic,
+            math: like.math,
+            raw: like.raw,
+            color: like.color,
         }),
     }
 }
@@ -92,12 +119,27 @@ impl<M: TextMetrics> Px<'_, M> {
         self.metrics.styled_width(text, self.theme.font_size, style)
     }
 
+    /// The width of a span: a formula that typesets is its own width, anything else is text.
+    fn span_width(&self, s: &Span) -> f32 {
+        mathtext::span_width(self.metrics, &self.formulas, self.theme.font_size, s)
+    }
+
     fn line_width(&self, line: &[Span]) -> f32 {
-        line.iter().map(|s| self.width(&s.text, style_of(s))).sum()
+        line.iter().map(|s| self.span_width(s)).sum()
+    }
+
+    /// The height of a line: a line height, or more for a line with a tall formula.
+    fn line_height(&self, line: &[Span]) -> f32 {
+        mathtext::line_box(&self.formulas, self.theme, line)
+            .map_or(self.theme.line_height, |(a, d)| a + d)
     }
 
     pub(super) fn text_size(&self, lines: &[Vec<Span>]) -> (f32, f32) {
         let w = lines.iter().map(|l| self.line_width(l)).fold(0.0, f32::max);
+        if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+            let h = lines.iter().map(|l| self.line_height(l)).sum();
+            return (w, h);
+        }
         (w, lines.len() as f32 * self.theme.line_height)
     }
 
@@ -113,6 +155,12 @@ impl<M: TextMetrics> Px<'_, M> {
             // Words, each a run of spans without spaces.
             let mut words: Vec<Vec<Span>> = vec![Vec::new()];
             for span in line {
+                // A formula is one unbreakable piece of the word it touches.
+                if span.math {
+                    let last = words.len() - 1;
+                    words[last].push(span.clone());
+                    continue;
+                }
                 for (k, part) in span.text.split(' ').enumerate() {
                     if k > 0 && !words.last().is_some_and(Vec::is_empty) {
                         words.push(Vec::new());
@@ -137,7 +185,11 @@ impl<M: TextMetrics> Px<'_, M> {
                     cur_w += space;
                 }
                 for s in &word {
-                    push_span(&mut cur, &s.text, s);
+                    if s.math {
+                        cur.push(s.clone());
+                    } else {
+                        push_span(&mut cur, &s.text, s);
+                    }
                 }
                 cur_w += ww;
             }
@@ -149,7 +201,11 @@ impl<M: TextMetrics> Px<'_, M> {
     /// A label's lines as drawn: wrapped at `WRAP`, and for a diamond-like `shape` at the width
     /// that makes the smallest shape.
     fn label_lines(&self, label: &Label, shape: Option<Shape>) -> Vec<Vec<Span>> {
-        let lines = label.spans();
+        self.fit_lines(label.runs(), shape)
+    }
+
+    /// `lines` as `label_lines` sets them.
+    fn fit_lines(&self, lines: Vec<Vec<Span>>, shape: Option<Shape>) -> Vec<Vec<Span>> {
         let mut best = self.wrap(&lines, WRAP);
         if let Some(shape) = shape.filter(|&s| shapes::grows_square(s))
             && let [line] = lines.as_slice()
@@ -174,13 +230,24 @@ impl<M: TextMetrics> Px<'_, M> {
 
 impl<M: TextMetrics> Measure for Px<'_, M> {
     fn node(&self, node: &Node) -> Size {
+        if let Some(record) = &node.record {
+            let (w, h) = record_fields(record, self.metrics, self.theme, &self.formulas)
+                .0
+                .size();
+            return Size::new(cells(w), cells(h));
+        }
         if !node.sections.is_empty() {
-            let c = Compartments::of(node, self.metrics, self.theme);
+            let c = Compartments::of(node, self.metrics, self.theme, &self.formulas);
             return Size::new(cells(c.width), cells(c.height));
         }
         // An unlabeled diamond, such as a state diagram's choice, is a small square one.
         if node.shape == Shape::Diamond && node.label.text.is_empty() {
             return Size::new(cells(28.0), cells(28.0));
+        }
+        // An unlabeled crossed circle, a PlantUML activity's `end`, is the size of its
+        // `FtileCircleEnd`.
+        if node.shape == Shape::CrossedCircle && node.label.text.is_empty() {
+            return Size::new(cells(20.0), cells(20.0));
         }
         let (tw, th) = if shapes::has_label(node.shape) {
             self.text_size(&self.label_lines(&node.label, Some(node.shape)))
@@ -196,13 +263,30 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         (tw > 0.0).then(|| Size::new(cells(tw + 8.0), cells(th + 4.0)))
     }
 
-    fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
-        let t = subgraph_title(subgraph);
-        if t.is_empty() {
+    fn end_label(&self, label: &Label) -> Size {
+        let (w, h) = end_label_size(
+            self.metrics,
+            &self.formulas,
+            self.theme,
+            &plantuml_runs(label),
+        );
+        if w == 0.0 {
             return Size::default();
         }
-        let tw = self.metrics.width(&t, self.theme.font_size);
-        Size::new(cells(tw + 12.0), cells(self.theme.line_height + 6.0))
+        Size::new(cells(w + END_ROOM.x), cells(h + END_ROOM.y))
+    }
+
+    fn leads(&self, edge: &Edge) -> [i32; 2] {
+        let scale = arrow_scale(line_style(edge.stroke).0);
+        [edge.start, edge.end].map(|a| a.map_or(0, |a| cells(cap_len(a, scale) + LEAD)))
+    }
+
+    fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
+        let (tw, th) = self.text_size(&subgraph.title_label().runs());
+        if tw == 0.0 {
+            return Size::default();
+        }
+        Size::new(cells(tw + 12.0), cells(th + 6.0))
     }
 
     fn note(&self, label: &Label) -> Size {
@@ -213,35 +297,128 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         )
     }
 
-    /// The label's lines are centered in the node, or in the title area of a compartment
-    /// node; each section's rows follow its padding.
     fn row(&self, node: &Node, row: usize) -> Option<i32> {
+        self.row_middles(node).get(row).copied()
+    }
+
+    fn rows(&self, node: &Node) -> Option<Vec<i32>> {
+        Some(self.row_middles(node))
+    }
+
+    fn fields(&self, node: &Node) -> Vec<(i32, i32)> {
+        let Some(record) = &node.record else {
+            return Vec::new();
+        };
+        let fields = record_fields(record, self.metrics, self.theme, &self.formulas).0;
+        let (w, h) = fields.size();
+        let area = Area {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        };
+        let middle = |a: &Area| {
+            let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+            (x.round() as i32, y.round() as i32)
+        };
+        fields.place(area).0.iter().map(middle).collect()
+    }
+}
+
+impl<M: TextMetrics> Px<'_, M> {
+    /// The middle of each line of a node, as [`Measure::row`] numbers them. The label's lines
+    /// are centered in the node, or in the title area of a compartment node; each section's
+    /// rows follow its padding.
+    fn row_middles(&self, node: &Node) -> Vec<i32> {
         let lh = self.theme.line_height;
         let title = if node.untitled() {
             0
         } else {
             node.label.spans().len()
         };
-        if row < title {
+        let mut out = Vec::new();
+        if title > 0 {
             let height = if node.sections.is_empty() {
                 (self.node(node).h - 1) as f32
             } else {
-                Compartments::title(node, self.theme)
+                Compartments::title(node, self.theme, &self.formulas)
             };
-            let mid = height / 2.0 + (row as f32 - (title as f32 - 1.0) / 2.0) * lh;
-            return Some(mid.round() as i32);
-        }
-        let mut y = Compartments::title(node, self.theme);
-        let mut k = row - title;
-        for section in &node.sections {
-            if k < section.len() {
-                return Some((y + SECTION_PAD + k as f32 * lh + lh / 2.0).round() as i32);
+            let lines = if node.sections.is_empty() {
+                node.label.runs()
+            } else {
+                Vec::new()
+            };
+            if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+                // Lines with formulas are taller: the row's middle is its line box's.
+                let heights: Vec<f32> = lines.iter().map(|l| self.line_height(l)).collect();
+                let all = heights.iter().sum::<f32>();
+                let mut above = 0.0;
+                for row in 0..title {
+                    let h = heights.get(row).copied().unwrap_or(lh);
+                    let mid = height / 2.0 - all / 2.0 + above + h / 2.0;
+                    out.push(mid.round() as i32);
+                    above += heights.get(row).copied().unwrap_or(0.0);
+                }
+            } else {
+                for row in 0..title {
+                    let mid = height / 2.0 + (row as f32 - (title as f32 - 1.0) / 2.0) * lh;
+                    out.push(mid.round() as i32);
+                }
             }
-            k -= section.len();
+        }
+        let mut y = Compartments::title(node, self.theme, &self.formulas);
+        let delim = node.label.delim;
+        if node
+            .sections
+            .iter()
+            .flatten()
+            .any(|r| r.cells.iter().any(|c| formula::has(c, delim)))
+        {
+            // Rows with formulas are taller: the row's middle is its box's.
+            let c = Compartments::of(node, self.metrics, self.theme, &self.formulas);
+            // One height per row of each section.
+            for heights in &c.rows {
+                // `total_height` of the rows above, kept as a running sum.
+                let (mut sum, mut plain) = (0.0, true);
+                for (k, &h) in heights.iter().enumerate() {
+                    let above = if plain { k as f32 * lh } else { sum };
+                    out.push((y + SECTION_PAD + above + h / 2.0).round() as i32);
+                    sum += h;
+                    plain &= h == lh;
+                }
+                y += total_height(heights, lh) + 2.0 * SECTION_PAD;
+            }
+            return out;
+        }
+        for section in &node.sections {
+            for k in 0..section.len() {
+                out.push((y + SECTION_PAD + k as f32 * lh + lh / 2.0).round() as i32);
+            }
             y += section.len() as f32 * lh + 2.0 * SECTION_PAD;
         }
-        None
+        out
     }
+}
+
+/// Space beside, and above and below, the text of a record's field.
+const FIELD_PAD: (f32, f32) = (8.0, 6.0);
+
+/// The fields of `record` with their sizes, and the lines of each text field.
+fn record_fields(
+    record: &Record,
+    metrics: &(impl TextMetrics + ?Sized),
+    theme: &Theme,
+    formulas: &Formulas,
+) -> (Fields, Vec<Vec<Vec<Span>>>) {
+    let lines: Vec<Vec<Vec<Span>>> = record.texts().iter().map(|(l, _)| l.runs()).collect();
+    let sizes: Vec<(f32, f32)> = lines
+        .iter()
+        .map(|l| {
+            let (w, h) = mathtext::block_size(metrics, formulas, theme, l);
+            (w + 2.0 * FIELD_PAD.0, h + 2.0 * FIELD_PAD.1)
+        })
+        .collect();
+    (Fields::new(record, &sizes, 0.0), lines)
 }
 
 /// The size of a note's folded corner.
@@ -253,8 +430,32 @@ const SECTION_PAD: f32 = 6.0;
 
 fn row_style(r: &Row) -> TextStyle {
     TextStyle {
-        bold: false,
+        bold: r.bold,
         italic: r.italic,
+    }
+}
+
+/// The runs of a compartment cell with a formula or PlantUML markup, text in the row's style;
+/// `None` for a cell that is text.
+fn cell_runs(node: &Node, row: &Row, cell: &str) -> Option<Vec<Span>> {
+    let delim = node.label.delim;
+    if !delim.styled(cell) {
+        return None;
+    }
+    let mut line = delim.runs(cell);
+    for s in line.iter_mut().filter(|s| !s.math) {
+        s.bold |= row.bold;
+        s.italic |= row.italic;
+    }
+    Some(line)
+}
+
+/// The sum of `heights`, which are `lh` each for a section of text, as `len * lh` is.
+fn total_height(heights: &[f32], lh: f32) -> f32 {
+    if heights.iter().all(|&h| h == lh) {
+        heights.len() as f32 * lh
+    } else {
+        heights.iter().sum()
     }
 }
 
@@ -266,62 +467,112 @@ struct Compartments {
     title: f32,
     /// Column widths of each section.
     columns: Vec<Vec<f32>>,
+    /// Height of each row of each section: a line height, or more for a row with a tall formula.
+    rows: Vec<Vec<f32>>,
 }
 
 impl Compartments {
-    fn of(node: &Node, metrics: &(impl TextMetrics + ?Sized), theme: &Theme) -> Self {
+    fn of(
+        node: &Node,
+        metrics: &(impl TextMetrics + ?Sized),
+        theme: &Theme,
+        formulas: &Formulas,
+    ) -> Self {
         let size = theme.font_size;
-        let title_w = node
-            .label
-            .spans()
+        let lh = theme.line_height;
+        let title_w = plantuml_runs(&node.label)
             .iter()
             .map(|l| {
                 l.iter()
-                    .map(|s| metrics.styled_width(&s.text, size, style_of(s)))
+                    .map(|s| mathtext::span_width(metrics, formulas, size, s))
                     .sum::<f32>()
             })
             .fold(0.0, f32::max);
-        let title = Self::title(node, theme);
+        let title = Self::title(node, theme, formulas);
         let mut width = title_w;
         let mut height = title;
         let mut columns = Vec::new();
+        let mut rows = Vec::new();
         for section in &node.sections {
             let mut cols: Vec<f32> = Vec::new();
+            let mut heights = Vec::new();
             for row in section {
+                let mut h = lh;
                 for (k, cell) in row.cells.iter().enumerate() {
-                    let w = metrics.styled_width(cell, size, row_style(row));
+                    let w = match cell_runs(node, row, cell) {
+                        Some(line) => {
+                            h = h.max(
+                                mathtext::line_box(formulas, theme, &line)
+                                    .map_or(lh, |(a, d)| a + d),
+                            );
+                            line.iter()
+                                .map(|s| mathtext::span_width(metrics, formulas, size, s))
+                                .sum()
+                        }
+                        None => metrics.styled_width(cell, size, row_style(row)),
+                    };
                     match cols.get_mut(k) {
                         Some(c) => *c = c.max(w),
                         None => cols.push(w),
                     }
                 }
+                heights.push(h);
             }
             let used = cols.iter().filter(|&&w| w > 0.0).count();
             let w = cols.iter().sum::<f32>() + COLUMN_GAP * used.saturating_sub(1) as f32;
             width = width.max(w);
-            height += section.len() as f32 * theme.line_height + 2.0 * SECTION_PAD;
+            height += total_height(&heights, lh) + 2.0 * SECTION_PAD;
             columns.push(cols);
+            rows.push(heights);
         }
         Compartments {
             width: width + 2.0 * shapes::PAD_X,
             height,
             title,
             columns,
+            rows,
         }
     }
 
     /// Height of `node`'s title area, without measuring its rows.
-    fn title(node: &Node, theme: &Theme) -> f32 {
+    fn title(node: &Node, theme: &Theme, formulas: &Formulas) -> f32 {
         if node.untitled() {
-            0.0
-        } else {
-            node.label.spans().len() as f32 * theme.line_height + 2.0 * shapes::PAD_Y
+            return 0.0;
         }
+        let lines = plantuml_runs(&node.label);
+        let text = if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+            lines
+                .iter()
+                .map(|l| {
+                    mathtext::line_box(formulas, theme, l).map_or(theme.line_height, |(a, d)| a + d)
+                })
+                .sum()
+        } else {
+            lines.len() as f32 * theme.line_height
+        };
+        text + 2.0 * shapes::PAD_Y
     }
 }
 
-fn subgraph_title(s: &Subgraph) -> String {
-    s.title.lines().join(" ").trim().to_owned()
+/// The size of the lines of a label beside an edge's end.
+fn end_label_size(
+    metrics: &(impl TextMetrics + ?Sized),
+    formulas: &Formulas,
+    theme: &Theme,
+    lines: &[Vec<Span>],
+) -> (f32, f32) {
+    let (w, h) = mathtext::block_size(metrics, formulas, theme, lines);
+    if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+        (w, h)
+    } else {
+        (w, lines.len() as f32 * theme.line_height)
+    }
+}
+
+/// The lines of a label of a compartment node's title or an end of an edge: its runs, whose
+/// formulas are in the label's delimiters (LEMB-1, LEMB-2).
+fn plantuml_runs(label: &Label) -> Vec<Vec<Span>> {
+    label.runs()
 }
 
 /// Draws `chart`, measuring text with `metrics` (DISPLA-1).
@@ -330,27 +581,60 @@ pub fn flowchart(
     metrics: &impl TextMetrics,
     theme: &Theme,
 ) -> crate::Result<Scene> {
-    let px = Px { metrics, theme };
+    let fonts = style::fonts(chart);
+    let chart = fonts.as_ref().unwrap_or(chart);
+    // The formulas typeset to size the layout are the ones drawn.
+    let px = Px::new(metrics, theme);
+    let formulas = px.formulas.clone();
     let Some(c) = chart.collapsed() else {
         let layout = layout::layout(&chart.layout_graph(&px)?, &CONFIG)?;
-        return Ok(draw(chart, &layout, metrics, theme)?.0);
+        return Ok(draw_with(chart, &layout, metrics, theme, formulas)?.0);
     };
     chart.validate_edge_endpoints()?;
     // Collapsed subgraphs (FLOWMO-15): draw the folded chart, owned by the original's elements.
     let layout = layout::layout(&c.chart.layout_graph(&px)?, &CONFIG)?;
-    let mut scene = draw(&c.chart, &layout, metrics, theme)?.0;
+    let mut scene = draw_with(&c.chart, &layout, metrics, theme, formulas)?.0;
+    let original = |owner: Owner| match owner {
+        Owner::Node(i) => match c.nodes[i] {
+            Origin::Node(n) => Owner::Node(n),
+            Origin::Subgraph(s) => Owner::Cluster(s),
+        },
+        Owner::Edge(i) => Owner::Edge(c.edges[i]),
+        Owner::Cluster(i) => Owner::Cluster(c.subgraphs[i]),
+        Owner::Diagram => Owner::Diagram,
+    };
     for e in &mut scene.elements {
-        e.owner = match e.owner {
-            Owner::Node(i) => match c.nodes[i] {
-                Origin::Node(n) => Owner::Node(n),
-                Origin::Subgraph(s) => Owner::Cluster(s),
-            },
-            Owner::Edge(i) => Owner::Edge(c.edges[i]),
-            Owner::Cluster(i) => Owner::Cluster(c.subgraphs[i]),
-            Owner::Diagram => Owner::Diagram,
-        };
+        e.owner = original(e.owner);
+    }
+    for l in &mut scene.links {
+        l.owner = original(l.owner);
     }
     Ok(scene)
+}
+
+/// The box `b` with corners of `radius`, as far as it has room; 0 is square.
+fn corners(b: BoxF, radius: f32) -> Vec<Segment> {
+    if radius > 0.0 {
+        shapes::rounded(b, radius.min(b.h / 2.0).min(b.w / 2.0))
+    } else {
+        rect(b)
+    }
+}
+
+/// The links of `chart`'s nodes (DISPLA-14).
+fn links(chart: &Flowchart) -> Vec<Link> {
+    let mut out = Vec::new();
+    for (i, n) in chart.nodes.iter().enumerate() {
+        if let Some(Click::Link { url, target }) = &n.click {
+            out.push(Link {
+                owner: Owner::Node(i),
+                url: url.clone(),
+                target: target.clone(),
+                tooltip: n.tooltip.as_deref().map(crate::flowchart::text::tooltip),
+            });
+        }
+    }
+    out
 }
 
 /// Draws `chart` where `layout` placed it: node `i` at `layout.nodes[i]`, and so on, as
@@ -362,23 +646,33 @@ pub(super) fn draw(
     metrics: &impl TextMetrics,
     theme: &Theme,
 ) -> crate::Result<(Scene, Pt)> {
-    let px = Px { metrics, theme };
-    let defs = style::Defs::new(&chart.classes);
-    let title = chart
-        .title
-        .as_deref()
-        .map(|t| crate::flowchart::clean(t).trim().to_owned())
-        .filter(|t| !t.is_empty());
-    let title_h = if title.is_some() {
-        theme.line_height + 12.0
-    } else {
-        0.0
+    draw_with(chart, layout, metrics, theme, Formulas::default())
+}
+
+/// [`draw`] with the formulas already typeset in `formulas` (the layout's measuring).
+pub(super) fn draw_with(
+    chart: &Flowchart,
+    layout: &Layout,
+    metrics: &impl TextMetrics,
+    theme: &Theme,
+    formulas: Formulas,
+) -> crate::Result<(Scene, Pt)> {
+    let px = Px {
+        metrics,
+        theme,
+        formulas: formulas.clone(),
     };
+    let defs = style::Defs::new(&chart.classes);
+    let title = Title::new(
+        chart.title.as_deref(),
+        chart.title_formulas(),
+        metrics,
+        &formulas,
+        theme,
+    );
+    let (title_w, title_h) = title.as_ref().map_or((0.0, 0.0), |t| (t.w, t.h + 12.0));
     let content_w = (layout.size.w - 1).max(0) as f32;
     let content_h = (layout.size.h - 1).max(0) as f32;
-    let title_w = title
-        .as_deref()
-        .map_or(0.0, |t| metrics.width(t, theme.font_size * 1.2));
     let width = content_w.max(title_w) + 2.0 * MARGIN;
     let height = content_h + title_h + 2.0 * MARGIN;
     let off = Pt::new((width - content_w) / 2.0, MARGIN + title_h);
@@ -389,23 +683,17 @@ pub(super) fn draw(
         h: (r.h - 1) as f32,
     };
 
+    // The title comes first.
+    let elements = title.map_or_else(Vec::new, |t| {
+        t.draw(metrics, &formulas, (width / 2.0, MARGIN))
+    });
+    let title_elements = elements.len();
     let mut p = Painter {
         theme,
         metrics,
-        elements: Vec::new(),
+        elements,
+        formulas,
     };
-    // The title is the first element, if any.
-    let titled = title.is_some();
-    if let Some(t) = title {
-        p.text(
-            Owner::Diagram,
-            t,
-            Pt::new(width / 2.0, MARGIN + theme.line_height / 2.0),
-            theme.font_size * 1.2,
-            theme.text,
-            TextStyle::default(),
-        );
-    }
 
     // Outer clusters first, so nested ones paint over them.
     let mut order: Vec<usize> = (0..chart.subgraphs.len()).collect();
@@ -433,7 +721,8 @@ pub(super) fn draw(
             };
             p.path(
                 Owner::Cluster(i),
-                rect(b),
+                r.radius
+                    .map_or_else(|| rect(b), |radius| corners(b, radius)),
                 fill,
                 Some(stroke(&r, theme.cluster_stroke, 1.0, dash)),
             );
@@ -442,7 +731,7 @@ pub(super) fn draw(
             let t = at(t);
             p.lines(
                 Owner::Cluster(i),
-                &[vec![Span::plain(subgraph_title(s))]],
+                &s.title_label().runs(),
                 t.center(),
                 text_color(&r, theme),
             );
@@ -528,8 +817,16 @@ pub(super) fn draw(
         let mut classes = vec!["default"];
         classes.extend(n.classes.iter().map(String::as_str));
         let s = style::resolve(&[], &classes, &n.styles, &defs);
-        let lines = px.label_lines(&n.label, Some(n.shape));
+        // A compartment node's title is measured unwrapped (`Compartments::title`).
+        let lines = if n.sections.is_empty() {
+            px.label_lines(&n.label, Some(n.shape))
+        } else {
+            px.fit_lines(plantuml_runs(&n.label), Some(n.shape))
+        };
         let mut o = o;
+        if let (Some(radius), Shape::Rect | Shape::Rounded) = (s.radius, n.shape) {
+            o.body = corners(at(r), radius);
+        }
         if chart.agentflow && n.shape == Shape::Collapsed {
             // An agentflow collapsed flow is drawn like an open one: unfilled, rx 10, thin
             // (MAGF-2).
@@ -567,11 +864,17 @@ pub(super) fn draw(
                 dash: Some((3.0, 3.0)),
             }),
         );
+        let s = style::resolve(&[], &[], &note.styles, &defs);
+        let ink = match (s.color, s.fill) {
+            (Some(c), _) => c,
+            (None, Some(fill)) => text_on(fill, theme),
+            (None, None) => theme.text,
+        };
         let (right, bottom) = (b.right(), b.bottom());
         let line = Stroke {
-            width: 1.0,
-            color: theme.cluster_stroke,
-            dash: None,
+            width: s.stroke_width.unwrap_or(1.0),
+            color: s.stroke.unwrap_or(theme.cluster_stroke),
+            dash: s.dash.flatten(),
         };
         p.path(
             owner,
@@ -582,7 +885,7 @@ pub(super) fn draw(
                 (right, bottom),
                 (b.x, bottom),
             ]),
-            Some(theme.cluster_fill),
+            Some(s.fill.unwrap_or(theme.cluster_fill)),
             Some(line),
         );
         p.path(
@@ -596,12 +899,13 @@ pub(super) fn draw(
             Some(line),
         );
         let text = BoxF { w: b.w - FOLD, ..b };
-        p.lines(
-            owner,
-            &px.label_lines(&note.label, None),
-            text.center(),
-            theme.text,
-        );
+        let lines = px.label_lines(&note.label, None);
+        if note.label.delim == crate::flowchart::Delim::Latex {
+            // PlantUML aligns a note's lines at their left.
+            p.lines_left(owner, &lines, text.center(), ink);
+        } else {
+            p.lines(owner, &lines, text.center(), ink);
+        }
     }
 
     for (i, (e, route)) in chart.edges.iter().zip(&layout.edges).enumerate() {
@@ -622,15 +926,14 @@ pub(super) fn draw(
     let (left, top, right, bottom) = reach.beyond(width, height);
     if left > 0.0 || top > 0.0 {
         for e in &mut elements {
-            translate(&mut e.primitive, Pt::new(left, top));
+            e.primitive.translate(Pt::new(left, top));
         }
     }
     // The title stays centered on the grown scene.
-    if titled && left != right {
-        translate(
-            &mut elements[0].primitive,
-            Pt::new((right - left) / 2.0, 0.0),
-        );
+    if left != right {
+        for e in &mut elements[..title_elements] {
+            e.primitive.translate(Pt::new((right - left) / 2.0, 0.0));
+        }
     }
     let (width, height) = (width + left + right, height + top + bottom);
     let off = Pt::new(off.x + left, off.y + top);
@@ -645,6 +948,8 @@ pub(super) fn draw(
             height,
             background: theme.background,
             elements,
+            links: links(chart),
+            accessible: Accessible::default(),
         },
         off,
     ))
@@ -687,31 +992,6 @@ impl Reach {
     }
 }
 
-/// Moves a primitive by `d`.
-fn translate(primitive: &mut Primitive, d: Pt) {
-    let shift = |p: &mut Pt| {
-        p.x += d.x;
-        p.y += d.y;
-    };
-    match primitive {
-        Primitive::Path { segments, .. } => {
-            for s in segments {
-                match s {
-                    Segment::Move(p) | Segment::Line(p) => shift(p),
-                    Segment::Arc { to, .. } => shift(to),
-                    Segment::Cubic { c1, c2, to } => {
-                        shift(c1);
-                        shift(c2);
-                        shift(to);
-                    }
-                    Segment::Close => {}
-                }
-            }
-        }
-        Primitive::Text { center, .. } => shift(center),
-    }
-}
-
 fn rect(b: BoxF) -> Vec<Segment> {
     shapes::polygon(&[
         (b.x, b.y),
@@ -727,9 +1007,11 @@ fn text_color(r: &Resolved, theme: &Theme) -> Color {
     if let Some(c) = r.color {
         return c;
     }
-    let Some(fill) = r.fill else {
-        return theme.text;
-    };
+    r.fill.map_or(theme.text, |fill| text_on(fill, theme))
+}
+
+/// The theme's text color, or else one that reads on `fill`.
+pub(super) fn text_on(fill: Color, theme: &Theme) -> Color {
     let fill = fill.over(theme.background);
     if contrast(theme.text, fill) >= 3.0 {
         return theme.text;
@@ -743,7 +1025,7 @@ fn text_color(r: &Resolved, theme: &Theme) -> Color {
 }
 
 /// The WCAG contrast ratio of two opaque colors, from 1 to 21.
-fn contrast(a: Color, b: Color) -> f32 {
+pub(super) fn contrast(a: Color, b: Color) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
@@ -773,6 +1055,19 @@ pub(super) struct Painter<'a> {
     pub theme: &'a Theme,
     pub metrics: &'a dyn TextMetrics,
     pub elements: Vec<Element>,
+    /// The formulas typeset so far in this render.
+    pub formulas: Formulas,
+}
+
+impl<'a> Painter<'a> {
+    pub(super) fn new(theme: &'a Theme, metrics: &'a dyn TextMetrics) -> Self {
+        Painter {
+            theme,
+            metrics,
+            elements: Vec::new(),
+            formulas: Formulas::default(),
+        }
+    }
 }
 
 impl Painter<'_> {
@@ -790,6 +1085,7 @@ impl Painter<'_> {
         self.push(
             owner,
             Primitive::Path {
+                clip: None,
                 segments,
                 fill,
                 stroke,
@@ -820,6 +1116,9 @@ impl Painter<'_> {
 
     /// Lines of styled spans centered as a block on `center`, one text run per span.
     pub(super) fn lines(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
+        if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+            return self.math_lines(owner, lines, center, color);
+        }
         let (lh, size) = (self.theme.line_height, self.theme.font_size);
         let width = |text: &str, style| self.metrics.styled_width(text, size, style);
         let top = center.y - lh * (lines.len() as f32 - 1.0) / 2.0;
@@ -835,13 +1134,40 @@ impl Painter<'_> {
                     let lead = &span.text[..span.text.len() - span.text.trim_start().len()];
                     let left = x + width(lead, style);
                     let mid = left + width(trimmed, style) / 2.0;
-                    runs.push((trimmed.to_owned(), Pt::new(mid, y), style));
+                    let color = span.color.unwrap_or(color);
+                    runs.push((trimmed.to_owned(), Pt::new(mid, y), style, color));
                 }
                 x += width(&span.text, style);
             }
         }
-        for (text, at, style) in runs {
+        for (text, at, style, color) in runs {
             self.text(owner, text, at, size, color, style);
+        }
+    }
+
+    /// [`lines`](Self::lines) with their left edges on one line.
+    fn lines_left(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
+        let (m, f) = (self.metrics, &self.formulas);
+        let out = mathtext::draw_lines_left(m, f, self.theme, lines, center, color);
+        for primitive in out {
+            self.push(owner, primitive);
+        }
+    }
+
+    /// `lines` with formulas: each line is a row of text and formula runs on one baseline, as
+    /// tall as `mathtext::line_box` says, and the block is centered on `center`. A line with no
+    /// formula that typesets is a line height tall with its text on the line's center.
+    fn math_lines(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
+        let out = mathtext::draw_lines(
+            self.metrics,
+            &self.formulas,
+            self.theme,
+            lines,
+            center,
+            color,
+        );
+        for primitive in out {
+            self.push(owner, primitive);
         }
     }
 
@@ -889,6 +1215,13 @@ impl Painter<'_> {
         for l in o.lines {
             self.path(owner, l, None, Some(line));
         }
+        let dashed = Stroke {
+            dash: Some((3.0, 3.0)),
+            ..line
+        };
+        for l in o.dashed {
+            self.path(owner, l, None, Some(dashed));
+        }
         for d in o.dots {
             self.path(owner, d, ink, None);
         }
@@ -900,11 +1233,65 @@ impl Painter<'_> {
         {
             self.path(owner, slash, None, Some(line));
         }
-        if !node.sections.is_empty() {
+        if let Some(record) = &node.record {
+            self.record(owner, record, s, b);
+        } else if !node.sections.is_empty() {
             self.compartments(owner, node, lines, s, b);
         } else if shapes::has_label(node.shape) {
             let center = shapes::text_box(node.shape, b).center();
-            self.lines(owner, lines, center, text_color(s, theme));
+            let color = text_color(s, theme);
+            if node.label.listed()
+                || (node.shape == Shape::Note && node.label.delim == crate::flowchart::Delim::Latex)
+            {
+                self.lines_left(owner, lines, center, color);
+            } else {
+                self.lines(owner, lines, center, color);
+            }
+        }
+    }
+
+    /// The fields of a DOT record and the rules between them (DOT-3).
+    fn record(&mut self, owner: Owner, record: &Record, s: &Resolved, b: BoxF) {
+        let theme = self.theme;
+        let (fields, texts) = record_fields(record, self.metrics, theme, &self.formulas);
+        let color = text_color(s, theme);
+        let rule = stroke(s, theme.node_stroke, 1.0, None);
+        let (areas, rules) = fields.place(Area {
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+        });
+        for r in rules {
+            let (Rule::Across(r) | Rule::Down(r)) = r;
+            let line = vec![
+                Segment::Move(Pt::new(r.x, r.y)),
+                Segment::Line(Pt::new(r.x + r.w, r.y + r.h)),
+            ];
+            self.path(owner, line, None, Some(rule));
+        }
+        for ((a, lines), (_, align)) in areas.iter().zip(&texts).zip(record.texts()) {
+            let size = |lines: &[Vec<Span>]| {
+                mathtext::block_size(self.metrics, &self.formulas, theme, lines)
+            };
+            let mut y = a.y + (a.h - size(lines).1) / 2.0;
+            let placed: Vec<(Pt, &[Vec<Span>])> = lines
+                .chunks(1)
+                .enumerate()
+                .map(|(k, line)| {
+                    let (w, h) = size(line);
+                    let x = match align.get(k).copied().unwrap_or_default() {
+                        Align::Center => a.x + a.w / 2.0,
+                        Align::Left => a.x + FIELD_PAD.0 + w / 2.0,
+                        Align::Right => a.x + a.w - FIELD_PAD.0 - w / 2.0,
+                    };
+                    y += h;
+                    (Pt::new(x, y - h / 2.0), line)
+                })
+                .collect();
+            for (center, line) in placed {
+                self.lines(owner, line, center, color);
+            }
         }
     }
 
@@ -918,14 +1305,20 @@ impl Painter<'_> {
         b: BoxF,
     ) {
         let theme = self.theme;
-        let c = Compartments::of(node, self.metrics, theme);
+        let c = Compartments::of(node, self.metrics, theme, &self.formulas);
         let color = text_color(s, theme);
         let rule = stroke(s, theme.node_stroke, 1.0, None);
         let center = Pt::new(b.x + b.w / 2.0, b.y + c.title / 2.0);
         self.lines(owner, title, center, color);
-        let (lh, size) = (theme.line_height, theme.font_size);
+        let size = theme.font_size;
         let mut y = b.y + c.title;
-        for (i, (section, cols)) in node.sections.iter().zip(&c.columns).enumerate() {
+        for (i, ((section, cols), heights)) in node
+            .sections
+            .iter()
+            .zip(&c.columns)
+            .zip(&c.rows)
+            .enumerate()
+        {
             // An untitled node's first section starts at its top border.
             if i > 0 || !node.untitled() {
                 self.path(
@@ -939,21 +1332,34 @@ impl Painter<'_> {
                 );
             }
             y += SECTION_PAD;
-            for row in section {
+            for (row, &row_h) in section.iter().zip(heights) {
                 let style = row_style(row);
-                let mid = y + lh / 2.0;
+                let mid = y + row_h / 2.0;
                 let mut x = b.x + shapes::PAD_X;
                 for (k, cell) in row.cells.iter().enumerate() {
-                    let w = self.metrics.styled_width(cell, size, style);
+                    let runs = cell_runs(node, row, cell);
+                    let w = match &runs {
+                        Some(line) => line
+                            .iter()
+                            .map(|s| mathtext::span_width(self.metrics, &self.formulas, size, s))
+                            .sum(),
+                        None => self.metrics.styled_width(cell, size, style),
+                    };
                     if !cell.is_empty() {
-                        self.text(
-                            owner,
-                            cell.clone(),
-                            Pt::new(x + w / 2.0, mid),
-                            size,
-                            color,
-                            style,
-                        );
+                        match runs {
+                            // A formula cell: its runs on one baseline, centered on the row.
+                            Some(line) => {
+                                self.math_lines(owner, &[line], Pt::new(x + w / 2.0, mid), color)
+                            }
+                            None => self.text(
+                                owner,
+                                cell.clone(),
+                                Pt::new(x + w / 2.0, mid),
+                                size,
+                                color,
+                                style,
+                            ),
+                        }
                         if row.underline {
                             let under = mid + size * 0.55;
                             self.path(
@@ -976,7 +1382,7 @@ impl Painter<'_> {
                         x += col + COLUMN_GAP;
                     }
                 }
-                y += lh;
+                y += row_h;
             }
             y += SECTION_PAD;
         }
@@ -992,15 +1398,16 @@ impl Painter<'_> {
         reach: &mut Reach,
     ) {
         points.dedup();
-        straighten(&mut points);
+        // An end on a field or a compass point stays on it.
+        let outlines: [&[Pt]; 2] = [0, 1].map(|end| {
+            let fixed = e.rows[end].is_some() || e.ports[end].is_some();
+            if fixed { &[] } else { [from, to][end] }
+        });
+        straighten(&mut points, outlines);
         if points.len() < 2 {
             return;
         }
-        let (width, dash) = match e.stroke {
-            Line::Thick => (3.5, None),
-            Line::Dotted => (2.0, Some((3.0, 3.0))),
-            _ => (1.5, None),
-        };
+        let (width, dash) = line_style(e.stroke);
         let line = stroke(s, self.theme.edge, width, dash);
         let n = points.len();
         points[0] = clip(points[1], points[0], from);
@@ -1043,34 +1450,21 @@ impl Painter<'_> {
         for (label, tip, toward) in ends {
             if let Some(l) = label {
                 let d = unit(tip, toward);
-                // Back from the end, past any marker, and off to one side of the line.
-                let at = Pt::new(
-                    tip.x + d.x * 22.0 - d.y * 12.0,
-                    tip.y + d.y * 22.0 + d.x * 12.0,
-                );
-                let spans = l.spans();
-                let w = spans
-                    .iter()
-                    .map(|line| {
-                        line.iter()
-                            .map(|s| {
-                                self.metrics.styled_width(
-                                    &s.text,
-                                    self.theme.font_size,
-                                    style_of(s),
-                                )
-                            })
-                            .sum::<f32>()
-                    })
-                    .fold(0.0, f32::max);
-                // Clear of the line on the side it leans to.
-                let shift = if d.y.abs() > d.x.abs() {
-                    Pt::new(-d.y.signum() * w / 2.0, 0.0)
+                let spans = plantuml_runs(l);
+                let (w, h) = end_label_size(self.metrics, &self.formulas, self.theme, &spans);
+                // Back from the end and off to one side of the line, past any marker, in the
+                // room `Measure::end_label` asks for.
+                let center = if d.y.abs() > d.x.abs() {
+                    Pt::new(
+                        tip.x + d.x * 22.0 - d.y.signum() * (12.0 + w / 2.0),
+                        tip.y + d.y.signum() * (10.0 + h / 2.0),
+                    )
                 } else {
-                    Pt::new(0.0, d.x.signum() * self.theme.line_height / 2.0)
+                    Pt::new(
+                        tip.x + d.x.signum() * (8.0 + w / 2.0),
+                        tip.y + d.y * 22.0 + d.x.signum() * (6.0 + h / 2.0),
+                    )
                 };
-                let center = Pt::new(at.x + shift.x, at.y + shift.y);
-                let h = spans.len() as f32 * self.theme.line_height;
                 reach.add(center, w / 2.0 + Reach::PAD, h / 2.0 + Reach::PAD);
                 self.lines(owner, &spans, center, self.theme.text);
             }
@@ -1126,17 +1520,30 @@ enum Mark {
     Hollow,
 }
 
-/// Removes a jog shorter than `NUDGE` between parallel runs at either end of a route, by moving
-/// the end run onto the line of the run before it, so near-aligned nodes connect straight.
-fn straighten(points: &mut Vec<Pt>) {
-    let jog = |p: &[Pt], a: usize, b: usize, c: usize, d: usize| {
+/// Removes a short jog between parallel runs at either end of a route, by moving the end run onto
+/// the line of the run before it, so near-aligned nodes connect straight. `from` and `to` are the
+/// outlines of the shapes at the ends: the wider one is across the run, the longer the jog may be.
+/// An empty outline allows the least.
+fn straighten(points: &mut Vec<Pt>, [from, to]: [&[Pt]; 2]) {
+    let jog = |p: &[Pt], [a, b, c, d]: [usize; 4], outline: &[Pt]| {
         let shift = Pt::new(p[b].x - p[c].x, p[b].y - p[c].y);
         let parallel = unit(p[a], p[b]) == unit(p[c], p[d]);
-        (parallel && shift.x.hypot(shift.y) < NUDGE).then_some(shift)
+        let across = |of: fn(&Pt) -> f32| {
+            let (lo, hi) = (outline.iter().map(of))
+                .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            (hi - lo).max(0.0)
+        };
+        let size = if shift.x.abs() > shift.y.abs() {
+            across(|p| p.x)
+        } else {
+            across(|p| p.y)
+        };
+        let limit = (size * NUDGE_SHARE).clamp(NUDGE, MAX_NUDGE);
+        (parallel && shift.x.hypot(shift.y) < limit).then_some(shift)
     };
     let n = points.len();
     if n >= 4
-        && let Some(s) = jog(points, n - 4, n - 3, n - 2, n - 1)
+        && let Some(s) = jog(points, [n - 4, n - 3, n - 2, n - 1], to)
     {
         for p in &mut points[n - 2..] {
             *p = Pt::new(p.x + s.x, p.y + s.y);
@@ -1145,7 +1552,7 @@ fn straighten(points: &mut Vec<Pt>) {
     }
     let n = points.len();
     if n >= 4
-        && let Some(s) = jog(points, 3, 2, 1, 0)
+        && let Some(s) = jog(points, [3, 2, 1, 0], from)
     {
         for p in &mut points[..2] {
             *p = Pt::new(p.x + s.x, p.y + s.y);
@@ -1203,6 +1610,15 @@ fn make_room(points: &mut Vec<Pt>, at_end: bool, need: f32) {
     }
 }
 
+/// The width and dashes of an edge without a style of its own.
+fn line_style(line: Line) -> (f32, Option<(f32, f32)>) {
+    match line {
+        Line::Thick => (3.5, None),
+        Line::Dotted => (2.0, Some((3.0, 3.0))),
+        _ => (1.5, None),
+    }
+}
+
 /// How much an edge's arrowheads grow with its width.
 fn arrow_scale(width: f32) -> f32 {
     1.0 + (width - 1.5).max(0.0) / 4.0
@@ -1227,8 +1643,11 @@ const DIAMOND: f32 = 16.0;
 /// How far back from the end a crow's-foot marker reaches.
 const CROW: f32 = 22.0;
 
-/// The longest jog `straighten` removes.
+/// The longest jog `straighten` removes: this share of the shape's size across the run, from
+/// `NUDGE` to `MAX_NUDGE`.
+const NUDGE_SHARE: f32 = 0.1;
 const NUDGE: f32 = 2.0;
+const MAX_NUDGE: f32 = 10.0;
 
 /// Moves the end `end` of the segment from `prev` along its direction onto `boundary`.
 fn clip(prev: Pt, end: Pt, boundary: &[Pt]) -> Pt {
@@ -1410,4 +1829,61 @@ pub(super) fn rounded_polyline(points: &[Pt], radius: f32) -> Vec<Segment> {
     }
     out.push(Segment::Line(points[n - 1]));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    #[test]
+    fn long_labels_wrap_quickly() {
+        let theme = Theme::default();
+        let px = Px::new(&Approx, &theme);
+        let words: Vec<String> = (0..100_000).map(|i| format!("word{i}")).collect();
+        let start = cpu_time::ThreadTime::now();
+        let lines = px.wrap(&[vec![Span::plain(words.join(" "))]], WRAP);
+        assert!(lines.len() > 1_000, "{}", lines.len());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    /// Every row of a table, plain or with a formula, has a middle, top to bottom, and `row`
+    /// agrees with `rows`.
+    #[test]
+    fn row_middles_cover_every_row() {
+        let theme = Theme::default();
+        let px = Px::new(&Approx, &theme);
+        for src in [
+            "@startjson\n{\"a\": 1, \"b\": \"x\", \"c\": {\"d\": 1}}\n@endjson\n",
+            "@startjson\n{\"a\": 1, \"b\": \"<latex>\\\\frac{x}{y}</latex>\", \"c\": 2}\n@endjson\n",
+            "classDiagram\n  class A[\"two\\nlines\"] {\n    +x\n    +y()\n  }\n",
+        ] {
+            let lowered = crate::diagram::lower(src);
+            let crate::diagram::Diagram::Graph(chart) = &lowered.diagram else {
+                panic!("not a graph: {src}");
+            };
+            let node = chart
+                .nodes
+                .iter()
+                .find(|n| !n.sections.is_empty())
+                .expect("a table");
+            let all = px.rows(node).expect("rows");
+            let title = if node.untitled() {
+                0
+            } else {
+                node.label.spans().len()
+            };
+            let rows: usize = node.sections.iter().map(Vec::len).sum();
+            assert_eq!(all.len(), title + rows, "{src}");
+            assert!(all.windows(2).all(|w| w[0] < w[1]), "{all:?} {src}");
+            for (k, &mid) in all.iter().enumerate() {
+                assert_eq!(px.row(node, k), Some(mid));
+            }
+            assert_eq!(px.row(node, all.len()), None);
+        }
+    }
 }

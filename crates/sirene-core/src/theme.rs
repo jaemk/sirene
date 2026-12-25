@@ -29,6 +29,7 @@ pub const NAMES: &[&str] = &[
 ];
 
 /// The theme settings a diagram's source gives.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThemeConfig {
     /// The theme name and its byte range in the source.
@@ -38,6 +39,10 @@ pub struct ThemeConfig {
     /// The byte ranges of `init` directives that could not be read, malformed or nested too
     /// deep (LANGS-8); their settings are ignored.
     pub unread: Vec<Range<usize>>,
+    /// The byte ranges of frontmatter `config:` and `themeVariables:` values that could not be
+    /// read: a flow mapping that does not close or parse, or a value that is not a mapping. Their
+    /// settings are ignored.
+    pub unread_frontmatter: Vec<Range<usize>>,
 }
 
 impl ThemeConfig {
@@ -67,8 +72,8 @@ impl ThemeConfig {
         out
     }
 
-    /// Warnings for settings Mermaid ignores: an unknown theme name, and `init` directives that
-    /// could not be read.
+    /// Warnings for settings Mermaid ignores: an unknown theme name, and `init` directives and
+    /// frontmatter values that could not be read.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         let text_range = |r: &Range<usize>| {
             TextRange::new(TextSize::new(r.start as u32), TextSize::new(r.end as u32))
@@ -83,6 +88,12 @@ impl ThemeConfig {
                 )
             })
             .collect();
+        out.extend(self.unread_frontmatter.iter().map(|r| {
+            Diagnostic::warning(
+                text_range(r),
+                "this frontmatter value could not be read; its theme settings are ignored",
+            )
+        }));
         if let Some((name, range)) = &self.name
             && !NAMES.contains(&name.as_str())
         {
@@ -639,7 +650,8 @@ fn to_hsl(c: Color) -> (f32, f32, f32) {
     (h * 60.0, s * 100.0, l * 100.0)
 }
 
-fn from_hsl(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
+/// The bytes of a color from a hue in degrees and a saturation and lightness in percent.
+pub(crate) fn from_hsl(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
     let (h, s, l) = (h / 360.0, s / 100.0, l / 100.0);
     let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     if s == 0.0 {
@@ -671,32 +683,62 @@ fn from_hsl(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
 }
 
 /// The `config:` settings of a frontmatter token that the parser accepted.
-fn frontmatter(src: &str, mut at: usize, out: &mut ThemeConfig) {
-    let mut lines = src.split_inclusive('\n');
-    if let Some(opener) = lines.next() {
-        at += opener.len();
+fn frontmatter(src: &str, at: usize, out: &mut ThemeConfig) {
+    let opener = src.split_inclusive('\n').next().map_or(0, str::len);
+    let outer = crate::lines::frontmatter_marker(&src[..opener]).unwrap_or_default();
+    // The body's lines (start in `src`, text without the line break), up to the closing marker.
+    let mut lines = Vec::new();
+    let mut body_end = opener;
+    for line in src.get(opener..).unwrap_or_default().split_inclusive('\n') {
+        let text = line.trim_end_matches(['\n', '\r']);
+        if crate::lines::frontmatter_marker(text) == Some(outer) {
+            break;
+        }
+        // Without the indentation the delimiters have.
+        let cut = text.strip_prefix(outer).unwrap_or(text.trim_start());
+        lines.push((body_end + text.len() - cut.len(), cut));
+        body_end += line.len();
     }
+    let body = src.get(..body_end).unwrap_or(src);
     let indent = |line: &str| line.len() - line.trim_start().len();
     let mut in_config = false;
     let mut config_child = None;
     let mut in_vars = false;
     let mut vars_child = None;
-    for line in lines {
-        let start = at;
-        at += line.len();
-        let text = line.trim_end_matches(['\n', '\r']);
-        if crate::lines::is_frontmatter_marker(text) {
-            break;
-        }
-        if text.trim().is_empty() || text.trim_start().starts_with('#') {
+    // The end of a flow mapping already read: its later lines are inside it.
+    let mut skip_to = 0;
+    for (rel, text) in lines {
+        let start = at + rel;
+        if rel < skip_to || text.trim().is_empty() || text.trim_start().starts_with('#') {
             continue;
         }
         let ind = indent(text);
         if ind == 0 {
-            in_config = text.trim_end() == "config:";
             config_child = None;
             in_vars = false;
             vars_child = None;
+            in_config = false;
+            // `config:x` is not the key: YAML needs a space after the colon.
+            let Some(value) = text
+                .strip_prefix("config:")
+                .filter(|v| v.is_empty() || v.starts_with([' ', '\t']))
+            else {
+                continue;
+            };
+            let value_at = rel + "config:".len();
+            match inline_value(value_at, value) {
+                Inline::Empty => in_config = true,
+                Inline::Map(open) => {
+                    skip_to = flow_map(body, open, at, out, |path| match path {
+                        [Key(k)] if k == "theme" => Some(true),
+                        [Key(section), Key(_)] if section == "themeVariables" => Some(false),
+                        _ => None,
+                    });
+                }
+                Inline::Other(range) => out
+                    .unread_frontmatter
+                    .push(at + range.start..at + range.end),
+            }
             continue;
         }
         if !in_config {
@@ -710,7 +752,10 @@ fn frontmatter(src: &str, mut at: usize, out: &mut ThemeConfig) {
         let Some((key, value)) = text[ind..].split_once(':') else {
             continue;
         };
+        let value_at = rel + ind + key.len() + 1;
         let value_start = start + ind + key.len() + 1;
+        let raw_value = value;
+        let value = strip_yaml_comment(value);
         let key = unquote(key);
         if ind != config_child {
             if in_vars
@@ -729,10 +774,127 @@ fn frontmatter(src: &str, mut at: usize, out: &mut ThemeConfig) {
                 let name = unquote(raw);
                 out.name = Some((name, offset..offset + raw.len()));
             }
-            "themeVariables" if value.trim().is_empty() => in_vars = true,
+            "themeVariables" => match inline_value(value_at, raw_value) {
+                Inline::Empty => in_vars = true,
+                Inline::Map(open) => {
+                    skip_to = flow_map(body, open, at, out, |path| match path {
+                        [Key(_)] => Some(false),
+                        _ => None,
+                    });
+                }
+                Inline::Other(range) => out
+                    .unread_frontmatter
+                    .push(at + range.start..at + range.end),
+            },
             _ => {}
         }
     }
+}
+
+/// The value after a frontmatter key that holds a mapping.
+enum Inline {
+    /// None: a block mapping may follow on the next lines.
+    Empty,
+    /// A flow mapping opened by the `{` at this offset.
+    Map(usize),
+    /// Some other value, at this range; it is not read.
+    Other(Range<usize>),
+}
+
+/// Classifies `value`, which starts at `value_at` in the frontmatter.
+fn inline_value(value_at: usize, value: &str) -> Inline {
+    let lead = value.len() - value.trim_start().len();
+    if value[lead..].starts_with('{') {
+        return Inline::Map(value_at + lead);
+    }
+    let kept = strip_yaml_comment(value).trim_end();
+    if kept.trim().is_empty() {
+        return Inline::Empty;
+    }
+    Inline::Other(value_at + lead..value_at + kept.len())
+}
+
+/// Reads the YAML flow mapping whose `{` is at `open` in `body` (a frontmatter token that starts
+/// at `at` in the source), with the lenient JSON of directives, and commits its settings only
+/// when it all reads. `setting` maps a scalar's keys to `Some(true)` for the theme name,
+/// `Some(false)` for a variable named by the last key, or `None`. Returns where the mapping
+/// ends in `body`; one that does not close or read is a warning (LANGS-6).
+fn flow_map(
+    body: &str,
+    open: usize,
+    at: usize,
+    out: &mut ThemeConfig,
+    setting: impl Fn(&[crate::directive::Part<'_>]) -> Option<bool>,
+) -> usize {
+    let Some((close, inner)) = flow_end(body, open) else {
+        let line_end = body[open..].find('\n').map_or(body.len(), |n| open + n);
+        let end = open + body[open..line_end].trim_end().len();
+        out.unread_frontmatter.push(at + open..at + end);
+        return line_end;
+    };
+    let wrapped = format!("%%{{{inner}}}%%");
+    let mut next = ThemeConfig::default();
+    // `read` gives ranges in `wrapped`, where `inner` starts at 3; in `body` it starts at
+    // `open + 1`.
+    let place = |r: Range<usize>| {
+        (at + open + 1 + r.start).saturating_sub(3)..(at + open + 1 + r.end).saturating_sub(3)
+    };
+    let parsed = crate::directive::read(&wrapped, |path, value, range| match setting(path) {
+        Some(true) => next.name = Some((value.to_owned(), place(range))),
+        Some(false) => {
+            if let Some(Key(key)) = path.last() {
+                next.variables.push((key.to_string(), value.to_owned()));
+            }
+        }
+        None => {}
+    });
+    if parsed.is_some() {
+        if next.name.is_some() {
+            out.name = next.name;
+        }
+        out.variables.extend(next.variables);
+    } else {
+        out.unread_frontmatter.push(at + open..at + close);
+    }
+    close
+}
+
+/// The end (after its `}`) of the flow mapping whose `{` is at `open`, and its body with YAML
+/// comments blanked out (the same length, so offsets hold). Quoted scalars may hold brackets.
+fn flow_end(body: &str, open: usize) -> Option<(usize, String)> {
+    let b = body.as_bytes();
+    let mut inner = Vec::new();
+    let mut depth = 0usize;
+    let mut i = open;
+    while let Some(&c) = b.get(i) {
+        let from = i;
+        match c {
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+                if depth == 0 {
+                    // The bytes between the outer braces.
+                    let inner = inner.get(1..)?.to_vec();
+                    return Some((i, String::from_utf8(inner).ok()?));
+                }
+            }
+            // An unclosed quote does not read either.
+            b'"' | b'\'' => i += crate::lines::quoted_len(&body[i..])?,
+            b'#' if i == 0 || b.get(i - 1).is_some_and(u8::is_ascii_whitespace) => {
+                let n = b[i..].iter().take_while(|x| **x != b'\n').count();
+                inner.extend(std::iter::repeat_n(b' ', n));
+                i += n;
+                continue;
+            }
+            _ => i += 1,
+        }
+        inner.extend_from_slice(b.get(from..i)?);
+    }
+    None
 }
 
 /// An accepted directive token. Only a complete init directive commits settings.
@@ -762,6 +924,52 @@ fn directive(token: &SyntaxToken, out: &mut ThemeConfig) {
         out.variables.extend(next.variables);
     } else if crate::directive::starts_init(directive) {
         out.unread.push(span);
+    }
+}
+
+/// A YAML value without the comment after it: from a `#` that follows whitespace (or starts
+/// the value), outside a quoted scalar. A quote opens a scalar only at the value's start, as
+/// js-yaml reads it.
+pub(crate) fn strip_yaml_comment(value: &str) -> &str {
+    let lead = value.len() - value.trim_start().len();
+    let rest = &value[lead..];
+    // The bytes of a quoted scalar at the start, closing quote included.
+    let quoted = match rest.as_bytes().first() {
+        Some(b'"') => {
+            let mut escaped = false;
+            rest.char_indices()
+                .skip(1)
+                .find(|&(_, c)| {
+                    let close = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    close
+                })
+                .map_or(0, |(i, _)| i + 1)
+        }
+        // `''` is a quote inside the scalar: the pair is skipped.
+        Some(b'\'') => {
+            let b = rest.as_bytes();
+            let mut i = 1;
+            loop {
+                match b.get(i) {
+                    Some(b'\'') if b.get(i + 1) == Some(&b'\'') => i += 2,
+                    Some(b'\'') => break i + 1,
+                    Some(_) => i += 1,
+                    None => break 0,
+                }
+            }
+        }
+        _ => 0,
+    };
+    let from = lead + quoted;
+    let b = value.as_bytes();
+    let hash = value[from..].char_indices().find(|&(i, c)| {
+        let at = from + i;
+        c == '#' && (at == 0 || b.get(at - 1).is_some_and(|p| p.is_ascii_whitespace()))
+    });
+    match hash {
+        Some((i, _)) => &value[..from + i],
+        None => value,
     }
 }
 
@@ -817,6 +1025,37 @@ mod tests {
     }
 
     #[test]
+    fn frontmatter_comments_are_not_values() {
+        let src = "---\nconfig: # c\n  theme: forest # greens\n  themeVariables: # v\n    \
+                   primaryColor: \"#ff0000\" # red\n    lineColor: '#0f0' # green\n    \
+                   fontSize: 16px#x\n---\nflowchart\nA\n";
+        let c = ThemeConfig::read(src);
+        let (name, range) = c.name.clone().unwrap_or_default();
+        assert_eq!(name, "forest");
+        assert_eq!(&src[range], "forest");
+        assert_eq!(
+            c.variables,
+            [
+                ("primaryColor".into(), "#ff0000".into()),
+                ("lineColor".into(), "#0f0".into()),
+                ("fontSize".into(), "16px#x".into())
+            ]
+        );
+        for (value, want) in [
+            (" a # b", " a "),
+            (" \"a # b\" # c", " \"a # b\" "),
+            (" \"a\\\" # b\" # c", " \"a\\\" # b\" "),
+            (" 'it''s # x' # c", " 'it''s # x' "),
+            (" Bob's # c", " Bob's "),
+            (" #c", " "),
+            ("# c", ""),
+            (" 'open # c", " 'open "),
+        ] {
+            assert_eq!(strip_yaml_comment(value), want, "{value}");
+        }
+    }
+
+    #[test]
     fn frontmatter_theme_range_with_trailing_space() {
         for newline in ["\n", "\r\n", "\r"] {
             let src = ["\u{feff}---", "config:", "  theme: é   ", "---", "pie"].join(newline);
@@ -828,6 +1067,105 @@ mod tests {
             let range = usize::from(range.start())..usize::from(range.end());
             assert_eq!(src.get(range), Some("é"));
         }
+    }
+
+    #[test]
+    fn reads_frontmatter_flow_mappings() {
+        let src = "---\nconfig: {theme: dark, themeVariables: {primaryColor: '#ff0000'}}\n---\n\
+                   flowchart TD\n  A --> B\n";
+        let c = ThemeConfig::read(src);
+        let (name, range) = c.name.clone().unwrap_or_default();
+        assert_eq!(name, "dark");
+        assert_eq!(&src[range], "dark");
+        assert_eq!(c.variables, [("primaryColor".into(), "#ff0000".into())]);
+        assert!(c.unread_frontmatter.is_empty());
+        assert!(c.diagnostics().is_empty());
+        // Across lines, with comments and other sections, and `themeVariables` under a block
+        // `config:`.
+        let src = "---\nconfig: { # c\n  \"theme\": 'forest', flowchart: {curve: basis},\n  \
+                   themeVariables: {lineColor: red}, # d\n}\ntitle: T\n---\nflowchart\n";
+        let c = ThemeConfig::read(src);
+        assert_eq!(c.name.unwrap_or_default().0, "forest");
+        assert_eq!(c.variables, [("lineColor".into(), "red".into())]);
+        let src = "---\nconfig:\n  theme: base\n  themeVariables: {primaryColor: \"#0f0\",\n    \
+                   fontSize: 18px}\n  flowchart:\n    curve: basis\n---\nflowchart\n";
+        let c = ThemeConfig::read(src);
+        assert_eq!(c.name.unwrap_or_default().0, "base");
+        assert_eq!(
+            c.variables,
+            [
+                ("primaryColor".into(), "#0f0".into()),
+                ("fontSize".into(), "18px".into())
+            ]
+        );
+        // `config:x` is no key.
+        assert_eq!(
+            ThemeConfig::read("---\nconfig:x\n---\npie\n"),
+            ThemeConfig::default()
+        );
+    }
+
+    #[test]
+    fn unread_frontmatter_values_warn() {
+        for (src, unread) in [
+            // Unclosed, malformed, an unclosed quote, and not a mapping.
+            ("---\nconfig: {theme: dark  \n---\npie\n", "{theme: dark"),
+            (
+                "---\nconfig: {theme: dark, x}\n---\npie\n",
+                "{theme: dark, x}",
+            ),
+            ("---\nconfig: {theme: 'dark}\n---\npie\n", "{theme: 'dark}"),
+            ("---\nconfig: dark # c\n---\npie\n", "dark"),
+            (
+                "---\nconfig:\n  themeVariables: {a: b c}\n---\npie\n",
+                "{a: b c}",
+            ),
+            ("---\nconfig:\n  themeVariables: red\n---\npie\n", "red"),
+        ] {
+            let c = ThemeConfig::read(src);
+            assert_eq!(c.name, None, "{src:?}");
+            assert!(c.variables.is_empty(), "{src:?}");
+            let ranges: Vec<_> = c
+                .unread_frontmatter
+                .iter()
+                .map(|r| src.get(r.clone()))
+                .collect();
+            assert_eq!(ranges, [Some(unread)], "{src:?}");
+            assert_eq!(c.diagnostics().len(), 1, "{src:?}");
+        }
+        // Deep nesting reads in linear time and warns once (LANGS-8).
+        let deep = format!(
+            "---\nconfig: {}1{}\n---\npie\n",
+            "{a: ".repeat(20_000),
+            "}".repeat(20_000)
+        );
+        let start = cpu_time::ThreadTime::now();
+        assert_eq!(ThemeConfig::read(&deep).unread_frontmatter.len(), 1);
+        let quotes = format!("---\nconfig: {{a: '{}}}\n---\npie\n", "\\'".repeat(50_000));
+        assert_eq!(ThemeConfig::read(&quotes).unread_frontmatter.len(), 1);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// Frontmatter indented as a whole, as in a template literal, reads like any other.
+    #[test]
+    fn indented_frontmatter() {
+        let src = "  ---\n  title: T\n  config:\n    theme: dark\n    themeVariables:\n      lineColor: red\n    pie:\n      textPosition: 0.5\n  ---\n  pie\n  \"a\": 1\n";
+        let l = crate::diagram::lower(src);
+        assert_eq!(l.diagnostics, []);
+        let (name, range) = l.theme.name.clone().unwrap_or_default();
+        assert_eq!((name.as_str(), &src[range]), ("dark", "dark"));
+        assert_eq!(l.theme.variables, [("lineColor".into(), "red".into())]);
+        let crate::diagram::Diagram::Pie(pie) = l.diagram else {
+            panic!("expected a pie");
+        };
+        assert_eq!(pie.title.as_deref(), Some("T"));
+        // A deeper `---` is content; the closing one is indented as the opening one is.
+        let src = "---\ntitle: |\n  a\n  ---\n---\npie\n";
+        assert_eq!(crate::lines::frontmatter_len(src), Some((26, true)));
+        assert_eq!(
+            crate::lines::frontmatter_len(" ---\n---\n"),
+            Some((4, false))
+        );
     }
 
     #[test]

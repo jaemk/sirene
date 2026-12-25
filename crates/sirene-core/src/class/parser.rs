@@ -12,7 +12,7 @@ pub(crate) fn parse(src: &str) -> (GreenNode, Vec<Diagnostic>) {
     let mut p = Parser(Base::new(src));
     p.start(ROOT);
     p.header(HEADERS, "classDiagram", id_len);
-    Base::block(&mut p, 0, "namespace", STATEMENT, Parser::statement);
+    Base::document(&mut p, STATEMENT, Parser::statement);
     p.finish();
     p.0.finish_tree()
 }
@@ -213,7 +213,7 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `note "text"` or `note for A "text"`.
+    /// `note "text"` or `note for A "text"`, whose text may run over several lines.
     fn note(&mut self) {
         self.start(NOTE_STMT);
         self.token(NOTE_KW, 4);
@@ -230,7 +230,8 @@ impl Parser<'_> {
             self.token(IDENT, n);
             self.ws();
         }
-        match self.string_len() {
+        let closed = |s: &str| crate::lines::is_stmt_end(s.trim_start_matches([' ', '\t']));
+        match self.long_string_len(closed) {
             Some(n) => {
                 self.token(STRING, n);
                 self.end();
@@ -251,17 +252,49 @@ impl Parser<'_> {
             return;
         }
         self.token(IDENT, n);
+        if !self.label() {
+            self.finish();
+            return;
+        }
         self.ws();
         if self.rest().starts_with('{') {
+            let open = self.pos;
             self.token(L_BRACE, 1);
-            Base::block(self, depth + 1, "namespace", STATEMENT, Parser::statement);
+            Base::block(
+                self,
+                open,
+                depth + 1,
+                "namespace",
+                STATEMENT,
+                Parser::statement,
+            );
         } else {
             self.fail("expected `{`");
         }
         self.finish();
     }
 
-    /// `class A`, with `~T~`, `["Label"]`, `:::name`, and a `{ ... }` body.
+    /// An optional `["Label"]`, which may run over several lines. Returns false after an error.
+    fn label(&mut self) -> bool {
+        let r = self.rest();
+        let ws = crate::lines::ws_len(r);
+        if !r[ws..].starts_with("[\"") {
+            return true;
+        }
+        self.ws();
+        self.token(SHAPE_OPEN, 1);
+        if let Some(n) = self.long_string_len(|after| after.starts_with(']')) {
+            self.token(STRING, n);
+        }
+        if !self.rest().starts_with(']') {
+            self.fail("expected `\"]`");
+            return false;
+        }
+        self.token(SHAPE_CLOSE, 1);
+        true
+    }
+
+    /// `class A`, with `~T~`, `["Label"]`, `:::name`, `<<annotation>>`, and a `{ ... }` body.
     fn class(&mut self) {
         self.start(CLASS_DECL);
         self.token(CLASS_KW, 5);
@@ -271,37 +304,38 @@ impl Parser<'_> {
             self.finish();
             return;
         }
-        if self.rest().starts_with("[\"") {
-            self.token(SHAPE_OPEN, 1);
-            if let Some(n) = self.string_len() {
-                self.token(STRING, n);
-            }
-            if self.rest().starts_with(']') {
-                self.token(SHAPE_CLOSE, 1);
-            } else {
-                self.fail("expected `\"]`");
-                self.finish();
-                return;
-            }
+        if !self.label() {
+            self.finish();
+            return;
         }
         self.ws();
+        if self.rest().starts_with(":::") {
+            self.token(TRIPLE_COLON, 3);
+            let n = id_len(self.rest());
+            self.token(IDENT, n);
+            self.ws();
+        }
+        if self.rest().starts_with("<<") {
+            self.stereotype();
+            self.ws();
+        }
         if self.rest().starts_with('{') {
-            self.token(L_BRACE, 1);
             self.body();
         } else {
-            self.end();
+            self.end_or("expected `{` or a new line");
         }
         self.finish();
     }
 
     /// Member lines and annotations up to the `}` that closes a class body.
     fn body(&mut self) {
+        let open = self.pos;
+        self.token(L_BRACE, 1);
         loop {
             self.trivia();
             let r = self.rest();
             if r.is_empty() {
-                let at = self.pos;
-                self.error(at, at, "unclosed class body: expected `}`");
+                self.unclosed(open..open + 1, "unclosed class body: expected `}`");
                 return;
             }
             if r.starts_with('}') {
@@ -388,7 +422,7 @@ impl Parser<'_> {
             self.finish();
         } else {
             self.builder.start_node_at(checkpoint, CLASS_DECL.into());
-            self.end();
+            self.end_or("expected a relation such as `<|--`, `:` and a member, or a new line");
             self.finish();
         }
     }
@@ -433,6 +467,27 @@ mod tests {
         ] {
             assert_eq!(relation_len(s), n, "{s}");
         }
+    }
+
+    #[test]
+    fn strings_over_lines() {
+        let parse = |src: &str| {
+            let (green, d) = parse(src);
+            let root = crate::syntax::SyntaxNode::new_root(green);
+            assert_eq!(root.to_string(), src);
+            d.into_iter().map(|d| d.message).collect::<Vec<_>>()
+        };
+        assert!(parse("classDiagram\nnote \"a\nb\"\nnote for A \"c\n\nd\"\n").is_empty());
+        assert!(parse("classDiagram\nclass A[\"a\nb\"]\nnamespace N[\"x\ny\"] {\n}\n").is_empty());
+        // An open quote does not take the string on the next line.
+        assert_eq!(
+            parse("classDiagram\nnote \"a\nnote \"b\"\nclass B\n"),
+            ["expected a quoted note"]
+        );
+        let many = format!("classDiagram\n{}", "note \"a\n".repeat(50_001));
+        let start = cpu_time::ThreadTime::now();
+        assert_eq!(parse(&many).len(), 50_001);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]

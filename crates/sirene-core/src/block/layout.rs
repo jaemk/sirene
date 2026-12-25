@@ -35,6 +35,18 @@ pub struct Placed {
     pub groups: Vec<Rect>,
 }
 
+/// The widest and tallest laid-out diagram drawn, in the caller's units. Every cell of a group is
+/// as wide as its widest, so nested groups grow as the product of their cell counts and can pass
+/// `i32` (2^24 also keeps the f64 positions exact).
+pub const MAX_SIZE: f64 = 16_777_216.0;
+
+impl Placed {
+    /// Whether the whole is wider or taller than `MAX_SIZE`, or not a number.
+    pub fn too_large(&self) -> bool {
+        !(self.width <= MAX_SIZE && self.height <= MAX_SIZE)
+    }
+}
+
 /// What `layout` needs to know about sizes.
 pub struct Sizes<'a> {
     /// A node's own size.
@@ -345,5 +357,23 @@ mod tests {
         }
         // The lone block grows to the group's size beside it.
         assert_eq!(p.nodes[0].unwrap().w, g.w);
+        assert!(!p.too_large());
+    }
+
+    /// Nested groups with many blocks beside each grow as the product of their cell counts.
+    #[test]
+    fn wide_nesting_is_too_large() {
+        let mut src = String::from("block-beta\n");
+        for g in 0..6 {
+            src.push_str(&format!("block:g{g}\n"));
+            for k in 0..40 {
+                src.push_str(&format!("c{g}_{k} "));
+            }
+            src.push('\n');
+        }
+        src.push_str(&"end\n".repeat(6));
+        let (_, p) = placed(&src, 6.0);
+        assert!(p.width > f64::from(i32::MAX), "{}", p.width);
+        assert!(p.too_large());
     }
 }

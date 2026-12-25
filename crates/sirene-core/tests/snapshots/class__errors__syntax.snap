@@ -9,7 +9,7 @@ expression: "classDiagram\n    A -- > B\n    A <|--\n    class\n    note for A u
 6:14: error: expected a quoted list of class ids
 7:16: error: expected `{`
 8:5: error: unexpected `}`
-11:1: error: unclosed class body: expected `}`
+9:16: error: unclosed class body: expected `}`
 
 ┌──────┐
 │ Open │   ┌─ N ─┐

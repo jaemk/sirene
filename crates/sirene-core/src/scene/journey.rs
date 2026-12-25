@@ -1,8 +1,11 @@
 //! User journey to scene (MJOUR-3): tasks in a row under their sections, each with a face for
 //! its score.
 
+use std::collections::HashMap;
+
 use super::Theme;
 use super::git::{branch_color, ink};
+use super::packet::wrap_words;
 use super::paint::{Painter, Px};
 use super::shapes::{self, BoxF};
 use super::{Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle};
@@ -24,6 +27,8 @@ const STEP: f32 = 30.0;
 const FACE: f32 = 15.0;
 /// Radius of an actor's dot.
 const DOT: f32 = 7.0;
+/// How far the first and last actor dots' centers sit in from a task box's sides.
+const DOT_INSET: f32 = 10.0;
 /// Length of the arrowhead.
 const HEAD: f32 = 10.0;
 
@@ -42,11 +47,13 @@ fn stroke(color: Color, width: f32, dash: Option<(f32, f32)>) -> Option<Stroke> 
 
 /// Draws `journey` (MJOUR-3).
 pub fn journey(journey: &Journey, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
-    let px = Px { metrics, theme };
+    let px = Px::new(metrics, theme);
     let lh = theme.line_height;
-    let wrap = |text: &str| px.wrap(&Label::plain(text).spans(), TASK_W - 2.0 * PAD);
+    let wrap = |text: &str| wrap_words(&px, &Label::plain(text).spans(), TASK_W - 2.0 * PAD);
     let block_h = |lines: &[Vec<Span>]| (lines.len() as f32 * lh + 2.0 * PAD).max(MIN_H);
     let actors = journey.actors();
+    let actor_index: HashMap<&str, usize> =
+        (actors.iter().enumerate()).map(|(k, &a)| (a, k)).collect();
     let title = journey
         .title
         .as_deref()
@@ -108,11 +115,7 @@ pub fn journey(journey: &Journey, metrics: &impl TextMetrics, theme: &Theme) -> 
     };
 
     let owner = Owner::Diagram;
-    let mut p = Painter {
-        theme,
-        metrics,
-        elements: Vec::new(),
-    };
+    let mut p = Painter::new(theme, metrics);
     let text = |p: &mut Painter, s: &str, at: Pt, color: Color, size: f32| {
         p.elements.push(Element {
             owner,
@@ -207,12 +210,18 @@ pub fn journey(journey: &Journey, metrics: &impl TextMetrics, theme: &Theme) -> 
             stroke(color, 1.0, None),
         );
         p.lines(owner, lines, bx.center(), ink(fill));
-        // The task's actors as dots along its top.
+        // The task's actors as dots along its top, closer together when there are too many to
+        // fit the box.
+        let room = TASK_W - 2.0 * DOT_INSET;
+        let step = match t.actors.len() {
+            0 | 1 => 0.0,
+            n => (DOT + 3.0).min(room / (n - 1) as f32),
+        };
         for (k, a) in t.actors.iter().enumerate() {
-            let Some(n) = actors.iter().position(|b| b == a) else {
+            let Some(&n) = actor_index.get(a.as_str()) else {
                 continue;
             };
-            let c = Pt::new(x + 10.0 + k as f32 * (DOT + 3.0), task_y);
+            let c = Pt::new(x + DOT_INSET + k as f32 * step, task_y);
             p.path(
                 owner,
                 shapes::ellipse(c, DOT / 2.0 + 1.0, DOT / 2.0 + 1.0),
@@ -249,12 +258,7 @@ pub fn journey(journey: &Journey, metrics: &impl TextMetrics, theme: &Theme) -> 
             None,
         );
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 /// A face at `c`: smiling above a score of 3, frowning below it, and level at 3.
@@ -302,4 +306,89 @@ fn face(p: &mut Painter, c: Pt, score: f64) {
         vec![Segment::Move(Pt::new(l, y)), Segment::Line(Pt::new(r, y))]
     };
     p.path(owner, mouth, None, stroke(FACE_INK, 1.5, None));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    fn draw(src: &str) -> Scene {
+        let (j, d) = crate::journey::parse(src).lower();
+        assert!(d.is_empty(), "{d:?}");
+        journey(&j, &Approx, &Theme::LIGHT)
+    }
+
+    /// The left and right edges of task 0's box.
+    fn task_box(s: &Scene) -> (f32, f32) {
+        let pts = (s.elements.iter())
+            .find_map(|e| match (&e.owner, &e.primitive) {
+                (Owner::Node(0), Primitive::Path { segments, .. }) => {
+                    Some(shapes::flatten(segments))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let min = pts.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+        let max = pts.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+        (min, max)
+    }
+
+    #[test]
+    fn long_task_name_stays_in_its_box() {
+        let word = "Supercalifragilisticexpialidocious_task_identifier";
+        let s = draw(&format!("journey\n  section S\n    {word}: 3: me\n"));
+        let (left, right) = task_box(&s);
+        let mut pieces = 0;
+        for e in &s.elements {
+            if let (
+                Owner::Node(0),
+                Primitive::Text {
+                    text, center, size, ..
+                },
+            ) = (e.owner, &e.primitive)
+            {
+                pieces += 1;
+                let w = Approx.width(text, *size);
+                assert!(
+                    center.x - w / 2.0 >= left && center.x + w / 2.0 <= right,
+                    "{text}"
+                );
+            }
+        }
+        assert!(pieces > 1);
+    }
+
+    #[test]
+    fn many_actor_dots_stay_on_the_box() {
+        let actors: Vec<String> = (0..24).map(|i| format!("a{i}")).collect();
+        let s = draw(&format!(
+            "journey\n  section S\n    T: 3: {}\n",
+            actors.join(", ")
+        ));
+        let (left, right) = task_box(&s);
+        let dots: Vec<Pt> = (s.elements.iter())
+            .filter_map(|e| match (&e.owner, &e.primitive) {
+                (
+                    Owner::Node(0),
+                    Primitive::Path {
+                        segments,
+                        fill: Some(_),
+                        stroke: Some(st),
+                        ..
+                    },
+                ) if st.color == Theme::LIGHT.background => {
+                    let pts = shapes::flatten(segments);
+                    let n = pts.len() as f32;
+                    Some(Pt::new(
+                        pts.iter().map(|p| p.x).sum::<f32>() / n,
+                        pts.iter().map(|p| p.y).sum::<f32>() / n,
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dots.len(), 24);
+        assert!(dots.iter().all(|d| d.x > left && d.x < right), "{dots:?}");
+    }
 }

@@ -142,11 +142,13 @@ pub fn set_edge_label(src: &str, edge: usize, label: &str) -> Option<TextEdit> {
                 .children_with_tokens()
                 .find(|el| matches!(el.kind(), STROKE | STROKE_OPEN))?;
             let start = usize::from(first.text_range().start());
+            let end = usize::from(syntax.text_range().end());
             let mut text = stroke_text(e);
             if !label.is_empty() {
                 text = format!("{text}|{}|", label_source(&label, false));
             }
-            (start..usize::from(syntax.text_range().end()), text)
+            let text = spaced(src.get(..start)?, &text, src.get(end..)?);
+            (start..end, text)
         }
     };
     doc.finish(vec![edit])
@@ -252,7 +254,9 @@ pub fn set_edge_line(src: &str, edge: usize, line: Line) -> Option<TextEdit> {
     if let Some(label) = edge_label_text(&syntax) {
         text = format!("{text}|{label}|");
     }
-    doc.finish(vec![(start..usize::from(syntax.text_range().end()), text)])
+    let end = usize::from(syntax.text_range().end());
+    let text = spaced(src.get(..start)?, &text, src.get(end..)?);
+    doc.finish(vec![(start..end, text)])
 }
 
 /// Reverses edge `edge`: `A --> B` becomes `B --> A`. An edge alone in its statement swaps its
@@ -276,7 +280,9 @@ pub fn reverse_edge(src: &str, edge: usize) -> Option<TextEdit> {
     {
         let between = &src[usize::from(a.text_range().end())..usize::from(b.text_range().start())];
         let range = usize::from(a.text_range().start())..usize::from(b.text_range().end());
-        return doc.finish(vec![(range, format!("{}{between}{}", b.text(), a.text()))]);
+        let (a, b) = (a.text().to_string(), b.text().to_string());
+        let between = spaced(&b, between, &a);
+        return doc.finish(vec![(range, format!("{b}{between}{a}"))]);
     }
     if e.id.is_some() {
         return None;
@@ -619,15 +625,16 @@ pub fn set_direction(src: &str, subgraph: Option<&str>, dir: Direction) -> Optio
                 None => {
                     let header = child(&block, SUBGRAPH_HEADER)?;
                     let end = usize::from(header.text_range().end());
-                    // Before the header line's ending, `\r\n` or `\n`.
-                    let at = src[end..].find('\n').map_or(src.len(), |i| end + i);
-                    let at = if src[..at].ends_with('\r') {
-                        at - 1
+                    let rest = &src[end..];
+                    let separator = crate::lines::ws_len(rest);
+                    if rest[separator..].starts_with(';') {
+                        let at = end + separator + 1;
+                        (at..at, format!(" direction {text};"))
                     } else {
-                        at
-                    };
-                    let indent = doc.body_indent(&block);
-                    (at..at, format!("{}{indent}direction {text}", doc.newline))
+                        let at = end + crate::lines::line_len(rest);
+                        let indent = doc.body_indent(&block);
+                        (at..at, format!("{}{indent}direction {text}", doc.newline))
+                    }
                 }
             }
         }
@@ -1234,6 +1241,9 @@ impl<'a> Doc<'a> {
                 let at = base + lead;
                 if body.text().trim().is_empty() {
                     (base..base + body.text().len(), format!(" {key}: {value} "))
+                } else if let Some((newline, indent)) = block_layout(body.text(), &entries) {
+                    // A block mapping (FLOWMO-7): the entry goes on a line of its own.
+                    (at..at, format!("{key}: {value}{newline}{indent}"))
                 } else {
                     (at..at, format!("{key}: {value}, "))
                 }
@@ -1260,9 +1270,13 @@ impl<'a> Doc<'a> {
         }
         let lead = &text[..text.len() - text.trim_start().len()];
         let trail = &text[text.trim_end().len()..];
+        let sep = match block_layout(text, &entries) {
+            Some((newline, indent)) => format!("{newline}{indent}"),
+            None => ", ".to_owned(),
+        };
         Some((
             span(body.text_range()),
-            format!("{lead}{}{trail}", kept.join(", ")),
+            format!("{lead}{}{trail}", kept.join(&sep)),
         ))
     }
 
@@ -1539,6 +1553,47 @@ fn relink(src: &str, map: &[Vec<usize>]) -> String {
     out
 }
 
+/// For a metadata body over several lines (a block mapping, FLOWMO-7), its line ending and the
+/// indent of its entries: that of the first entry that starts a line, else the spaces before the
+/// first entry. `None` for a body on one line (a flow mapping).
+fn block_layout(body: &str, entries: &[text::MetaEntry]) -> Option<(&'static str, String)> {
+    if !body.contains('\n') {
+        return None;
+    }
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let line_indent = |at: usize| {
+        let before = body.get(..at)?;
+        let pre = &before[before.rfind('\n')? + 1..];
+        pre.trim().is_empty().then(|| pre.to_owned())
+    };
+    let indent = entries
+        .iter()
+        .find_map(|e| line_indent(e.entry.start))
+        .unwrap_or_else(|| " ".repeat(body.len() - body.trim_start().len()));
+    Some((newline, indent))
+}
+
+/// `edge` (a stroke, perhaps with its label) to write between `before` and `after`, spaced so
+/// that the scanner does not read across it: a space before an `x` or `o` start head after an
+/// id character (`Ax-->` is node `Ax`), and after a stroke with no end head before an `o` or `x`
+/// (`---ok` is `---o` and `k`).
+fn spaced(before: &str, edge: &str, after: &str) -> String {
+    let mut out = String::with_capacity(edge.len() + 2);
+    if edge.starts_with(['x', 'o'])
+        && before
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    {
+        out.push(' ');
+    }
+    out.push_str(edge);
+    if edge.ends_with(['-', '=', '.', '~']) && after.starts_with(['o', 'x']) {
+        out.push(' ');
+    }
+    out
+}
+
 fn stroke_text(e: &Edge) -> String {
     let n = usize::from(e.length);
     // Flowcharts have only the first three; the rest come from other diagram types.
@@ -1564,4 +1619,98 @@ fn child(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxNode> {
 
 fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     node.children_with_tokens().filter_map(|e| e.into_token())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn applied(src: &str, edit: Option<TextEdit>) -> String {
+        edit.map_or_else(|| src.to_owned(), |e| e.apply(src))
+    }
+
+    /// The edges of `src`: (from, to, start head, end head).
+    fn ends(src: &str) -> Vec<(String, String, Option<Arrow>, Option<Arrow>)> {
+        Doc::new(src)
+            .chart
+            .edges
+            .iter()
+            .map(|e| (e.from.clone(), e.to.clone(), e.start, e.end))
+            .collect()
+    }
+
+    #[test]
+    fn edge_edits_keep_o_and_x_ids_apart_from_the_stroke() {
+        let src = "flowchart LR\nA-->ok\nC-.->x1\n";
+        let line = |start, end| Line {
+            stroke: Stroke::Normal,
+            start,
+            end,
+            length: 1,
+        };
+        let out = applied(src, set_edge_line(src, 0, line(None, None)));
+        assert_eq!(out, "flowchart LR\nA--- ok\nC-.->x1\n");
+        assert_eq!(ends(&out)[0], ("A".into(), "ok".into(), None, None));
+        let out = applied(src, set_edge_line(src, 0, line(Some(Arrow::Point), None)));
+        assert_eq!(
+            ends(&out)[0],
+            ("A".into(), "ok".into(), Some(Arrow::Point), None)
+        );
+        let dotted = Line {
+            stroke: Stroke::Dotted,
+            ..line(None, None)
+        };
+        let out = applied(src, set_edge_line(src, 1, dotted));
+        assert_eq!(ends(&out)[1], ("C".into(), "x1".into(), None, None));
+        // A start head after an id character.
+        let out = applied(src, set_edge_line(src, 0, line(Some(Arrow::Cross), None)));
+        assert_eq!(
+            ends(&out)[0],
+            ("A".into(), "ok".into(), Some(Arrow::Cross), None)
+        );
+        // Removing a label, and reversing in place.
+        let src = "flowchart LR\nA---|x|ok\nok---B\n";
+        let out = applied(src, set_edge_label(src, 0, ""));
+        assert_eq!(ends(&out)[0], ("A".into(), "ok".into(), None, None));
+        let out = applied(src, reverse_edge(src, 1));
+        assert_eq!(ends(&out)[1], ("B".into(), "ok".into(), None, None));
+        // Nothing is added where nothing joins.
+        let src = "flowchart LR\nA --> B\n";
+        let edit = set_edge_line(src, 0, line(None, None));
+        assert_eq!(applied(src, edit), "flowchart LR\nA --- B\n");
+    }
+
+    #[test]
+    fn metadata_edits_keep_a_block_body_one_entry_a_line() {
+        let src = "flowchart LR\nA@{\n  label: Hello\n}\n";
+        let out = applied(src, set_node_shape(src, "A", Shape::Document));
+        assert_eq!(out, "flowchart LR\nA@{\n  shape: doc\n  label: Hello\n}\n");
+        let node = Doc::new(&out).chart.node("A").cloned();
+        assert_eq!(node.as_ref().map(|n| n.shape), Some(Shape::Document));
+        assert_eq!(node.map(|n| n.label.text), Some("Hello".into()));
+        // Removing `shape` keeps the others on their lines.
+        let src =
+            "flowchart LR\nB@{\r\n    shape: circle\r\n    label: Hi\r\n    assigned: me\r\n}\r\n";
+        let out = applied(src, set_node_shape(src, "B", Shape::Rect));
+        assert_eq!(
+            out,
+            "flowchart LR\nB[Hi]@{\r\n    label: Hi\r\n    assigned: me\r\n}\r\n"
+        );
+        let node = Doc::new(&out).chart.node("B").cloned();
+        assert_eq!(node.map(|n| n.label.text), Some("Hi".into()));
+        // The first entry on the opening line sets the indent from the next one.
+        let src = "flowchart LR\nC@{ label: |\n    one\n  }\n";
+        let out = applied(src, set_node_shape(src, "C", Shape::Document));
+        assert_eq!(
+            out,
+            "flowchart LR\nC@{ shape: doc\n label: |\n    one\n  }\n"
+        );
+        let node = Doc::new(&out).chart.node("C").cloned();
+        assert_eq!(node.as_ref().map(|n| n.shape), Some(Shape::Document));
+        assert_eq!(node.map(|n| n.label.text), Some("one".into()));
+        // A flow mapping stays one line.
+        let src = "flowchart LR\nD@{ label: Hi }\n";
+        let out = applied(src, set_node_shape(src, "D", Shape::Document));
+        assert_eq!(out, "flowchart LR\nD@{ shape: doc, label: Hi }\n");
+    }
 }

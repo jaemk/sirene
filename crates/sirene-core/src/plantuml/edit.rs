@@ -19,13 +19,15 @@ use crate::flowchart::{Flowchart, Shape};
 
 /// Whether `src` is a PlantUML diagram these edits apply to.
 pub fn editable(src: &str) -> bool {
-    super::parse(src).kind() == Kind::Description
+    let parse = super::parse(src);
+    parse.kind() == Kind::Description && !parse.preprocessed()
 }
 
 /// The graph `src` lowers to and its number of errors; `None` for another kind.
 fn lower(src: &str) -> Option<(Flowchart, usize)> {
     let parse = super::parse(src);
-    if parse.kind() != Kind::Description {
+    // Edits are text changes at source ranges; expanded text has no place to put them.
+    if parse.kind() != Kind::Description || parse.preprocessed() {
         return None;
     }
     let (diagram, d) = parse.lower();
@@ -40,18 +42,23 @@ fn lower(src: &str) -> Option<(Flowchart, usize)> {
 fn keyword(shape: Shape) -> &'static str {
     match shape {
         Shape::Rect => "rectangle",
+        // `skinparam actorStyle` draws `actor` as these.
+        Shape::AwesomeActor | Shape::HollowActor => "actor",
         _ => (ELEMENTS.iter())
             .find(|(_, s)| *s == shape)
             .map_or("rectangle", |(k, _)| k),
     }
 }
 
-/// `id` as written in a statement: bare when it is one name, else quoted.
+/// `id` as written in a statement: bare when it is one name, else quoted. A name with `-`,
+/// `.`, `=`, or `~` is quoted too, since those start a link's shaft.
 fn reference(id: &str) -> Option<String> {
     if id.is_empty() || id.contains('"') {
         return None;
     }
-    let plain = name_end(id) == id.len() && !id.starts_with(['(', ':', '"']);
+    let plain = name_end(id) == id.len()
+        && !id.starts_with(['(', ':', '"'])
+        && !id.contains(['-', '.', '=', '~']);
     Some(if plain {
         id.to_owned()
     } else {
@@ -197,7 +204,21 @@ pub fn set_edge_label(src: &str, i: usize, text: &str) -> Option<TextEdit> {
     let line = line_of(src, edge.range);
     let t = &src[line.clone()];
     let l = link::link(t)?;
-    let to_end = (l.to.as_ptr() as usize - t.as_ptr() as usize) + l.to.len();
+    // The end written last: `from` when an `up` or `left` link turned the ends.
+    let end_of = |s: &str| {
+        (s.as_ptr() as usize)
+            .checked_sub(t.as_ptr() as usize)
+            .map(|at| at + s.len())
+    };
+    let mut to_end = end_of(l.from)?.max(end_of(l.to)?);
+    for after in [l.style, l.url] {
+        if !after.is_empty() {
+            to_end = to_end.max(end_of(after)?);
+        }
+    }
+    if to_end > t.len() {
+        return None;
+    }
     let text = text.trim();
     if text.contains('\n') || text.contains('"') {
         return None;
@@ -293,7 +314,9 @@ pub fn delete(src: &str, nodes: &[&str], edges: &[usize]) -> Option<TextEdit> {
             let r = reference(&n.id)?;
             let decl = match n.shape {
                 Shape::UseCase => format!("({})", n.id),
-                Shape::Actor => format!(":{}:", n.id),
+                Shape::Actor | Shape::AwesomeActor | Shape::HollowActor => {
+                    format!(":{}:", n.id)
+                }
                 _ if n.shape == Shape::Rect && !n.id.contains(']') => format!("[{}]", n.id),
                 s => format!("{} {r}", keyword(s)),
             };
@@ -392,6 +415,71 @@ mod tests {
         assert_eq!(
             apply(spaced, add_edge(spaced, "Other", "Use case")),
             "@startuml\n(Use case) --> (Other)\nOther --> \"Use case\"\n@enduml\n"
+        );
+    }
+
+    #[test]
+    fn links_ids_with_shaft_characters() {
+        let src = "@startuml\n[web-server]\n[db]\n[a.b]\n@enduml\n";
+        assert_eq!(
+            apply(src, add_edge(src, "web-server", "db")),
+            "@startuml\n[web-server]\n[db]\n[a.b]\n\"web-server\" --> db\n@enduml\n"
+        );
+        assert!(add_edge(src, "a.b", "web-server").is_some());
+    }
+
+    #[test]
+    fn labels_turned_links() {
+        for arrow in ["-up->", "-left->", "<-down-"] {
+            let src = format!("@startuml\n(A) {arrow} (B)\n@enduml\n");
+            assert_eq!(
+                apply(&src, set_edge_label(&src, 0, "x")),
+                format!("@startuml\n(A) {arrow} (B) : x\n@enduml\n"),
+                "{arrow}"
+            );
+        }
+    }
+
+    /// PSKIN-4: the inline style of a link or an element, and a link's URL, stay when its label
+    /// changes.
+    #[test]
+    fn inline_styles_and_urls_stay() {
+        let doc = |body: &str| format!("@startuml\n{body}\n@enduml\n");
+        for (arrow, after) in [
+            ("-->", "#line:red;line.dashed;text:red"),
+            ("<-left-", "#line:red;line.dashed;text:red"),
+            ("-->", "[[https://a.b/c]]"),
+            ("<-left-", "[[https://a.b/c]]"),
+            ("-->", "#red [[https://a.b/c]]"),
+        ] {
+            let src = doc(&format!("(A) {arrow} (B) {after}"));
+            let named = format!("(A) {arrow} (B) {after} : x");
+            assert_eq!(apply(&src, set_edge_label(&src, 0, "x")), doc(&named));
+            assert_eq!(
+                apply(&doc(&named), set_edge_label(&doc(&named), 0, "")),
+                src
+            );
+        }
+        let src = doc("node Web as w #pink;line:red\n[Api]\nw --> Api");
+        assert_eq!(
+            apply(&src, set_node_label(&src, "w", "Site")),
+            doc("node \"Site\" as w #pink;line:red\n[Api]\nw --> Api")
+        );
+    }
+
+    #[test]
+    fn styled_actors_stay_actors() {
+        let src = "@startuml\nskinparam actorStyle awesome\n:User: --> (Login)\n@enduml\n";
+        assert_eq!(
+            apply(src, delete(src, &[], &[0])),
+            "@startuml\nskinparam actorStyle awesome\n:User:\n(Login)\n@enduml\n"
+        );
+        let src =
+            "@startuml\nskinparam actorStyle hollow\n:Admin:\n(Login)\nAdmin --> Login\n@enduml\n";
+        assert_eq!(
+            apply(src, set_node_label(src, "Admin", "Boss")),
+            "@startuml\nskinparam actorStyle hollow\nactor \"Boss\" as Admin\n(Login)\n\
+             Admin --> Login\n@enduml\n"
         );
     }
 

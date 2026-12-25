@@ -6,8 +6,8 @@
 //! diagram itself.
 
 use crate::edits::{
-    append, combine, fresh_id, indent, label_source, line_start, newline, normalize, quoted, span,
-    statement_span, token,
+    append, break_label_source, combine, fresh_id, indent, insert_at_end, line_start, newline,
+    normalize, quote, span, statement_span, token,
 };
 use crate::flowchart::Flowchart;
 use crate::flowchart::edit::TextEdit;
@@ -15,7 +15,7 @@ use crate::syntax::SyntaxKind::*;
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
 /// Why [`add_transition`] refused a transition.
-pub const TRANSITION_REFUSED: &str = "a transition cannot go into a start state, out of an end state, or between the start and end states of different composite states";
+pub const TRANSITION_REFUSED: &str = "a transition cannot go into a start state, out of an end state, between the start and end states of different composite states, or out of a state whose id is a keyword such as `note`";
 
 /// Why [`move_into`] refused a move.
 pub const MOVE_REFUSED: &str =
@@ -51,6 +51,7 @@ impl<'a> Doc<'a> {
                     | NOTE_STMT
                     | CLASS_STMT
                     | STYLE_STMT
+                    | CLICK_STMT
             ) && !s.descendants().any(|n| n.kind() == ERROR)
         })
     }
@@ -151,6 +152,39 @@ impl<'a> End<'a> {
     }
 }
 
+/// The words that start a statement other than a transition, description, or bare state. A
+/// state with such an id is written after `state`, or not at the start of a statement.
+const KEYWORDS: &[&str] = &[
+    "direction",
+    "classDef",
+    "class",
+    "style",
+    "accTitle",
+    "accDescr",
+    "click",
+    "note",
+    "state",
+];
+
+/// A statement declaring state `id`, with `rest` (such as ` : text`) after the id.
+fn declaration(id: &str, rest: &str) -> String {
+    if KEYWORDS.contains(&id) {
+        format!("state {id}{rest}")
+    } else {
+        format!("{id}{rest}")
+    }
+}
+
+/// A label's source: `\n` and other text read as markup escaped.
+fn label_source(text: &str) -> String {
+    break_label_source(text)
+}
+
+/// A quoted label's source.
+fn quoted(text: &str) -> String {
+    quote(&break_label_source(text))
+}
+
 /// The state ids a statement names, besides class names.
 fn ids(stmt: &SyntaxNode) -> Vec<SyntaxToken> {
     let mut out: Vec<SyntaxToken> = stmt
@@ -184,11 +218,15 @@ pub fn add_state(src: &str, label: &str) -> (String, TextEdit) {
 
 /// Adds a transition from `from` to `to`. One into a start state, out of an end state, or
 /// between start and end states of different containers is refused with `None`, as is one at a
-/// concurrent region's start or end. A transition at a start or end state is added inside its
-/// composite state.
+/// concurrent region's start or end, and one from a state whose id is a statement keyword
+/// (`note`, `class`, ...), which cannot start a transition. A transition at a start or end state
+/// is added inside its composite state.
 pub fn add_transition(src: &str, from: &str, to: &str) -> Option<TextEdit> {
     let (a, b) = (End::of(from), End::of(to));
-    if matches!(a, End::Star { start: false, .. }) || matches!(b, End::Star { start: true, .. }) {
+    if matches!(a, End::Star { start: false, .. })
+        || matches!(b, End::Star { start: true, .. })
+        || matches!(a, End::State(id) if KEYWORDS.contains(&id))
+    {
         return None;
     }
     let container = match (a.container(), b.container()) {
@@ -252,7 +290,7 @@ pub fn move_into(src: &str, id: &str, target: &str) -> Option<TextEdit> {
         lines.push(text.trim().to_owned());
     }
     if lines.is_empty() {
-        lines.push(id.to_owned());
+        lines.push(declaration(id, ""));
     }
     let add = doc.append_in(target, &lines)?;
     edits.push((add.range, add.text));
@@ -297,7 +335,8 @@ pub fn set_state_label(src: &str, id: &str, label: &str) -> Option<TextEdit> {
         if plain {
             return None;
         }
-        return Some(doc.append(&format!("{id} : {}", label_source(&text))));
+        let line = declaration(id, &format!(" : {}", label_source(&text)));
+        return Some(doc.append(&line));
     }
     // Removing every description of a state named nowhere else would remove the state.
     let elsewhere = doc
@@ -366,14 +405,8 @@ pub fn set_transition_label(src: &str, edge: usize, label: &str) -> Option<TextE
             text: format!(" {text}"),
         },
         None if text.is_empty() => return None,
-        None => {
-            let to = stmt.children().filter(|n| n.kind() == STATE_REF).last()?;
-            let at = usize::from(to.text_range().end());
-            TextEdit {
-                range: at..at,
-                text: format!(" : {text}"),
-            }
-        }
+        // After the target state.
+        None => insert_at_end(src, &stmt, &format!(" : {text}"))?,
     };
     (edit.apply(src) != src).then_some(edit)
 }
@@ -419,6 +452,13 @@ pub fn delete(src: &str, states: &[&str], edges: &[usize]) -> Option<TextEdit> {
                     doomed.push(s.text_range());
                 } else if kept.len() < all.len() {
                     edits.push((span(list.text_range()), kept.join(",")));
+                }
+            }
+            CLICK_STMT => {
+                let text = token(&s, TEXT).map_or_else(String::new, |t| t.text().to_owned());
+                let id = text.split_whitespace().next().unwrap_or_default();
+                if named.contains(&id) {
+                    doomed.push(s.text_range());
                 }
             }
             _ if ids(&s).iter().any(|t| named.contains(&t.text())) => doomed.push(s.text_range()),
@@ -601,9 +641,65 @@ mod tests {
     }
 
     #[test]
+    fn labels_read_back() {
+        let alias = "stateDiagram-v2\n    state \"Old\" as A\n    state B : desc\n    A --> B\n";
+        for &label in crate::edits::HOSTILE_LABELS {
+            let label_of = |out: &str, id: &str| chart(out).node(id).unwrap().label.clone();
+            // `Idle : ...`, `state "..." as A`, and `state B : ...`.
+            let out = apply(SRC, set_state_label(SRC, "Idle", label));
+            assert_eq!(label_of(&out, "Idle").text, label, "{out}");
+            let out = apply(alias, set_state_label(alias, "A", label));
+            assert_eq!(label_of(&out, "A").text, label, "{out}");
+            let out = apply(alias, set_state_label(alias, "B", label));
+            assert_eq!(label_of(&out, "B").text, label, "{out}");
+            assert!(!label_of(&out, "B").markdown, "{out}");
+            let (id, e) = add_state(SRC, label);
+            let out = e.apply(SRC);
+            assert_eq!(label_of(&out, &id).text, label, "{out}");
+            // A transition with a label, and one without.
+            for edge in [0, 1] {
+                let out = apply(SRC, set_transition_label(SRC, edge, label));
+                let c = chart(&out);
+                let l = c.edges[edge].label.as_ref().expect("a label");
+                assert_eq!(l.text, label, "{out}");
+                assert!(!l.markdown, "{out}");
+            }
+        }
+    }
+
+    #[test]
+    fn labels_a_transition_ahead_of_a_comment() {
+        let src = "stateDiagram-v2\n    A --> B %% note\n";
+        let out = apply(src, set_transition_label(src, 0, "go"));
+        assert_eq!(out, "stateDiagram-v2\n    A --> B : go\n    %% note\n");
+        assert_eq!(chart(&out).edges[0].label.as_ref().unwrap().text, "go");
+    }
+
+    #[test]
+    fn keyword_ids() {
+        let src = "stateDiagram-v2\n    state note\n    B\n";
+        let clean = |out: &str| {
+            let lowered = super::super::parse(out).lower();
+            assert!(lowered.diagnostics.is_empty(), "{out}");
+            lowered.flowchart
+        };
+        // A transition cannot start with `note`; one into it can.
+        assert!(add_transition(src, "note", "B").is_none());
+        let out = apply(src, add_transition(src, "B", "note"));
+        assert!(out.ends_with("    B --> note\n"), "{out}");
+        assert_eq!(clean(&out).edges.len(), 1);
+        // A description goes after `state`.
+        let out = apply(src, set_state_label(src, "note", "x"));
+        assert!(out.ends_with("    state note : x\n"), "{out}");
+        assert_eq!(clean(&out).node("note").unwrap().label.text, "x");
+        assert_eq!(declaration("class", ""), "state class");
+        assert_eq!(declaration("A", " : x"), "A : x");
+    }
+
+    #[test]
     fn deletes() {
         // A state takes every statement naming it, and its id from class lists.
-        let src = "stateDiagram-v2\n    [*] --> A\n    A --> B\n    A : desc\n    note left of A : n\n    class A,B hot\n    class A cold\n    B --> [*]\n";
+        let src = "stateDiagram-v2\n    [*] --> A\n    A --> B\n    A : desc\n    note left of A : n\n    class A,B hot\n    class A cold\n    click A \"x\"\n    B --> [*]\n";
         assert_eq!(
             apply(src, delete(src, &["A"], &[])),
             "stateDiagram-v2\n    class B hot\n    B --> [*]\n"

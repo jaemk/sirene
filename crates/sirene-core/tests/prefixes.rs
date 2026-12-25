@@ -40,8 +40,8 @@ fn examples_and_guide() -> Vec<(String, String, Option<Lang>)> {
     pages.sort();
     for path in pages {
         let src = std::fs::read_to_string(&path).unwrap();
-        for block in markdown::mermaid_blocks(&src) {
-            if !block.code.trim_start().starts_with("{{#include") {
+        for block in markdown::diagram_blocks(&src) {
+            if !block.is_include() {
                 let name = format!("{}:{}", path.display(), block.line);
                 out.push((name, block.code, Some(block.lang)));
             }
@@ -74,7 +74,7 @@ fn edits_draw(name: &str, src: &str, lang: Option<Lang>) {
         let run = std::panic::catch_unwind(|| {
             let lowered = diagram::lower_as(text, lang);
             let s = lowered.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
-            lowered.diagram.ascii(&Options::default()).unwrap();
+            lowered.diagram.ascii(&Options::UNICODE).unwrap();
             svg::write(&s)
         });
         let doc = run.unwrap_or_else(|_| panic!("{name} {what}:\n{text}"));
@@ -118,9 +118,7 @@ fn fixture_prefixes_draw() {
         // guillemets, dots) are used except those in the source's own text.
         let text = diagram::lower_as(&src, lang)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         let drawing = |c: char| matches!(c, '\u{2190}'..='\u{21ff}' | '\u{2500}'..='\u{25ff}' | '«' | '»' | '·' | '…');
         let stray: String = text
@@ -129,6 +127,39 @@ fn fixture_prefixes_draw() {
             .collect();
         assert!(stray.is_empty(), "{}: {stray:?}\n{text}", path.display());
     }
+}
+
+/// A source with CRLF line endings draws as it does with LF.
+#[test]
+fn crlf_draws_as_lf() {
+    let mut paths = Vec::new();
+    fixtures(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+        &mut paths,
+    );
+    paths.sort();
+    let mut checked = 0;
+    for path in &paths {
+        let src = std::fs::read_to_string(path).unwrap();
+        if src.contains('\r') || !path.components().any(|c| c.as_os_str() == "valid") {
+            continue;
+        }
+        let lang = Lang::of_path(path);
+        let draw = |src: &str| {
+            diagram::lower_as(src, lang)
+                .diagram
+                .ascii(&Options::UNICODE)
+        };
+        let crlf = src.replace('\n', "\r\n");
+        assert_eq!(
+            draw(&src).unwrap(),
+            draw(&crlf).unwrap(),
+            "{}",
+            path.display()
+        );
+        checked += 1;
+    }
+    assert!(checked > 200, "{checked}");
 }
 
 #[test]

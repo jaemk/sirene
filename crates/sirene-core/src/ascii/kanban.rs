@@ -2,7 +2,9 @@
 //! a box per card.
 
 use super::canvas::{Canvas, Line};
-use super::{Charset, Options, ROUND, draw_box, width};
+use super::mathtext::{self, Rows};
+use super::{Charset, Options, ROUND, cell_width, draw_box, width};
+use crate::flowchart::Label;
 use crate::kanban::{Card, Kanban, Priority};
 use crate::layout::Rect;
 
@@ -37,17 +39,28 @@ fn wrap(s: &str, max: i32) -> Vec<String> {
     out
 }
 
+/// The longest start of `s` at most `room` columns wide, in one pass.
+fn fit(s: &str, room: i32) -> String {
+    let mut used = 0;
+    s.chars()
+        .take_while(|&c| {
+            used += cell_width(c);
+            used <= room
+        })
+        .collect()
+}
+
 /// A priority's marker before a card's details.
 fn marker(p: Priority, charset: Charset) -> &'static str {
-    match (p, charset) {
-        (Priority::VeryHigh, Charset::Unicode) => "▲▲",
-        (Priority::High, Charset::Unicode) => "▲",
-        (Priority::Low, Charset::Unicode) => "▼",
-        (Priority::VeryLow, Charset::Unicode) => "▼▼",
-        (Priority::VeryHigh, Charset::Ascii) => "^^",
-        (Priority::High, Charset::Ascii) => "^",
-        (Priority::Low, Charset::Ascii) => "v",
-        (Priority::VeryLow, Charset::Ascii) => "vv",
+    match (p, charset == Charset::Ascii) {
+        (Priority::VeryHigh, false) => "▲▲",
+        (Priority::High, false) => "▲",
+        (Priority::Low, false) => "▼",
+        (Priority::VeryLow, false) => "▼▼",
+        (Priority::VeryHigh, true) => "^^",
+        (Priority::High, true) => "^",
+        (Priority::Low, true) => "v",
+        (Priority::VeryLow, true) => "vv",
     }
 }
 
@@ -66,48 +79,128 @@ fn details(card: &Card, charset: Charset) -> String {
     parts.join("  ")
 }
 
+/// One source line of a label as rows: a formula's rows (LEMB-4), which are not wrapped, or its
+/// text.
+struct Source {
+    rows: Vec<String>,
+    math: bool,
+}
+
+/// The lines of `label`, each as the rows it is drawn in, formulas set in `formulas` (once each).
+fn sources(label: &Label, formulas: &Rows) -> Vec<Source> {
+    label
+        .text
+        .split('\n')
+        .map(|line| {
+            let one = Label {
+                text: line.to_owned(),
+                ..label.clone()
+            };
+            match mathtext::rows(formulas, &one) {
+                Some(rows) => Source { rows, math: true },
+                None => Source {
+                    rows: one.lines(),
+                    math: false,
+                },
+            }
+        })
+        .collect()
+}
+
+/// `sources` drawn at most `max` wide: text wrapped, a formula's rows as they are.
+fn fitted(sources: &[Source], max: i32) -> Vec<String> {
+    sources
+        .iter()
+        .flat_map(|s| {
+            if s.math {
+                s.rows.clone()
+            } else {
+                s.rows.iter().flat_map(|l| wrap(l, max)).collect()
+            }
+        })
+        .collect()
+}
+
+/// The widest text and the widest formula row of `sources`.
+fn widths(sources: &[Source]) -> (i32, i32) {
+    let (mut text, mut math) = (0, 0);
+    for s in sources {
+        let w = s.rows.iter().map(|r| width(r)).max().unwrap_or(0);
+        if s.math {
+            math = math.max(w);
+        } else {
+            text = text.max(w);
+        }
+    }
+    (text, math)
+}
+
+/// A card's label and details as rows.
+type CardSource = (Vec<Source>, Vec<Source>);
+
 /// Renders `board` as text (MKAN-4).
 pub fn render(board: &Kanban, options: &Options) -> String {
     let charset = options.charset;
-    // Each column's title and each card's lines, for the text width that fits them.
-    let natural = board
-        .columns
-        .iter()
-        .flat_map(|c| {
-            c.cards
-                .iter()
-                .flat_map(|card| {
-                    card.label
-                        .lines()
-                        .into_iter()
-                        .chain([details(card, charset)])
-                })
-                .map(|l| width(&l))
-                .chain([width(&c.label.lines().join(" ")) - 2])
-        })
-        .max()
-        .unwrap_or(0);
-    let text_w = natural.clamp(MIN_TEXT, MAX_TEXT);
-    // A card is `│ text │`; a column holds cards with a space either side.
-    let card_w = text_w + 4;
-    let col_w = card_w + 4;
-    let cards: Vec<Vec<Vec<String>>> = board
+    let formulas = Rows::new(charset);
+    // Each card's label and details as rows, and each column's title: a title with a formula is
+    // rows inside the column, under its top border, which holds only a title of text.
+    let card_src: Vec<Vec<CardSource>> = board
         .columns
         .iter()
         .map(|c| {
             c.cards
                 .iter()
                 .map(|card| {
-                    let mut lines: Vec<String> = card
-                        .label
-                        .lines()
-                        .iter()
-                        .flat_map(|l| wrap(l, text_w))
-                        .collect();
                     let d = details(card, charset);
-                    if !d.is_empty() {
-                        lines.extend(wrap(&d, text_w));
-                    }
+                    let details = if d.is_empty() {
+                        Vec::new()
+                    } else {
+                        sources(&Label::plain(d), &formulas)
+                    };
+                    (sources(&card.label, &formulas), details)
+                })
+                .collect()
+        })
+        .collect();
+    let heads: Vec<Option<Vec<String>>> = board
+        .columns
+        .iter()
+        .map(|c| {
+            c.label
+                .has_formula()
+                .then(|| fitted(&sources(&c.label, &formulas), i32::MAX))
+        })
+        .collect();
+    // The text width that fits each column's title and each card's lines, and the widest formula.
+    let mut natural = 0;
+    let mut formula_w = 0;
+    for (c, head) in board.columns.iter().zip(&heads) {
+        match head {
+            // A title row starts two cells in, and the column is four wider than the text.
+            Some(rows) => {
+                let w = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+                formula_w = formula_w.max(w - 4);
+            }
+            None => natural = natural.max(width(&c.label.lines().join(" ")) - 2),
+        }
+    }
+    for (label, details) in card_src.iter().flatten() {
+        for (text, math) in [widths(label), widths(details)] {
+            natural = natural.max(text);
+            formula_w = formula_w.max(math);
+        }
+    }
+    let text_w = natural.clamp(MIN_TEXT, MAX_TEXT).max(formula_w);
+    // A card is `│ text │`; a column holds cards with a space either side.
+    let card_w = text_w + 4;
+    let col_w = card_w + 4;
+    let cards: Vec<Vec<Vec<String>>> = card_src
+        .iter()
+        .map(|cs| {
+            cs.iter()
+                .map(|(label, details)| {
+                    let mut lines = fitted(label, text_w);
+                    lines.extend(fitted(details, text_w));
                     lines
                 })
                 .collect()
@@ -115,7 +208,11 @@ pub fn render(board: &Kanban, options: &Options) -> String {
         .collect();
     let body = cards
         .iter()
-        .map(|cs| cs.iter().map(|l| l.len() as i32 + 2).sum::<i32>())
+        .zip(&heads)
+        .map(|(cs, head)| {
+            head.as_ref().map_or(0, |h| h.len() as i32)
+                + cs.iter().map(|l| l.len() as i32 + 2).sum::<i32>()
+        })
         .max()
         .unwrap_or(0)
         .max(1);
@@ -123,15 +220,22 @@ pub fn render(board: &Kanban, options: &Options) -> String {
     let n = board.columns.len() as i32;
     let total_w = (n * col_w + (n - 1).max(0)).max(0);
     let mut canvas = Canvas::new(total_w, if n > 0 { col_h } else { 0 });
-    for (i, (column, cs)) in board.columns.iter().zip(&cards).enumerate() {
+    for (i, ((column, cs), head)) in board.columns.iter().zip(&cards).zip(&heads).enumerate() {
         let x = i as i32 * (col_w + 1);
         draw_box(&mut canvas, Rect::new(x, 0, col_w, col_h), Line::Light);
-        let mut title = column.label.lines().join(" ");
-        while width(&title) > col_w - 4 {
-            title.pop();
-        }
-        canvas.text(x + 2, 0, &format!(" {title} "));
         let mut y = 1;
+        match head {
+            Some(rows) => {
+                for r in rows {
+                    canvas.text(x + 2, y, r);
+                    y += 1;
+                }
+            }
+            None => {
+                let title = fit(&column.label.lines().join(" "), col_w - 4);
+                canvas.text(x + 2, 0, &format!(" {title} "));
+            }
+        }
         for lines in cs {
             let r = Rect::new(x + 2, y, card_w, lines.len() as i32 + 2);
             draw_box(&mut canvas, r, Line::Light);
@@ -171,6 +275,19 @@ mod tests {
         assert_eq!(wrap("toolongword x", 4), ["tool", "ongw", "ord", "x"]);
         assert_eq!(wrap("ab cdefgh", 4), ["ab", "cdef", "gh"]);
         assert_eq!(wrap("", 4), Vec::<String>::new());
+    }
+
+    #[test]
+    fn titles_are_cut_in_one_pass() {
+        assert_eq!(fit("abcdef", 4), "abcd");
+        assert_eq!(fit("a日本", 4), "a日");
+        assert_eq!(fit("ae\u{301}x", 2), "ae\u{301}");
+        assert_eq!(fit("abc", -1), "");
+        // A title far wider than its column is cut without rescanning it.
+        let src = format!("kanban\n  {}\n    card\n", "t".repeat(200_000));
+        let (board, _) = crate::kanban::parse(&src).lower();
+        let out = render(&board, &Options::ASCII);
+        assert!(out.lines().next().is_some_and(|l| l.len() < 100), "{out}");
     }
 
     #[test]

@@ -19,7 +19,8 @@ requirementDiagram
     test_entity - satisfies -> test_req
 ```
 
-In the editor a requirement diagram is read-only on the drawing side.
+In the editor the drawing side takes adding, renaming, connecting, and deleting requirements,
+elements, and relationships, and setting relationship types.
 
 ## What is read
 

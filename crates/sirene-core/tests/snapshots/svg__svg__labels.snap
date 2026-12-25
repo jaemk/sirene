@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "graph TD\n    id1[\"This is the (text) in the box\"]\n    A[\"A double quote:#quot;\"] --> B[\"A dec char:#9829;\"]\n    md[\"`**bold** and _italic_`\"]\n    uni[Ünïcödé 🐟 text]\n    multi[first\n    second]\n    spaced[ padded label ]\n    endpoint --> classes\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="1170" height="165" viewBox="0 0 1170 165" font-family="trebuchet ms, verdana, arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1170" height="165" viewBox="0 0 1170 165" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <path d="M328 113 L323.5 104 L332.5 104 Z" fill="#333333"/>
 <path d="M328 62 L328 105" fill="none" stroke="#333333" stroke-width="1.5"/>

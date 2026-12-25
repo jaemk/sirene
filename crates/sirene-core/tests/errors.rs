@@ -36,7 +36,7 @@ fn invalid_flowchart_returns_errors_from_every_rendering_boundary() {
             .contains("missing")
     );
     assert!(
-        ascii::render(&chart, &Options::default())
+        ascii::render(&chart, &Options::UNICODE)
             .unwrap_err()
             .report()
             .contains("missing")
@@ -48,7 +48,7 @@ fn invalid_flowchart_returns_errors_from_every_rendering_boundary() {
             .contains("missing")
     );
     let diagram = Diagram::Graph(chart);
-    assert!(diagram.ascii(&Options::default()).is_err());
+    assert!(diagram.ascii(&Options::UNICODE).is_err());
     assert!(diagram.scene(&Approx, &Theme::LIGHT).is_err());
 }
 
@@ -63,7 +63,7 @@ fn collapsed_subgraph_does_not_hide_invalid_endpoints() {
     chart.subgraphs[0].members.push("missing".into());
     chart.edges[0].from = "missing".into();
     for error in [
-        ascii::render(&chart, &Options::default()).unwrap_err(),
+        ascii::render(&chart, &Options::UNICODE).unwrap_err(),
         scene::flowchart(&chart, &Approx, &Theme::LIGHT).unwrap_err(),
     ] {
         assert!(error.report().contains("unknown edge endpoint `missing`"));
@@ -78,6 +78,8 @@ fn invalid_layout_endpoint_is_an_error() {
             to: Item::Node(1),
             min_len: 1,
             label: None,
+            ends: Default::default(),
+            leads: [0, 0],
             constraint: true,
             ports: [None; 2],
             anchors: [None; 2],
@@ -108,12 +110,7 @@ fn boxed_causes_remain_inspectable() {
 #[cfg(feature = "png")]
 #[test]
 fn png_parser_error_keeps_its_original_cause() {
-    let scene = scene::Scene {
-        width: 0.0,
-        height: 10.0,
-        background: Theme::LIGHT.background,
-        elements: Vec::new(),
-    };
+    let scene = scene::Scene::new(0.0, 10.0, Theme::LIGHT.background, Vec::new());
     let error = scene::png::write(&scene, Default::default()).unwrap_err();
     assert!(error.source().unwrap().is::<resvg::usvg::Error>());
     assert!(error.report().starts_with("cannot draw the diagram: "));

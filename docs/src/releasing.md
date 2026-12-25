@@ -16,7 +16,9 @@ so older installations can still update.
 
 `main` carries the next `-dev` version between releases. CI's `semver` job compares
 `sirene-core`'s API with its latest crates.io release; a change that breaks it also bumps the
-`-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`), so the release is numbered for it.
+`-dev` version to the next minor (`0.5.1-dev` to `0.6.0-dev`), so the release is numbered for it,
+and sets the `sirene-core` dependency line in `docs/src/library.md` to the new `X.Y` (a
+`sirene-core` test checks they match).
 
 To release `X.Y.Z`:
 
@@ -28,7 +30,7 @@ To release `X.Y.Z`:
 `.github/workflows/release.yml` then runs CI and the RustSec audit, builds the binaries and
 `Sirene.app`. The `sign` job builds `xtask` before exposing the secret, decodes the key with
 `umask 077`, and signs the tarballs before their attestations and `SHA256SUMS` are generated.
-The `wasm` job builds `sirene-wasm-X.Y.Z.tar.gz` ([Web pages](embedding.md)) and attests it,
+The `wasm` job builds `sirene-wasm-X.Y.Z.tar.gz` ([JavaScript library](embedding.md)) and attests it,
 and packs the `@jaemk/sirene` npm package.
 The `linux` job packages the GNU binaries and attests each RPM, AppImage, and AppImage
 runtime source archive. The Linux packaging workflow uses the same commands to build and
@@ -38,8 +40,8 @@ release-only steps.
 The `release` job creates the `vX.Y.Z` release with the signed tarballs, app, `sirene-wasm`
 tarball, Linux packages, their runtime source archives, and checksums.
 After approval in the `release` environment, `publish` publishes `sirene-core`, `sirene-gui`,
-and `sirene` to crates.io, commits the Homebrew formula, the cask, and the next `-dev` version
-to `main`, then publishes `@jaemk/sirene` to npm.
+and `sirene` to crates.io, publishes `@jaemk/sirene` to npm, then commits the Homebrew formula,
+the cask, and the next `-dev` version to `main`.
 
 ## npm setup
 
@@ -50,6 +52,8 @@ trusted publisher (GitHub Actions, `jaemk/sirene`, workflow `release.yml`, envir
 To retry a failed release, dispatch the release workflow from `main`. If the release already
 exists, `main` must still be at the commit named by its `vX.Y.Z` tag; the workflow refuses to
 rebuild that version from a different commit. Dispatches from other branches skip the release.
+A failure inside `publish` is retried with "Re-run failed jobs" on the same run: every step in
+it skips what is already published.
 
 See `spec/workspace.md` (WORKSP-8, WORKSP-9), `spec/macos-packaging.md`, and
 `spec/linux-packaging.md` for the details.

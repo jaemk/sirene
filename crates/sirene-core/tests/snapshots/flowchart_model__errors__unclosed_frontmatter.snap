@@ -10,6 +10,6 @@ node B rect "B"
 edge 0 A -> B Normal None/Some(Point) len=1
 --- diagnostics ---
 Error 0..3: unclosed frontmatter: expected a closing `---` line
-Error 4..23: expected `flowchart` or `graph` header
-Error 9..23: expected newline or `;`
-Error 34..36: expected newline or `;`
+Error 4..23: expected a diagram type first, such as `flowchart LR` or `sequenceDiagram`
+Error 9..23: expected an edge such as `-->`, `&`, a new line, or `;`
+Error 34..36: expected an edge such as `-->`, `&`, a new line, or `;`

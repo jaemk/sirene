@@ -2,6 +2,8 @@
 
 use rowan::TextRange;
 
+use super::record::Record;
+
 pub use super::shape::Shape;
 
 /// Layout direction of a diagram or subgraph (FLOWMO-3).
@@ -32,12 +34,125 @@ impl Direction {
 }
 
 /// Label text with its markup flavor (FLOWMO-6).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Label {
     /// Decoded text; lines are separated by `\n`.
     pub text: String,
     /// Whether `text` is mermaid markdown (`**bold**`, `*italic*`).
     pub markdown: bool,
+    /// The delimiters that make a formula in `text`.
+    pub delim: Delim,
+    /// All of `text` is bold or italic, from its item's `font-weight` and `font-style`, set when
+    /// the label is drawn (DISPLA-6).
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+}
+
+/// Shows `delim` only when it is not Mermaid's, so the debug text of Mermaid labels is as it was.
+impl std::fmt::Debug for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("Label");
+        s.field("text", &self.text)
+            .field("markdown", &self.markdown);
+        if self.delim != Delim::Dollar {
+            s.field("delim", &self.delim);
+        }
+        s.finish()
+    }
+}
+
+/// The delimiters of a formula in label text (LEMB-1, LEMB-2): each source language has its own.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Delim {
+    /// Mermaid's `$$...$$`, typeset in display style.
+    #[default]
+    Dollar,
+    /// Mermaid's `$$...$$` in a sequence diagram: as [`Delim::Dollar`], but `\\` is kept, as
+    /// Mermaid passes sequence text to KaTeX unchanged (so `\\` is a TeX row break).
+    DollarRaw,
+    /// PlantUML's tags, typeset in text style: `<latex>...</latex>` is TeX and
+    /// `<math>...</math>` is AsciiMath, tags in any case.
+    Latex,
+}
+
+impl Delim {
+    /// The byte lengths of the opening and closing delimiters of `formula`, a formula run with
+    /// its delimiters.
+    pub(crate) fn lens(self, formula: &str) -> (usize, usize) {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => (2, 2),
+            Delim::Latex if self.asciimath(formula) => ("<math>".len(), "</math>".len()),
+            Delim::Latex => ("<latex>".len(), "</latex>".len()),
+        }
+    }
+
+    /// Whether `formula`, a formula run with its delimiters, is AsciiMath: a `<math>` tag.
+    pub(crate) fn asciimath(self, formula: &str) -> bool {
+        self == Delim::Latex
+            && formula
+                .get(.."<math>".len())
+                .is_some_and(|t| t.eq_ignore_ascii_case("<math>"))
+    }
+
+    /// The language of `formula`, a formula run with its delimiters.
+    #[cfg(feature = "math")]
+    pub(crate) fn flavor(self, formula: &str) -> crate::equation::Flavor {
+        if self.asciimath(formula) {
+            crate::equation::Flavor::AsciiMath
+        } else {
+            crate::equation::Flavor::Tex
+        }
+    }
+
+    /// The byte ranges of the formulas in one line, delimiters included.
+    pub(crate) fn ranges(self, line: &str) -> Vec<std::ops::Range<usize>> {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => formulas(line),
+            Delim::Latex => crate::plantuml::creole::latex_tags(line),
+        }
+    }
+
+    /// Whether `line` is drawn as other than its text: it holds a formula, or PlantUML markup.
+    pub(crate) fn styled(self, line: &str) -> bool {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => !self.ranges(line).is_empty(),
+            Delim::Latex => crate::plantuml::creole::styles(line),
+        }
+    }
+
+    /// `line` as the runs it is drawn as: text and formulas, and for PlantUML in the styles its
+    /// markup gives.
+    pub(crate) fn runs(self, line: &str) -> Vec<Span> {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => super::formula::runs(line, self),
+            Delim::Latex => crate::plantuml::creole::label_spans(line),
+        }
+    }
+
+    /// The text of a formula run between its delimiters.
+    fn body(self, text: &str) -> Option<&str> {
+        let (open, close) = self.lens(text);
+        text.get(open..text.len().checked_sub(close)?)
+    }
+
+    /// The style a formula is typeset in.
+    #[cfg(feature = "math")]
+    pub(crate) fn style(self) -> crate::math::MathStyle {
+        match self {
+            Delim::Dollar | Delim::DollarRaw => crate::math::MathStyle::Display,
+            Delim::Latex => crate::math::MathStyle::Text,
+        }
+    }
+
+    /// The TeX source of the formula `body`: Mermaid reads `\\` as `\`.
+    pub(crate) fn source(self, body: &str) -> String {
+        match self {
+            Delim::Dollar => body.replace("\\\\", "\\"),
+            Delim::DollarRaw | Delim::Latex => body.to_owned(),
+        }
+    }
 }
 
 impl Label {
@@ -45,6 +160,15 @@ impl Label {
         Self {
             text: text.into(),
             markdown: false,
+            ..Self::default()
+        }
+    }
+
+    /// A markdown label: `**bold**` and `*italic*` are styles.
+    pub fn markdown(text: impl Into<String>) -> Self {
+        Self {
+            markdown: true,
+            ..Self::plain(text)
         }
     }
 
@@ -61,6 +185,11 @@ impl Label {
     /// `_italic_` become styles (FLOWMO-6); markers without a partner stay as text. Plain labels
     /// are one unstyled span per line.
     pub fn spans(&self) -> Vec<Vec<Span>> {
+        // PlantUML text (`Delim::Latex`) is Creole: `**bold**`, `//italic//`, lists, and tags
+        // such as `<b>`. A label with a formula keeps its source for the fallback text.
+        if self.delim == Delim::Latex && !self.markdown && !self.has_formula() {
+            return crate::plantuml::creole::block(self.text.split('\n').map(clean));
+        }
         self.text
             .split('\n')
             .map(|line| {
@@ -73,14 +202,74 @@ impl Label {
             })
             .collect()
     }
+
+    /// Like [`Label::spans`], but each `$$...$$` formula (LEMB-1) is a span of its own, so a line
+    /// is a row of text runs and formula runs. A label with a formula is not read as markdown, as
+    /// in Mermaid, with or without the `math` feature (without it, a formula run draws as its
+    /// source). Without a formula, this is `spans()`.
+    pub fn runs(&self) -> Vec<Vec<Span>> {
+        let mut lines = self.plain_runs();
+        if self.bold || self.italic {
+            for s in lines.iter_mut().flatten() {
+                s.bold |= self.bold;
+                s.italic |= self.italic;
+            }
+        }
+        lines
+    }
+
+    /// [`Label::runs`] without the item's font.
+    fn plain_runs(&self) -> Vec<Vec<Span>> {
+        if !self.has_formula() {
+            return self.spans();
+        }
+        if self.delim == Delim::Latex {
+            return crate::plantuml::creole::block(self.text.split('\n').map(clean));
+        }
+        self.text
+            .split('\n')
+            .map(|line| math_line(&clean(line), self.delim))
+            .collect()
+    }
+
+    /// Whether [`runs`](Label::runs) differs from the text: some line holds a formula, or
+    /// PlantUML markup, or its item's font is bold or italic.
+    pub(crate) fn styled(&self) -> bool {
+        self.bold
+            || self.italic
+            || (self.text.split('\n')).any(|line| self.delim.styled(&clean(line)))
+    }
+
+    /// Whether the lines are aligned at their left: PlantUML text with a list in it.
+    pub(crate) fn listed(&self) -> bool {
+        self.delim == Delim::Latex
+            && !self.markdown
+            && self.text.split('\n').any(crate::plantuml::creole::listed)
+    }
+
+    /// Whether some line holds a formula in the label's delimiters.
+    pub fn has_formula(&self) -> bool {
+        self.text
+            .split('\n')
+            .any(|line| !self.delim.ranges(&clean(line)).is_empty())
+    }
 }
 
-/// A run of label text in one style.
+/// A run of label text in one style, or a formula.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Span {
+    /// The text. For a formula, its source as written, `$$` delimiters included: what is drawn
+    /// when the formula cannot be typeset.
     pub text: String,
     pub bold: bool,
     pub italic: bool,
+    /// Whether the span is a `$$...$$` formula (see [`Span::formula`]).
+    pub math: bool,
+    /// Whether a formula span keeps `\\` as written ([`Delim::DollarRaw`]).
+    pub raw: bool,
+    /// The text's own color (PlantUML's `<color:red>`); `None` for the label's.
+    pub color: Option<crate::scene::Color>,
 }
 
 impl Span {
@@ -90,6 +279,99 @@ impl Span {
             ..Self::default()
         }
     }
+
+    /// The TeX source of a formula span, without its delimiters and, for Mermaid's `$$`, with
+    /// `\\` read as `\`, as Mermaid does before it typesets.
+    pub fn formula(&self) -> Option<String> {
+        let delim = self.delim()?;
+        Some(delim.source(delim.body(&self.text)?))
+    }
+
+    /// The delimiters of a formula span, `None` for a text span. A formula span keeps its
+    /// delimiters in its text, which tells them apart.
+    pub fn delim(&self) -> Option<Delim> {
+        if !self.math {
+            return None;
+        }
+        Some(if self.text.starts_with("$$") {
+            if self.raw {
+                Delim::DollarRaw
+            } else {
+                Delim::Dollar
+            }
+        } else {
+            Delim::Latex
+        })
+    }
+
+    /// Whether a formula span is AsciiMath (a `<math>` tag) rather than TeX.
+    pub fn is_asciimath(&self) -> bool {
+        self.math && self.delim().is_some_and(|d| d.asciimath(&self.text))
+    }
+
+    /// A formula span typeset in the style of its delimiters (display for Mermaid's `$$`, text
+    /// for PlantUML's tags). `None` for a text span.
+    #[cfg(feature = "math")]
+    pub(crate) fn typeset(&self) -> Option<Result<crate::math::Formula, crate::math::MathError>> {
+        let (src, style) = (self.formula()?, self.delim()?.style());
+        Some(self.flavor().typeset(&src, style))
+    }
+
+    /// A formula span as rows of text and the baseline row, as [`Span::typeset`] sets it.
+    #[cfg(feature = "math")]
+    pub(crate) fn ascii_rows(
+        &self,
+        charset: crate::ascii::Charset,
+    ) -> Option<Result<(Vec<String>, usize), crate::math::MathError>> {
+        let (src, style) = (self.formula()?, self.delim()?.style());
+        Some(self.flavor().ascii_rows(&src, style, charset))
+    }
+
+    /// The language of a formula span.
+    #[cfg(feature = "math")]
+    pub(crate) fn flavor(&self) -> crate::equation::Flavor {
+        self.delim()
+            .map_or(crate::equation::Flavor::Tex, |d| d.flavor(&self.text))
+    }
+}
+
+/// The byte ranges of the `$$...$$` formulas in one line: Mermaid's lazy `/\$\$(.*?)\$\$/g`. A
+/// formula never spans lines, `$$` has no escape, and an unclosed `$$` is text.
+pub(crate) fn formulas(line: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(open) = line[at..].find("$$").map(|i| at + i) {
+        let Some(close) = line[open + 2..].find("$$").map(|i| open + 2 + i) else {
+            break;
+        };
+        out.push(open..close + 2);
+        at = close + 2;
+    }
+    out
+}
+
+pub(crate) fn math_line(line: &str, delim: Delim) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for r in delim.ranges(line) {
+        if at < r.start {
+            spans.push(Span::plain(&line[at..r.start]));
+        }
+        spans.push(Span {
+            text: line[r.clone()].to_owned(),
+            math: true,
+            raw: delim == Delim::DollarRaw,
+            ..Span::default()
+        });
+        at = r.end;
+    }
+    if at < line.len() {
+        spans.push(Span::plain(&line[at..]));
+    }
+    if spans.is_empty() {
+        spans.push(Span::default());
+    }
+    spans
 }
 
 /// An emphasis marker in a markdown line: `true` for bold.
@@ -177,6 +459,7 @@ fn markdown_spans(line: &str) -> Vec<Span> {
                 text: text.to_owned(),
                 bold,
                 italic,
+                ..Span::default()
             }),
         }
     }
@@ -193,6 +476,16 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+/// `text` as the lines a title is drawn in: each cleaned and trimmed, without the blank lines
+/// before and after them.
+pub(crate) fn trim_lines(text: &str) -> String {
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|l| clean(l).trim().to_owned())
+        .collect();
+    lines.join("\n").trim_matches('\n').to_owned()
+}
+
 /// One CSS-like style declaration, e.g. `fill: #f96` (FLOWMO-12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Style {
@@ -204,16 +497,29 @@ pub struct Style {
 pub type Metadata = Vec<(String, String)>;
 
 /// A `click` action (FLOWMO-14).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Click {
     Callback { name: String, args: Vec<String> },
     Link { url: String, target: Option<String> },
 }
 
+impl Click {
+    /// The warning for a link whose URL is not drawn (DISPLA-14).
+    pub(crate) fn problem(&self) -> Option<String> {
+        match self {
+            Click::Link { url, .. } => crate::scene::url_problem(url),
+            Click::Callback { .. } => None,
+        }
+    }
+}
+
 /// One row of a compartment: cells aligned in columns across the section (LANGS-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Row {
     pub cells: Vec<String>,
+    pub bold: bool,
     pub italic: bool,
     pub underline: bool,
 }
@@ -227,6 +533,7 @@ impl Row {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub id: String,
@@ -235,6 +542,9 @@ pub struct Node {
     /// Compartments under the label, each a list of rows, separated by rules (LANGS-3); empty
     /// for an ordinary node.
     pub sections: Vec<Vec<Row>>,
+    /// The fields of a DOT record, drawn in place of the label, which is the first field's text
+    /// (DOT-3).
+    pub record: Option<Record>,
     pub classes: Vec<String>,
     pub styles: Vec<Style>,
     pub click: Option<Click>,
@@ -245,6 +555,7 @@ pub struct Node {
 }
 
 /// Line style of an edge (FLOWMO-8).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stroke {
     Normal,
@@ -255,6 +566,7 @@ pub enum Stroke {
 
 /// Arrowhead at one end of an edge (FLOWMO-8), and the markers of class and ER diagrams
 /// (LANGS-3), which flowcharts never use.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrow {
     Point,
@@ -276,6 +588,7 @@ pub enum Arrow {
     OneMany,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     /// User-defined id from `id@-->`.
@@ -294,7 +607,7 @@ pub struct Edge {
     /// Where on the source and target nodes the edge attaches (DOT's compass ports).
     pub ports: [Option<Compass>; 2],
     /// The line of the source and target nodes each end joins (DOT's record ports): the
-    /// label's lines, then each section's rows in order.
+    /// label's lines, then each section's rows in order, or the text fields of a record.
     pub rows: [Option<usize>; 2],
     pub label: Option<Label>,
     /// Labels beside the source and target ends, such as multiplicities (LANGS-3).
@@ -319,6 +632,7 @@ impl Node {
             label,
             shape,
             sections: Vec::new(),
+            record: None,
             classes: Vec::new(),
             styles: Vec::new(),
             click: None,
@@ -363,6 +677,7 @@ impl Edge {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subgraph {
     pub id: String,
@@ -394,9 +709,18 @@ impl Subgraph {
             region: false,
         }
     }
+
+    /// The title as it is drawn: its lines trimmed.
+    pub(crate) fn title_label(&self) -> Label {
+        Label {
+            text: trim_lines(&self.title.text),
+            ..self.title.clone()
+        }
+    }
 }
 
 /// Which side of its target a note sits on (LANGS-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteSide {
     /// Left of the target in a vertical layout, above it in a horizontal one.
@@ -406,15 +730,19 @@ pub enum NoteSide {
 }
 
 /// A note beside a node, joined to it by a dashed line (LANGS-3).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     /// The node the note is about.
     pub target: String,
     pub side: NoteSide,
     pub label: Label,
+    /// `fill`, `stroke`, and `color`, where the source gives the note its own.
+    pub styles: Vec<Style>,
     pub range: TextRange,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassDef {
     pub name: String,
@@ -422,10 +750,17 @@ pub struct ClassDef {
 }
 
 /// A lowered flowchart.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Flowchart {
     pub direction: Direction,
     pub title: Option<String>,
+    /// The delimiters that make a formula in `title`: PlantUML's tags only (LEMB-2); Mermaid's
+    /// title stays text.
+    pub title_delim: Delim,
+    /// Whether a `$$...$$` formula in `title` is typeset: a DOT graph's `label` (a sirene
+    /// extension, LEMB-1). Mermaid's title stays text.
+    pub title_math: bool,
     pub acc_title: Option<String>,
     pub acc_descr: Option<String>,
     /// In first-mention order.
@@ -504,6 +839,7 @@ impl Compass {
 }
 
 /// Which of a node's edges keep their source order along the rank (LAYOUT-5).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EdgeOrder {
     /// The edges leaving the node.
@@ -513,6 +849,7 @@ pub enum EdgeOrder {
 }
 
 /// Where a group of nodes is ranked (LAYOUT-4).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RankEnd {
     /// In the first rank, which other nodes may share.
@@ -525,7 +862,48 @@ pub enum RankEnd {
     Sink,
 }
 
+/// Shows `title_delim` only when it is not Mermaid's, so the debug text of Mermaid charts is as
+/// it was.
+impl std::fmt::Debug for Flowchart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("Flowchart");
+        s.field("direction", &self.direction)
+            .field("title", &self.title);
+        if self.title_delim != Delim::Dollar {
+            s.field("title_delim", &self.title_delim);
+        }
+        if self.title_math {
+            s.field("title_math", &self.title_math);
+        }
+        s.field("acc_title", &self.acc_title)
+            .field("acc_descr", &self.acc_descr)
+            .field("nodes", &self.nodes)
+            .field("edges", &self.edges)
+            .field("subgraphs", &self.subgraphs)
+            .field("classes", &self.classes)
+            .field("notes", &self.notes)
+            .field("default_edge_styles", &self.default_edge_styles)
+            .field("default_curve", &self.default_curve)
+            .field("lanes", &self.lanes)
+            .field("agentflow", &self.agentflow)
+            .field("same_rank", &self.same_rank)
+            .field("end_ranks", &self.end_ranks)
+            .field("ordering", &self.ordering)
+            .field("groups", &self.groups)
+            .finish()
+    }
+}
+
 impl Flowchart {
+    /// The delimiters that make a formula in the title, if it reads any.
+    pub(crate) fn title_formulas(&self) -> Option<Delim> {
+        match self.title_delim {
+            Delim::Latex => Some(Delim::Latex),
+            d if self.title_math => Some(d),
+            _ => None,
+        }
+    }
+
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }

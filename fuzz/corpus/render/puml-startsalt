@@ -1,0 +1,7 @@
+@startsalt
+{#
+Login | "user"
+Password | "****"
+[X] Remember me | [ OK ]
+}
+@endsalt

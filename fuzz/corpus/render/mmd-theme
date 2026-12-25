@@ -1,0 +1,10 @@
+---
+config:
+  theme: base
+  themeVariables:
+    primaryColor: '#BB2528'
+    lineColor: '#F8B229'
+    fontSize: 18px
+---
+flowchart LR
+  A --> B

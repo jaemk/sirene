@@ -55,17 +55,20 @@ other key are warnings. Tests: `metadata`, `edge_ids`, `errors`.
 Edges run from source to target. Each dash past two in `-->`, `<--`, and `--` (the right
 operator in a labelled form) adds one to the edge's minimum length. `include` and `extend` join
 two use cases, a generalization two actors or two use cases, and a JSON table takes only `-->`,
-`<--`, and `--`; otherwise a warning. `:::` on an undeclared endpoint is a warning. Tests:
+`<--`, and `--`; otherwise a warning. A relationship to an edge id is a warning and is not
+drawn. `:::` on an undeclared endpoint is a warning. Tests:
 `relationships`, `errors`.
 
 ## MUSE-5 Notes and JSON tables
 
 A note is a flowchart note beside its actor or use case; a note for anything else is a warning.
 A JSON table is a rectangle titled by its id, with one two-column row per leaf of its strict JSON
-object: nested keys as `a.b` and `items[0].name`, a list of values with the key on its first row
-only, `{}` and `[]` for empty ones, JSON spelling for `null`, booleans, and numbers, and the last
-value of a repeated key in its first place. A `\u` surrogate pair is one character; a lone
-surrogate is U+FFFD. Invalid JSON and tables that exceed their storage limits produce a warning.
+object. Nested keys appear as `a.b` and `items[0].name`. An array of scalars shows its key on its
+first row only. If an array contains an object or another array, every element gets an indexed
+path. Empty objects and arrays are shown as `{}` and `[]`. Scalars keep the JSON spelling of
+`null`, booleans, and numbers, and repeated keys keep their first position and last value. A `\u`
+surrogate pair is one character. A lone surrogate becomes U+FFFD. Invalid JSON and tables that
+exceed their storage limits produce a warning.
 The parser reads at most as many values as fit in 16 MiB of value slots. Flattened rows have a
 separate 16 MiB budget that counts each row and its key and value bytes, including repeated paths.
 Tests include `notes_tables_boundaries` and the unit tests in `usecase/json.rs`.
@@ -84,7 +87,8 @@ ids; an unknown target is a warning. Tests: `styling`, `edge_ids`.
 ## MUSE-8 Drawing
 
 Drawn, laid out, and rendered in ASCII as the graph model is (DISPLA, ASCIIR). Actors are
-Mermaid's stick, hollow, and awesome figures with the label below; edges meet the figure.
+Mermaid's stick, hollow, and awesome figures with the label below. Edges meet the
+figure, and edges from below stop at the label.
 Business elements get Mermaid's slash. In ASCII an actor is a box and a use case a rounded box.
 Tests: `snapshots`, `ascii_charset_snapshots`.
 

@@ -1,13 +1,16 @@
 //! Sequence diagram to scene (MSEQ-3, MSEQ-4).
 
+use super::mathtext::{self, Formulas, Title};
+use super::paint::text_on;
 use super::shapes::{self, BoxF, PAD_X, PAD_Y};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
     parse_color,
 };
-use crate::flowchart::Shape;
+use crate::flowchart::{Delim, Shape, Span};
+use crate::plantuml::creole;
 use crate::sequence::layout::{self, Placed, Sizes, Spacing};
-use crate::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
+use crate::sequence::{BlockKind, Event, Head, LineStyle, Number, ParticipantKind, Sequence};
 
 const SPACING: Spacing = Spacing {
     margin: 16.0,
@@ -49,6 +52,8 @@ const TAB_PAD: f32 = 8.0;
 /// Arrowhead length and half width.
 const HEAD: f32 = 10.0;
 const HEAD_HALF: f32 = 5.0;
+/// Radius of the circle of a central connection (`()`).
+const CIRCLE: f32 = 4.0;
 /// Radius of an `autonumber` badge.
 const BADGE: f32 = 9.0;
 
@@ -59,6 +64,12 @@ struct Painter<'a, M> {
     /// Who what is drawn next belongs to: participant `i`'s header and lifeline are
     /// `Owner::Node(i)`, the `n`th message `Owner::Edge(n)` (DISPLA-1).
     owner: Owner,
+    /// The color of labels: the theme's, or one that reads on a fill of their own.
+    ink: Color,
+    /// The delimiters of a formula in labels, messages, and notes, if they are read.
+    math: Option<crate::flowchart::Delim>,
+    /// The formulas typeset so far in this render.
+    formulas: Formulas,
 }
 
 fn solid(width: f32, color: Color) -> Stroke {
@@ -95,16 +106,107 @@ impl<M: TextMetrics> Painter<'_, M> {
         self.metrics.width(text, self.theme.font_size)
     }
 
-    fn bold_width(&self, text: &str) -> f32 {
-        let bold = TextStyle {
-            bold: true,
-            italic: false,
-        };
-        self.metrics.styled_width(text, self.theme.font_size, bold)
+    /// The runs of `lines` when the diagram reads formulas or markup and some line has some.
+    fn runs(&self, lines: &[String]) -> Option<Vec<Vec<Span>>> {
+        mathtext::source_runs(lines, self.math?)
     }
 
-    /// The width and height of `lines`.
+    /// The runs of a PlantUML note's lines (PCREO-4); `None` in a Mermaid diagram.
+    fn note_runs(&self, lines: &[String]) -> Option<Vec<Vec<Span>>> {
+        (self.math == Some(Delim::Latex)).then(|| creole::block(lines.iter().cloned()))
+    }
+
+    /// The width and height of a note's lines.
+    fn measure_note(&self, lines: &[String]) -> (f32, f32) {
+        match self.note_runs(lines) {
+            Some(runs) => mathtext::block_size(self.metrics, &self.formulas, self.theme, &runs),
+            None => self.measure(lines),
+        }
+    }
+
+    /// Draws a note's lines, centered on `cx` with the first one's top at `top`; PlantUML's are
+    /// aligned at their left.
+    fn note_lines(&mut self, lines: &[String], cx: f32, top: f32) {
+        let Some(runs) = self.note_runs(lines) else {
+            return self.lines(lines, cx, top);
+        };
+        let (m, f, t) = (self.metrics, &self.formulas, self.theme);
+        let (_, h) = mathtext::block_size(m, f, t, &runs);
+        let center = Pt::new(cx, top + h / 2.0);
+        for primitive in mathtext::draw_lines_left(m, f, t, &runs, center, self.ink) {
+            self.elements.push(Element {
+                owner: self.owner,
+                primitive,
+            });
+        }
+    }
+
+    /// The delimiters read in the positions that only PlantUML has a formula in: a frame's tab, a
+    /// separator, a delay, a group's title, and the diagram's title. Mermaid typesets a block's
+    /// label and its dividers, but not a group's title or the diagram's.
+    fn tags(&self) -> Option<Delim> {
+        self.math.filter(|d| *d == Delim::Latex)
+    }
+
+    /// The lines of `text` as runs, with the formulas and markup of `delim` read, and its text in
+    /// bold when `bold`.
+    fn runs_of(&self, text: &str, delim: Option<Delim>, bold: bool) -> Vec<Vec<Span>> {
+        text.split('\n')
+            .map(|line| {
+                let mut runs = match delim.filter(|d| d.styled(line)) {
+                    Some(d) => d.runs(line),
+                    None => vec![Span::plain(line)],
+                };
+                for s in runs.iter_mut().filter(|s| !s.math) {
+                    s.bold |= bold;
+                }
+                runs
+            })
+            .collect()
+    }
+
+    /// The width and height of `text`, in bold when `bold`: a line with a formula is as tall as
+    /// the formula needs (LEMB-4).
+    fn size1(&self, text: &str, bold: bool) -> (f32, f32) {
+        self.size_of(&self.runs_of(text, self.tags(), bold))
+    }
+
+    /// [`Painter::size1`] for a block's label or divider.
+    fn size_block(&self, text: &str) -> (f32, f32) {
+        self.size_of(&self.runs_of(text, self.math, false))
+    }
+
+    fn size_of(&self, runs: &[Vec<Span>]) -> (f32, f32) {
+        mathtext::block_size(self.metrics, &self.formulas, self.theme, runs)
+    }
+
+    /// Draws `text` centered on `center`: formulas as paths on a common baseline.
+    fn draw1(&mut self, text: &str, center: Pt, bold: bool) {
+        let runs = self.runs_of(text, self.tags(), bold);
+        self.draw_runs(&runs, center);
+    }
+
+    /// [`Painter::draw1`] for a block's label or divider.
+    fn draw_block(&mut self, text: &str, center: Pt) {
+        let runs = self.runs_of(text, self.math, false);
+        self.draw_runs(&runs, center);
+    }
+
+    fn draw_runs(&mut self, runs: &[Vec<Span>], center: Pt) {
+        let (m, f, t) = (self.metrics, &self.formulas, self.theme);
+        for primitive in mathtext::draw_lines(m, f, t, runs, center, self.ink) {
+            self.elements.push(Element {
+                owner: self.owner,
+                primitive,
+            });
+        }
+    }
+
+    /// The width and height of `lines`: a line with a tall formula is taller (LEMB-4).
     fn measure(&self, lines: &[String]) -> (f32, f32) {
+        if let Some(runs) = self.runs(lines) {
+            return mathtext::block_size(self.metrics, &self.formulas, self.theme, &runs);
+        }
         let w = lines.iter().map(|l| self.width(l)).fold(0.0, f32::max);
         (w, lines.len() as f32 * self.theme.line_height)
     }
@@ -113,6 +215,7 @@ impl<M: TextMetrics> Painter<'_, M> {
         self.elements.push(Element {
             owner: self.owner,
             primitive: Primitive::Path {
+                clip: None,
                 segments,
                 fill,
                 stroke,
@@ -139,7 +242,19 @@ impl<M: TextMetrics> Painter<'_, M> {
     /// `lines` centered on `cx`, the first line's top at `top`.
     fn lines(&mut self, lines: &[String], cx: f32, top: f32) {
         let lh = self.theme.line_height;
-        let color = self.theme.text;
+        let color = self.ink;
+        if let Some(runs) = self.runs(lines) {
+            let (_, h) = mathtext::block_size(self.metrics, &self.formulas, self.theme, &runs);
+            let center = Pt::new(cx, top + h / 2.0);
+            let (m, f, t) = (self.metrics, &self.formulas, self.theme);
+            for primitive in mathtext::draw_lines(m, f, t, &runs, center, color) {
+                self.elements.push(Element {
+                    owner: self.owner,
+                    primitive,
+                });
+            }
+            return;
+        }
         for (i, l) in lines.iter().enumerate() {
             let center = Pt::new(cx, top + (i as f32 + 0.5) * lh);
             self.text_at(l, center, self.theme.font_size, color, TextStyle::default());
@@ -166,14 +281,27 @@ impl<M: TextMetrics> Painter<'_, M> {
         }
     }
 
-    /// Draws a header filling `b`.
-    fn header(&mut self, kind: ParticipantKind, lines: &[String], b: BoxF) {
-        let fill = Some(self.theme.node_fill);
+    /// Runs `draw` with labels in a color that reads on `fill`, when there is one.
+    fn on(&mut self, fill: Option<Color>, draw: impl FnOnce(&mut Self)) {
+        let ink = self.ink;
+        if let Some(fill) = fill {
+            self.ink = text_on(fill, self.theme);
+        }
+        draw(self);
+        self.ink = ink;
+    }
+
+    /// Draws a header filling `b`, its symbol filled with `color` when it has one.
+    fn header(&mut self, kind: ParticipantKind, lines: &[String], color: Option<Color>, b: BoxF) {
+        let fill = Some(color.unwrap_or(self.theme.node_fill));
         let stroke = Some(solid(1.5, self.theme.node_stroke));
         let cx = b.x + b.w / 2.0;
         let (_, th) = self.measure(lines);
-        let centered =
-            |p: &mut Self, t: BoxF| p.lines(lines, t.x + t.w / 2.0, t.y + (t.h - th) / 2.0);
+        let centered = |p: &mut Self, t: BoxF| {
+            p.on(color, |p| {
+                p.lines(lines, t.x + t.w / 2.0, t.y + (t.h - th) / 2.0)
+            })
+        };
         match kind {
             ParticipantKind::Participant => {
                 self.path(shapes::rounded(b, 4.0), fill, stroke);
@@ -325,6 +453,30 @@ impl<M: TextMetrics> Painter<'_, M> {
                 self.path(chevron, None, Some(solid(1.5, color)));
                 tip
             }
+            Head::HalfTop | Head::HalfBottom => {
+                let half = if head == Head::HalfTop {
+                    -HEAD_HALF
+                } else {
+                    HEAD_HALF
+                };
+                let tri =
+                    shapes::polygon(&[(base.x, base.y + half), (tip.x, tip.y), (base.x, base.y)]);
+                self.path(tri, Some(color), None);
+                base
+            }
+            Head::StickTop | Head::StickBottom => {
+                let half = if head == Head::StickTop {
+                    -HEAD_HALF
+                } else {
+                    HEAD_HALF
+                };
+                self.path(
+                    line(Pt::new(base.x, base.y + half), tip),
+                    None,
+                    Some(solid(1.5, color)),
+                );
+                tip
+            }
             Head::Cross => {
                 let c = Pt::new(tip.x - dir * HEAD_HALF, tip.y);
                 let d = HEAD_HALF;
@@ -343,8 +495,9 @@ impl<M: TextMetrics> Painter<'_, M> {
         }
     }
 
-    /// A frame's tab, `w` by `h`, in the top-left corner of `b`, holding `name` in bold.
-    fn tab(&mut self, b: BoxF, name: &str, w: f32, h: f32) {
+    /// A frame's tab, `w` by `h`, in the top-left corner of `b`, holding `name` in bold and
+    /// filled with `color` when it has one.
+    fn tab(&mut self, b: BoxF, name: &str, color: Option<Color>, w: f32, h: f32) {
         let tab = shapes::polygon(&[
             (b.x, b.y),
             (b.x + w, b.y),
@@ -354,38 +507,63 @@ impl<M: TextMetrics> Painter<'_, M> {
         ]);
         self.path(
             tab,
-            Some(self.theme.edge_label_fill),
+            Some(color.unwrap_or(self.theme.edge_label_fill)),
             Some(solid(1.0, self.theme.edge)),
         );
-        let bold = TextStyle {
-            bold: true,
-            italic: false,
-        };
-        self.text_at(
-            name,
-            Pt::new(b.x + w / 2.0, b.y + h / 2.0),
-            self.theme.font_size,
-            self.theme.text,
-            bold,
+        let center = Pt::new(b.x + w / 2.0, b.y + h / 2.0);
+        self.on(color, |p| p.draw1(name, center, true));
+    }
+
+    /// The circle of a central connection, centered on `at`.
+    fn circle(&mut self, at: Pt, color: Color) {
+        self.path(
+            shapes::ellipse(at, CIRCLE, CIRCLE),
+            Some(self.theme.background),
+            Some(solid(1.5, color)),
         );
     }
 
-    /// An `autonumber` badge centered on `at`.
-    fn badge(&mut self, n: u32, at: Pt) {
-        self.path(
-            shapes::ellipse(at, BADGE, BADGE),
-            Some(self.theme.edge),
-            None,
-        );
+    /// An `autonumber` badge at the start `at` of a message running along `dir`: centered on it,
+    /// or on the lifeline's other side when a head or circle is there (`beside`). It is wider for
+    /// a number that would not fit a circle.
+    fn badge(&mut self, n: Number, at: Pt, dir: f32, beside: bool, color: Color) {
+        let text = n.to_string();
         let size = self.theme.font_size * 0.75;
+        let half = (self.metrics.width(&text, size) / 2.0 + 2.0).max(BADGE);
+        let at = if beside {
+            Pt::new(at.x - dir * (CIRCLE + 2.0 + half), at.y)
+        } else {
+            at
+        };
+        let shape = if half > BADGE {
+            let b = BoxF {
+                x: at.x - half,
+                y: at.y - BADGE,
+                w: 2.0 * half,
+                h: 2.0 * BADGE,
+            };
+            shapes::rounded(b, BADGE)
+        } else {
+            shapes::ellipse(at, BADGE, BADGE)
+        };
+        self.path(shape, Some(color), None);
         let bg = self.theme.background;
-        self.text_at(&n.to_string(), at, size, bg, TextStyle::default());
+        self.text_at(&text, at, size, bg, TextStyle::default());
     }
 }
 
 /// Height of a delay without text, and of a separator's rule.
 const DELAY: f32 = 24.0;
 const RULE: f32 = 3.0;
+
+/// A frame's fill: `color` as given, or thinned until the theme's text reads on it.
+fn tint(color: Color, theme: &Theme) -> Color {
+    if text_on(color, theme) == theme.text {
+        color
+    } else {
+        color.with_alpha(color.a / 4).over(theme.background)
+    }
+}
 
 fn bracketed(label: &str) -> String {
     if label.is_empty() {
@@ -402,20 +580,23 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         theme,
         elements: Vec::new(),
         owner: Owner::Diagram,
+        ink: theme.text,
+        math: seq.math,
+        formulas: Formulas::default(),
     };
     let lh = theme.line_height;
-    let title = seq
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
+    let title = Title::new(seq.title.as_deref(), p.tags(), metrics, &p.formulas, theme);
     let headers: Vec<(f32, f32)> = seq
         .participants
         .iter()
         .map(|part| p.header_size(part.kind, &part.label))
         .collect();
-    let tab_w = |p: &Painter<_>, name: &str| p.bold_width(name) + 2.0 * TAB_PAD;
+    let tab_w = |p: &Painter<_>, name: &str| p.size1(name, true).0 + 2.0 * TAB_PAD;
     let tab_h = lh + 4.0;
+    // A frame's tab is as tall as its lines and its tallest formula need.
+    let tab_height = |p: &Painter<_>, name: &str, after: &str| {
+        tab_h.max(p.size1(name, true).1.max(p.size_block(after).1) + 4.0)
+    };
     let sizes = Sizes {
         headers: headers.clone(),
         events: seq
@@ -424,41 +605,58 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             .map(|e| match e {
                 Event::Message(m) => p.measure(&m.text),
                 Event::Note(n) => {
-                    let (w, h) = p.measure(&n.text);
+                    let (w, h) = p.measure_note(&n.text);
                     ((w + 2.0 * NOTE_PAD).max(60.0), h + 2.0 * NOTE_PAD)
                 }
-                Event::Start(BlockKind::Rect, _) => (0.0, 0.0),
-                Event::Start(kind, label) => {
-                    let (name, after) = kind.tab(label);
-                    (tab_w(&p, &name) + 2.0 * TAB_PAD + p.width(&after), tab_h)
+                Event::Start(b) if b.kind == BlockKind::Rect => (0.0, 0.0),
+                Event::Start(b) => {
+                    let (name, after) = b.kind.tab(&b.label);
+                    let w = tab_w(&p, &name) + 2.0 * TAB_PAD + p.size_block(&after).0;
+                    (w, tab_height(&p, &name, &after))
                 }
-                Event::Divider(label) if label.is_empty() => (0.0, 0.0),
-                Event::Divider(label) => (p.width(&bracketed(label)) + 4.0 * TAB_PAD, lh),
+                Event::Divider(d) if d.label.is_empty() => (0.0, 0.0),
+                Event::Divider(d) => {
+                    let (w, h) = p.size_block(&bracketed(&d.label));
+                    (w + 4.0 * TAB_PAD, h.max(lh))
+                }
                 Event::Ref { text, .. } => {
                     let (w, h) = p.measure(text);
                     let w = (w + 2.0 * NOTE_PAD).max(tab_w(&p, "ref") + 2.0 * TAB_PAD);
                     (w, tab_h + h + NOTE_PAD)
                 }
                 Event::Separator(t) if t.is_empty() => (0.0, RULE),
-                Event::Separator(t) => (p.width(t) + 4.0 * TAB_PAD, lh + PAD_Y),
-                Event::Delay(Some(t)) if !t.is_empty() => (p.width(t), lh + DELAY),
+                Event::Separator(t) => {
+                    let (w, h) = p.size1(t, false);
+                    (w + 4.0 * TAB_PAD, h.max(lh) + PAD_Y)
+                }
+                Event::Delay(Some(t)) if !t.is_empty() => {
+                    let (w, h) = p.size1(t, false);
+                    (w, h.max(lh) + DELAY)
+                }
                 Event::Delay(_) => (0.0, DELAY),
                 Event::Space(None) => (0.0, lh),
                 Event::Space(Some(px)) => (0.0, *px as f32),
                 _ => (0.0, 0.0),
             })
             .collect(),
-        title_h: if title.is_some() { lh + 12.0 } else { 0.0 },
+        title_h: title.as_ref().map_or(0.0, |t| t.h + 12.0),
+        group_title_h: seq
+            .groups
+            .iter()
+            .filter_map(|g| g.title.as_deref())
+            .map(|t| p.size1(t, true).1)
+            .fold(0.0, f32::max),
         groups: seq
             .groups
             .iter()
             .map(|g| {
                 g.title
                     .as_deref()
-                    .map_or(0.0, |t| p.bold_width(t) + 2.0 * TAB_PAD)
+                    .map_or(0.0, |t| p.size1(t, true).0 + 2.0 * TAB_PAD)
             })
             .collect(),
     };
+    let group_title_h = SPACING.group_title_h.max(sizes.group_title_h);
     let l = layout::layout(seq, &sizes, &SPACING);
     let header_h = l.header_h;
     let lifeline = theme.edge.with_alpha(0x60).over(theme.background);
@@ -482,32 +680,40 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         if let Some(t) = &group.title {
             let center = Pt::new(
                 b.x + b.w / 2.0,
-                g.y0 + SPACING.group_pad / 2.0 + SPACING.group_title_h / 2.0,
+                g.y0 + SPACING.group_pad / 2.0 + group_title_h / 2.0,
             );
-            p.text_at(
-                t,
-                center,
-                theme.font_size,
-                theme.text,
-                TextStyle {
-                    bold: true,
-                    italic: false,
-                },
-            );
+            p.draw1(t, center, true);
         }
     }
 
-    // `rect` backgrounds behind the lifelines.
-    for f in &l.frames {
-        if let Event::Start(BlockKind::Rect, color) = &seq.events[f.event] {
-            let fill = parse_color(color).unwrap_or(theme.cluster_fill);
+    // `rect` backgrounds and the fills of frames behind the lifelines, inner ones on top.
+    for f in l.frames.iter().rev() {
+        let Event::Start(block) = &seq.events[f.event] else {
+            continue;
+        };
+        let first = if block.kind == BlockKind::Rect {
+            Some(parse_color(&block.label).unwrap_or(theme.cluster_fill))
+        } else {
+            block.fill.map(|c| tint(c, theme))
+        };
+        // Each part of the frame, from its top or divider down to the next one.
+        let mut parts = vec![(f.y0, first)];
+        for &(k, y) in &f.dividers {
+            if let Event::Divider(d) = &seq.events[k] {
+                parts.push((y, d.fill.map(|c| tint(c, theme))));
+            }
+        }
+        let ends: Vec<f32> = parts.iter().skip(1).map(|&(y, _)| y).collect();
+        for ((y, fill), end) in parts.into_iter().zip(ends.into_iter().chain([f.y1])) {
             let b = BoxF {
                 x: f.x0,
-                y: f.y0,
+                y,
                 w: f.x1 - f.x0,
-                h: f.y1 - f.y0,
+                h: end - y,
             };
-            p.path(rect(b), Some(fill), None);
+            if fill.is_some() {
+                p.path(rect(b), fill, None);
+            }
         }
     }
 
@@ -563,17 +769,17 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         };
         p.path(
             rect(b),
-            Some(theme.edge_label_fill),
+            Some(bar.color.unwrap_or(theme.edge_label_fill)),
             Some(solid(1.0, theme.edge)),
         );
     }
 
     // Frames.
     for f in &l.frames {
-        let Event::Start(kind, label) = &seq.events[f.event] else {
+        let Event::Start(block) = &seq.events[f.event] else {
             continue;
         };
-        if *kind == BlockKind::Rect {
+        if block.kind == BlockKind::Rect {
             continue;
         }
         let b = BoxF {
@@ -583,32 +789,23 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             h: f.y1 - f.y0,
         };
         p.path(rect(b), None, Some(solid(1.0, theme.edge)));
-        let (name, text) = kind.tab(label);
+        let (name, text) = block.kind.tab(&block.label);
         let tw = tab_w(&p, &name);
-        p.tab(b, &name, tw, tab_h);
-        let lw = p.width(&text);
-        p.text_at(
-            &text,
-            Pt::new(b.x + tw + TAB_PAD + lw / 2.0, b.y + tab_h / 2.0),
-            theme.font_size,
-            theme.text,
-            TextStyle::default(),
-        );
+        let th = tab_height(&p, &name, &text);
+        p.tab(b, &name, block.tab, tw, th);
+        let lw = p.size_block(&text).0;
+        let center = Pt::new(b.x + tw + TAB_PAD + lw / 2.0, b.y + th / 2.0);
+        p.draw_block(&text, center);
         for &(k, y) in &f.dividers {
             p.path(
                 line(Pt::new(b.x, y), Pt::new(b.right(), y)),
                 None,
                 Some(dashed(1.0, theme.edge)),
             );
-            if let Event::Divider(label) = &seq.events[k] {
-                let center = Pt::new(b.x + b.w / 2.0, y + lh / 2.0 + 2.0);
-                p.text_at(
-                    &bracketed(label),
-                    center,
-                    theme.font_size,
-                    theme.text,
-                    TextStyle::default(),
-                );
+            if let Event::Divider(d) = &seq.events[k] {
+                let text = bracketed(&d.label);
+                let h = p.size_block(&text).1.max(lh);
+                p.draw_block(&text, Pt::new(b.x + b.w / 2.0, y + h / 2.0 + 2.0));
             }
         }
     }
@@ -623,46 +820,70 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         }
         match (*place, &seq.events[k]) {
             (Placed::Message { x0, x1, y, label_y }, Event::Message(m)) => {
+                let color = m.color.unwrap_or(theme.edge);
+                let weight = if m.bold { 3.0 } else { 1.5 };
                 let stroke = match m.arrow.line {
-                    LineStyle::Solid => solid(1.5, theme.edge),
-                    LineStyle::Dotted => dashed(1.5, theme.edge),
+                    LineStyle::Solid => solid(weight, color),
+                    LineStyle::Dotted => dashed(weight, color),
                 };
-                if m.from == m.to {
+                let [c0, c1] = m.circles.map(|c| if c { CIRCLE } else { 0.0 });
+                let at_start = m.arrow.both || m.arrow.reversed;
+                let to_self = m.from == m.to;
+                let dir = if to_self || x1 > x0 { 1.0 } else { -1.0 };
+                // The far end: the target's lifeline, or back at the sender's, lower down.
+                let (far, far_dir) = if to_self {
+                    (Pt::new(x0, y + SPACING.self_h), -1.0)
+                } else {
+                    (Pt::new(x1, y), dir)
+                };
+                let end = Pt::new(far.x - far_dir * c1, far.y);
+                let end = if m.arrow.reversed {
+                    end
+                } else {
+                    p.head(m.arrow.head, end, far_dir, color)
+                };
+                let start = Pt::new(x0 + dir * c0, y);
+                let start = if at_start {
+                    p.head(m.arrow.head, start, -dir, color)
+                } else {
+                    start
+                };
+                if to_self {
                     let right = x0 + SPACING.self_w;
-                    let bottom = y + SPACING.self_h;
-                    let end = p.head(m.arrow.head, Pt::new(x0, bottom), -1.0, theme.edge);
                     let path = vec![
-                        Segment::Move(Pt::new(x0, y)),
+                        Segment::Move(start),
                         Segment::Line(Pt::new(right, y)),
-                        Segment::Line(Pt::new(right, bottom)),
+                        Segment::Line(Pt::new(right, far.y)),
                         Segment::Line(end),
                     ];
                     p.path(path, None, Some(stroke));
                     let (tw, _) = p.measure(&m.text);
                     p.lines(&m.text, x0 + SPACING.label_pad + tw / 2.0, label_y);
                 } else {
-                    let dir = if x1 > x0 { 1.0 } else { -1.0 };
-                    let end = p.head(m.arrow.head, Pt::new(x1, y), dir, theme.edge);
-                    let start = if m.arrow.both {
-                        p.head(m.arrow.head, Pt::new(x0, y), -dir, theme.edge)
-                    } else {
-                        Pt::new(x0, y)
-                    };
                     p.path(line(start, end), None, Some(stroke));
                     p.lines(&m.text, (x0 + x1) / 2.0, label_y);
                 }
+                if m.circles[0] {
+                    p.circle(Pt::new(x0, y), color);
+                }
+                if m.circles[1] {
+                    p.circle(far, color);
+                }
                 if let Some(n) = m.number {
-                    p.badge(n, Pt::new(x0, y));
+                    let beside = at_start || m.circles[0];
+                    p.badge(n, Pt::new(x0, y), dir, beside, color);
                 }
             }
             (Placed::Note { x, y, w, h }, Event::Note(n)) => {
                 let b = BoxF { x, y, w, h };
                 p.path(
                     rect(b),
-                    Some(theme.cluster_fill),
+                    Some(n.color.unwrap_or(theme.cluster_fill)),
                     Some(solid(1.0, theme.cluster_stroke)),
                 );
-                p.lines(&n.text, x + w / 2.0, y + NOTE_PAD);
+                p.on(n.color, |p| {
+                    p.note_lines(&n.text, x + w / 2.0, y + NOTE_PAD)
+                });
             }
             (Placed::Note { x, y, w, h }, Event::Ref { text, .. }) => {
                 let b = BoxF { x, y, w, h };
@@ -671,7 +892,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                     Some(theme.background),
                     Some(solid(1.5, theme.edge)),
                 );
-                p.tab(b, "ref", tab_w(&p, "ref"), tab_h);
+                p.tab(b, "ref", None, tab_w(&p, "ref"), tab_h);
                 p.lines(text, x + w / 2.0, y + tab_h);
             }
             (Placed::Band { y, h }, Event::Separator(t)) => {
@@ -685,7 +906,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                     );
                 }
                 if !t.is_empty() {
-                    let w = p.width(t) + 2.0 * TAB_PAD;
+                    let w = p.size1(t, false).0 + 2.0 * TAB_PAD;
                     let b = BoxF {
                         x: (x0 + x1 - w) / 2.0,
                         y,
@@ -697,11 +918,11 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                         Some(theme.edge_label_fill),
                         Some(solid(1.0, theme.edge)),
                     );
-                    p.lines(std::slice::from_ref(t), (x0 + x1) / 2.0, y + (h - lh) / 2.0);
+                    p.draw1(t, Pt::new((x0 + x1) / 2.0, y + h / 2.0), false);
                 }
             }
             (Placed::Band { y, h }, Event::Delay(Some(t))) => {
-                p.lines(std::slice::from_ref(t), l.width / 2.0, y + (h - lh) / 2.0);
+                p.draw1(t, Pt::new(l.width / 2.0, y + h / 2.0), false);
             }
             _ => {}
         }
@@ -718,7 +939,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             w,
             h,
         };
-        p.header(part.kind, &part.label, top);
+        p.header(part.kind, &part.label, part.color, top);
         if l.destroyed[i] {
             let c = Pt::new(l.x[i], l.life_end[i]);
             let d = 8.0;
@@ -738,34 +959,23 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                 y: l.footer_y,
                 ..top
             };
-            p.header(part.kind, &part.label, bottom);
+            p.header(part.kind, &part.label, part.color, bottom);
         }
     }
     p.owner = Owner::Diagram;
 
-    let width = l
-        .width
-        .max(title.map_or(0.0, |t| metrics.width(t, theme.font_size * 1.2)) + 2.0 * SPACING.margin);
+    let title_w = title.as_ref().map_or(0.0, |t| t.w + 2.0 * SPACING.margin);
+    let width = l.width.max(title_w);
     let mut elements = p.elements;
+    // Under a title wider than the diagram, the diagram is centered.
+    if width > l.width {
+        for e in &mut elements {
+            e.primitive.translate(Pt::new((width - l.width) / 2.0, 0.0));
+        }
+    }
     if let Some(t) = title {
-        elements.insert(
-            0,
-            Element {
-                owner: Owner::Diagram,
-                primitive: Primitive::Text {
-                    text: t.to_owned(),
-                    center: Pt::new(width / 2.0, SPACING.margin + lh / 2.0),
-                    size: theme.font_size * 1.2,
-                    color: theme.text,
-                    style: TextStyle::default(),
-                },
-            },
-        );
+        let at = (width / 2.0, SPACING.margin);
+        elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
-    Scene {
-        width,
-        height: l.height,
-        background: theme.background,
-        elements,
-    }
+    Scene::new(width, l.height, theme.background, elements)
 }

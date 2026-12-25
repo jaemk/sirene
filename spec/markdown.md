@@ -1,11 +1,12 @@
 # Markdown
 
-Diagram code blocks in Markdown files, for `sirene check` (CLI-11), rendering (CLI-12), and the
-editor (WYSIWY-20). Tests: the unit tests in `crates/sirene-core/src/markdown.rs`.
+Diagram code blocks and formulas in Markdown files, for `sirene check` (CLI-11), rendering
+(CLI-12), and the editor (WYSIWY-20). Tests: the unit tests in
+`crates/sirene-core/src/markdown.rs` and `crates/sirene-core/tests/markdown_math.rs`.
 
 ## MARKDO-1 Diagram blocks
 
-`sirene_core::markdown::mermaid_blocks` finds the fenced code blocks whose info string names a
+`sirene_core::markdown::diagram_blocks` finds the fenced code blocks whose info string names a
 diagram language (`info_lang`, then `Lang::of_info`): `mermaid`, `dot` or `graphviz` (DOT-1),
 or `plantuml` or `puml` (PSEQ-7), in any case. The name is the info string's first word, up to
 any `{` (`mermaid{caption=x}`), or for an info string in braces, its first class or else its
@@ -23,14 +24,21 @@ at its content column, and a fence in it may be indented up to three spaces past
 on the item's own line or a later one; a non-blank line indented less than the column ends the
 item. A block inside one ends when its container does: a line with fewer blockquote markers, or
 a non-blank line indented less than the item's column, ends it unclosed, and that line is read
-again. Lazy continuation lines are not followed.
+again. Lazy continuation lines are not followed. A code or closing line's indentation is counted
+in columns, a tab reaching the next multiple of four, as CommonMark counts it.
 
 Each block has its code, with the blockquote markers and the opening fence's indentation (up to
-that many spaces) taken off each line, the line of its first code line, the opening line's
-markers (`Block::quote`), that indentation and the columns taken off each line (fewer for a
-line indented less), the offset just after its closing fence's line (or where it ended), and
+that many columns of spaces and tabs; a tab that only partly fits stays in the code) taken off
+each line, the line of its first code line, the opening line's markers (`Block::quote`), that
+indentation and the characters taken off each line (fewer for a line indented less), the offset
+just after its closing fence's line (or where it ended), and
 whether it was closed. `Block::position` maps a line and column in the code back to the
-Markdown file, adding that line's own columns.
+Markdown file, adding that line's own characters; a line before the first is read as the first.
+
+`Block::is_include` is true for a block with no diagram of its own, only lines that a site
+generator replaces with a file: `{{...}}` (mdBook's `{{#include a.mmd}}`, Hugo's shortcodes),
+`{%...%}` (Jekyll), or `--8<-- ...` (Material for MkDocs). `sirene check` (CLI-11) and the language
+server's diagnostics (LSP-10) pass over it.
 
 ## MARKDO-2 Other diagram types
 
@@ -56,3 +64,34 @@ block left open at the end of the Markdown is closed first, in its blockquote or
 any fence line in the code, so the new block is found with exactly that code. The editor adds
 the block of a Markdown file with none with it, and Save As to a Markdown file writes one
 (WYSIWY-20).
+
+## MARKDO-5 Formulas
+
+`sirene_core::markdown::parts` returns the diagram blocks (MARKDO-1) and the formulas of a
+Markdown text as `Part::Diagram(Block)` and `Part::Math(MathBlock)`, in source order, with byte
+ranges (`Part::range`) that are in bounds, on character boundaries, ordered, and not
+overlapping. `diagram_blocks` still returns the diagram blocks alone. A `MathBlock` has its
+`kind`, its `source`, the line of its first source line, and `position`, which maps a line and
+column of `source` back to the Markdown, as `Block::position` does. `MathBlock::lower` lowers it
+to an equation (LEMB-3):
+
+| Kind | Found as | Style |
+|---|---|---|
+| `Fenced` | a fenced block whose info word is `math`, `latex`, or `tex`; the code is read as a TeX file (a wrapper is allowed) | display |
+| `Display` | `$$...$$` with a non-blank body, in a paragraph (not across a blank line) | display |
+| `Inline` | `$...$` on one line, by GitHub's rules (LEMB-3) | text |
+
+Formulas are read in paragraphs at the top level, in blockquotes, and in list items, found as
+MARKDO-1 finds fences. Not read: any other fenced block (a diagram fence too), an indented code
+block, an HTML block, and a code span (a code span in the body does not close the formula). HTML
+blocks are CommonMark's: a comment `<!-- ... -->`, `<script>`, `<pre>`, `<style>`, or
+`<textarea>`, `<?...?>`, `<!X...>`, and `<![CDATA[...]]>` run to the line that holds their end;
+a line opening with a block tag (`<div>`, `<details>`, `</p>`, ...) or holding only a complete tag
+runs to a blank line. Inline HTML within a paragraph line is text. A backslash escapes
+the ASCII punctuation after it, so `\$` is not a delimiter. `Lang::of_info("latex")` stays
+`None`, so `diagram_blocks` never returns these fences.
+
+Numbering: a file's diagram blocks and formulas form one list in source order, and the CLI
+numbers it from 1 for output names (`STEM-N.svg`), `ascii` block names, and `--link` lines
+(CLI-12). A formula counts whether it is drawn or not. Without the `math` feature the CLI skips
+the formulas with one warning per file. Tests: `crates/sirene-core/tests/markdown_math.rs`.

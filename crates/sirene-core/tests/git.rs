@@ -9,7 +9,7 @@ use sirene_core::Severity;
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lowered};
 use sirene_core::git::{self, CommitType, Direction, GitGraph};
-use sirene_core::scene::{Approx, Owner, Primitive, Theme};
+use sirene_core::scene::{Approx, Owner, Primitive, TextMetrics, Theme};
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/git");
@@ -34,10 +34,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -65,9 +62,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -85,9 +80,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -167,6 +160,110 @@ fn merges_and_cherry_picks() {
     assert_eq!(pick.parents, [3]);
     // A given tag replaces the generated one.
     assert_eq!(g.commits[5].tags, ["mine"]);
+}
+
+/// MGIT-2: frontmatter and `init` directives rename and place the main branch.
+#[test]
+fn main_branch_config() {
+    for src in [
+        "---\nconfig:\n  gitGraph:\n    mainBranchName: master\n    mainBranchOrder: 2\n---\ngitGraph\n",
+        "%%{init: {'gitGraph': {'mainBranchName': 'master', 'mainBranchOrder': 2}}}%%\ngitGraph\n",
+    ] {
+        let g = graph(&format!(
+            "{src}  commit\n  branch dev order: 1\n  commit\n  checkout master\n  merge dev\n"
+        ));
+        assert_eq!(names(&g), ["dev", "master"], "{src}");
+        assert_eq!(g.commits[0].branch, 1);
+    }
+    let l = diagram::lower(
+        "---\nconfig:\n  gitGraph:\n    mainBranchOrder: x\n---\ngitGraph\n  commit\n",
+    );
+    let messages: Vec<&str> = l.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages, ["`mainBranchOrder` takes a number"]);
+}
+
+/// MGIT-2: an empty tag removes a cherry-pick's generated one.
+#[test]
+fn untagged_cherry_pick() {
+    let g = graph(
+        "gitGraph\n  commit\n  branch dev\n  commit id: \"b\"\n  checkout main\n  \
+         cherry-pick id: \"b\" tag: \"\"\n",
+    );
+    assert!(g.commits[2].tags.is_empty());
+    assert_eq!(g.commits[2].cherry_pick.as_deref(), Some("b"));
+}
+
+/// MGIT-4: long tags stay on the canvas and clear of the branch names.
+#[test]
+fn long_tags_fit() {
+    let tag = "a release tag much longer than the commit spacing";
+    let src = format!(
+        "gitGraph\n  commit id: \"a\"\n  branch development\n  commit id: \"b\" tag: \"{tag}\"\n"
+    );
+    let s = diagram::lower(&src)
+        .diagram
+        .scene(&Approx, &Theme::LIGHT)
+        .unwrap();
+    let span = |want: &str| {
+        s.elements
+            .iter()
+            .find_map(|e| match &e.primitive {
+                Primitive::Text {
+                    text, center, size, ..
+                } if text == want => {
+                    let half = Approx.width(text, *size) / 2.0;
+                    Some((center.x - half, center.x + half))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {want}"))
+    };
+    let (left, right) = span(tag);
+    assert!(right < s.width, "{right} of {}", s.width);
+    assert!(left > span("development").1, "over the branch name");
+}
+
+/// MGIT-4, MGIT-5: as in Mermaid, cherry-picks and merges without an `id` draw none, and a
+/// line joins a cherry-pick to its source.
+#[test]
+fn hidden_ids_and_cherry_pick_lines() {
+    let src = "gitGraph\n  commit id: \"a\"\n  branch dev\n  commit id: \"b\"\n  checkout main\n  \
+               commit id: \"c\"\n  cherry-pick id: \"b\" tag: \"\"\n  branch rel\n  commit id: \"r\"\n  \
+               checkout main\n  merge rel\n  merge dev id: \"named\"\n";
+    let g = graph(src);
+    let shown: Vec<bool> = g.commits.iter().map(|c| c.show_id).collect();
+    assert_eq!(shown, [true, true, true, false, true, false, true]);
+    assert_eq!(
+        g.cherry_sources(),
+        [None, None, None, Some(1), None, None, None]
+    );
+    let d = diagram::lower(src).diagram;
+    let s = d.scene(&Approx, &Theme::LIGHT).unwrap();
+    let texts: Vec<&str> = s
+        .elements
+        .iter()
+        .filter_map(|e| match &e.primitive {
+            Primitive::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    for hidden in [&g.commits[3].id, &g.commits[5].id] {
+        assert!(!texts.contains(&hidden.as_str()), "{texts:?}");
+        let ascii = d.ascii(&Options::new(Charset::Unicode)).unwrap();
+        assert!(!ascii.contains(hidden.as_str()), "{ascii}");
+    }
+    assert!(texts.contains(&"named"));
+    // One line per parent, and one from the cherry-picked commit.
+    let lines = s
+        .elements
+        .iter()
+        .filter(|e| {
+            matches!(&e.primitive, Primitive::Path { stroke: Some(w), fill: None, .. }
+                if w.width == 2.0 && w.dash.is_none())
+        })
+        .count();
+    let parents: usize = g.commits.iter().map(|c| c.parents.len()).sum();
+    assert_eq!(lines, parents + 1);
 }
 
 /// MGIT-2: `main` first, then branches without an order as `0.k`, then ordered ones.
@@ -258,6 +355,10 @@ fn errors() {
         errors(&format!("{merged}  cherry-pick id: \"m\" parent: \"a\"\n")),
         ["`a` is not a parent of `m`"]
     );
+    assert_eq!(
+        errors(&format!("{merged}  cherry-pick id: \"c\" parent: \"b\"\n")),
+        ["`b` is not a parent of `c`"]
+    );
     // A commit from another branch may be picked, as Mermaid allows.
     assert!(
         errors(
@@ -344,8 +445,8 @@ fn drawing() {
     assert!(pos("a").y > pos("b").y);
     assert!(pos("main").y > pos("a").y, "branch names below");
     // ASCII flips rows for bottom to top.
-    let down = tb.ascii(&Options::default()).unwrap();
-    let up = bt.ascii(&Options::default()).unwrap();
+    let down = tb.ascii(&Options::UNICODE).unwrap();
+    let up = bt.ascii(&Options::UNICODE).unwrap();
     let lines = |s: &str| s.lines().map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(lines(&down)[0], "main");
     assert_eq!(lines(&up).last().map(String::as_str), Some("main"));

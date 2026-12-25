@@ -22,23 +22,32 @@ PACT-1.
   `struct`, `stereotype`, `dataclass`, `record`, `abstract class` (or `abstract`), `object`, and
   `map` declare a class. Each kind but `class`, `object`, and `map` shows its name as a
   stereotype above the class name (`«interface»`, `«enumeration»`, `«abstract»`).
-- `circle` and `diamond` declare a small circle or diamond with no compartments.
+- `circle` and `diamond`, or `()` and `<>`, declare a small circle or diamond with no compartments.
+- `json Name { ... }` is left out through its last bracket, with a warning, as it is in state, use
+  case, component, and deployment diagrams. Test: `json_objects_and_short_forms`.
 - The name is a word (`a.b.C` and `a::B` included), `"Display" as Id`, `Id as "Display"`, or a
   quoted string; generics (`Box<T>`) are part of the label, not the id.
-- After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill,
-  `extends A` and `implements B, C` (solid and dotted inheritance links), and `{` to open a
-  body. Anything else is a warning.
+- After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill (PSKIN-4),
+  `extends A` and `implements B, C` (solid and dotted inheritance links; a comma inside
+  `<...>` is part of a generic parent, `extends Map<K, V>`), and `{` to open a body. Anything
+  else is a warning, but an arrow with nothing after it (`class A -->`) is an error, as it is
+  after a state or description element.
 - A class declared twice is one class; a later declaration adds to it.
+- `[[url]]` after a name and `url of A is [[url]]` (or `for`) are read and not drawn, as in state,
+  use case, component, and deployment diagrams. Test: `urls_of_links_and_elements_are_left_out`.
 
 ## PCLS-3 Members
 
-- A body to `}` holds one member per line; `A : member` adds one from outside.
+- A body to `}` holds one member per line; `A : member` adds one from outside. A `\n` in a
+  member, a map's cell, or a separator's title starts another row, in the same style. Test:
+  `rows_of_a_class_have_lines` in `crates/sirene-core/tests/titles.rs`.
 - A member with `(` is a method unless marked `{field}`; `{method}` marks a method. With no
   separators, fields and methods are two compartments.
+- `[[[url]]]` at the end of a member is not drawn.
 - `{static}` and `{classifier}` underline a member, `{abstract}` sets it in italics. The
   visibility marks `+ - # ~` stay as written.
 - Separator lines `--`, `..`, `==`, and `__` start a new compartment in written order; a title
-  between them (`.. Getters ..`) is its first row.
+  between them (`.. Getters ..`) is its first row, or rows.
 - `class A {}` and `class A { x }` on one line are accepted.
 
 ## PCLS-4 Links
@@ -47,21 +56,28 @@ PACT-1.
 crow's feet `|o`, `||`, `}o`, `}|` (and their mirrors) draw an edge with that head at each end.
 Dots are a dotted line. Two dashes are one rank; one dash (`A -> B`) keeps both ends in a rank,
 and each further dash adds a rank. `-up->`, `-down->`, `-left->`, and `-right->` (or `u`, `d`,
-`l`, `r`) set the direction. `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
+`l`, `r`) set the direction: the target of a link in a rank is right of the source, or left of it
+with `-left->` (LAYOUT-5). `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
 `bold`, `hidden`, `thickness=N`), and `norank` stops the link from ranking its ends. Quoted labels
-beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A name
-not declared yet is a new class. Association classes (`(A, B) .. C`) are a warning.
+beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A
+`[[url]]` after the second end and its color is read and not drawn. A name
+not declared yet is a new class, but `A::member` where `A` is a class and `A::member` is not
+one joins `A`, at the row of that member in a left-right diagram. An
+association class (`(A, B) .. C`, or `C .. (A, B)`) joins a point on the last link between `A` and
+`B`, which is split there; without one, the two are joined by a line. The balls `()` and `0` at an
+end (`A --() B`) are a circle; sockets are a warning.
 
 ## PCLS-5 Objects and maps
 
-`object o` has one compartment of fields (`name = value`). `map M { key => value }` has one
-compartment of two-column rows; `key *-> Target` is a row with a link to `Target`.
+`object o` has one compartment of fields (`name = value`); every row is a field, one with `(`
+included. `map M { key => value }` has one compartment of two-column rows; `key *-> Target` is
+a row with a link to `Target`, and `M::key` in a link names the row (PCLS-4).
 
 ## PCLS-6 Packages
 
 `package`, `namespace`, and the package styles `rectangle`, `folder`, `frame`, `cloud`, `node`,
 `database`, and `card` with a `{` body draw a titled cluster around the classes declared in it;
-packages nest, and a `#color` fills them. A link may name a package. `together {` groups
+packages nest, and a `#color` (PSKIN-4) fills them. A link may name a package. `together {` groups
 classes with no cluster.
 
 ## PCLS-7 Hiding
@@ -73,10 +89,12 @@ stereotypes; `show` turns each back on. `hide circle` is accepted (spots are not
 
 ## PCLS-8 Notes
 
-`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`;
+`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`
+(`A::member` too);
 without `of`, it attaches to the last class declared. `note "text" as N` (or `note as N` and a
 block) is a note of its own that links can name. `note on link` adds its text to the last link's
-label. A note on a package is a warning.
+label. A `#color` before the `:`, or after `as N`, fills the note (`Note::styles`), over
+`skinparam noteBackgroundColor`. A note on a package is a warning.
 
 ## PCLS-9 Diagnostics
 

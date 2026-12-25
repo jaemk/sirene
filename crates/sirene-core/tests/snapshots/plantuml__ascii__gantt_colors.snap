@@ -1,0 +1,8 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startgantt\nProject starts 2026-01-05\nsaturday are closed\nsunday are closed\n[Design] lasts 3 days\n[Design] is colored in Lavender/LightBlue\nthen [Code] lasts 5 days and is colored in Coral\n2026-01-07 to 2026-01-08 are colored in salmon\n2026-01-12 and 1 day are colored in lightgreen\nthen 2 days are colored in lightblue\ntoday is 9 days after start and is colored in #AAF\n@endgantt\n"
+---
+Design  ##################            ............            :
+Code                      ##########################################
+        +-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+
+        2026-01-05  2026-01-07  2026-01-09  2026-01-11  2026-01-13  2026-01-15

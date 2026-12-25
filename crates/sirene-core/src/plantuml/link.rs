@@ -3,7 +3,7 @@
 
 use crate::flowchart::{Arrow, Stroke, Style};
 
-use super::lines;
+use super::{inline, lines};
 
 /// A link line, with its ends in drawing order: an `up` or `left` link is turned around so
 /// that `from` ranks first.
@@ -24,6 +24,11 @@ pub(crate) struct Link<'a> {
     /// Cleared by `[norank]`.
     pub constraint: bool,
     pub styles: Vec<Style>,
+    /// The inline style after the far end, as written (PSKIN-4); empty with none.
+    pub style: &'a str,
+    /// The `[[url]]` after the far end and its style, as written, which is not drawn; empty with
+    /// none.
+    pub url: &'a str,
     /// Heads and bracket options that are not drawn, for warnings.
     pub unknown: Vec<String>,
     /// The arrow as written, from its first head to its last.
@@ -34,7 +39,7 @@ pub(crate) struct Link<'a> {
 
 const LEFT_HEADS: &[u8] = b"<|*o#x}{+^";
 const RIGHT_HEADS: &[u8] = b">|*o#x{}+^";
-/// Interface sockets and balls, read but not drawn, longest first.
+/// Interface sockets and balls, longest first. Only the balls `()` and `0` at an end are drawn.
 const SOCKETS_LEFT: &[&str] = &["()", "(0)", "0)", ")", "0"];
 const SOCKETS_RIGHT: &[&str] = &["()", "(0)", "(0", "(", "0"];
 const SOCKETS_INSIDE: &[&str] = &["()", "(0)", "(0", "0)", "0"];
@@ -47,7 +52,7 @@ fn left_head(h: &str) -> Option<Option<Arrow>> {
         "*" => Some(Arrow::Diamond),
         "o" => Some(Arrow::HollowDiamond),
         "x" => Some(Arrow::Cross),
-        "+" => Some(Arrow::Circle),
+        "+" | "()" | "0" => Some(Arrow::Circle),
         "}|" => Some(Arrow::OneMany),
         "}o" => Some(Arrow::ZeroMany),
         "|o" => Some(Arrow::ZeroOne),
@@ -64,7 +69,7 @@ fn right_head(h: &str) -> Option<Option<Arrow>> {
         "*" => Some(Arrow::Diamond),
         "o" => Some(Arrow::HollowDiamond),
         "x" => Some(Arrow::Cross),
-        "+" => Some(Arrow::Circle),
+        "+" | "()" | "0" => Some(Arrow::Circle),
         "|{" => Some(Arrow::OneMany),
         "o{" => Some(Arrow::ZeroMany),
         "o|" => Some(Arrow::ZeroOne),
@@ -171,6 +176,73 @@ fn label_colon(s: &str) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// Where the inline style after a link's far end starts in `s`: a `#` after a space, outside
+/// quotes and brackets.
+fn style_start(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut depth, mut quoted) = (0usize, false);
+    (0..b.len()).find(|&i| {
+        match b[i] {
+            b'"' => quoted = !quoted,
+            b'(' | b'[' if !quoted => depth += 1,
+            b')' | b']' if !quoted => depth = depth.saturating_sub(1),
+            b'#' => return !quoted && depth == 0 && i > 0 && b[i - 1].is_ascii_whitespace(),
+            _ => {}
+        }
+        false
+    })
+}
+
+/// `s` split at the `[[url]]` it ends with, which is empty with none.
+pub(crate) fn split_url(s: &str) -> (&str, &str) {
+    let t = s.trim_end();
+    match t.strip_suffix("]]").and_then(|b| b.rfind("[[")) {
+        Some(at) if !t[at..t.len() - 2].contains(']') => (&s[..at], &t[at..]),
+        _ => (s, ""),
+    }
+}
+
+/// What follows an arrow.
+struct FarEnd<'a> {
+    end: &'a str,
+    style: &'a str,
+    url: &'a str,
+    /// The text after a `:`.
+    label: Option<&'a str>,
+}
+
+fn far_end(s: &str) -> FarEnd<'_> {
+    let colon = label_colon(s);
+    let end = &s[..colon.unwrap_or(s.len())];
+    let Some(at) = style_start(end) else {
+        let (before, url) = split_url(end);
+        // `[[x]]` alone is the end itself.
+        let (end, url) = if before.trim().is_empty() {
+            (end, "")
+        } else {
+            (before, url)
+        };
+        return FarEnd {
+            end,
+            style: "",
+            url,
+            label: colon.map(|i| &s[i + 1..]),
+        };
+    };
+    let (style, rest) = inline::split(&s[at..]);
+    let colon = if rest.trim_start().starts_with(':') {
+        rest.find(':')
+    } else {
+        label_colon(rest)
+    };
+    FarEnd {
+        end: &s[..at],
+        style,
+        url: split_url(&rest[..colon.unwrap_or(rest.len())]).1,
+        label: colon.map(|i| &rest[i + 1..]),
+    }
 }
 
 /// A trailing `"label"` of `s`, when text is left before it.
@@ -310,12 +382,10 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
     let end = head(&s[q..right], right_head, &mut unknown);
 
     let (from, from_label) = trailing_quote(&s[..left]);
-    let rest = s[right..].trim_start();
-    let (rest, label) = match label_colon(rest) {
-        Some(at) => (&rest[..at], Some(lines::text(rest[at + 1..].trim()))),
-        None => (rest, None),
-    };
-    let (to, to_label) = leading_quote(rest);
+    let far = far_end(s[right..].trim_start());
+    let style = far.style;
+    let label = far.label.map(|l| lines::text(l.trim()));
+    let (to, to_label) = leading_quote(far.end);
     let (from, to) = (from.trim(), to.trim());
     if from.is_empty() || to.is_empty() {
         return None;
@@ -339,6 +409,8 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
         length: dashes.saturating_sub(1).min(10),
         constraint: true,
         styles: Vec::new(),
+        style,
+        url: far.url,
         unknown,
         arrow: &s[left..right],
         turned: false,
@@ -368,6 +440,12 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
             },
             _ => link.unknown.push(format!("style `{o}`")),
         }
+    }
+    if !style.is_empty() {
+        let (styles, stroke, unknown) = inline::link(style);
+        link.styles.extend(styles);
+        link.stroke = stroke.unwrap_or(link.stroke);
+        link.unknown.extend(unknown);
     }
     match direction.as_deref() {
         Some("up" | "u") => link.turn(),
@@ -473,6 +551,34 @@ mod tests {
     }
 
     #[test]
+    fn urls_are_not_part_of_an_end() {
+        let parts = |s: &'static str| {
+            let l = link(s).unwrap();
+            (l.to, l.style, l.url, l.label)
+        };
+        let url = "[[https://a.b/c#d the page]]";
+        let label = || Some("x".to_owned());
+        assert_eq!(
+            parts("A --> B [[https://a.b/c#d the page]] : x"),
+            ("B", "", url, label())
+        );
+        assert_eq!(
+            parts("A --> B [[https://a.b/c#d the page]]"),
+            ("B", "", url, None)
+        );
+        assert_eq!(
+            parts("A --> \"1\" [B] #red [[https://a.b/c#d the page]] : x"),
+            ("[B]", "#red", url, label())
+        );
+        assert_eq!(parts("A --> B #red : x"), ("B", "#red", "", label()));
+        assert_eq!(parts("A --> [B] : x"), ("[B]", "", "", label()));
+        assert_eq!(
+            parts("A --> B : [[u x]]"),
+            ("B", "", "", Some("[[u x]]".to_owned()))
+        );
+    }
+
+    #[test]
     fn interface_sockets_are_read_not_drawn() {
         type Parts<'a> = (&'a str, &'a str, Option<Arrow>, Option<Arrow>, Vec<String>);
         fn parts(s: &str) -> Parts<'_> {
@@ -493,6 +599,9 @@ mod tests {
             ("I", "[B]", none, none, vec!["head `)`".to_owned()])
         );
         assert_eq!(parts("[A] 0)-- [B]").4, ["head `0)`"]);
+        let ball = Some(Arrow::Circle);
+        assert_eq!(parts("I ()-- [B]"), ("I", "[B]", ball, none, vec![]));
+        assert_eq!(parts("[B] --0 I"), ("[B]", "I", none, ball, vec![]));
         assert_eq!(parts("[A] -(0- [B]").4, ["head `(0`"]);
         assert_eq!(parts("[A] -(0)-> [B]").3, Some(Arrow::Point));
         // Names and use cases next to a shaft are not sockets.

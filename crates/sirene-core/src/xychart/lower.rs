@@ -21,7 +21,8 @@ pub(crate) fn lower(root: &SyntaxNode) -> (XyChart, Vec<Diagnostic>) {
     for node in root.children() {
         match node.kind() {
             HEADER => {
-                c.horizontal = token(&node, ORIENTATION).is_some_and(|t| t.text() == "horizontal");
+                c.horizontal = token(&node, ORIENTATION)
+                    .is_some_and(|t| t.text().eq_ignore_ascii_case("horizontal"));
             }
             TITLE_STMT => title = name(&node),
             AXIS_STMT => axis(&mut c, &node, &mut diagnostics),
@@ -30,7 +31,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (XyChart, Vec<Diagnostic>) {
                     continue;
                 }
                 let kind = match token(&node, SERIES_KW)
-                    .map(|t| t.text().to_owned())
+                    .map(|t| t.text().to_ascii_lowercase())
                     .as_deref()
                 {
                     Some("bar") => SeriesKind::Bar,
@@ -92,6 +93,13 @@ pub(crate) fn lower(root: &SyntaxNode) -> (XyChart, Vec<Diagnostic>) {
             check_len(s, cats.len(), node, &mut diagnostics);
         }
     }
+    if c.y_range.is_some() {
+        let bounds = c.y_bounds();
+        let n = c.positions();
+        for (s, node) in c.series.iter().zip(&series_nodes) {
+            check_range(s, bounds, n, node, &mut diagnostics);
+        }
+    }
     c.title = title.filter(|t| !t.is_empty());
     (c, diagnostics)
 }
@@ -114,8 +122,40 @@ fn check_len(s: &Series, n: usize, node: &SyntaxNode, diagnostics: &mut Vec<Diag
     }
 }
 
+/// A series with values outside the `y-axis` range `(lo, hi)`: they are drawn at the range's
+/// ends. `n` is the chart's number of positions; values past it are not drawn.
+fn check_range(
+    s: &Series,
+    (lo, hi): (f64, f64),
+    n: usize,
+    node: &SyntaxNode,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let outside = s
+        .values
+        .iter()
+        .take(n)
+        .filter(|&&v| v < lo || v > hi)
+        .count();
+    if outside > 0 {
+        let kind = match s.kind {
+            SeriesKind::Line => "line",
+            SeriesKind::Bar => "bar",
+        };
+        diagnostics.push(Diagnostic::warning(
+            node.text_range(),
+            format!(
+                "this `{kind}` has {outside} of its values outside the y-axis range {} to {}; \
+                 they are drawn at its ends",
+                format_number(lo),
+                format_number(hi)
+            ),
+        ));
+    }
+}
+
 fn axis(c: &mut XyChart, node: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {
-    let x = token(node, AXIS_KW).is_some_and(|t| t.text() == "x-axis");
+    let x = token(node, AXIS_KW).is_some_and(|t| t.text().eq_ignore_ascii_case("x-axis"));
     // A list or range that did not parse leaves the axis as it was, apart from its title.
     let title = tokens(node)
         .take_while(|t| !matches!(t.kind(), L_BRACKET | NUMBER))
@@ -200,4 +240,34 @@ fn name(node: &SyntaxNode) -> Option<String> {
     tokens(node)
         .find(|t| matches!(t.kind(), TEXT | STRING))
         .map(|t| text::unquote(t.text()).trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn many_series_with_a_y_range_lower_quickly() {
+        // 40000 series on a numeric x-axis: over 10 s when each series' range check walked
+        // every series.
+        let mut src = String::from("xychart-beta\n  x-axis 0 --> 10\n  y-axis 0 --> 100\n");
+        for _ in 0..40_000 {
+            src.push_str("  line [1, 2, 3, 4, 5]\n");
+        }
+        src.push_str("  line [1, 200, 3]\n");
+        let started = cpu_time::ThreadTime::now();
+        let (c, diagnostics) = crate::xychart::parse(&src).lower();
+        let elapsed = started.elapsed();
+        assert_eq!(c.series.len(), 40_001);
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "this `line` has 1 of its values outside the y-axis range 0 to 100; they are drawn \
+              at its ends"
+            ]
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "lowering took {elapsed:?}"
+        );
+    }
 }

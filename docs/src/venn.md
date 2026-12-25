@@ -31,8 +31,10 @@ read-only on the drawing side.
 | `style ids fill:..., color:..., stroke:..., stroke-width:..., fill-opacity:...` | those styles |
 | `title`, `%% comment`, frontmatter `title` | read; the title is drawn above |
 
-A union of three or more sets also overlaps each pair of them. A union naming a set not declared
-before it is an error.
+A union of three or more sets also overlaps each pair of them. A set or union given again is the
+same one, with the last size and label given. A union naming a set not declared before it, or
+one set twice, is an error, and so is a `text` naming a set not declared before it. A diagram has at most 64 sets and 128 unions, and a union at most 8
+sets.
 
 ## Not drawn
 

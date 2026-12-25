@@ -1,0 +1,8 @@
+---
+source: crates/sirene-core/tests/plantuml.rs
+expression: "@startlatex\n\\sqrt{x+3}\n"
+---
+3:1: warning: missing `@endlatex`; the diagram runs to the end of the file
+
+  _____
+\/x + 3

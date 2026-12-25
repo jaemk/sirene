@@ -35,10 +35,7 @@ fn diagnostics(src: &str, lowered: &Lowered) -> String {
     let mut out = String::new();
     for d in &lowered.diagnostics {
         let (line, col) = d.line_col(src);
-        let severity = match d.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
+        let severity = d.severity;
         writeln!(out, "{line}:{col}: {severity}: {}", d.message).unwrap();
     }
     out
@@ -66,9 +63,7 @@ fn snapshots() {
             out.push_str(
                 &lowered
                     .diagram
-                    .ascii(&Options {
-                        charset: Charset::Unicode,
-                    })
+                    .ascii(&Options::new(Charset::Unicode))
                     .unwrap(),
             );
             insta::assert_snapshot!(format!("{dir}__{name}"), out, &src);
@@ -85,9 +80,7 @@ fn ascii_charset_snapshots() {
     for (name, src) in fixtures("valid") {
         let out = diagram::lower(&src)
             .diagram
-            .ascii(&Options {
-                charset: Charset::Ascii,
-            })
+            .ascii(&Options::new(Charset::Ascii))
             .unwrap();
         insta::assert_snapshot!(format!("ascii__{name}"), out, &src);
     }
@@ -169,6 +162,27 @@ fn model() {
     assert_eq!((c.shapes_in_row, c.boundaries_in_row), (2, 1));
 }
 
+/// MC4-2: the relations of a dynamic diagram are numbered in the order they are written.
+#[test]
+fn dynamic_relations_are_numbered() {
+    let labels = |header: &str| -> Vec<String> {
+        let (c, d) = lowered(&format!(
+            "{header}\nComponent(a, A)\nComponent(b, B)\nRel(a, b, \"Asks\", \"HTTPS\")\n\
+             UpdateRelStyle(a, b, $textColor=\"red\")\nRelIndex(7, b, a, \"Answers\")\nRel(a, b)\n"
+        ));
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(c.rels[0].colors.font.as_deref(), Some("red"));
+        let text = |l: &sirene_core::flowchart::Label| l.text.clone();
+        c.chart
+            .edges
+            .iter()
+            .map(|e| e.label.as_ref().map(text).unwrap_or_default())
+            .collect()
+    };
+    assert_eq!(labels("C4Dynamic"), ["1: Asks", "2: Answers", "3:"]);
+    assert_eq!(labels("C4Component"), ["Asks", "Answers", ""]);
+}
+
 /// MC4-2: repeats, unknown ids, and unsupported macros are drawn as near as they can be, with
 /// a diagnostic.
 #[test]
@@ -218,11 +232,11 @@ fn syntax_errors() {
     assert!(errors("C4Component\nComponent(a, A)\n").is_empty());
 }
 
-/// MC4-3: elements fill rows from the left, boundaries go below and hold their elements, and
-/// each element shows its type and label.
+/// MC4-3: with `UpdateLayoutConfig`, elements fill rows from the left, boundaries go below and
+/// hold their elements, and each element shows its type and label.
 #[test]
 fn drawing() {
-    let src = "C4Context\nPerson(a, A)\nSystem(b, B)\nBoundary(g, G) {\n  System(c, C)\n}\nRel(a, b, \"Uses\")\n";
+    let src = "C4Context\nUpdateLayoutConfig()\nPerson(a, A)\nSystem(b, B)\nBoundary(g, G) {\n  System(c, C)\n}\nRel(a, b, \"Uses\")\n";
     let lowered = diagram::lower(src);
     let s = lowered.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
     let center = |want: &str| {
@@ -246,7 +260,9 @@ fn drawing() {
     assert!(s.elements.iter().any(|e| matches!(e.owner, Owner::Edge(0))));
     // A long label between elements in a row spreads them apart to fit it.
     let spread = |label: &str| {
-        let src = format!("C4Context\nSystem(a, A)\nSystem(b, B)\nRel(a, b, \"{label}\")\n");
+        let src = format!(
+            "C4Context\nUpdateLayoutConfig()\nSystem(a, A)\nSystem(b, B)\nRel(a, b, \"{label}\")\n"
+        );
         let s = diagram::lower(&src)
             .diagram
             .scene(&Approx, &Theme::LIGHT)

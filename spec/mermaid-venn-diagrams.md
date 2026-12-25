@@ -26,10 +26,15 @@ parser's unit tests.
 
 `venn::parse(src).lower()` gives a `venn::Venn`: the title (the `title` statement over
 frontmatter), the subsets with sorted set names, sizes, and labels, the text nodes, and the
-styles. A size defaults to 10 divided by the square of the number of sets. A union needs two or
-more sets, at most 8, each declared by an earlier `set`; otherwise it is an error and left out.
-A size over 1e100 is an error, and the default size is used. Tests:
-`model`, `unknown_sets`.
+styles. A size defaults to 10 divided by the square of the number of sets. A set or union given
+again (the same sorted sets) is one subset, in its first place, with the last size and the last
+label given. A union needs two or more sets, at most 8, each declared by an earlier `set` and
+named once; otherwise it is an error and left out. A `text` naming a set no earlier `set`
+declares is an error and left out. A size over 1e100 is an error, and the
+default size is used. A diagram has at most 64 sets and 128 unions; a new `set` or `union` past
+those is an error and left out (LANGS-8). Tests: `model`, `unknown_sets`,
+`sets_are_bounded`, `unions_are_bounded`, `repeats_merge`,
+`a_union_naming_a_set_twice_is_an_error`, `text_naming_an_unknown_set_is_an_error`.
 
 ## MVENN-3 Layout
 
@@ -49,15 +54,19 @@ is not used, so the layout is the same on every run. Tests: the unit tests in
 
 As Mermaid draws it at its default 800 by 450: the title at the top; each set's circle in the
 default theme's `venn1` to `venn8` colors at 10% fill opacity with a stroke of 2.5, and its label
-(the set's label or id) in the color darkened by 30% lightness, or lightened on a dark background;
-an overlap's label in the text color; labels at 24px, wrapped as venn.js wraps them. A styled
+(the set's label or id) in the color darkened by 30% lightness, or lightened on a dark background, or in
+the text color where that has a contrast under 3:1;
+an overlap's label in the text color; labels at 24px, wrapped as venn.js wraps them, or
+wrapped to their region at 12 to 24px when they would cross a circle. A styled
 overlap is filled with its `fill`. Text nodes are 20px in a grid inside their region, below its
 label, wrapped to their cells; `style id color:...` colors one. Tests: `drawing`, `snapshots`.
 
 ## MVENN-5 Text
 
 The title centered above, then each set (by its label) and overlap (`A & B: label`) on a line,
-with its text nodes under it as `  - text`. Tests: `snapshots`.
+with its text nodes under it as `  - text`. Text nodes in an overlap no statement declares follow,
+under that overlap's line, when all its sets are declared. Tests: `snapshots`, and the renderer's
+unit tests.
 
 ## MVENN-6 Not drawn
 

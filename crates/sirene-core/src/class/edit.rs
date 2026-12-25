@@ -6,8 +6,8 @@
 
 use super::parser::id_len;
 use crate::edits::{
-    append, combine, fresh_id, indent, label_source, line_start, newline, normalize, quoted, span,
-    statement_span, token,
+    append, break_label_source, combine, fresh_id, indent, insert_at_end, label_source, line_start,
+    newline, normalize, quote, quoted, span, statement_span, token,
 };
 use crate::flowchart::Flowchart;
 use crate::flowchart::edit::TextEdit;
@@ -98,9 +98,25 @@ fn unticked(id: &str) -> &str {
         .unwrap_or(id)
 }
 
-/// Class `id` as source: in backticks unless it is a plain id.
+/// The words that start a statement other than a class declaration, member, or relation.
+const KEYWORDS: &[&str] = &[
+    "direction",
+    "classDef",
+    "style",
+    "accTitle",
+    "accDescr",
+    "click",
+    "callback",
+    "link",
+    "cssClass",
+    "note",
+    "namespace",
+    "class",
+];
+
+/// Class `id` as source: in backticks unless it is a plain id and no statement keyword.
 fn source_id(id: &str) -> String {
-    if !id.is_empty() && id_len(id) == id.len() && !id.starts_with('`') {
+    if !id.is_empty() && id_len(id) == id.len() && !id.starts_with('`') && !KEYWORDS.contains(&id) {
         id.to_owned()
     } else {
         format!("`{id}`")
@@ -285,9 +301,10 @@ pub fn set_class_label(src: &str, id: &str, label: &str) -> Option<TextEdit> {
     let doc = Doc::new(src);
     if let Some(note) = doc.note(id) {
         let string = token(&note, STRING)?;
+        // A note reads `\n` as a line break.
         let edit = TextEdit {
             range: span(string.text_range()),
-            text: quoted(label),
+            text: quote(&break_label_source(label)),
         };
         return (edit.apply(src) != src).then_some(edit);
     }
@@ -360,14 +377,8 @@ pub fn set_relation_label(src: &str, edge: usize, label: &str) -> Option<TextEdi
             text: format!(" {text}"),
         },
         None if text.is_empty() => return None,
-        None => {
-            let to = stmt.children().filter(|n| n.kind() == CLASS_REF).last()?;
-            let at = usize::from(to.text_range().end());
-            TextEdit {
-                range: at..at,
-                text: format!(" : {text}"),
-            }
-        }
+        // After the target class.
+        None => insert_at_end(src, &stmt, &format!(" : {text}"))?,
     };
     (edit.apply(src) != src).then_some(edit)
 }
@@ -646,6 +657,66 @@ mod tests {
         );
         assert!(set_relation_label(bare, 0, "").is_none());
         assert!(set_relation_label(bare, 9, "x").is_none());
+    }
+
+    #[test]
+    fn labels_read_back() {
+        let note = "classDiagram\n    A --> B : x\n    C --> D\n    note \"old\"\n";
+        let n = chart(note).nodes[4].id.clone();
+        for &label in crate::edits::HOSTILE_LABELS {
+            // A new declaration, a declared label, a new class, and a note.
+            let out = apply(SRC, set_class_label(SRC, "Animal", label));
+            assert_eq!(
+                chart(&out).node("Animal").unwrap().label.text,
+                label,
+                "{out}"
+            );
+            let out = apply(SRC, set_class_label(SRC, "Duck", label));
+            let l = chart(&out).node("Duck").unwrap().label.clone();
+            assert_eq!(l.text, label, "{out}");
+            assert!(!l.markdown, "{out}");
+            let (id, e) = add_class(SRC, label);
+            let out = e.apply(SRC);
+            assert_eq!(chart(&out).node(&id).unwrap().label.text, label, "{out}");
+            let out = apply(note, set_class_label(note, &n, label));
+            assert_eq!(chart(&out).node(&n).unwrap().label.text, label, "{out}");
+            // A relation with a label, and one without.
+            for edge in [0, 1] {
+                let out = apply(note, set_relation_label(note, edge, label));
+                let c = chart(&out);
+                let l = c.edges[edge].label.as_ref().expect("a label");
+                assert_eq!(l.text, label, "{out}");
+                assert!(!l.markdown, "{out}");
+            }
+        }
+    }
+
+    #[test]
+    fn labels_a_relation_ahead_of_a_comment() {
+        let src = "classDiagram\n    A --> B %% note\n";
+        let out = apply(src, set_relation_label(src, 0, "uses"));
+        assert_eq!(out, "classDiagram\n    A --> B : uses\n    %% note\n");
+        assert_eq!(chart(&out).edges[0].label.as_ref().unwrap().text, "uses");
+    }
+
+    #[test]
+    fn keyword_ids_are_ticked() {
+        let src = "classDiagram\n    class `note`\n    B\n";
+        let clean = |out: &str| {
+            let lowered = super::super::parse(out).lower();
+            assert!(lowered.diagnostics.is_empty(), "{out}");
+            lowered.flowchart
+        };
+        let out = apply(src, add_relation(src, "note", "B"));
+        assert!(out.ends_with("    `note` --> B\n"), "{out}");
+        assert_eq!(clean(&out).edges[0].from, "note");
+        let out = apply(src, add_member(src, "note", "+x"));
+        assert!(out.ends_with("    `note` : +x\n"), "{out}");
+        assert_eq!(members(&out, "note"), ["+x"]);
+        clean(&out);
+        for kw in KEYWORDS {
+            assert_eq!(source_id(kw), format!("`{kw}`"));
+        }
     }
 
     #[test]

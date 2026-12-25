@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4.13"
-sirene-core = { path = "../crates/sirene-core" }
+sirene-core = { path = "../crates/sirene-core", features = ["png"] }
 
 [[bin]]
 name = "parser"
@@ -21,6 +21,41 @@ bench = false
 [[bin]]
 name = "document"
 path = "fuzz_targets/document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "math"
+path = "fuzz_targets/math.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "asciimath"
+path = "fuzz_targets/asciimath.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "visio"
+path = "fuzz_targets/visio.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "render"
+path = "fuzz_targets/render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ide"
+path = "fuzz_targets/ide.rs"
 test = false
 doc = false
 bench = false
