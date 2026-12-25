@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::mathtext::{self, Formulas, style_of};
+use super::mathtext::{self, Formulas, Title, style_of};
 use super::shapes::{self, BoxF, Outline};
 use super::style::{self, Resolved};
 use super::{
@@ -282,16 +282,11 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
     }
 
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
-        if let Some(line) = title_runs(subgraph) {
-            let (tw, th) = self.text_size(&[line]);
-            return Size::new(cells(tw + 12.0), cells(th + 6.0));
-        }
-        let t = subgraph_title(subgraph);
-        if t.is_empty() {
+        let (tw, th) = self.text_size(&subgraph.title_label().runs());
+        if tw == 0.0 {
             return Size::default();
         }
-        let tw = self.metrics.width(&t, self.theme.font_size);
-        Size::new(cells(tw + 12.0), cells(self.theme.line_height + 6.0))
+        Size::new(cells(tw + 12.0), cells(th + 6.0))
     }
 
     fn note(&self, label: &Label) -> Size {
@@ -558,10 +553,6 @@ impl Compartments {
     }
 }
 
-fn subgraph_title(s: &Subgraph) -> String {
-    s.title.lines().join(" ").trim().to_owned()
-}
-
 /// The size of the lines of a label beside an edge's end.
 fn end_label_size(
     metrics: &(impl TextMetrics + ?Sized),
@@ -581,22 +572,6 @@ fn end_label_size(
 /// formulas are in the label's delimiters (LEMB-1, LEMB-2).
 fn plantuml_runs(label: &Label) -> Vec<Vec<Span>> {
     label.runs()
-}
-
-/// A subgraph's title as one line of runs, its lines joined by spaces, when it has a formula
-/// or markup; `None` for a title that is text (`subgraph_title`).
-fn title_runs(s: &Subgraph) -> Option<Vec<Span>> {
-    if !s.title.styled() {
-        return None;
-    }
-    let mut line = Vec::new();
-    for (i, part) in s.title.runs().into_iter().enumerate() {
-        if i > 0 {
-            line.push(Span::plain(" "));
-        }
-        line.extend(part);
-    }
-    Some(line)
 }
 
 /// Draws `chart`, measuring text with `metrics` (DISPLA-1).
@@ -676,36 +651,16 @@ pub(super) fn draw_with(
         formulas: formulas.clone(),
     };
     let defs = style::Defs::new(&chart.classes);
-    let title = chart
-        .title
-        .as_deref()
-        .map(|t| crate::flowchart::clean(t).trim().to_owned())
-        .filter(|t| !t.is_empty());
-    // A PlantUML title with a formula is a row of runs, set at the title's size.
-    let big = Theme {
-        font_size: theme.font_size * 1.2,
-        line_height: theme.line_height * 1.2,
-        ..*theme
-    };
-    let title_line = title
-        .as_deref()
-        .zip(chart.title_formulas())
-        .and_then(|(t, delim)| delim.styled(t).then(|| delim.runs(t)));
-    let title_size = title_line
-        .as_ref()
-        .map(|l| mathtext::block_size(metrics, &formulas, &big, std::slice::from_ref(l)));
-    let title_h = match (&title, title_size) {
-        (_, Some((_, h))) => h + 12.0,
-        (Some(_), None) => theme.line_height + 12.0,
-        (None, None) => 0.0,
-    };
+    let title = Title::new(
+        chart.title.as_deref(),
+        chart.title_formulas(),
+        metrics,
+        &formulas,
+        theme,
+    );
+    let (title_w, title_h) = title.as_ref().map_or((0.0, 0.0), |t| (t.w, t.h + 12.0));
     let content_w = (layout.size.w - 1).max(0) as f32;
     let content_h = (layout.size.h - 1).max(0) as f32;
-    let title_w = match (&title, title_size) {
-        (_, Some((w, _))) => w,
-        (Some(t), None) => metrics.width(t, theme.font_size * 1.2),
-        (None, None) => 0.0,
-    };
     let width = content_w.max(title_w) + 2.0 * MARGIN;
     let height = content_h + title_h + 2.0 * MARGIN;
     let off = Pt::new((width - content_w) / 2.0, MARGIN + title_h);
@@ -716,38 +671,17 @@ pub(super) fn draw_with(
         h: (r.h - 1) as f32,
     };
 
+    // The title comes first.
+    let elements = title.map_or_else(Vec::new, |t| {
+        t.draw(metrics, &formulas, (width / 2.0, MARGIN))
+    });
+    let title_elements = elements.len();
     let mut p = Painter {
         theme,
         metrics,
-        elements: Vec::new(),
+        elements,
         formulas,
     };
-    // The title is the first element, if any.
-    let titled = title.is_some();
-    if let (Some(line), Some((_, h))) = (&title_line, title_size) {
-        let center = Pt::new(width / 2.0, MARGIN + h / 2.0);
-        let out = mathtext::draw_lines(
-            metrics,
-            &p.formulas,
-            &big,
-            std::slice::from_ref(line),
-            center,
-            theme.text,
-        );
-        for primitive in out {
-            p.push(Owner::Diagram, primitive);
-        }
-    } else if let Some(t) = title {
-        p.text(
-            Owner::Diagram,
-            t,
-            Pt::new(width / 2.0, MARGIN + theme.line_height / 2.0),
-            theme.font_size * 1.2,
-            theme.text,
-            TextStyle::default(),
-        );
-    }
-    let title_elements = p.elements.len();
 
     // Outer clusters first, so nested ones paint over them.
     let mut order: Vec<usize> = (0..chart.subgraphs.len()).collect();
@@ -784,7 +718,7 @@ pub(super) fn draw_with(
             let t = at(t);
             p.lines(
                 Owner::Cluster(i),
-                &[title_runs(s).unwrap_or_else(|| vec![Span::plain(subgraph_title(s))])],
+                &s.title_label().runs(),
                 t.center(),
                 text_color(&r, theme),
             );
@@ -994,7 +928,7 @@ pub(super) fn draw_with(
         }
     }
     // The title stays centered on the grown scene.
-    if titled && left != right {
+    if left != right {
         for e in &mut elements[..title_elements] {
             e.primitive.translate(Pt::new((right - left) / 2.0, 0.0));
         }

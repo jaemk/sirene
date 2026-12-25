@@ -1,6 +1,6 @@
 //! Sequence diagram to scene (MSEQ-3, MSEQ-4).
 
-use super::mathtext::{self, Formulas};
+use super::mathtext::{self, Formulas, Title};
 use super::paint::text_on;
 use super::shapes::{self, BoxF, PAD_X, PAD_Y};
 use super::{
@@ -106,14 +106,6 @@ impl<M: TextMetrics> Painter<'_, M> {
         self.metrics.width(text, self.theme.font_size)
     }
 
-    fn bold_width(&self, text: &str) -> f32 {
-        let bold = TextStyle {
-            bold: true,
-            italic: false,
-        };
-        self.metrics.styled_width(text, self.theme.font_size, bold)
-    }
-
     /// The runs of `lines` when the diagram reads formulas or markup and some line has some.
     fn runs(&self, lines: &[String]) -> Option<Vec<Vec<Span>>> {
         mathtext::source_runs(lines, self.math?)
@@ -149,68 +141,65 @@ impl<M: TextMetrics> Painter<'_, M> {
         }
     }
 
-    /// The runs of the one line `text` when the diagram reads PlantUML's formula tags and it
-    /// has one. The positions that only PlantUML has (a frame's tab and label, a divider, a
-    /// separator, a delay, a group's title, the diagram's title) read these and no others.
-    fn runs1(&self, text: &str) -> Option<Vec<Vec<Span>>> {
-        let delim = self.math.filter(|d| *d == Delim::Latex)?;
-        mathtext::source_runs(&[text.to_owned()], delim)
+    /// The delimiters read in the positions that only PlantUML has a formula in: a frame's tab, a
+    /// separator, a delay, a group's title, and the diagram's title. Mermaid typesets a block's
+    /// label and its dividers, but not a group's title or the diagram's.
+    fn tags(&self) -> Option<Delim> {
+        self.math.filter(|d| *d == Delim::Latex)
     }
 
-    /// The runs of the one line `text` of a block's label or divider when the diagram reads
-    /// formulas (Mermaid's `$$` or PlantUML's tags) and it has one. A group's title and the
-    /// diagram's title use `runs1`: Mermaid does not typeset those.
-    fn runs_block(&self, text: &str) -> Option<Vec<Vec<Span>>> {
-        mathtext::source_runs(&[text.to_owned()], self.math?)
+    /// The lines of `text` as runs, with the formulas and markup of `delim` read, and its text in
+    /// bold when `bold`.
+    fn runs_of(&self, text: &str, delim: Option<Delim>, bold: bool) -> Vec<Vec<Span>> {
+        text.split('\n')
+            .map(|line| {
+                let mut runs = match delim.filter(|d| d.styled(line)) {
+                    Some(d) => d.runs(line),
+                    None => vec![Span::plain(line)],
+                };
+                for s in runs.iter_mut().filter(|s| !s.math) {
+                    s.bold |= bold;
+                }
+                runs
+            })
+            .collect()
     }
 
-    /// The width and height of the one line `text`, in bold when `bold` and it is text: a line
-    /// with a formula is as tall as the formula needs (LEMB-4).
+    /// The width and height of `text`, in bold when `bold`: a line with a formula is as tall as
+    /// the formula needs (LEMB-4).
     fn size1(&self, text: &str, bold: bool) -> (f32, f32) {
-        self.size_of(self.runs1(text), text, bold)
+        self.size_of(&self.runs_of(text, self.tags(), bold))
     }
 
     /// [`Painter::size1`] for a block's label or divider.
     fn size_block(&self, text: &str) -> (f32, f32) {
-        self.size_of(self.runs_block(text), text, false)
+        self.size_of(&self.runs_of(text, self.math, false))
     }
 
-    fn size_of(&self, runs: Option<Vec<Vec<Span>>>, text: &str, bold: bool) -> (f32, f32) {
-        match runs {
-            Some(runs) => mathtext::block_size(self.metrics, &self.formulas, self.theme, &runs),
-            None if bold => (self.bold_width(text), self.theme.line_height),
-            None => (self.width(text), self.theme.line_height),
-        }
+    fn size_of(&self, runs: &[Vec<Span>]) -> (f32, f32) {
+        mathtext::block_size(self.metrics, &self.formulas, self.theme, runs)
     }
 
-    /// Draws the one line `text` centered on `center`: formulas as paths on a common baseline.
+    /// Draws `text` centered on `center`: formulas as paths on a common baseline.
     fn draw1(&mut self, text: &str, center: Pt, bold: bool) {
-        let runs = self.runs1(text);
-        self.draw_runs(runs, text, center, bold);
+        let runs = self.runs_of(text, self.tags(), bold);
+        self.draw_runs(&runs, center);
     }
 
     /// [`Painter::draw1`] for a block's label or divider.
     fn draw_block(&mut self, text: &str, center: Pt) {
-        let runs = self.runs_block(text);
-        self.draw_runs(runs, text, center, false);
+        let runs = self.runs_of(text, self.math, false);
+        self.draw_runs(&runs, center);
     }
 
-    fn draw_runs(&mut self, runs: Option<Vec<Vec<Span>>>, text: &str, center: Pt, bold: bool) {
-        if let Some(runs) = runs {
-            let (m, f, t) = (self.metrics, &self.formulas, self.theme);
-            for primitive in mathtext::draw_lines(m, f, t, &runs, center, self.ink) {
-                self.elements.push(Element {
-                    owner: self.owner,
-                    primitive,
-                });
-            }
-            return;
+    fn draw_runs(&mut self, runs: &[Vec<Span>], center: Pt) {
+        let (m, f, t) = (self.metrics, &self.formulas, self.theme);
+        for primitive in mathtext::draw_lines(m, f, t, runs, center, self.ink) {
+            self.elements.push(Element {
+                owner: self.owner,
+                primitive,
+            });
         }
-        let style = TextStyle {
-            bold,
-            italic: false,
-        };
-        self.text_at(text, center, self.theme.font_size, self.ink, style);
     }
 
     /// The width and height of `lines`: a line with a tall formula is taller (LEMB-4).
@@ -596,23 +585,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         formulas: Formulas::default(),
     };
     let lh = theme.line_height;
-    let title = seq
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    // The title is set larger than the text, so a formula in it is too.
-    let big = Theme {
-        font_size: theme.font_size * 1.2,
-        line_height: lh * 1.2,
-        ..*theme
-    };
-    let title_runs = title.and_then(|t| p.runs1(t));
-    let title_size = match (&title_runs, title) {
-        (Some(runs), _) => Some(mathtext::block_size(metrics, &p.formulas, &big, runs)),
-        (None, Some(t)) => Some((metrics.width(t, theme.font_size * 1.2), lh)),
-        (None, None) => None,
-    };
+    let title = Title::new(seq.title.as_deref(), p.tags(), metrics, &p.formulas, theme);
     let headers: Vec<(f32, f32)> = seq
         .participants
         .iter()
@@ -620,7 +593,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         .collect();
     let tab_w = |p: &Painter<_>, name: &str| p.size1(name, true).0 + 2.0 * TAB_PAD;
     let tab_h = lh + 4.0;
-    // A frame's tab is as tall as its tallest formula needs.
+    // A frame's tab is as tall as its lines and its tallest formula need.
     let tab_height = |p: &Painter<_>, name: &str, after: &str| {
         tab_h.max(p.size1(name, true).1.max(p.size_block(after).1) + 4.0)
     };
@@ -666,7 +639,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                 _ => (0.0, 0.0),
             })
             .collect(),
-        title_h: title_size.map_or(0.0, |(_, h)| h + 12.0),
+        title_h: title.as_ref().map_or(0.0, |t| t.h + 12.0),
         group_title_h: seq
             .groups
             .iter()
@@ -991,36 +964,18 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
     }
     p.owner = Owner::Diagram;
 
-    let width = l
-        .width
-        .max(title_size.map_or(0.0, |(w, _)| w) + 2.0 * SPACING.margin);
+    let title_w = title.as_ref().map_or(0.0, |t| t.w + 2.0 * SPACING.margin);
+    let width = l.width.max(title_w);
     let mut elements = p.elements;
-    if let (Some(runs), Some((_, h))) = (&title_runs, title_size) {
-        let center = Pt::new(width / 2.0, SPACING.margin + h / 2.0);
-        let out = mathtext::draw_lines(metrics, &p.formulas, &big, runs, center, theme.text);
-        for (i, primitive) in out.into_iter().enumerate() {
-            elements.insert(
-                i,
-                Element {
-                    owner: Owner::Diagram,
-                    primitive,
-                },
-            );
+    // Under a title wider than the diagram, the diagram is centered.
+    if width > l.width {
+        for e in &mut elements {
+            e.primitive.translate(Pt::new((width - l.width) / 2.0, 0.0));
         }
-    } else if let Some(t) = title {
-        elements.insert(
-            0,
-            Element {
-                owner: Owner::Diagram,
-                primitive: Primitive::Text {
-                    text: t.to_owned(),
-                    center: Pt::new(width / 2.0, SPACING.margin + lh / 2.0),
-                    size: theme.font_size * 1.2,
-                    color: theme.text,
-                    style: TextStyle::default(),
-                },
-            },
-        );
+    }
+    if let Some(t) = title {
+        let at = (width / 2.0, SPACING.margin);
+        elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
     Scene {
         width,

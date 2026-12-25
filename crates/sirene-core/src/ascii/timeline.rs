@@ -2,7 +2,8 @@
 
 use super::canvas::{Canvas, Line, glyph};
 use super::mathtext::{Rows, tag_rows};
-use super::{Options, draw_box, draw_lines, width};
+use super::{Options, draw_box, draw_lines, title_over, width};
+use crate::flowchart::Delim;
 use crate::layout::Rect;
 use crate::timeline::{Direction, Text, Timeline};
 
@@ -225,23 +226,9 @@ pub fn render(timeline: &Timeline, options: &Options) -> String {
     }
     canvas.arrow(arrow.0, arrow.1, arrow.2);
     let body = canvas.render(options.charset);
-    match timeline
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        Some(t) => {
-            let rows = tag_rows(&formulas, t, tags).map_or_else(|| vec![t.to_owned()], |r| r.0);
-            let mut out = String::new();
-            for row in rows {
-                let pad = (right + 1 - width(&row)).max(0) / 2;
-                out.push_str(&" ".repeat(pad as usize));
-                out.push_str(row.trim_end());
-                out.push('\n');
-            }
-            format!("{out}\n{body}")
-        }
+    let delim = tags.then_some(Delim::Latex);
+    match title_over(&formulas, timeline.title.as_deref(), delim, right + 1) {
+        Some(title) => format!("{title}\n{body}"),
         None => body,
     }
 }

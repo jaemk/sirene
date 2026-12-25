@@ -56,7 +56,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
     Align, Arrow, Delim, Edge, Flowchart, Label, Measure, Node, Record, Row, Shape, Stroke,
-    Subgraph, clean,
+    Subgraph, clean, trim_lines,
 };
 use crate::layout::{self, Config, Point, Rect, Size, Spacing};
 use canvas::{Canvas, DOWN, Glyph, LEFT, Line, RIGHT, UP, glyph};
@@ -311,37 +311,53 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
     }
     for (s, r) in chart.subgraphs.iter().zip(&layout.titles) {
         if let Some(r) = r {
-            // The first row is on the border; a title with a tall formula goes on below it.
-            for (i, row) in title_rows(rows, s).iter().enumerate() {
-                canvas.text(r.x, r.y + i as i32, &format!(" {row} "));
-            }
+            draw_title(&mut canvas, &title_rows(rows, s), r.x, r.y);
         }
     }
 
     let body = canvas.render(options.charset);
-    let title = chart.title.as_deref().map(clean);
-    match title.as_deref().map(str::trim) {
-        Some(t) if !t.is_empty() => {
-            // Centered over the columns kept, so a cut drawing's title stays small.
-            let w = layout.size.w.min(canvas.width());
-            // A PlantUML title with a formula is as many rows as the formula has.
-            let label = Label {
-                text: t.to_owned(),
-                markdown: false,
-                delim: chart.title_delim,
-            };
-            let rows = if chart.title_formulas().is_some() {
-                lines_in(rows, &label)
-            } else {
-                vec![t.to_owned()]
-            };
-            let tw = rows.iter().map(|r| width(r)).max().unwrap_or(0);
-            let pad = " ".repeat(((w - tw).max(0) / 2) as usize);
-            let head: String = rows.iter().map(|r| format!("{pad}{r}\n")).collect();
-            format!("{head}\n{body}")
-        }
-        _ => body,
+    // Centered over the columns kept, so a cut drawing's title stays small.
+    let w = layout.size.w.min(canvas.width());
+    match title_over(rows, chart.title.as_deref(), chart.title_formulas(), w) {
+        Some(title) => format!("{title}\n{body}"),
+        None => body,
     }
+}
+
+/// The most spaces before a title's lines, all together: a title of many lines over a wide
+/// drawing stays in proportion to its text.
+const MAX_TITLE_PADDING: usize = 1 << 20;
+
+/// A diagram's title as rows over a drawing `w` columns wide, each line centered over the drawing
+/// or over the title's widest line, with the formulas and markup of `delim` read; `None` without
+/// a title.
+fn title_over(rows: &Rows, text: Option<&str>, delim: Option<Delim>, w: i32) -> Option<String> {
+    let text = trim_lines(text?);
+    if text.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = match delim {
+        Some(delim) => {
+            let markdown = false;
+            let label = Label {
+                text,
+                markdown,
+                delim,
+            };
+            lines_in(rows, &label)
+        }
+        None => text.split('\n').map(str::to_owned).collect(),
+    };
+    let widest = lines.iter().map(|l| width(l)).max().unwrap_or(0);
+    let most = MAX_TITLE_PADDING / lines.len().max(1);
+    let mut out = String::new();
+    for l in &lines {
+        let pad = (w.max(widest) - width(l)).max(0) as usize / 2;
+        out.push_str(&" ".repeat(pad.min(most)));
+        out.push_str(l.trim_end());
+        out.push('\n');
+    }
+    Some(out)
 }
 
 /// Sizes in terminal cells, with the formulas set so far in `Rows`, for the one render that
@@ -587,17 +603,19 @@ fn note_lines_in(rows: &Rows, label: &Label) -> Vec<String> {
     lines
 }
 
-fn title(s: &Subgraph) -> String {
-    s.title.lines().join(" ").trim().to_owned()
+/// The rows of a subgraph's title: a row for each line, or as many as a line's formula has.
+fn title_rows(rows: &Rows, s: &Subgraph) -> Vec<String> {
+    lines_in(rows, &s.title_label())
 }
 
-/// The rows of a subgraph's title: its text on one row, or, for a title with a formula, the
-/// formula's rows.
-fn title_rows(rows: &Rows, s: &Subgraph) -> Vec<String> {
-    if s.title.has_formula() {
-        return lines_in(rows, &s.title);
+/// Writes the rows of a subgraph's title from `(x, y)`, the first on the border and the others
+/// below it, with a space on each side and each centered on the widest.
+fn draw_title(canvas: &mut Canvas, rows: &[String], x: i32, y: i32) {
+    let w = rows.iter().map(|r| width(r)).max().unwrap_or(0);
+    if w > 0 {
+        let rows: Vec<String> = rows.iter().map(|r| format!(" {r} ")).collect();
+        draw_lines(canvas, &rows, x, w + 2, y);
     }
-    vec![title(s)]
 }
 
 /// The lines of a compartment node's title or an end of an edge: the label's rows when it has a

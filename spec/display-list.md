@@ -78,7 +78,7 @@ arrowhead a straight run (LAYOUT-8); where a wider line or a cluster's border le
 jog near an arrowhead moves back (or merges with the jog before it). Arrowheads are filled triangles, filled
 circles, or crosses, scaled with the stroke width. Normal edges are 1.5px, thick 3.5px, dotted
 2px dashed; invisible edges and their labels are not drawn. A diagram title is centered above
-the drawing.
+the drawing, each of its lines, at 1.2 times the text size.
 
 ## DISPLA-9 SVG
 

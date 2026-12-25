@@ -22,7 +22,8 @@ as in tree views (MTREEV-1). A `<<stereotype>>`, a `#color`, an icon with no suc
 `[icon PATTERN ICON]` lines are warnings. A setting's keyword followed by `.`, `/`, `-`, or `_`
 is a name (`header.h`).
 
-`title` and the shared settings apply (PSEQ-6).
+`title` and the other decorations are drawn around the tree (PCOM-1), and the shared settings
+apply (PUML-4).
 
 ## PFILES-2 Notes
 

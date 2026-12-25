@@ -57,6 +57,102 @@ bars (`A -> B ++ #pink`, `activate A #pink`), notes (`note left #yellow : text`)
 (`alt#gold #aqua text`, `else #pink`). `& C -> D` draws a message in the row of the one before it.
 `autoactivate on` activates the target of each message until `autoactivate off`.
 
+## Class diagrams
+
+`class`, `interface`, `enum`, `abstract class`, `object`, and the like declare a box, with members
+one per line in `{ ... }` or as `A : member`. A member with `(` is a method. `--` or `.. title ..`
+in a body starts another compartment. `extends` and `implements` after a name are links, as are
+`<|--` (extends), `<|..` (implements), `*--` (composition), `o--` (aggregation), `-->`, `..>`,
+and the crow's feet `||--o{`, with quoted multiplicities beside the ends. `package` and
+`namespace` draw a frame.
+
+```plantuml
+@startuml
+interface Payable {
+  +total() : Money
+}
+class Order {
+  -id : UUID
+  +total() : Money
+}
+enum Status {
+  OPEN
+  PAID
+}
+Payable <|.. Order
+Order "1" *-- "many" Item : lines
+Order --> Status
+@enduml
+```
+
+## Activity diagrams
+
+`:text;` is an action, between `start` and `stop` or `end`. `if`/`elseif`/`else`/`endif`,
+`switch`, `while`, `repeat`, `fork`, and `split` branch and loop; `|Lane|` starts or returns to a
+swimlane, and `partition Name { ... }` draws a frame.
+
+```plantuml
+@startuml
+start
+:Read the order;
+if (In stock?) then (yes)
+  :Ship it;
+else (no)
+  :Order more;
+endif
+while (Unpaid?) is (yes)
+  :Send a reminder;
+endwhile (no)
+stop
+@enduml
+```
+
+## State diagrams
+
+`[*]` is the start as a source and the end as a target. `state Name { ... }` is a composite state,
+with `--` lines between concurrent regions, and `<<choice>>`, `<<fork>>`, and `<<join>>` after a
+state's name set its shape.
+
+```plantuml
+@startuml
+[*] --> Idle
+Idle --> Running : start
+state Running {
+  [*] --> Fetch
+  Fetch --> Build : ok
+}
+Running --> Idle : cancel
+Running --> [*] : done
+@enduml
+```
+
+## Use case, component, and deployment diagrams
+
+`:Name:` or `actor` is an actor, `(Name)` a use case, `[Name]` a component, and `() Name` an
+interface; `node`, `cloud`, `database`, `queue`, `folder`, `artifact`, and the like draw their
+shape, or a frame around the elements in `{ ... }`. `as Id` names an element for its links.
+
+```plantuml
+@startuml
+actor User
+cloud Internet {
+  [Web app] as web
+}
+node Backend {
+  [API] as api
+  database Orders
+}
+User --> web
+web --> api : HTTPS
+api --> Orders
+@enduml
+```
+
+In all four, `-->` puts its target on the next rank and `->` beside its source; `-left->`,
+`-right->`, `-up->`, and `-down->` pick a side, and `-[#red,dashed]->` sets the color and line.
+`note left of X : text` (or `right`, `top`, `bottom`) adds a note, and `left to right direction`
+turns the diagram.
+
 ## Gantt charts and mindmaps
 
 `[Task] is colored in Lavender/LightBlue` sets a bar's fill and outline.
@@ -135,8 +231,9 @@ ellipse, `{s}` cylinder. `scale=N` follows `@startditaa`.
 `<size:18>`, `<back:yellow>`, `*` and `#` lists, `----` rules, `|= a | b |` tables, and
 `<latex>`/`<math>` formulas.
 
-The text of the other diagrams (labels, messages, class members, notes) reads the same markup.
-Bold, italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
+The text of the other diagrams (labels, messages, class members, notes, titles) reads the same
+markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents. Bold,
+italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
 monospace, size, and background are read and dropped. `<U+2713>` and `<:1f600:>` are characters.
 Icons (`<&key>`), sprites (`<$name>`), named emoji, and `<img:...>` are left out with a warning.
 
@@ -183,15 +280,40 @@ Client -> Database : query
 @endwire
 ```
 
+## Titles, headers, and legends
+
+`title text` is drawn above the diagram, `header text` over that at the right, `caption text`
+under the diagram, and `footer text` at the bottom; `left`, `center`, or `right` before `header`
+or `footer` sets its side. `legend` and the lines up to `end legend` are a box under the diagram;
+`legend top left` names another edge or corner. `title`, `header`, and `footer` alone on a line
+also take the lines up to `end title`, `end header`, or `end footer`. The text is Creole, and `\n`
+starts a new line, as in labels.
+
+```plantuml
+@startuml
+left header Orders
+title How an order\nis paid
+Client -> Shop : order
+Shop -> Bank : charge
+legend right
+All amounts in EUR
+end legend
+@enduml
+```
+
+They work in every kind but `@startcreole`, `@startditaa`, `@startlatex`, and `@startmath`. The
+title of a `@startdot` graph is its `label`, and in `@startregex`, where any other line is an
+expression, only a one-line `title` and the forms with an `end` line are read.
+
 ## Math
 
-`<latex>...</latex>` in label text is a LaTeX formula and `<math>...</math>` an AsciiMath
-formula, set in text style on the text's baseline (any case; several per line, mixed freely). It is read in sequence participants, messages, and notes, and in
-the node, edge, and note labels of activity, class, state, component, use case, deployment,
-WBS, Chen, and network diagrams. An unclosed tag is text; a formula that does not typeset is
-drawn as its source with a diagnostic. `$$...$$` is text. Class and state rows,
-edge-end labels, and titles are not read. It needs the `math` feature. `@startlatex` and
-`@startmath` (AsciiMath) each draw one formula.
+`<latex>...</latex>` in a text is a LaTeX formula and `<math>...</math>` an AsciiMath formula,
+set in text style on the text's baseline (any case; several per line, mixed freely). They are
+read wherever [Creole](#creole) is: in labels, messages, class and state rows, notes, titles,
+headers, footers, captions, and legends. An unclosed tag is text, and so is `$$...$$`; a formula
+that does not typeset is drawn as its source with a diagnostic. `@startlatex` and `@startmath`
+(AsciiMath) each draw one formula. Formulas need the `math` feature of `sirene-core`, which is on
+by default.
 
 ## Preprocessor
 
@@ -238,7 +360,9 @@ element. A color is a name, `#RRGGBB`, or a gradient (its first color); an eleme
 dashes, and its `RoundCorner` (0 to 32) sets the corner radius of rectangles, except in
 sequence diagrams. In use case diagrams `skinparam actorStyle awesome` or `hollow` sets the actor
 shape. Every other setting is a warning naming it (`linetype` included: edges keep sirene's
-routing), and so are `!theme` and `<style>` selectors other than element names.
+routing), and so are `!theme`, `scale`, and `<style>` selectors other than element names. JSON,
+YAML, EBNF, regular expression, Salt, board, and wire documents read the settings of the whole
+diagram.
 
 ## Errors
 
@@ -253,7 +377,7 @@ closer, with one error, and the rest is drawn.
 
 ## Not drawn
 
-Any other
-`@start` word is an error naming the kind. So is the older activity syntax (`(*) --> "First"`);
-use `start` and `:action;`. The standard libraries (`!include <C4/C4_Container>`) are not
-available, so the macros they define are not either. The layouts are sirene's, not PlantUML's.
+Any other `@start` word is an error naming the kind. So is the older activity syntax
+(`(*) --> "First"`); use `start` and `:action;`. The standard libraries
+(`!include <C4/C4_Container>`) are not available, so the macros they define are not either. The
+layouts are sirene's, not PlantUML's.

@@ -175,7 +175,7 @@ impl Lower {
                 continue;
             };
             match k.as_str() {
-                "address" => h.address = Some(v.to_owned()),
+                "address" => h.address = Some(lines::text(v)),
                 "description" => h.description = Some(lines::text(v)),
                 "color" => h.color = lines::color(v),
                 "shape" => match ELEMENTS.iter().find(|(n, _)| n.eq_ignore_ascii_case(v)) {
@@ -272,7 +272,7 @@ impl Lower {
                 let net = net.clone();
                 let label = self.labels.entry(net.clone()).or_default();
                 match k {
-                    "address" => label.address = Some(v.to_owned()),
+                    "address" => label.address = Some(lines::text(v)),
                     "description" => label.description = Some(lines::text(v)),
                     _ => {}
                 }

@@ -117,7 +117,7 @@ mod update;
 enum Command {
     /// Check diagrams for errors without drawing them; prints only diagnostics.
     Check {
-        /// Diagram files, directories of them, or Markdown files (their diagram blocks); `-`
+        /// Diagram files, Markdown files (their diagram blocks), or directories of either; `-`
         /// for stdin.
         #[arg(required = true)]
         files: Vec<PathBuf>,
@@ -368,15 +368,16 @@ fn main() -> ExitCode {
     }
 }
 
-/// The subcommand a missing FILE was probably meant to be, e.g. `asci` for `ascii`.
-fn misspelled_command(files: &[PathBuf]) -> Option<(String, &'static str)> {
+/// The first FILE when it was probably meant as a subcommand, and the one it is like: `asci` for
+/// `ascii`, or any bare word before other files, such as `render a.mmd`.
+fn mistaken_command(files: &[PathBuf]) -> Option<(String, Option<&'static str>)> {
     let first = files.first()?;
     let name = first.to_str()?;
     if first.exists() || name.contains(['/', '\\', '.']) {
         return None;
     }
     // One edit from a short command (so `pdf` is not `png`), two from a longer one.
-    [
+    let like = [
         "ascii",
         "text",
         "svg",
@@ -388,8 +389,8 @@ fn misspelled_command(files: &[PathBuf]) -> Option<(String, &'static str)> {
         "help",
     ]
     .into_iter()
-    .find(|cmd| sirene_core::words::edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 })
-    .map(|cmd| (name.to_owned(), cmd))
+    .find(|cmd| sirene_core::words::edits(name, cmd) <= if cmd.len() < 5 { 1 } else { 2 });
+    (like.is_some() || files.len() > 1).then(|| (name.to_owned(), like))
 }
 
 /// `ascii` and `text`: print a diagram as text, drawn with `default` unless `--charset` says
@@ -535,10 +536,14 @@ fn man() -> ExitCode {
 
 fn run(cli: Cli) -> ExitCode {
     if cli.command.is_none()
-        && let Some((name, cmd)) = misspelled_command(&cli.files)
+        && let Some((name, like)) = mistaken_command(&cli.files)
     {
+        let hint = like.map_or_else(
+            || "see sirene --help".to_owned(),
+            |cmd| format!("did you mean 'sirene {cmd}'?"),
+        );
         diagnostic!(
-            "error: no file or command named '{name}'; did you mean 'sirene {cmd}'? \
+            "error: no file or command named '{name}'; {hint} \
              (to open a new file with that name, use './{name}')"
         );
         return ExitCode::from(2);
@@ -845,7 +850,10 @@ fn gui(files: Vec<PathBuf>) -> ExitCode {
 #[cfg(not(feature = "gui"))]
 fn gui(_: Vec<PathBuf>) -> ExitCode {
     log::debug!("this binary was built without the `gui` feature");
-    diagnostic!("error: built without the GUI; see sirene --help");
+    diagnostic!(
+        "error: built without the GUI; draw diagrams with 'sirene text', 'sirene svg', or \
+         'sirene png' (see sirene --help)"
+    );
     ExitCode::FAILURE
 }
 
@@ -1013,8 +1021,13 @@ fn convert(
     let dir = file.clone().filter(|f| f.is_dir());
     let jobs = || match (&dir, ext) {
         (Some(d), Some(ext)) => {
-            let scanned = scan(d, output.as_deref().unwrap_or(d), ext);
-            let (jobs, mut skipped) = safe_batch(scanned.found);
+            let scanned = scan(d, is_diagram_file);
+            let out = output.as_deref().unwrap_or(d);
+            let found = scanned.found.into_iter().map(|input| {
+                let output = output_under(out, d, &input, ext);
+                (input, output)
+            });
+            let (jobs, mut skipped) = safe_batch(found.collect());
             skipped.extend(
                 scanned
                     .errors
@@ -1067,7 +1080,7 @@ fn convert(
             && jobs.is_empty()
         {
             if skipped.is_empty() {
-                diagnostic!("{}", no_diagrams(d));
+                diagnostic!("{}", no_diagrams(d, false));
             }
             return ExitCode::FAILURE;
         }
@@ -1217,22 +1230,29 @@ fn is_diagram_file(path: &Path) -> bool {
     Lang::of_path(path).is_some_and(|lang| lang != Lang::Latex)
 }
 
-/// The message for a directory with no diagram files.
-pub(crate) fn no_diagrams(dir: &Path) -> String {
+/// Whether `check` reads `path` when it finds it in a directory: a diagram or Markdown file.
+pub(crate) fn is_checked_file(path: &Path) -> bool {
+    is_diagram_file(path) || sirene_core::markdown::is_markdown(path)
+}
+
+/// The message for a directory with no diagram files, nor, with `markdown`, Markdown files.
+pub(crate) fn no_diagrams(dir: &Path, markdown: bool) -> String {
+    let last = if markdown {
+        ".vsdx, .md, or .markdown"
+    } else {
+        "or .vsdx"
+    };
     format!(
-        "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, or .vsdx files in {}",
+        "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, {last} files in {}",
         dir.display()
     )
 }
 
-/// The diagram files under `dir` (`.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`,
-/// `.pu`, `.iuml`, and `.vsdx`, in any case; LANGS-1), sorted, each with its output: the same path
-/// relative to `out`, with extension `ext`. Hidden entries and symlinked directories are
-/// skipped.
+/// The files a directory scan found, sorted, and what it could not read.
 #[derive(Default)]
-struct Scan {
-    found: Vec<(PathBuf, PathBuf)>,
-    errors: Vec<Error>,
+pub(crate) struct Scan {
+    pub(crate) found: Vec<PathBuf>,
+    pub(crate) errors: Vec<Error>,
 }
 
 #[derive(Clone, Copy)]
@@ -1242,7 +1262,15 @@ enum EntryKind {
     Other,
 }
 
-fn directory_entries(dir: &Path) -> Result<Vec<Result<(PathBuf, EntryKind)>>> {
+/// Whether a scan passes over an entry named `name`: a hidden one, or installed packages.
+fn is_skipped(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with('.') || name == "node_modules"
+}
+
+fn directory_entries(
+    dir: &Path,
+    wanted: fn(&Path) -> bool,
+) -> Result<Vec<Result<(PathBuf, EntryKind)>>> {
     let entries = std::fs::read_dir(dir)
         .map_err(|e| Error::with_source(format!("cannot read {}", dir.display()), e))?;
     Ok(entries
@@ -1251,7 +1279,7 @@ fn directory_entries(dir: &Path) -> Result<Vec<Result<(PathBuf, EntryKind)>>> {
                 Error::with_source(format!("cannot read an entry in {}", dir.display()), e)
             })?;
             let path = entry.path();
-            if entry.file_name().to_string_lossy().starts_with('.') {
+            if is_skipped(&entry.file_name()) {
                 return Ok((path, EntryKind::Other));
             }
             let kind = entry
@@ -1262,9 +1290,9 @@ fn directory_entries(dir: &Path) -> Result<Vec<Result<(PathBuf, EntryKind)>>> {
             } else if kind.is_file() {
                 EntryKind::File
             } else if kind.is_symlink() {
-                // Only diagram-named links can be inputs. Avoid inspecting unrelated links,
-                // whose targets may be missing or inaccessible.
-                if !is_diagram_file(&path) {
+                // Only links with a wanted name can be inputs. Avoid inspecting unrelated
+                // links, whose targets may be missing or inaccessible.
+                if !wanted(&path) {
                     return Ok((path, EntryKind::Other));
                 }
                 // Follow file symlinks, but never recurse into directory symlinks.
@@ -1286,16 +1314,23 @@ fn directory_entries(dir: &Path) -> Result<Vec<Result<(PathBuf, EntryKind)>>> {
         .collect())
 }
 
-fn scan(dir: &Path, out: &Path, ext: &str) -> Scan {
-    scan_with(dir, out, ext, directory_entries)
+/// The files under `dir` whose names are `wanted`. Hidden entries, `node_modules`, and
+/// symlinked directories are skipped (CLI-9).
+pub(crate) fn scan(dir: &Path, wanted: fn(&Path) -> bool) -> Scan {
+    scan_with(dir, wanted, |d| directory_entries(d, wanted))
+}
+
+/// Where `input`, found under `dir`, is drawn: the same path under `out`, with extension `ext`.
+fn output_under(out: &Path, dir: &Path, input: &Path, ext: &str) -> PathBuf {
+    let rel = input.strip_prefix(dir).unwrap_or(input);
+    out.join(rel).with_extension(ext)
 }
 
 /// Keeps traversal failures alongside successful discoveries, so a readable sibling never
 /// hides a failed directory or entry. The listing seam also tests I/O failures deterministically.
 fn scan_with(
     dir: &Path,
-    out: &Path,
-    ext: &str,
+    wanted: fn(&Path) -> bool,
     list: impl Fn(&Path) -> Result<Vec<Result<(PathBuf, EntryKind)>>>,
 ) -> Scan {
     let mut scan = Scan::default();
@@ -1317,31 +1352,19 @@ fn scan_with(
                     continue;
                 }
             };
-            if path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-            {
+            if path.file_name().is_some_and(is_skipped) {
                 continue;
             }
             match kind {
                 EntryKind::Directory => stack.push(path),
-                EntryKind::File if is_diagram_file(&path) => match path.strip_prefix(dir) {
-                    Ok(rel) => {
-                        let target = out.join(rel).with_extension(ext);
-                        scan.found.push((path, target));
-                    }
-                    Err(e) => scan.errors.push(Error::with_source(
-                        "directory entry is outside the requested root",
-                        e,
-                    )),
-                },
+                EntryKind::File if wanted(&path) => scan.found.push(path),
                 _ => {}
             }
         }
     }
     scan.found.sort();
     log::debug!(
-        "scanned {}: {} diagram file(s), {} traversal error(s)",
+        "scanned {}: {} file(s), {} traversal error(s)",
         dir.display(),
         scan.found.len(),
         scan.errors.len()
@@ -1860,7 +1883,7 @@ mod tests {
         use std::error::Error as _;
 
         let root = Path::new("root");
-        let scanned = scan_with(root, Path::new("out"), "svg", |dir| {
+        let scanned = scan_with(root, is_diagram_file, |dir| {
             if dir == root {
                 Ok(vec![
                     Ok((root.join("ok.mmd"), EntryKind::File)),
@@ -1877,10 +1900,7 @@ mod tests {
                 ))
             }
         });
-        assert_eq!(
-            scanned.found,
-            [(root.join("ok.mmd"), PathBuf::from("out/ok.svg"))]
-        );
+        assert_eq!(scanned.found, [root.join("ok.mmd")]);
         assert_eq!(scanned.errors.len(), 2);
         for error in &scanned.errors {
             assert_eq!(
@@ -1910,17 +1930,25 @@ mod tests {
     }
 
     #[test]
-    fn misspelled_commands() {
-        let check = |args: &[&str]| misspelled_command(&parse(args).files);
-        assert_eq!(check(&["asci", "a.mmd"]), Some(("asci".into(), "ascii")));
-        assert_eq!(check(&["asciii"]), Some(("asciii".into(), "ascii")));
-        assert_eq!(check(&["sgv"]), Some(("sgv".into(), "svg")));
-        assert_eq!(check(&["pgn"]), Some(("pgn".into(), "png")));
-        assert_eq!(check(&["hlep"]), Some(("hlep".into(), "help")));
-        assert_eq!(check(&["acsii"]), Some(("acsii".into(), "ascii")));
-        assert_eq!(check(&["chekc"]), Some(("chekc".into(), "check")));
-        assert_eq!(check(&["tetx"]), Some(("tetx".into(), "text")));
-        assert_eq!(check(&["test"]), Some(("test".into(), "text")));
+    fn mistaken_commands() {
+        let check = |args: &[&str]| mistaken_command(&parse(args).files);
+        for (args, cmd) in [
+            (&["asci", "a.mmd"][..], "ascii"),
+            (&["asciii"], "ascii"),
+            (&["sgv"], "svg"),
+            (&["pgn"], "png"),
+            (&["hlep"], "help"),
+            (&["acsii"], "ascii"),
+            (&["chekc"], "check"),
+            (&["tetx"], "text"),
+            (&["test"], "text"),
+        ] {
+            assert_eq!(check(args), Some((args[0].into(), Some(cmd))));
+        }
+        // A bare word before other files is a command of some kind.
+        for args in [["render", "a.mmd"], ["pdf", "a.mmd"]] {
+            assert_eq!(check(&args), Some((args[0].into(), None)));
+        }
         // Short names two edits from a command are new files.
         for ok in [
             &["pdf"][..],
@@ -1952,10 +1980,13 @@ mod tests {
             Ok(format!("{nodes} nodes").into_bytes())
         };
         let jobs = || -> Vec<_> {
-            scan(dir, &out, "txt")
+            scan(dir, is_diagram_file)
                 .found
                 .into_iter()
-                .map(|(i, o)| (Some(i), Some(o)))
+                .map(|i| {
+                    let o = output_under(&out, dir, &i, "txt");
+                    (Some(i), Some(o))
+                })
                 .collect()
         };
         let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
@@ -2175,34 +2206,37 @@ mod tests {
         let dir = tmp.path();
         std::fs::create_dir_all(dir.join("x/y")).unwrap();
         std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("x/node_modules/p")).unwrap();
         for f in [
             "b.mmd",
             "x/a.mermaid",
             "x/y/c.mmd",
             ".git/d.mmd",
             "e.md",
+            "f.txt",
             ".f.mmd",
             "x/G.PUML",
+            "x/node_modules/p/h.mmd",
         ] {
             std::fs::write(dir.join(f), "").unwrap();
         }
-        let found = scan(dir, Path::new("o"), "png");
-        assert!(found.errors.is_empty());
-        let rel: Vec<_> = found
-            .found
-            .iter()
-            .map(|(i, o)| (i.strip_prefix(dir).unwrap().to_owned(), o.clone()))
-            .collect();
-        assert_eq!(
-            rel,
-            [
-                (PathBuf::from("b.mmd"), PathBuf::from("o/b.png")),
-                (PathBuf::from("x/G.PUML"), PathBuf::from("o/x/G.png")),
-                (PathBuf::from("x/a.mermaid"), PathBuf::from("o/x/a.png")),
-                (PathBuf::from("x/y/c.mmd"), PathBuf::from("o/x/y/c.png")),
-            ]
-        );
-        assert_eq!(scan(&dir.join("missing"), dir, "png").errors.len(), 1);
+        let found = |dir: &Path, wanted| -> Vec<PathBuf> {
+            let scanned = scan(dir, wanted);
+            assert!(scanned.errors.is_empty());
+            let rel = |p: PathBuf| p.strip_prefix(dir).unwrap().to_owned();
+            scanned.found.into_iter().map(rel).collect()
+        };
+        let diagrams = ["b.mmd", "x/G.PUML", "x/a.mermaid", "x/y/c.mmd"].map(PathBuf::from);
+        assert_eq!(found(dir, is_diagram_file), diagrams);
+        let checked = ["b.mmd", "e.md", "x/G.PUML", "x/a.mermaid", "x/y/c.mmd"].map(PathBuf::from);
+        assert_eq!(found(dir, is_checked_file), checked);
+        // Named, a directory is read whatever its name.
+        let packages = dir.join("x/node_modules");
+        assert_eq!(found(&packages, is_diagram_file), [Path::new("p/h.mmd")]);
+        assert_eq!(scan(&dir.join("missing"), is_diagram_file).errors.len(), 1);
+
+        let output = |input: &str| output_under(Path::new("o"), dir, &dir.join(input), "png");
+        assert_eq!(output("x/G.PUML"), Path::new("o/x/G.png"));
     }
 
     #[cfg(unix)]

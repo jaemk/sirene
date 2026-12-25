@@ -1,9 +1,11 @@
-//! A diagram with its `header`, `footer`, `caption`, and `legend` (PCOM-1): the diagram's own
-//! scene, moved down and widened to make room, with the decorations drawn around it.
+//! A diagram with its `header`, `title`, `footer`, `caption`, and `legend` (PCOM-1): the
+//! diagram's own scene, moved down and widened to make room, with the decorations drawn around
+//! it.
 //!
-//! From the top: the header, a top legend, the diagram, a bottom legend, the caption, the
-//! footer. Each is set apart from its neighbors by [`PAD`]. Text is set at the theme's font size
-//! on lines one line height tall, or as tall as the formulas in them (LEMB-4).
+//! From the top: the header, the title, a top legend, the diagram, a bottom legend, the caption,
+//! the footer. Each is set apart from its neighbors by [`PAD`]. Text is set at the theme's font
+//! size (a title at 1.2 times it) on lines one line height tall, or as tall as the formulas in
+//! them (LEMB-4).
 
 use super::mathtext::{self, Formulas};
 use super::{
@@ -31,13 +33,14 @@ struct Part {
 pub fn decorated(d: &Decorated, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Scene> {
     let mut scene = d.diagram.scene(metrics, theme)?;
     let formulas = Formulas::default();
-    let banner = |b: &Option<decor::Banner>| {
+    let banner = |b: &Option<decor::Banner>, theme: &Theme| {
         b.as_ref()
             .map(|b| text_block(metrics, &formulas, theme, &b.lines, b.align, b.align))
     };
-    let header = banner(&d.decor.header);
-    let footer = banner(&d.decor.footer);
-    let caption = banner(&d.decor.caption);
+    let header = banner(&d.decor.header, theme);
+    let title = banner(&d.decor.title, &mathtext::title_theme(theme));
+    let footer = banner(&d.decor.footer, theme);
+    let caption = banner(&d.decor.caption, theme);
     let legend = d.decor.legend.as_ref().map(|l| {
         let inner = text_block(
             metrics,
@@ -51,9 +54,9 @@ pub fn decorated(d: &Decorated, metrics: &impl TextMetrics, theme: &Theme) -> cr
     });
     let top_legend = (d.decor.legend.as_ref()).is_some_and(|l| l.vertical == VAlign::Top);
     let (above, below) = if top_legend {
-        (vec![header, legend], vec![caption, footer])
+        (vec![header, title, legend], vec![caption, footer])
     } else {
-        (vec![header], vec![legend, caption, footer])
+        (vec![header, title], vec![legend, caption, footer])
     };
     let above: Vec<Part> = above.into_iter().flatten().collect();
     let below: Vec<Part> = below.into_iter().flatten().collect();

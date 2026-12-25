@@ -39,16 +39,14 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Sequence, Vec<Diagnostic>) {
             NOTE_STMT => l.note(&stmt),
             SEQ_STMT => l.keyword(&stmt),
             TITLE_STMT => {
-                let lines: Vec<String> = tokens(&stmt, TEXT)
-                    .iter()
-                    .map(|t| t.text().trim().to_owned())
-                    .filter(|t| !t.is_empty())
-                    .collect();
+                let mut lines = Vec::new();
                 for t in tokens(&stmt, TEXT) {
-                    let line = [t.text().trim().to_owned()];
-                    l.check_math(Some(&t), &line, stmt.text_range());
+                    let text = display(t.text());
+                    l.check_math(Some(&t), &text, stmt.text_range());
+                    lines.extend(text);
                 }
-                l.seq.title = (!lines.is_empty()).then(|| lines.join(" "));
+                let title = lines.join("\n");
+                l.seq.title = (!title.trim().is_empty()).then_some(title);
             }
             _ => {}
         }
@@ -255,7 +253,7 @@ fn group(s: &str) -> (Group, bool) {
         }
         rest = rest[end..].trim_start();
     }
-    let title = title.join(" ");
+    let title = display(&title.join(" ")).join("\n");
     let g = Group {
         color,
         title: (!title.is_empty()).then_some(title),
@@ -296,6 +294,14 @@ impl Lower {
 
     fn warning(&mut self, range: TextRange, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic::warning(range, message));
+    }
+
+    /// The label of `stmt` as the model keeps it, its lines separated by `\n`, with the
+    /// formulas in it checked.
+    fn label(&mut self, stmt: &SyntaxNode, label: &str) -> String {
+        let text = display(label);
+        self.check_math(token(stmt, TEXT).as_ref(), &text, stmt.text_range());
+        text.join("\n")
     }
 
     /// Reports each `<latex>` formula in `text` that does not typeset (LEMB-4, LEMB-5). `token`
@@ -710,11 +716,7 @@ impl Lower {
                 return;
             }
             self.stack.push(Open::Block(kind, range));
-            self.check_math(
-                token(stmt, TEXT).as_ref(),
-                std::slice::from_ref(&label),
-                range,
-            );
+            let label = self.label(stmt, &label);
             self.seq.events.push(Event::Start(Block {
                 tab,
                 fill,
@@ -723,20 +725,12 @@ impl Lower {
             return;
         }
         if kw.starts_with("==") {
-            self.check_math(
-                token(stmt, TEXT).as_ref(),
-                std::slice::from_ref(&label),
-                range,
-            );
+            let label = self.label(stmt, &label);
             self.seq.events.push(Event::Separator(label));
             return;
         }
         if kw.starts_with("...") {
-            self.check_math(
-                token(stmt, TEXT).as_ref(),
-                std::slice::from_ref(&label),
-                range,
-            );
+            let label = self.label(stmt, &label);
             let text = (!label.is_empty()).then_some(label);
             self.seq.events.push(Event::Delay(text));
             return;
@@ -859,7 +853,8 @@ impl Lower {
                 let (mut g, bad) = group(&label);
                 g.parent = parent;
                 if let Some(t) = &g.title {
-                    self.check_math(token(stmt, TEXT).as_ref(), std::slice::from_ref(t), range);
+                    let lines: Vec<String> = t.split('\n').map(str::to_owned).collect();
+                    self.check_math(token(stmt, TEXT).as_ref(), &lines, range);
                 }
                 if bad {
                     self.warning(range, "unknown `box` color; drawing no background");
@@ -869,11 +864,7 @@ impl Lower {
             }
             "else" => match self.stack.last() {
                 Some(Open::Block(..)) => {
-                    self.check_math(
-                        token(stmt, TEXT).as_ref(),
-                        std::slice::from_ref(&label),
-                        range,
-                    );
+                    let label = self.label(stmt, &label);
                     self.seq.events.push(Event::Divider(Divider {
                         fill: tab.or(fill),
                         ..Divider::new(label)

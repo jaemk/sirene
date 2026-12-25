@@ -35,7 +35,8 @@ like a timing diagram (PTIM).
   ordered ones before them, as PlantUML does). A `#color` fills the header, with its label in a
   color that reads on it; a `<<stereotype>>` is a line `«stereotype»` above the label, without
   its `(S,#color)` spot.
-- `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`). A
+- `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`); `\n`
+  in the title breaks the line. A
   `box` inside another (`Group::parent`) is drawn inside it, up to the nesting limit (LANGS-8).
   Tests: `boxes_nest`, `a_group_is_inside_its_parent`, and the fixture `nested_boxes`.
 - `create A` before a message, or `**` after its target, draws `A`'s header at that message
@@ -79,7 +80,8 @@ like a timing diagram (PTIM).
   (`end hnote` and `end rnote` for those keywords). `hnote` and `rnote` are notes. A `#color`
   fills the note.
 - `alt`, `else`, `opt`, `loop`, `par`, `break`, `critical`, and `group` open frames, each
-  closed by `end` (MSEQ-2 blocks); `group A [B]` is labeled `A`, with `B` after it. `else` is
+  closed by `end` (MSEQ-2 blocks); `group A [B]` is labeled `A`, with `B` after it. `\n` breaks
+  the line of a label, as it does in an `else`, a separator, and a delay. `else` is
   the only divider, in any frame, as PlantUML allows. In `alt#Gold #LightBlue text` the color
   joined to the keyword fills the frame's tab and the one after a space its body, up to the
   first `else`; `else #Pink text` fills the part below it. A body color the theme's text does
@@ -99,14 +101,15 @@ there: `Event::Separator(text)`, `Event::Delay(Option<text>)`, `Event::Space(Opt
 (`None` for `|||`), and `Event::Ref { participants, text }`; `BlockKind::Group` for `group`,
 whose tab holds its label (`BlockKind::tab`); and `Sequence::hide_footbox`. Mermaid never
 produces them. A separator and a delay take a row across the whole diagram and widen it to fit
-their text; a separator is a double rule with its text in a box (`══ text ══` in ASCII), and a
-delay dashes the lifelines (`┆`). A space is `N` pixels, or a text line for `|||`; in ASCII it
+their text; a separator is a double rule with its text in a box (`══ text ══` in ASCII, with
+further lines under the rule), and a delay dashes the lifelines (`┆`). A space is `N` pixels, or a text line for `|||`; in ASCII it
 is one row per 20 pixels, at least one. A `ref` is placed as a note over its participants, with
 a `ref` tab. Done: tests `plantuml_events` in `crates/sirene-core/tests/sequence.rs`.
 
 ## PSEQ-6 Not drawn yet
 
-`title text`, and `title` ... `end title`, is the diagram's title. `header`, `footer`, `caption`,
+`title text`, and `title` ... `end title`, is the diagram's title, with the line breaks written
+in it. `header`, `footer`, `caption`,
 and `legend` ... `endlegend` are drawn around the diagram (PCOM-1). These are warnings and
 ignored: `skinparam` and `!theme` (PUML-4);
 `newpage` (everything is on one page). Text is Creole (PCREO-4). `!include`,

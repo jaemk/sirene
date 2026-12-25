@@ -15,8 +15,8 @@ line is `Project starts ...` or `[Task] lasts|requires|starts|ends|happens ...` 
 
 ## PGANTT-2 Tasks
 
-`[Name]` names a task, created at its first mention; `[Name] as [N]` gives it an alias. A task
-line is clauses joined by `and`:
+`[Name]` names a task, created at its first mention; `[Name] as [N]` gives it an alias. `\n` in a
+name, or in a section's, breaks its line. A task line is clauses joined by `and`:
 
 - `lasts N days` or `requires N weeks` (a week is 7 days);
 - `starts WHEN`, `ends WHEN`, and `happens WHEN` (a milestone, which takes no days);

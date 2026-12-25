@@ -3,15 +3,14 @@
 use std::collections::HashMap;
 
 use super::git::ink;
-use super::mathtext::{
-    Formulas, block_size, draw_lines, sized, tag_runs, title_elements, title_extent,
-};
+use super::mathtext::{Formulas, Title, block_size, draw_lines, sized, tag_runs};
 use super::shapes::{self, BoxF};
 use super::style::parse_color;
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment as Seg, Stroke, TextMetrics, TextStyle,
     Theme,
 };
+use crate::flowchart::Delim;
 use crate::timing::{Constraint, Levels, SignalKind, Timing, Value};
 
 const MARGIN: f32 = 16.0;
@@ -207,15 +206,14 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
     let fs = theme.font_size;
     let small = fs * 0.85;
     let lh = theme.line_height;
-    let title = timing
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let title_h = title.map_or(0.0, |t| {
-        let h = title_extent(metrics, &p.formulas, theme, t, timing.tags).map_or(lh, |e| e.1);
-        h + 16.0
-    });
+    let title = Title::new(
+        timing.title.as_deref(),
+        timing.tags.then_some(Delim::Latex),
+        metrics,
+        &p.formulas,
+        theme,
+    );
+    let title_h = title.as_ref().map_or(0.0, |t| t.h + 16.0);
     let Some(range) = timing.range() else {
         return finish(p, title, MARGIN * 2.0 + title_h);
     };
@@ -709,33 +707,13 @@ fn corners(b: BoxF) -> [(f32, f32); 4] {
 }
 
 /// The scene, as wide as what was drawn, with the title centered above.
-fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<&str>, height: f32) -> Scene {
-    let (formulas, tags) = (&p.formulas, p.tags);
-    let size = p.theme.font_size * 1.2;
-    let title_w = title.map_or(0.0, |t| {
-        title_extent(p.metrics, formulas, p.theme, t, tags)
-            .map_or_else(|| p.width(t, size), |e| e.0)
-    });
+fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<Title>, height: f32) -> Scene {
+    let title_w = title.as_ref().map_or(0.0, |t| t.w);
     let width = (p.right + MARGIN).max(title_w + 2.0 * MARGIN);
-    let formula_title = title
-        .and_then(|t| title_elements(p.metrics, formulas, p.theme, t, tags, (width / 2.0, MARGIN)));
     let mut elements = p.elements;
-    if let Some(drawn) = formula_title {
-        elements.splice(0..0, drawn);
-    } else if let Some(t) = title {
-        elements.insert(
-            0,
-            Element {
-                owner: Owner::Diagram,
-                primitive: Primitive::Text {
-                    text: t.to_owned(),
-                    center: Pt::new(width / 2.0, MARGIN + p.theme.line_height / 2.0),
-                    size,
-                    color: p.theme.text,
-                    style: TextStyle::default(),
-                },
-            },
-        );
+    if let Some(t) = title {
+        let at = (width / 2.0, MARGIN);
+        elements.splice(0..0, t.draw(p.metrics, &p.formulas, at));
     }
     Scene {
         width,

@@ -23,7 +23,8 @@ where mermaid silently ignores or guesses.
 - The header direction sets the diagram direction. `TD` and `v` mean `TB`, `>` means `LR`, `<`
   means `RL`, `^` means `BT`. With no direction the diagram is `TB`.
 - `direction` outside a subgraph has no effect and is a warning.
-- A `title:` key at the top level of the frontmatter sets the diagram title. Other frontmatter
+- A `title:` key at the top level of the frontmatter sets the diagram title; a value over several
+  lines, or a `|` or `>` block, is one line, as in Mermaid. Other frontmatter
   keys and `%%{init}%%` directives are ignored, except `theme` and `themeVariables`
   (`mermaid-themes.md`).
 - `accTitle` and `accDescr` set the accessible title and description, trimmed. A later

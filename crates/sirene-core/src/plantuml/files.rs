@@ -45,7 +45,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (TreeView, Vec<Diagnostic>) {
             match lines::common(&line, &mut cursor, &mut d) {
                 Common::No => {}
                 Common::Title(t) => {
-                    view.title = Some(t);
+                    super::decor::title(&t, line.range);
                     continue;
                 }
                 Common::Done | Common::Direction(_) => continue,

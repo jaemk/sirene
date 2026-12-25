@@ -225,62 +225,78 @@ fn position(part: &Part, line: usize, col: usize) -> (usize, usize) {
 }
 
 /// Checks `path`'s diagrams, reporting their diagnostics to `out`: a Markdown file's diagram
-/// blocks, every diagram under a directory, or one diagram (stdin for `-`). Returns whether all
-/// were read and had no errors. With `as_markdown`, a file or stdin is read as Markdown whatever
-/// its name (CLI-15).
+/// blocks, every diagram and Markdown file under a directory, or one diagram (stdin for `-`).
+/// Returns whether all were read and had no errors. With `as_markdown`, a file or stdin is read
+/// as Markdown whatever its name (CLI-15).
 pub fn check(out: &mut Out, path: &Path, as_markdown: bool) -> bool {
-    let stdin = path.as_os_str() == "-";
-    if as_markdown && !path.is_dir() {
-        return check_markdown(out, path);
-    }
-    if stdin {
-        return check_source(out, None);
-    }
     if path.is_dir() {
-        if let Err(e) = std::fs::read_dir(path) {
-            let e = Error::with_source(format!("cannot read {}", path.display()), e);
-            out.error(path, &e.report());
-            return false;
-        }
-        let scanned = crate::scan(path, path, "mmd");
-        for error in &scanned.errors {
-            out.error(path, &error.report());
-        }
-        if scanned.found.is_empty() {
-            if scanned.errors.is_empty() {
-                let message = crate::no_diagrams(path);
-                let message = message.strip_prefix("error: ").unwrap_or(&message);
-                out.error(path, message);
-            }
-            return false;
-        }
-        let failed = scanned
-            .found
-            .iter()
-            .filter(|(input, _)| !check_source(out, Some(input)))
-            .count();
-        return failed == 0 && scanned.errors.is_empty();
+        return check_directory(out, path);
     }
-    if markdown::is_markdown(path) {
-        return check_markdown(out, path);
+    if as_markdown || markdown::is_markdown(path) {
+        let (ok, parts) = check_markdown(out, path);
+        if ok && parts == 0 {
+            no_blocks(out, path);
+        }
+        return ok;
     }
-    check_source(out, Some(path))
+    check_source(out, Some(path).filter(|p| p.as_os_str() != "-"))
 }
 
-/// Checks a Markdown file's diagram blocks, or stdin's for `-`.
-fn check_markdown(out: &mut Out, path: &Path) -> bool {
+/// Notes that `path`, stdin for `-`, has nothing to check.
+fn no_blocks(out: &mut Out, path: &Path) {
+    let name = match path.as_os_str() == "-" {
+        true => "<stdin>".to_owned(),
+        false => path.display().to_string(),
+    };
+    out.diagnostic(Some(&name), None, "warning", "no diagram blocks");
+}
+
+/// Checks every diagram and Markdown file under `dir`. A Markdown file without diagrams is not
+/// worth a note unless there are no diagrams at all, as in the wrong directory.
+fn check_directory(out: &mut Out, dir: &Path) -> bool {
+    if let Err(e) = std::fs::read_dir(dir) {
+        let e = Error::with_source(format!("cannot read {}", dir.display()), e);
+        out.error(dir, &e.report());
+        return false;
+    }
+    let scanned = crate::scan(dir, crate::is_checked_file);
+    for error in &scanned.errors {
+        out.error(dir, &error.report());
+    }
+    let mut ok = scanned.errors.is_empty();
+    if ok && scanned.found.is_empty() {
+        let message = crate::no_diagrams(dir, true);
+        out.error(dir, message.strip_prefix("error: ").unwrap_or(&message));
+        return false;
+    }
+    let mut diagrams = 0;
+    for file in &scanned.found {
+        let (clean, parts) = if markdown::is_markdown(file) {
+            check_markdown(out, file)
+        } else {
+            (check_source(out, Some(file)), 1)
+        };
+        ok &= clean;
+        diagrams += parts;
+    }
+    if ok && diagrams == 0 {
+        no_blocks(out, dir);
+    }
+    ok
+}
+
+/// Checks a Markdown file's diagram blocks, or stdin's for `-`. Returns whether it was read and
+/// they had no errors, and how many diagrams and formulas it has.
+fn check_markdown(out: &mut Out, path: &Path) -> (bool, usize) {
     let (name, src) = match crate::read(Some(path.to_path_buf())) {
         Ok(read) => read,
         Err(e) => {
             out.error(path, &e.report());
-            return false;
+            return (false, 0);
         }
     };
     let plan = Plan::new(&src, sirene_core::equation::MATH);
     log::debug!("{name}: {} diagram block(s) and formula(s)", plan.total);
-    if plan.total == 0 {
-        out.diagnostic(Some(&name), None, "warning", "no diagram blocks");
-    }
     if let Some(warning) = plan.warning() {
         out.diagnostic(Some(&name), None, "warning", &warning);
     }
@@ -291,7 +307,7 @@ fn check_markdown(out: &mut Out, path: &Path) -> bool {
             position(part, l, c)
         });
     }
-    ok
+    (ok, plan.total)
 }
 
 /// Checks one diagram file, or stdin for `None`.

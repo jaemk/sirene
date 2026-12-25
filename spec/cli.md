@@ -12,7 +12,8 @@ A first FILE that does not exist, has no `/`, `\`, or `.`, and is within one edi
 subcommand of four letters or fewer (`text`, `svg`, `png`, `lsp`, `help`) or two edits of a longer
 one is taken as a mistyped command: `error: no file or command named 'NAME'; did you mean
 'sirene CMD'? (to open a new file with that name, use './NAME')`, exit 2, and no window opens.
-Tests: `suggests_a_misspelled_command`, and `misspelled_commands` in `main.rs`.
+Any other such name before more FILEs (`sirene render a.mmd`) is the same error with `see sirene
+--help` as the hint. Tests: `suggests_a_misspelled_command`, and `mistaken_commands` in `main.rs`.
 
 ## CLI-2 `sirene ascii` and `sirene text`
 
@@ -95,8 +96,8 @@ refused. Diagnostics and exit status follow CLI-3 and CLI-4; a write or render f
 
 The `gui` feature of the `sirene` crate is on by default. Built without it
 (`--no-default-features`), the binary does not link the GUI or its system libraries, the
-subcommands work as above, and running with no subcommand prints
-`error: built without the GUI; see sirene --help` and exits 1.
+subcommands work as above, and running with no subcommand prints `error: built without the GUI;
+draw diagrams with 'sirene text', 'sirene svg', or 'sirene png' (see sirene --help)` and exits 1.
 
 ## CLI-8 Verbose output
 
@@ -120,7 +121,8 @@ in `crates/sirene/tests/cli.rs` and `arguments` in `crates/sirene/src/main.rs`.
 
 `sirene svg DIR` and `sirene png DIR` render every diagram file under DIR (by `Lang::of_path`:
 `.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`, `.pu`, `.iuml`, and `.vsdx`, in any case; `.tex` and `.latex` files are not picked up, LEMB-3), recursing
-into subdirectories but skipping hidden entries and symlinked directories, in path order. Scanning
+into subdirectories but skipping hidden entries, `node_modules`, and symlinked directories, in path
+order. Markdown files are drawn only when named (CLI-12). Scanning
 does not resolve unrelated symlinks; an unresolvable diagram-file symlink is reported. Each is
 written as `.svg` or `.png` beside it, or with `-o OUTDIR` to the same relative path under OUTDIR
 (directories are created as needed). Diagnostics follow CLI-3 for each file; one file's errors
@@ -163,11 +165,16 @@ Watching stdin is an error
 ## CLI-11 `sirene check`
 
 `sirene check FILE...` (at least one) reads each FILE, draws nothing, writes nothing to stdout,
-and prints diagnostics as in CLI-3. A FILE may be a diagram, `-` for stdin, a directory (each
-diagram file under it, as in CLI-9; none is `error: no .mmd, .mermaid, .dot, .gv, .puml,
-.plantuml, .pu, .iuml, or .vsdx files in DIR`), or a Markdown file (`.md` or `.markdown`), whose diagram blocks (MARKDO-1) are checked with
-positions in the Markdown file. Every FILE is checked. The exit status is 1 when any FILE cannot be read or has an error, else 0. A mistyped
-`check` is suggested as in CLI-1. Tests: `check` in `crates/sirene/tests/cli.rs`.
+and prints diagnostics as in CLI-3. A FILE may be a diagram, `-` for stdin, a Markdown file (`.md`
+or `.markdown`), whose diagram blocks (MARKDO-1) are checked with positions in the Markdown file,
+or a directory: each diagram and Markdown file under it, scanned as in CLI-9. A directory with
+neither is `error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, .vsdx, .md, or
+.markdown files in DIR`. A Markdown file without diagram blocks is noted as `FILE: no diagram
+blocks`, but in a directory it is passed over, and `DIR: no diagram blocks` is printed when nothing
+under DIR has a diagram. Every FILE is checked. The exit status is 1 when any FILE cannot be read
+or has an error, else 0. A mistyped `check` is suggested as in CLI-1. Tests: `check` and
+`check_markdown_in_directories` in `crates/sirene/tests/cli.rs`, and
+`scan_skips_hidden_and_other_files` in `main.rs`.
 
 ## CLI-12 Markdown files
 
@@ -239,8 +246,8 @@ Directories are scanned as without it. `ascii --markdown --watch` on stdin fails
 object per diagnostic in the order the text form prints them: `{"file", "line", "column",
 "severity", "message"}`. `severity` is `error` or `warning`. An input that
 cannot be read, or a directory without diagrams, has its name as given as `file`, `line` and
-`column` null, and the error chain as `message`; a Markdown file without diagram blocks is a
-`warning` with `line` and `column` null. No diagnostics print `[]`. The exit status is as
+`column` null, and the error chain as `message`; a note on a Markdown file or directory without
+diagram blocks (CLI-11) is a `warning` with `line` and `column` null. No diagnostics print `[]`. The exit status is as
 without `--json`. Test: `check_json` in `crates/sirene/tests/cli.rs`.
 
 ## CLI-17 Visio drawings

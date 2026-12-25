@@ -536,8 +536,66 @@ pub(crate) fn silent(name: &str) -> bool {
 fn no_effect(line: &Line) -> bool {
     matches!(
         line.squeezed().as_str(),
-        "hide footbox" | "set separator none" | "allowmixing" | "allow_mixing"
+        "hide footbox"
+            | "set separator none"
+            | "set namespaceseparator none"
+            | "allowmixing"
+            | "allow_mixing"
     )
+}
+
+/// Whether `line` is a setting [`common`] reads in a body of text or of another language, where
+/// a line may start with any of its words: a `!` directive, `<style>`, `skinparam` with a name,
+/// or `scale` with a size (`1.5`, `2/3`, `max 800*600`, `200 width`).
+pub(crate) fn is_setting(line: &Line) -> bool {
+    let t = line.text.as_str();
+    if let Some(directive) = t.strip_prefix('!') {
+        let name = word(directive).to_ascii_lowercase();
+        return silent(&name) || ["theme", "assume"].contains(&name.as_str()) || is_include(&name);
+    }
+    if is_style(t) {
+        return true;
+    }
+    let rest = &t[word(t).len()..];
+    if !rest.starts_with(char::is_whitespace) || rest.trim().is_empty() {
+        return false;
+    }
+    match line.word().as_str() {
+        "skinparam" => true,
+        "scale" => {
+            let size = rest.to_ascii_lowercase();
+            let size = size.trim();
+            let size = size.strip_prefix("max").unwrap_or(size);
+            let number = |s: &str| {
+                let s = s.trim();
+                s.starts_with(|c: char| c.is_ascii_digit() || c == '.') && s.parse::<f32>().is_ok()
+            };
+            match size.split_once(['/', '*', 'x']) {
+                Some((a, b)) => number(a) && number(b),
+                None => number(size.trim_end_matches("width").trim_end_matches("height")),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Whether `!name` reads another file.
+fn is_include(name: &str) -> bool {
+    [
+        "include",
+        "includeurl",
+        "includesub",
+        "import",
+        "include_many",
+        "include_once",
+    ]
+    .contains(&name)
+}
+
+/// Whether `line` starts a `<style>` block.
+fn is_style(line: &str) -> bool {
+    line.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("<style>"))
 }
 
 /// Reads a statement every kind accepts (PSEQ-6, PUML-4): `title`, the settings that are not
@@ -549,16 +607,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
     if let Some(directive) = t.strip_prefix('!') {
         let name = word(directive).to_ascii_lowercase();
         let r = line.range_of(t);
-        if [
-            "include",
-            "includeurl",
-            "includesub",
-            "import",
-            "include_many",
-            "include_once",
-        ]
-        .contains(&name.as_str())
-        {
+        if is_include(&name) {
             d.push(Diagnostic::new(
                 r,
                 format!("`!{name}` reads other files and is not supported"),
@@ -632,7 +681,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
                     ));
                 }
                 let lines: Vec<&str> = body.iter().map(|l| l.text.as_str()).collect();
-                return Common::Title(lines.join("\n"));
+                return Common::Title(text(&lines.join("\n")));
             }
             Common::Title(text(rest.strip_prefix(':').unwrap_or(rest).trim()))
         }
@@ -682,10 +731,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
             }
             Common::Done
         }
-        _ if t
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("<style>")) =>
-        {
+        _ if is_style(t) => {
             if !t.to_ascii_lowercase().contains("</style>") {
                 let mut closed = false;
                 while let Some(l) = cursor.next() {
@@ -710,6 +756,49 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_in_a_body_of_text() {
+        let is = |text: &str| {
+            is_setting(&Line {
+                text: text.to_owned(),
+                range: TextRange::default(),
+            })
+        };
+        for s in [
+            "!theme plain",
+            "!pragma layout smetana",
+            "!option useDescriptiveNames true",
+            "!include x.puml",
+            "<style>",
+            "<STYLE> node { } </style>",
+            "skinparam backgroundColor red",
+            "SkinParam {",
+            "scale 1.5",
+            "scale 2/3",
+            "scale 200*100",
+            "Scale max 1024 width",
+            "scale 300 height",
+        ] {
+            assert!(is(s), "{s}");
+        }
+        for s in [
+            "!important",
+            "!",
+            "<styles>",
+            "skinparam",
+            "skinparam|x",
+            "scale",
+            "scale up",
+            "scale(1)",
+            "scale 10x",
+            "scale model",
+            "hide it",
+            "title x",
+        ] {
+            assert!(!is(s), "{s}");
+        }
+    }
 
     #[test]
     fn helpers() {

@@ -460,6 +460,16 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+/// `text` as the lines a title is drawn in: each cleaned and trimmed, without the blank lines
+/// before and after them.
+pub(crate) fn trim_lines(text: &str) -> String {
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|l| clean(l).trim().to_owned())
+        .collect();
+    lines.join("\n").trim_matches('\n').to_owned()
+}
+
 /// One CSS-like style declaration, e.g. `fill: #f96` (FLOWMO-12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Style {
@@ -680,6 +690,14 @@ impl Subgraph {
             metadata: Vec::new(),
             range,
             region: false,
+        }
+    }
+
+    /// The title as it is drawn: its lines trimmed.
+    pub(crate) fn title_label(&self) -> Label {
+        Label {
+            text: trim_lines(&self.title.text),
+            ..self.title.clone()
         }
     }
 }

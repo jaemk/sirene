@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use super::canvas::{Canvas, Line, glyph};
 use super::mathtext::{Rows, tag_rows};
-use super::{Options, width};
+use super::{Options, title_over, width};
+use crate::flowchart::Delim;
 use crate::timing::{Constraint, Levels, SignalKind, Timing, Value};
 
 /// Width of the time axis, in cells.
@@ -26,12 +27,12 @@ struct Row {
     notes: i32,
 }
 
-/// A label as lines, and the line its baseline is on: a formula's rows, or the text as one line.
+/// A label as lines, and the line its baseline is on: a formula's rows, or the text's lines.
 struct Lab {
     rows: Vec<String>,
     base: usize,
-    /// Whether it holds a formula.
-    math: bool,
+    /// Whether it holds a formula or a line break, and so may take several lines.
+    tall: bool,
 }
 
 impl Lab {
@@ -40,13 +41,9 @@ impl Lab {
             Some((rows, base)) => Lab {
                 rows,
                 base,
-                math: true,
+                tall: true,
             },
-            None => Lab {
-                rows: vec![text.to_owned()],
-                base: 0,
-                math: false,
-            },
+            None => Lab::plain(text.split('\n')),
         }
     }
 
@@ -56,13 +53,18 @@ impl Lab {
             Some((rows, base)) => Lab {
                 rows,
                 base,
-                math: true,
+                tall: true,
             },
-            None => Lab {
-                rows: text.lines().map(str::to_owned).collect(),
-                base: 0,
-                math: false,
-            },
+            None => Lab::plain(text.lines()),
+        }
+    }
+
+    fn plain<'t>(lines: impl Iterator<Item = &'t str>) -> Lab {
+        let rows: Vec<String> = lines.map(str::to_owned).collect();
+        Lab {
+            tall: rows.len() > 1,
+            rows,
+            base: 0,
         }
     }
 
@@ -70,14 +72,14 @@ impl Lab {
         self.rows.iter().map(|r| width(r)).max().unwrap_or(0)
     }
 
-    /// Lines above the baseline line, for a formula.
+    /// Lines above the baseline line.
     fn above(&self) -> i32 {
-        if self.math { self.base as i32 } else { 0 }
+        if self.tall { self.base as i32 } else { 0 }
     }
 
-    /// Lines below the baseline line, for a formula.
+    /// Lines below the baseline line.
     fn below(&self) -> i32 {
-        if self.math {
+        if self.tall {
             (self.rows.len() - 1 - self.base) as i32
         } else {
             0
@@ -105,21 +107,16 @@ fn around<'a>(labs: impl Iterator<Item = &'a Lab>) -> (i32, i32) {
 
 /// Renders `timing` as text (TIMING-5).
 pub fn render(timing: &Timing, options: &Options) -> String {
-    let title = timing
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
     let formulas = Rows::new(options.charset);
     let tags = timing.tags;
     let lab = |text: &str| Lab::new(&formulas, text, tags);
     let note_lab = |text: &str| Lab::note(&formulas, text, tags);
-    let title_rows =
-        title.map(|t| tag_rows(&formulas, t, tags).map_or_else(|| vec![t.to_owned()], |r| r.0));
+    let title = |w: i32| {
+        let delim = tags.then_some(Delim::Latex);
+        title_over(&formulas, timing.title.as_deref(), delim, w)
+    };
     let Some(range) = timing.range() else {
-        return title_rows.map_or_else(String::new, |r| {
-            r.iter().map(|l| format!("{l}\n")).collect::<String>()
-        });
+        return title(0).unwrap_or_default();
     };
     let (t0, t1) = range;
     let span = (t1 - t0).max(1e-9);
@@ -231,12 +228,12 @@ pub fn render(timing: &Timing, options: &Options) -> String {
                 y += n.len();
             }
             let any_note = s.changes.iter().any(|c| c.note.is_some());
-            // A change note is a line, or as many as its formula has.
+            // A change note takes its lines, and as many as its formula has.
             let notes = if any_note {
                 change_labs[i]
                     .iter()
                     .flatten()
-                    .map(|l| if l.math { l.len() } else { 1 })
+                    .map(|l| if l.tall { l.len() } else { 1 })
                     .fold(1, i32::max)
             } else {
                 0
@@ -290,7 +287,7 @@ pub fn render(timing: &Timing, options: &Options) -> String {
     let message_labs: Vec<Lab> = timing.messages.iter().map(|m| lab(&m.label)).collect();
     let mut grown = false;
     for (m, l) in timing.messages.iter().zip(&message_labs) {
-        if let (true, Some((a, b))) = (l.math, ends(m).map(|(f, t)| (f.min(t), f.max(t)))) {
+        if let (true, Some((a, b))) = (l.tall, ends(m).map(|(f, t)| (f.min(t), f.max(t)))) {
             let room = rows[b].y - rows[a].y - rows[a].h;
             if room < l.len() {
                 gaps[a] = gaps[a].max(l.len() - room);
@@ -345,7 +342,7 @@ pub fn render(timing: &Timing, options: &Options) -> String {
         }
         for (ch, l) in s.changes.iter().zip(&change_labs[i]) {
             let Some(l) = l else { continue };
-            if l.math {
+            if l.tall {
                 l.draw(&mut c, col(ch.at), row.y - l.len() + l.base as i32);
             } else if let Some(first) = l.rows.first() {
                 c.text(col(ch.at), row.y - 1, first);
@@ -373,7 +370,7 @@ pub fn render(timing: &Timing, options: &Options) -> String {
                             if room > 0 {
                                 if let Value::State(v) = &g.value {
                                     let l = lab(lv.label(v));
-                                    if l.math {
+                                    if l.tall {
                                         if l.width() <= room {
                                             let at = a + 1 + (room - l.width()) / 2;
                                             let first = top + 1 + (inner - l.len()) / 2;
@@ -486,7 +483,7 @@ pub fn render(timing: &Timing, options: &Options) -> String {
             c.arrow(x, start, glyph('▲', '^'));
         }
         if !m.label.is_empty() {
-            if l.math {
+            if l.tall {
                 // Centered in the lines between the two signals, which were grown to hold it.
                 let first = start + (end - start + 1 - l.len()) / 2;
                 l.draw(&mut c, x + 2, first.max(start) + l.base as i32);
@@ -516,14 +513,8 @@ pub fn render(timing: &Timing, options: &Options) -> String {
     let body = c.render(options.charset);
     let body = body.trim_end_matches('\n');
     let mut out = String::new();
-    if let Some(rows) = title_rows {
-        let total = body.lines().map(width).max().unwrap_or(0);
-        for t in rows {
-            let pad = ((total - width(&t)) / 2).max(0);
-            out.push_str(&" ".repeat(pad as usize));
-            out.push_str(t.trim_end());
-            out.push('\n');
-        }
+    if let Some(t) = title(body.lines().map(width).max().unwrap_or(0)) {
+        out.push_str(&t);
         out.push('\n');
     }
     out.push_str(body);

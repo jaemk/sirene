@@ -12,7 +12,7 @@ flowchart LR
 Save it as `diagram.mmd`, then:
 
 ```
-sirene ascii diagram.mmd     # print it in the terminal
+sirene text diagram.mmd      # print it in the terminal (`sirene ascii` for plain ASCII)
 sirene svg diagram.mmd -o diagram.svg
 sirene png diagram.mmd       # writes diagram.png
 sirene diagram.mmd           # open it in the editor
@@ -56,8 +56,8 @@ Bob --> Alice : hi
 ```
 
 ```
-sirene ascii hello.puml
-printf 'digraph { a -> b -> c }\n' | sirene ascii
+sirene text hello.puml
+printf 'digraph { a -> b -> c }\n' | sirene text
 ```
 
 See [PlantUML](plantuml.md) and [Graphviz DOT](dot.md). A Visio `.vsdx` drawing renders to SVG

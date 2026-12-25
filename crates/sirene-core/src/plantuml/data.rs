@@ -41,74 +41,23 @@ fn too_deep(start: usize) -> Error {
     )
 }
 
-/// The document's data at its source offsets (`lines::body`). `<style>` blocks and `#highlight`
-/// lines are blanked, with a warning.
-fn body(root: &SyntaxNode, yaml: bool, d: &mut Vec<Diagnostic>) -> String {
-    let mut style: Option<TextRange> = None;
-    // The `header`, `footer`, `caption`, and `legend` lines are read apart (PCOM-1).
-    let raw = if yaml {
-        decor::Raw::Yaml
-    } else {
-        decor::Raw::Json
-    };
-    let claimed = decor::claim(root, raw);
-    // `skinparam` lines and blocks, and `<style>` blocks, are read by `skin` (PSKIN).
-    let mut skin_depth = 0usize;
-    let src = root.text().to_string();
-    // The start of each source line, for the indentation `lines::body` trims.
-    let breaks: Vec<usize> = std::iter::once(0)
-        .chain(src.match_indices('\n').map(|(n, _)| n + 1))
-        .collect();
-    let body = lines::body(root, |line| {
+/// The document's data at its source offsets (`lines::body`), without the decorations and settings
+/// (PCOM-1, PUML-4), which are read apart. `#highlight` lines are blanked, with a warning.
+fn body(root: &SyntaxNode, raw: decor::Raw, d: &mut Vec<Diagnostic>) -> String {
+    let claimed = decor::claim(root, raw, d);
+    lines::body(root, |line| {
         if claimed.contains(&line.range.start()) {
             return false;
         }
-        let t = line.text.trim();
-        if let Some(_open) = style {
-            if t.to_ascii_lowercase().contains("</style>") {
-                style = None;
-            }
-            return false;
-        }
-        if t.get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("<style>"))
-        {
-            if !t.to_ascii_lowercase().contains("</style>") {
-                style = Some(line.range);
-            }
-            return false;
-        }
-        if skin_depth > 0 {
-            if t.ends_with('{') {
-                skin_depth += 1;
-            } else if t.starts_with('}') {
-                skin_depth -= 1;
-            }
-            return false;
-        }
-        // Unindented, `skinparam` and a space, and no `:`: not a YAML key or scalar content.
-        let start = usize::from(line.range.start());
-        let line_start = breaks[breaks.partition_point(|b| *b <= start) - 1];
-        let written = &src[line_start..usize::from(line.range.end())];
-        if super::skin::is_statement(written, yaml) {
-            if t.ends_with('{') {
-                skin_depth = 1;
-            }
-            return false;
-        }
-        if lines::keyword(t.strip_prefix('#').unwrap_or(""), "highlight").is_some() {
+        let highlight = lines::keyword(line.text.strip_prefix('#').unwrap_or(""), "highlight");
+        if highlight.is_some() {
             d.push(Diagnostic::warning(
                 line.range,
                 "`#highlight` is drawn without highlighting",
             ));
-            return false;
         }
-        true
-    });
-    if let Some(open) = style {
-        d.push(Diagnostic::new(open, "`<style>` has no `</style>`"));
-    }
-    body
+        highlight.is_none()
+    })
 }
 
 // ---- JSON ----
@@ -819,7 +768,12 @@ fn table<'a>(chart: &mut Flowchart, v: &'a Value) -> String {
 
 fn lower(root: &SyntaxNode, yaml: bool) -> (Flowchart, Vec<Diagnostic>) {
     let mut d = Vec::new();
-    let body = body(root, yaml, &mut d);
+    let raw = if yaml {
+        decor::Raw::Yaml
+    } else {
+        decor::Raw::Json
+    };
+    let body = body(root, raw, &mut d);
     let (value, error) = if yaml {
         Yaml::new(&body).document()
     } else {

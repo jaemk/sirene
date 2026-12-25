@@ -30,9 +30,11 @@ or `{S` not followed by a blank is a plain grid whose first cell starts with tha
 ## PSALT-3 Not drawn
 
 Icons (`<&name>`) and pseudo-sprites (`<<...>>`) are a warning naming the construct, and the
-text is drawn as written. Creole or HTML markup in text is drawn as written. `skinparam` is not
-read in a Salt document (PUML-4). A line starting with `'` or a `!` directive is not a row, and a
-`}` that closes no grid is a warning. A document with no `@endsalt` warns for that word.
+text is drawn as written. Creole or HTML markup in text is drawn as written, and so is `\n`, as in
+PlantUML. `title`, `header`, and the other decorations are drawn around the wireframe (PCOM-1);
+one on a line with a `|` is a row of cells. The settings of the whole diagram are read (PUML-4).
+A line starting with `'` or a `!` directive is not a row, and a `}` that closes no grid is a
+warning. A document with no `@endsalt` warns for that word.
 
 ## PSALT-4 Editing
 

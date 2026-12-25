@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{Color, Element, Owner, Primitive, Pt, TextMetrics, TextStyle, Theme};
-use crate::flowchart::{Delim, Label, Span};
+use crate::flowchart::{Delim, Label, Span, trim_lines};
 
 /// The text style of a span.
 pub(super) fn style_of(s: &Span) -> TextStyle {
@@ -74,8 +74,8 @@ pub(super) fn source_runs(lines: &[String], delim: Delim) -> Option<Vec<Vec<Span
 }
 
 /// The runs of `text`, the plain string of a painter that keeps its text as strings (Gantt,
-/// timing, chronology; PCREO-3), when `tags` says it is PlantUML text and it holds a formula or
-/// markup; else `None` and the painter draws the string as it always has.
+/// timing, chronology; PCREO-3), when `tags` says it is PlantUML text and it holds a formula,
+/// markup, or a line break; else `None` and the painter draws the string as it always has.
 pub(super) fn tag_runs(text: &str, tags: bool) -> Option<Vec<Vec<Span>>> {
     if !tags {
         return None;
@@ -85,7 +85,7 @@ pub(super) fn tag_runs(text: &str, tags: bool) -> Option<Vec<Vec<Span>>> {
         markdown: false,
         delim: Delim::Latex,
     };
-    label.styled().then(|| label.runs())
+    (label.styled() || text.contains('\n')).then(|| label.runs())
 }
 
 /// `theme` at font size `size`: the formulas of a text drawn at another size than the theme's.
@@ -96,54 +96,79 @@ pub(super) fn sized(theme: &Theme, size: f32) -> Theme {
     }
 }
 
-/// The width and height of the title `text` (1.2 times the text size) when it holds a formula,
-/// else `None` (the painter sets its title as text).
-pub(super) fn title_extent(
-    metrics: &(impl TextMetrics + ?Sized),
-    formulas: &Formulas,
-    theme: &Theme,
-    text: &str,
-    tags: bool,
-) -> Option<(f32, f32)> {
-    let runs = tag_runs(text, tags)?;
-    Some(block_size(
-        metrics,
-        formulas,
-        &sized(theme, theme.font_size * 1.2),
-        &runs,
-    ))
+/// The theme a diagram's title is set in: 1.2 times the text size.
+pub(super) fn title_theme(theme: &Theme) -> Theme {
+    Theme {
+        font_size: theme.font_size * 1.2,
+        line_height: theme.line_height * 1.2,
+        ..*theme
+    }
 }
 
-/// The elements of the title `text` centered on `cx` with its top at `top`, when it holds a
-/// formula (see [`title_extent`]).
-pub(super) fn title_elements(
-    metrics: &(impl TextMetrics + ?Sized),
-    formulas: &Formulas,
-    theme: &Theme,
-    text: &str,
-    tags: bool,
-    (cx, top): (f32, f32),
-) -> Option<Vec<Element>> {
-    let runs = tag_runs(text, tags)?;
-    let big = sized(theme, theme.font_size * 1.2);
-    let (_, h) = block_size(metrics, formulas, &big, &runs);
-    let primitives = draw_lines(
-        metrics,
-        formulas,
-        &big,
-        &runs,
-        Pt::new(cx, top + h / 2.0),
-        theme.text,
-    );
-    Some(
-        primitives
-            .into_iter()
-            .map(|primitive| Element {
-                owner: Owner::Diagram,
-                primitive,
-            })
-            .collect(),
-    )
+/// A diagram's title: its lines, set in [`title_theme`].
+pub(super) struct Title {
+    lines: Vec<Vec<Span>>,
+    big: Theme,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Title {
+    /// The title `text`, with the formulas and markup of `delim` read; `None` without a text.
+    pub(super) fn new(
+        text: Option<&str>,
+        delim: Option<Delim>,
+        metrics: &(impl TextMetrics + ?Sized),
+        formulas: &Formulas,
+        theme: &Theme,
+    ) -> Option<Title> {
+        let text = trim_lines(text?);
+        if text.is_empty() {
+            return None;
+        }
+        let lines: Vec<Vec<Span>> = match delim {
+            Some(delim) => {
+                let markdown = false;
+                Label {
+                    text,
+                    markdown,
+                    delim,
+                }
+                .runs()
+            }
+            None => text.split('\n').map(|l| vec![Span::plain(l)]).collect(),
+        };
+        let big = title_theme(theme);
+        let (w, h) = block_size(metrics, formulas, &big, &lines);
+        // One line of text takes a line of the diagram's.
+        let plain = matches!(lines.as_slice(), [l] if line_box(formulas, &big, l).is_none());
+        let h = if plain { theme.line_height } else { h };
+        Some(Title { lines, big, w, h })
+    }
+
+    /// The title centered on `cx` with its top at `top`.
+    pub(super) fn draw(
+        &self,
+        metrics: &(impl TextMetrics + ?Sized),
+        formulas: &Formulas,
+        (cx, top): (f32, f32),
+    ) -> Vec<Element> {
+        let center = Pt::new(cx, top + self.h / 2.0);
+        draw_lines(
+            metrics,
+            formulas,
+            &self.big,
+            &self.lines,
+            center,
+            self.big.text,
+        )
+        .into_iter()
+        .map(|primitive| Element {
+            owner: Owner::Diagram,
+            primitive,
+        })
+        .collect()
+    }
 }
 
 /// The size of `lines` of runs: the widest line and the lines' heights added up.

@@ -1327,7 +1327,8 @@ fn check() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, or .vsdx files in",
+            "error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, .vsdx, .md, or \
+             .markdown files in",
         ));
     // Stdin.
     sirene()
@@ -1377,6 +1378,54 @@ fn check() {
         .stderr(predicate::str::contains("doc.md: no diagram blocks"));
     // `check` needs a file.
     sirene().arg("check").assert().failure();
+}
+
+/// A directory's Markdown files are checked as its diagram files are. Ones without diagrams are
+/// passed over, as are installed packages.
+#[test]
+fn check_markdown_in_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let docs = tmp.path().join("docs");
+    std::fs::create_dir_all(docs.join("node_modules/x")).unwrap();
+    std::fs::create_dir_all(docs.join("guide")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(docs.join(name), text).unwrap();
+    let check = |args: &[&str]| sirene().arg("check").args(args).arg(&docs).assert();
+    write("plain.md", "# Plain\n");
+    // No diagrams at all is most likely the wrong directory.
+    let none = format!("{}: no diagram blocks\n", docs.display());
+    check(&[]).success().stdout("").stderr(none);
+    check(&["--json"])
+        .success()
+        .stdout(predicate::str::contains(
+            r#""severity":"warning","message":"no diagram blocks""#,
+        ));
+
+    let bad = "# Bad\n\n```mermaid\nflowchart TD\n  A -->\n```\n";
+    write("node_modules/x/README.md", bad);
+    write("good.markdown", "```dot\ndigraph { a -> b }\n```\n");
+    check(&[]).success().stderr("");
+    check(&["--json"]).success().stdout("[]\n");
+
+    write("guide/bad.md", bad);
+    write("guide/bad.mmd", "flowchart\nA -->\n");
+    let start = format!("{}:", docs.join("guide/bad.md").display());
+    check(&[]).code(1).stderr(
+        predicate::str::starts_with(&start)
+            .and(predicate::str::contains(
+                "bad.md:5:8: error: expected a node after the edge",
+            ))
+            .and(predicate::str::contains(
+                "bad.mmd:2:6: error: expected a node after the edge",
+            )),
+    );
+    // Images are written only for the Markdown files named.
+    sirene().arg("svg").arg(&docs).assert().code(1);
+    let mut written: Vec<_> = std::fs::read_dir(docs.join("guide"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    written.sort();
+    assert_eq!(written, ["bad.md", "bad.mmd", "bad.svg"]);
 }
 
 /// `--link` with `-o` outside the Markdown file's directory links the images from that
@@ -1803,11 +1852,10 @@ fn watch_markdown() {
 #[cfg(not(feature = "gui"))]
 #[test]
 fn no_gui() {
-    sirene()
-        .arg("diagram.mmd")
-        .assert()
-        .failure()
-        .stderr("error: built without the GUI; see sirene --help\n");
+    sirene().arg("diagram.mmd").assert().failure().stderr(
+        "error: built without the GUI; draw diagrams with 'sirene text', 'sirene svg', or \
+             'sirene png' (see sirene --help)\n",
+    );
 }
 
 /// A mistyped command is an error instead of a window for a file that does not exist (CLI-1).
@@ -1821,6 +1869,15 @@ fn suggests_a_misspelled_command() {
         .stderr(
             "error: no file or command named 'asci'; did you mean 'sirene ascii'? \
              (to open a new file with that name, use './asci')\n",
+        );
+    sirene()
+        .args(["render", "diagram.mmd"])
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(
+            "error: no file or command named 'render'; see sirene --help \
+             (to open a new file with that name, use './render')\n",
         );
 }
 

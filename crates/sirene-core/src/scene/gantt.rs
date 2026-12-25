@@ -1,16 +1,14 @@
 //! Gantt chart to scene (MGANTT-5).
 
 use super::git::{branch_color, ink, luminance};
-use super::mathtext::{
-    Formulas, block_size, draw_lines, sized, tag_runs, title_elements, title_extent,
-};
+use super::mathtext::{Formulas, Title, block_size, draw_lines, sized, tag_runs};
 use super::shapes::{self, BoxF};
 use super::style::parse_color;
 use super::{
     Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle,
     Theme,
 };
-use crate::flowchart::Span;
+use crate::flowchart::{Delim, Span};
 use crate::gantt::time::DAY;
 use crate::gantt::{Gantt, Tags, Time, TodayMarker};
 
@@ -44,7 +42,7 @@ struct Painter<'a, M> {
 }
 
 impl<M: TextMetrics> Painter<'_, M> {
-    /// The runs of `text` when it holds a formula.
+    /// The runs of `text` when it holds a formula or a line break.
     fn runs(&self, text: &str) -> Option<Vec<Vec<Span>>> {
         tag_runs(text, self.tags)
     }
@@ -59,8 +57,9 @@ impl<M: TextMetrics> Painter<'_, M> {
         }
     }
 
-    /// The height a row needs for `text` at `size` when it holds a formula (the text's lines
-    /// and a pixel above and below), else 0: a plain name fits the row as it always has.
+    /// The height a row needs for `text` at `size` when it holds a formula or a line break (the
+    /// text's lines and a pixel above and below), else 0: a plain name fits the row as it always
+    /// has.
     fn height(&self, text: &str, size: f32) -> f32 {
         match self.runs(text) {
             Some(runs) => {
@@ -223,18 +222,16 @@ pub fn gantt(gantt: &Gantt, metrics: &impl TextMetrics, theme: &Theme) -> Scene 
     };
     let fs = theme.font_size;
     let small = fs * 0.85;
-    let lh = theme.line_height;
-    let title = gantt
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let title_h = title.map_or(0.0, |t| {
-        let h = title_extent(metrics, &p.formulas, theme, t, gantt.tags).map_or(lh, |e| e.1);
-        h + 16.0
-    });
+    let title = Title::new(
+        gantt.title.as_deref(),
+        gantt.tags.then_some(Delim::Latex),
+        metrics,
+        &p.formulas,
+        theme,
+    );
+    let title_h = title.as_ref().map_or(0.0, |t| t.h + 16.0);
     let rows = gantt.rows();
-    // A row is as tall as the tallest formula in a name, and never under `ROW`.
+    // A row is as tall as the tallest name, and never under `ROW`.
     let row = {
         let task_names = gantt
             .tasks()
@@ -452,33 +449,13 @@ pub fn gantt(gantt: &Gantt, metrics: &impl TextMetrics, theme: &Theme) -> Scene 
 }
 
 /// The scene, as wide as what was drawn, with the title centered above.
-fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<&str>, height: f32) -> Scene {
-    let size = p.theme.font_size * 1.2;
-    let formula_w = title
-        .and_then(|t| title_extent(p.metrics, &p.formulas, p.theme, t, p.tags))
-        .map(|e| e.0);
-    let title_w = formula_w.or_else(|| title.map(|t| p.width(t, size)));
-    let width = (p.right + MARGIN).max(title_w.unwrap_or(0.0) + 2.0 * MARGIN);
-    let at = (width / 2.0, MARGIN);
-    let formula_title =
-        title.and_then(|t| title_elements(p.metrics, &p.formulas, p.theme, t, p.tags, at));
+fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<Title>, height: f32) -> Scene {
+    let title_w = title.as_ref().map_or(0.0, |t| t.w);
+    let width = (p.right + MARGIN).max(title_w + 2.0 * MARGIN);
     let mut elements = p.elements;
-    if let Some(drawn) = formula_title {
-        elements.splice(0..0, drawn);
-    } else if let Some(t) = title {
-        elements.insert(
-            0,
-            Element {
-                owner: Owner::Diagram,
-                primitive: Primitive::Text {
-                    text: t.to_owned(),
-                    center: Pt::new(width / 2.0, MARGIN + p.theme.line_height / 2.0),
-                    size,
-                    color: p.theme.text,
-                    style: TextStyle::default(),
-                },
-            },
-        );
+    if let Some(t) = title {
+        let at = (width / 2.0, MARGIN);
+        elements.splice(0..0, t.draw(p.metrics, &p.formulas, at));
     }
     Scene {
         width,

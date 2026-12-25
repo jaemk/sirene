@@ -8,9 +8,9 @@ PlantUML `@startregex` documents (PUML-2), drawn as railroad diagrams (MRAIL-2)
 ## PREGEX-1 Documents
 
 Each line is a regular expression, drawn as an unnamed rule: no `name =`, its track starting
-at the left. `title TEXT` and `skinparam` lines are settings (PSEQ-6); every other line is a
-regex, even one starting with another setting's word (`set|get`, `page\d+`, `<style>`). `'`
-starts no PlantUML comment.
+at the left. `title TEXT`, decoration blocks (PCOM-1), and settings (PUML-4; `<style>` with its
+`</style>`) are not regexes; every other line is one, even one starting with another setting's
+word (`set|get`, `page\d+`, `hide`). `'` starts no PlantUML comment.
 
 ## PREGEX-2 Expressions
 

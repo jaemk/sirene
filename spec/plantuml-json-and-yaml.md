@@ -10,8 +10,9 @@ property tests in `crates/sirene-core/tests/plantuml_props.rs`.
 ## PDATA-1 Documents
 
 A `@startjson` document holds one JSON value and a `@startyaml` document one YAML value.
-PlantUML comments (`'`) are skipped. `#highlight` lines are warnings and draw without
-highlighting; a `<style>` block is a warning.
+`title`, `header`, and the other decorations are drawn around it (PCOM-1), the settings of the
+whole diagram are read (PUML-4), and PlantUML comments (`'`) are skipped. `#highlight` lines are
+warnings and draw without highlighting.
 
 ## PDATA-2 JSON
 

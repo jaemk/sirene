@@ -278,7 +278,7 @@ impl Lower {
         if let Some(name) = t.strip_prefix("--").and_then(|r| r.strip_suffix("--")) {
             self.texts.push((name.trim().to_owned(), vec![line.range]));
             self.g.sections.push(Section {
-                name: Some(name.trim().to_owned()),
+                name: Some(lines::text(name.trim())),
                 tasks: Vec::new(),
             });
             self.section = self.g.sections.len() - 1;
@@ -1004,7 +1004,7 @@ impl Lower {
             };
             self.texts.push((task.name.clone(), vec![task.range]));
             self.g.sections[task.section].tasks.push(gantt::Task {
-                name: task.name.clone(),
+                name: lines::text(&task.name),
                 id: None,
                 tags: task.tags,
                 start,

@@ -59,7 +59,8 @@ pub fn render(a: &Architecture, options: &Options) -> String {
     };
     let title = |g: usize| {
         let s = cells.subgraph_title(&chart.subgraphs[g]);
-        (f64::from(s.w + 2), 0.0)
+        // The first row is on the border.
+        (f64::from(s.w + 2), f64::from((s.h - 1).max(0)))
     };
     // A label in a gap keeps a cell of line and the arrowhead clear on each side.
     let label = |e: usize| {
@@ -95,7 +96,7 @@ pub fn render(a: &Architecture, options: &Options) -> String {
                 x: clusters[g].x + 1,
                 y: clusters[g].y,
                 w: s.w,
-                h: 1,
+                h: s.h,
             })
         })
         .collect();

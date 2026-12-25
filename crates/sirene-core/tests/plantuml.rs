@@ -1362,6 +1362,94 @@ fn settings_without_effect_are_quiet() {
     assert_eq!(g.nodes.len(), 2);
 }
 
+/// The kinds whose body another reader reads leave the settings out of it (PUML-4).
+#[test]
+fn settings_in_every_body() {
+    let text = |src: &str| diagram::lower(src).ascii(&Options::UNICODE).unwrap();
+    for (kind, body) in [
+        ("json", "{\"a\": 1}"),
+        ("yaml", "a: 1"),
+        ("ebnf", "a = \"b\";"),
+        ("regex", "a|b"),
+        ("salt", "{\n[ok]\n}"),
+        ("board", "Todo\n+ Write"),
+        ("wire", "* a [40x40]"),
+    ] {
+        let document = |settings: &str| format!("@start{kind}\n{settings}{body}\n@end{kind}\n");
+        let plain = text(&document(""));
+
+        let src = document(
+            "!pragma x\nskinparam backgroundColor #102030\nskinparam {\n  fontColor red\n}\n\
+             <style>\nroot {\n  LineColor blue\n}\n</style>\n",
+        );
+        let lowered = diagram::lower(&src);
+        assert!(
+            lowered.diagnostics.is_empty(),
+            "{src}{:?}",
+            lowered.diagnostics
+        );
+        assert_eq!(text(&src), plain, "{src}");
+        let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+        assert_eq!(scene.background, Color::rgb(0x102030), "{kind}");
+
+        let src = document("!theme plain\nscale 1.5\n");
+        assert_eq!(text(&src), plain, "{src}");
+        let theme = "`!theme` is not supported; ignoring the line";
+        let scale = "`scale` is not drawn yet; ignoring it";
+        let want = [theme, scale].map(|m| (Severity::Warning, m.to_owned()));
+        assert_eq!(diags(&src), want, "{src}");
+    }
+    for kind in ["json", "yaml"] {
+        let document = |settings: &str| format!("@start{kind}\n{settings}[1, 2]\n@end{kind}\n");
+        let src = document("hide stereotype\nskin rose\n");
+        let severities: Vec<Severity> = diags(&src).iter().map(|d| d.0).collect();
+        assert_eq!(severities, [Severity::Warning; 2], "{src}");
+        assert_eq!(text(&src), text(&document("")), "{src}");
+    }
+    let d = diags("@startsalt\n!include x.puml\n{\n[ok]\n}\n@endsalt\n");
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].0, Severity::Error);
+}
+
+/// Lines that only start like a setting or a decoration are the body's (PUML-4, PCOM-1).
+#[test]
+fn lines_like_settings_in_a_body() {
+    for (src, words) in [
+        (
+            "@startboard\nScale up\n+ Hide it\nTitle-case\n+ Skin\nHeader\n@endboard\n",
+            &["Scale up", "Hide it", "Title-case", "Skin", "Header"][..],
+        ),
+        (
+            "@startsalt\n{\nskinparam x | scale 2\nTitle | header a\n}\n@endsalt\n",
+            &["skinparam x", "scale 2", "Title", "header a"],
+        ),
+        (
+            "@startebnf\nscale = \"a\";\ntitle ::= b;\nc =\n  title d\n  | scale\n  | header d ;\n\
+             (* a comment;\ntitle e\n*)\n@endebnf\n",
+            &["scale", "title", "c"],
+        ),
+        (
+            "@startyaml\nskinparam x: 1\na:\n  scale 2\nb: |\n  <style>\n  x\n  </style>\n@endyaml\n",
+            &["skinparam x", "scale 2", "<style> x </style>"],
+        ),
+        (
+            "@startregex\nscale up\nhide\n<style>\nskinparam\n@endregex\n",
+            &["scale up", "hide", "<style>", "skinparam"],
+        ),
+    ] {
+        let lowered = diagram::lower(src);
+        assert!(
+            lowered.diagnostics.is_empty(),
+            "{src}{:?}",
+            lowered.diagnostics
+        );
+        let text = lowered.ascii(&Options::UNICODE).unwrap();
+        for word in words {
+            assert!(text.contains(word), "{word}\n{text}");
+        }
+    }
+}
+
 /// With math support off the document draws its source as text, with one warning.
 #[cfg(not(feature = "math"))]
 #[test]
