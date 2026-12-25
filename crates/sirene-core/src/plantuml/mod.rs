@@ -16,6 +16,7 @@ pub mod edit;
 mod embedded;
 mod files;
 mod gantt;
+mod hide;
 mod include;
 mod inline;
 mod latex;

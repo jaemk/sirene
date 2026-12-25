@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::hide::{Elements, Part, Parts};
 use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, id_of, keyword, name, stereotype};
 use super::link::{self, Link};
@@ -52,6 +53,8 @@ const PACKAGES: &[&str] = &[
 
 #[derive(Default)]
 struct Class {
+    /// The keyword it is declared with, or empty when only a link names it.
+    keyword: String,
     stereotypes: Vec<String>,
     fields: Vec<Row>,
     methods: Vec<Row>,
@@ -61,16 +64,6 @@ struct Class {
     plain: bool,
     /// An object or map: one compartment of fields.
     fields_only: bool,
-}
-
-/// What `hide` turned off (PCLS-7).
-#[derive(Default, Clone, Copy)]
-struct Hide {
-    empty_fields: bool,
-    empty_methods: bool,
-    fields: bool,
-    methods: bool,
-    stereotypes: bool,
 }
 
 /// An open `{` block: a package, or `together` (no subgraph).
@@ -88,7 +81,10 @@ struct Lower {
     stack: Vec<Open>,
     /// The last class declared, which `note left: text` attaches to.
     last: Option<String>,
-    hide: Hide,
+    /// The parts of classes that `hide` turned off (PCLS-7).
+    parts: Parts,
+    /// The elements that `hide` and `remove` leave out (PCLS-10).
+    elements: Elements,
     /// Nodes created only by a link end, so a later package of that name can replace them.
     implicit: HashSet<String>,
     /// The package each node was created in.
@@ -129,7 +125,8 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         packages: HashMap::new(),
         stack: Vec::new(),
         last: None,
-        hide: Hide::default(),
+        parts: Parts::default(),
+        elements: Elements::default(),
         implicit: HashSet::new(),
         placed: HashMap::new(),
         row_links: Vec::new(),
@@ -328,7 +325,7 @@ impl Lower {
             }
             return;
         }
-        if matches!(w.as_str(), "hide" | "show") && self.hide(line) {
+        if self.parts.read(line) || self.elements.read(line, &mut self.d) {
             return;
         }
         match lines::common(line, cursor, &mut self.d) {
@@ -424,27 +421,6 @@ impl Lower {
         self.error(line.range, lines::unread(&line.text, STATEMENT));
     }
 
-    /// `hide`/`show` of members, empty members, circles, and stereotypes; `false` for the
-    /// forms the shared settings warn about.
-    fn hide(&mut self, line: &Line) -> bool {
-        let on = line.word() == "hide";
-        let what = lines::squeeze(line.after_word());
-        let h = &mut self.hide;
-        match what.as_str() {
-            "empty members" => (h.empty_fields, h.empty_methods) = (on, on),
-            "empty fields" | "empty attributes" => h.empty_fields = on,
-            "empty methods" => h.empty_methods = on,
-            "members" => (h.fields, h.methods) = (on, on),
-            "fields" | "attributes" => h.fields = on,
-            "methods" => h.methods = on,
-            "stereotype" | "stereotypes" => h.stereotypes = on,
-            // Spots are not drawn.
-            "circle" | "spot" | "class circle" | "class spot" => {}
-            _ => return false,
-        }
-        true
-    }
-
     /// Whether a block opened now is past `MAX_DEPTH`: then its text is skipped through its
     /// `}`, with the error once per diagram.
     fn too_deep(&mut self, range: TextRange) -> bool {
@@ -498,6 +474,7 @@ impl Lower {
             if let Some((name, _)) = part.split_once(">>") {
                 let id = &self.chart.subgraphs[i].id;
                 super::skin::stereotype(&stereotype(name), id, true);
+                self.elements.stereotype(id, &stereotype(name));
             }
         }
         for part in before.split_whitespace().chain(after.split_whitespace()) {
@@ -505,6 +482,8 @@ impl Lower {
                 let (spec, _) = inline::split(part);
                 let styles = inline::element(spec, line.range_of(spec), &mut self.d);
                 self.chart.subgraphs[i].styles.extend(styles);
+            } else if part.starts_with('$') {
+                self.elements.tag(&self.chart.subgraphs[i].id, part);
             }
         }
         if line.text.ends_with('{') {
@@ -530,6 +509,7 @@ impl Lower {
         self.chart.nodes[i].label = Label::plain(label);
         self.last = Some(id.clone());
         super::skin::tag(kw, &id, false);
+        kw.clone_into(&mut self.classes[i].keyword);
         if let Some(s) = stereo
             && !self.classes[i].stereotypes.iter().any(|x| x == s)
         {
@@ -555,6 +535,7 @@ impl Lower {
                 let s = stereotype(&r[..end]);
                 if !s.is_empty() {
                     super::skin::stereotype(&s, &id, false);
+                    self.elements.stereotype(&id, &s);
                     self.classes[i].stereotypes.push(s);
                 }
                 rest = r[end + 2..].trim_start();
@@ -616,7 +597,9 @@ impl Lower {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
                 let word = &rest[..end];
                 rest = rest[end..].trim_start();
-                if rest.is_empty() && lines::is_arrow(word) {
+                if word.starts_with('$') {
+                    self.elements.tag(&id, word);
+                } else if rest.is_empty() && lines::is_arrow(word) {
                     self.error(
                         line.range_of(word),
                         format!("expected a name after `{word}`"),
@@ -841,16 +824,12 @@ impl Lower {
                 }
             },
         };
-        if !self.index.contains_key(&target) && self.packages.contains_key(&target) {
-            return self.warn(
-                line.range,
-                format!("a note on package `{target}` is not drawn yet; ignoring it"),
-            );
+        if self.index.contains_key(&target) || !self.packages.contains_key(&target) {
+            if !self.index.contains_key(&target) {
+                self.implicit.insert(target.clone());
+            }
+            self.class(&target, line.range);
         }
-        if !self.index.contains_key(&target) {
-            self.implicit.insert(target.clone());
-        }
-        self.class(&target, line.range);
         self.chart.notes.push(Note {
             target,
             side,
@@ -862,7 +841,6 @@ impl Lower {
 
     /// Stereotypes above the name, then the compartments (PCLS-2, PCLS-3, PCLS-7).
     fn finish(mut self) -> (Flowchart, Vec<Diagnostic>) {
-        let hide = self.hide;
         // A package of the same name replaces a node made only by a link end.
         let stray = |id: &String| self.implicit.contains(id) && self.packages.contains_key(id);
         // `A::m` is the member `m` of the class `A`, unless it is a class itself.
@@ -893,29 +871,46 @@ impl Lower {
             .filter(|(n, _)| !gone(&n.id))
             .unzip();
         for (node, class) in nodes.iter_mut().zip(classes) {
-            if !class.stereotypes.is_empty() && !hide.stereotypes {
+            let hidden = self.parts.of(&node.id, &class.keyword, &class.stereotypes);
+            if !class.stereotypes.is_empty() && !hidden(Part::Stereotypes) {
                 let s: Vec<String> = class.stereotypes.iter().map(|s| format!("«{s}»")).collect();
                 node.label.text = format!("{}\n{}", s.join(" "), node.label.text);
             }
             if class.plain {
                 continue;
             }
-            if let Some(sections) = class.sections {
-                node.sections = sections
-                    .into_iter()
-                    .filter(|s| !(s.is_empty() && hide.empty_fields && hide.empty_methods))
-                    .collect();
+            let marked = |row: &Row, methods: bool| {
+                let mark = row.cells.first().and_then(|c| c.chars().next());
+                mark.is_some_and(|c| hidden(Part::Marked(c, methods)))
+            };
+            if let Some(mut sections) = class.sections {
+                if hidden(Part::Fields) && hidden(Part::Methods) {
+                    continue;
+                }
+                let empty = hidden(Part::NoFields) && hidden(Part::NoMethods);
+                for s in &mut sections {
+                    s.retain(|row| {
+                        let method = row.cells.first().is_some_and(|c| c.contains('('));
+                        !marked(row, method)
+                    });
+                }
+                sections.retain(|s| !(s.is_empty() && empty));
+                node.sections = sections;
                 continue;
             }
-            let fields = (!hide.fields).then_some(class.fields);
-            let methods = (!hide.methods && !class.fields_only).then_some(class.methods);
+            let (mut fields, mut methods) = (class.fields, class.methods);
+            fields.retain(|row| !marked(row, false));
+            methods.retain(|row| !marked(row, true));
+            let fields = (!hidden(Part::Fields)).then_some(fields);
+            let methods = (!hidden(Part::Methods) && !class.fields_only).then_some(methods);
             let any = fields.iter().chain(&methods).any(|s| !s.is_empty());
             if !any {
                 continue;
             }
-            for (section, hide_empty) in
-                [(fields, hide.empty_fields), (methods, hide.empty_methods)]
-            {
+            for (section, hide_empty) in [
+                (fields, hidden(Part::NoFields)),
+                (methods, hidden(Part::NoMethods)),
+            ] {
                 if let Some(s) = section
                     && !(s.is_empty() && hide_empty)
                 {
@@ -949,6 +944,7 @@ impl Lower {
             }
         }
         self.chart.nodes = nodes;
+        self.elements.apply(&mut self.chart, &mut self.d);
         (self.chart, self.d)
     }
 }
@@ -1363,6 +1359,26 @@ mod tests {
         assert_eq!(g.node("N").unwrap().shape, Shape::Note);
         assert_eq!(g.edges[2].label.as_ref().unwrap().text, "about");
         assert_eq!(g.node("M").unwrap().sections[0][0].cells, ["k", "v"]);
+    }
+
+    /// A note on a package, declared before or after it, makes no class of that name.
+    #[test]
+    fn notes_on_packages() {
+        for body in [
+            "package \"Shop\" as P {\nclass A\n}\nnote top of P #pink : n",
+            "note top of P #pink : n\npackage \"Shop\" as P {\nclass A\n}",
+        ] {
+            let (g, d) = lower_src(body);
+            assert!(d.is_empty(), "{d:?}");
+            assert_eq!((g.nodes.len(), g.subgraphs.len()), (1, 1), "{body}");
+            assert_eq!(g.subgraphs[0].members, ["A"], "{body}");
+            let note = &g.notes[0];
+            assert_eq!(
+                (note.target.as_str(), note.styles.len()),
+                ("P", 1),
+                "{body}"
+            );
+        }
     }
 
     #[test]

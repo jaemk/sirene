@@ -23,6 +23,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML settings for the elements with a stereotype (`skinparam rectangle<<external>> { ... }`, `skinparam componentBackgroundColor<<external>> red`, and `.external { ... }` in a `<style>` block), `hide stereotype`, `RoundCorner` for the whole diagram, and `defaultFontSize`. Each was a warning.
 - `!include` of local PlantUML files, with `!include_many`, `!include_once`, `!includesub`, and `FILE!ID`, from the command line, the editor, Markdown files, and `sirene lsp`; each was an error. `--watch` and the editor draw again when an included file changes. `sirene svg DIR` and `check DIR` pass over `.iuml` files with no `@start` line, which are made to be included.
 - `sirene-core`: `diagram::lower_in`, `plantuml::parse_in`, and `ide::markdown::diagnostics_in`, which read the files a diagram includes from a directory, and `Lowered::files`.
+- PlantUML class, use case, component, and deployment diagrams read `hide`, `show`, `remove`, and `restore` with a name, a `*` pattern, a `$tag`, a `<<stereotype>>`, or `@unlinked`, and class diagrams hide the members of one class, keyword, stereotype, or visibility (`hide interface fields`, `hide private members`). Each was a warning.
+- Notes on the packages of PlantUML class diagrams (`note top of Billing : text`), which were left out with a warning.
 - `~` before a style marker in PlantUML text makes it text, as in `~**not bold**`; it was drawn.
 - `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
