@@ -48,7 +48,8 @@ no points. The x-axis labels are below the square and the y-axis labels left of 
 a circle at its coordinates (radius 5 and the node stroke color unless styled; a stroke only with
 `stroke-width`, in `stroke-color` or the fill), named in a smaller size: below it, or above,
 right, or left of it when the name would be over a quadrant or x-axis label, another point, or the
-name of an earlier point (charts of up to 500 points). The title is centered above. The drawing grows to hold points and names past the square's edges. A point and
+name of an earlier point (charts of up to 500 points). Of the sides with room, the first where
+the name keeps off the lines between quadrants and the border is used. The title is centered above. The drawing grows to hold points and names past the square's edges. A point and
 its name are owned by the point (WYSIWY-28), the rest by the diagram. Tests: `drawing`,
 `names_are_clear_of_points_labels_and_each_other`.
 

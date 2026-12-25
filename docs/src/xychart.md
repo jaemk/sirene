@@ -26,7 +26,7 @@ In the editor an XY chart is read-only on the drawing side.
 | `line [1, 2, 3]` | a line through the values |
 | `line "name" [...]`, `bar "name" [...]` | a named series, listed in the legend |
 | `line [540 "PaLM", 65]` | a label beside a point |
-| `accTitle`, `accDescr` | kept in the model |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 
 An unquoted title or name keeps its spaces (`bar Units sold [1, 2]`) and stops at `[`, a quote,
 `#`, `;`, or a range. Without an `x-axis`, positions are numbered from 1.

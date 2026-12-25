@@ -210,7 +210,10 @@ pub fn set_edge_label(src: &str, i: usize, text: &str) -> Option<TextEdit> {
             .checked_sub(t.as_ptr() as usize)
             .map(|at| at + s.len())
     };
-    let to_end = end_of(l.from)?.max(end_of(l.to)?);
+    let mut to_end = end_of(l.from)?.max(end_of(l.to)?);
+    if !l.style.is_empty() {
+        to_end = to_end.max(end_of(l.style)?);
+    }
     if to_end > t.len() {
         return None;
     }
@@ -433,6 +436,26 @@ mod tests {
                 "{arrow}"
             );
         }
+    }
+
+    /// PSKIN-4: the inline style of a link or an element stays when its label changes.
+    #[test]
+    fn inline_styles_stay() {
+        let doc = |body: &str| format!("@startuml\n{body}\n@enduml\n");
+        for arrow in ["-->", "<-left-"] {
+            let src = doc(&format!("(A) {arrow} (B) #line:red;line.dashed;text:red"));
+            let named = format!("(A) {arrow} (B) #line:red;line.dashed;text:red : x");
+            assert_eq!(apply(&src, set_edge_label(&src, 0, "x")), doc(&named));
+            assert_eq!(
+                apply(&doc(&named), set_edge_label(&doc(&named), 0, "")),
+                src
+            );
+        }
+        let src = doc("node Web as w #pink;line:red\n[Api]\nw --> Api");
+        assert_eq!(
+            apply(&src, set_node_label(&src, "w", "Site")),
+            doc("node \"Site\" as w #pink;line:red\n[Api]\nw --> Api")
+        );
     }
 
     #[test]

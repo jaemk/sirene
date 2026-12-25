@@ -21,7 +21,7 @@ takes the mean value (at least 1).
 | `title text` | the title above, also on the header line (`pie title Pets`); frontmatter `title` too |
 | `"label" : 42.5` | a slice; single quotes work too |
 
-Each slice shows its share as a whole percent. As in Mermaid, a slice under 1% is not drawn (the
+Each slice shows its share as a whole percent, beside the circle when the slice is too thin for it. As in Mermaid, a slice under 1% is not drawn (the
 others fill the circle) but stays in the legend.
 
 ## Errors

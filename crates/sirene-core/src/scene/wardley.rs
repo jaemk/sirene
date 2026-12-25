@@ -361,13 +361,7 @@ pub fn wardley(map: &Wardley, metrics: &impl TextMetrics, theme: &Theme) -> Scen
             );
         }
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: d.out,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, d.out)
 }
 
 /// Draws node `i` at `p`: its sourcing overlay, circle or square, inertia bar, and label.

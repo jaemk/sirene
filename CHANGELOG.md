@@ -10,9 +10,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - PlantUML sequence `box` groups nest: a `box` inside another is drawn inside it (`sequence::Group::parent`); it was a warning, and its participants stayed in the outer one.
 - PlantUML `<<junction>>` states are drawn as a filled circle; they were plain states with a warning.
+- PlantUML table cells and rows have colors: `|<#pink> a | b |` and `<#pink>|a|b|`. The color was drawn as text.
 - Mermaid links are links in SVG output, with their tooltip and target: `click` in flowcharts, class, state, and Gantt diagrams, and `link` in class diagrams. Only relative, `http`, `https`, `mailto`, and `tel` URLs are written; any other is a warning. In state and Gantt diagrams `click` was a warning.
 - `sirene-core`: `scene::Scene::links`, `scene::Link`, and `gantt::Task::link`.
+- PlantUML inline styles in class, state, use case, component, and deployment diagrams: `#fill;line:color;line.dashed;text:color` after an element, frame, note, or link, and `##[dashed]color` borders. Only the fill was read; on states and links the rest became part of the text or the name.
 - PlantUML `title` in JSON, YAML, EBNF, regular expression, file tree, Salt, board, and wire documents; `header`, `legend`, and the like in the last three. In JSON, YAML, and wire a `title` was an error, in Salt and boards part of the drawing, and in the others left out.
+- SVG output has a Mermaid diagram's `accTitle` and `accDescr` as its `title` and `desc`, and the web module's `renderAll` uses `accTitle` as the image's `alt`. They were read and dropped. `Lowered` and `Scene` have them as `accessible`.
+- `classDef`, `style`, and `linkStyle` draw `font-weight` and `font-style`, and `rx` and `ry` round the corners of rectangles and subgraphs.
+- DOT `peripheries` (`2` for a double circle, `0` for no border), an edge's `xlabel`, and `cluster=true` on a subgraph.
 
 ### Changed
 
@@ -23,14 +28,22 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The window is built on GPUI Kit 1.1, and PNGs on `resvg` 0.49.
 - A Mermaid class link without a target has the target `_blank`, as in Mermaid, and `click A "url"` is a link; it was a callback.
 - `sirene render a.mmd`, or any other unknown word before files, is an error; it opened a new file named `render`. `sirene FILE` in a build without the GUI names the commands that draw.
+- The percentage of a pie slice too thin to hold it is drawn outside the circle, so the percentages of small slices no longer cover each other.
+- DOT clusters with `style=rounded` have round corners; they were square, with a warning.
+- The name of a quadrant chart point keeps off the lines between quadrants where another side of the point has room, and an architecture diagram has no blank space under a row of a tall group and a labeled service.
+- DOT attributes that set fonts, sizes, spacing, or tune Graphviz's layout (`fontname`, `splines`, `nodesep`, `width`, `weight`, ...) are ignored without a warning, as links and tooltips are; other tools write them into every file. Unknown attributes and those whose content is lost are still warnings.
+- The relations of a C4 diagram place its elements, as in a flowchart, and go around the boxes; they were straight lines over rows of elements. `UpdateLayoutConfig()` gives Mermaid's rows back.
 
 ### Fixed
 
+- PlantUML text over a `<back:yellow>` is black or white, whichever reads on it; in the dark theme it was light on light.
+- The text of a PlantUML `person` no longer touches its head.
 - Titles and labels with several lines are drawn on several lines, each centered: the title of every kind, titles of subgraphs, clusters, packages, and composite states, and in PlantUML (`\n`) `box` titles, frame labels, `==` separators, delays, class members, map cells, Gantt names, and timing states. In Mermaid sequence diagrams `<br>` breaks the lines of `box` titles, block labels, and `else`. Their lines were joined by a space, or the `\n` or `<br>` was drawn.
 - A frontmatter `title` over several lines, or in a `|` or `>` block, is read whole.
 - A sequence diagram narrower than its title is centered under it.
 - PlantUML `set namespaceSeparator none` is read without a warning, as `set separator none` is.
 - `!theme`, `scale`, `hide`, and `skin` lines in PlantUML JSON and YAML documents are not errors that keep the data from being drawn. EBNF, regular expression, Salt, board, and wire documents read `skinparam`, `<style>`, `scale`, and `!` directives, which were drawn as part of the diagram or were errors.
+- The relations of a `C4Dynamic` diagram are numbered, as in Mermaid.
 
 ### Removed
 

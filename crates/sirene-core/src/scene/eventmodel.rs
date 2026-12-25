@@ -380,13 +380,7 @@ pub fn eventmodel(chart: &EventModel, metrics: &impl TextMetrics, theme: &Theme)
             BOLD,
         );
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: dr.out,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, dr.out)
 }
 
 #[cfg(test)]

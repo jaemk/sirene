@@ -480,11 +480,5 @@ pub fn cynefin(chart: &Cynefin, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             bold,
         );
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: dr.out,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, dr.out)
 }

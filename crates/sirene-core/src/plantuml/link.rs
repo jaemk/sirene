@@ -3,7 +3,7 @@
 
 use crate::flowchart::{Arrow, Stroke, Style};
 
-use super::lines;
+use super::{inline, lines};
 
 /// A link line, with its ends in drawing order: an `up` or `left` link is turned around so
 /// that `from` ranks first.
@@ -24,6 +24,8 @@ pub(crate) struct Link<'a> {
     /// Cleared by `[norank]`.
     pub constraint: bool,
     pub styles: Vec<Style>,
+    /// The inline style after the far end, as written (PSKIN-4); empty with none.
+    pub style: &'a str,
     /// Heads and bracket options that are not drawn, for warnings.
     pub unknown: Vec<String>,
     /// The arrow as written, from its first head to its last.
@@ -173,6 +175,39 @@ fn label_colon(s: &str) -> Option<usize> {
     None
 }
 
+/// Where the inline style after a link's far end starts in `s`: a `#` after a space, outside
+/// quotes and brackets.
+fn style_start(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut depth, mut quoted) = (0usize, false);
+    (0..b.len()).find(|&i| {
+        match b[i] {
+            b'"' => quoted = !quoted,
+            b'(' | b'[' if !quoted => depth += 1,
+            b')' | b']' if !quoted => depth = depth.saturating_sub(1),
+            b'#' => return !quoted && depth == 0 && i > 0 && b[i - 1].is_ascii_whitespace(),
+            _ => {}
+        }
+        false
+    })
+}
+
+/// What follows an arrow: the far end, its inline style, and the label after a `:`.
+fn far_end(s: &str) -> (&str, &str, Option<&str>) {
+    let colon = label_colon(s);
+    let end = &s[..colon.unwrap_or(s.len())];
+    let Some(at) = style_start(end) else {
+        return (end, "", colon.map(|i| &s[i + 1..]));
+    };
+    let (style, rest) = inline::split(&s[at..]);
+    let rest = rest.trim_start();
+    let label = match rest.strip_prefix(':') {
+        Some(l) => Some(l),
+        None => label_colon(rest).map(|i| &rest[i + 1..]),
+    };
+    (&s[..at], style, label)
+}
+
 /// A trailing `"label"` of `s`, when text is left before it.
 fn trailing_quote(s: &str) -> (&str, Option<String>) {
     let s = s.trim_end();
@@ -310,11 +345,8 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
     let end = head(&s[q..right], right_head, &mut unknown);
 
     let (from, from_label) = trailing_quote(&s[..left]);
-    let rest = s[right..].trim_start();
-    let (rest, label) = match label_colon(rest) {
-        Some(at) => (&rest[..at], Some(lines::text(rest[at + 1..].trim()))),
-        None => (rest, None),
-    };
+    let (rest, style, label) = far_end(s[right..].trim_start());
+    let label = label.map(|l| lines::text(l.trim()));
     let (to, to_label) = leading_quote(rest);
     let (from, to) = (from.trim(), to.trim());
     if from.is_empty() || to.is_empty() {
@@ -339,6 +371,7 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
         length: dashes.saturating_sub(1).min(10),
         constraint: true,
         styles: Vec::new(),
+        style,
         unknown,
         arrow: &s[left..right],
         turned: false,
@@ -368,6 +401,12 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
             },
             _ => link.unknown.push(format!("style `{o}`")),
         }
+    }
+    if !style.is_empty() {
+        let (styles, stroke, unknown) = inline::link(style);
+        link.styles.extend(styles);
+        link.stroke = stroke.unwrap_or(link.stroke);
+        link.unknown.extend(unknown);
     }
     match direction.as_deref() {
         Some("up" | "u") => link.turn(),

@@ -45,6 +45,84 @@ fn distance_to_outline(p: Pt, polygon: &[Pt]) -> f32 {
         .fold(f32::INFINITY, f32::min)
 }
 
+/// `font-weight` and `font-style` reach the text of nodes, compartments, subgraph titles, and edge
+/// labels, which are measured in them; `rx` rounds a box (DISPLA-6).
+#[test]
+fn font_styles_and_corners() {
+    let styles = |src: &str| -> Vec<(String, TextStyle)> {
+        let lowered = crate::diagram::lower(src);
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        let scene = lowered.diagram.scene(&Approx, &Theme::LIGHT).unwrap();
+        (scene.elements.into_iter())
+            .filter_map(|e| match e.primitive {
+                Primitive::Text { text, style, .. } => Some((text, style)),
+                _ => None,
+            })
+            .collect()
+    };
+    let bold = TextStyle::BOLD;
+    let both = TextStyle {
+        italic: true,
+        ..bold
+    };
+    let got = styles(
+        "flowchart LR\nclassDef strong font-weight:bold\nsubgraph S [Group]\na:::strong -- yes --> b\nend\n\
+         style b font-weight:700,font-style:italic\nstyle S font-style:italic\n\
+         linkStyle 0 font-weight:bold\nc\nstyle c font-weight:normal\n",
+    );
+    for (text, style) in [
+        ("a", bold),
+        ("b", both),
+        ("Group", TextStyle::ITALIC),
+        ("yes", bold),
+        ("c", TextStyle::default()),
+    ] {
+        assert!(got.contains(&(text.to_owned(), style)), "{text}: {got:?}");
+    }
+    let got = styles("classDiagram\nclass A {\n+int id\n}\nstyle A font-weight:bold\n");
+    assert!(
+        got.len() == 2 && got.iter().all(|(_, s)| *s == bold),
+        "{got:?}"
+    );
+
+    // Bold text is wider here, so its box is too.
+    struct Wide;
+    impl TextMetrics for Wide {
+        fn width(&self, text: &str, size: f32) -> f32 {
+            text.len() as f32 * size
+        }
+        fn styled_width(&self, text: &str, size: f32, style: TextStyle) -> f32 {
+            self.width(text, size) * if style.bold { 2.0 } else { 1.0 }
+        }
+    }
+    let width = |src: &str| {
+        let chart = crate::flowchart::parse(src).lower().flowchart;
+        flowchart(&chart, &Wide, &Theme::LIGHT).unwrap().width
+    };
+    let (plain, wide) = (
+        width("flowchart LR\nwords\n"),
+        width("flowchart LR\nwords\nstyle words font-weight:bold\n"),
+    );
+    assert_eq!(wide - plain, 5.0 * Theme::LIGHT.font_size);
+
+    let arcs = |src: &str| {
+        (draw(src).elements.iter())
+            .filter(|e| match &e.primitive {
+                Primitive::Path { segments, .. } => {
+                    segments.iter().any(|s| matches!(s, Segment::Arc { .. }))
+                }
+                Primitive::Text { .. } => false,
+            })
+            .count()
+    };
+    let src = "flowchart LR\nsubgraph S\na\nend\n";
+    assert_eq!(arcs(src), 0);
+    assert_eq!(
+        arcs(&format!("{src}style a rx:5,ry:5\nstyle S rx:8px\n")),
+        2
+    );
+}
+
 #[test]
 fn sequence_owners() {
     let seq = crate::sequence::parse(
@@ -896,11 +974,11 @@ fn ray_hits() {
 
 #[test]
 fn svg_details() {
-    let scene = Scene {
-        width: 10.5,
-        height: -0.001,
-        background: Color::rgb(0x102030).with_alpha(128),
-        elements: vec![
+    let scene = Scene::new(
+        10.5,
+        -0.001,
+        Color::rgb(0x102030).with_alpha(128),
+        vec![
             Element {
                 owner: Owner::Diagram,
                 primitive: Primitive::Path {
@@ -952,8 +1030,7 @@ fn svg_details() {
                 },
             },
         ],
-        links: Vec::new(),
-    };
+    );
     assert_eq!(
         svg::write(&scene),
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10.5\" height=\"0\" \

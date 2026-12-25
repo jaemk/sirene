@@ -153,6 +153,20 @@ In all four, `-->` puts its target on the next rank and `->` beside its source; 
 `note left of X : text` (or `right`, `top`, `bottom`) adds a note, and `left to right direction`
 turns the diagram.
 
+Except in activity diagrams, a `#color` after a name fills the element, frame, or note. More parts
+follow with `;`: `line:color`, `text:color`, and `line.dashed`, `line.dotted`, or `line.bold`. After
+the target of a link they set its line and label. `##[dashed]blue` sets a border alone.
+
+```plantuml
+@startuml
+node Web #aliceblue;line:blue;text:navy
+node Worker ##[dashed]gray
+database Orders #palegreen;line:green;line.bold
+Web --> Orders : reads
+Web --> Worker #line:red;line.dashed;text:red : retries
+@enduml
+```
+
 ## Gantt charts and mindmaps
 
 `[Task] is colored in Lavender/LightBlue` sets a bar's fill and outline.
@@ -229,7 +243,8 @@ ellipse, `{s}` cylinder. `scale=N` follows `@startditaa`.
 `@startcreole` draws its lines as formatted text, read as a `header`'s are: `= heading`
 (through `====`), `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<color:red>`,
 `<size:18>`, `<back:yellow>`, `*` and `#` lists, `----` rules, `|= a | b |` tables, and
-`<latex>`/`<math>` formulas.
+`<latex>`/`<math>` formulas. `<#pink>` first in a table cell colors the cell, and before a row
+colors the row.
 
 The text of the other diagrams (labels, messages, class members, notes, titles) reads the same
 markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents. Bold,

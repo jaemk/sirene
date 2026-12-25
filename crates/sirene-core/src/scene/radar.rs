@@ -274,13 +274,7 @@ pub fn radar(radar: &Radar, metrics: &impl TextMetrics, theme: &Theme) -> Scene 
         text(&mut p, label, Pt::new(x + SWATCH + 6.0 + w / 2.0, y), fs);
     }
 
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 #[cfg(test)]

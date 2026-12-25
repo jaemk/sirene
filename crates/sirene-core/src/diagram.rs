@@ -26,7 +26,7 @@ use crate::radar::{self, Radar};
 use crate::railroad::{self, Railroad};
 use crate::salt::Wireframe;
 use crate::sankey::{self, Sankey};
-use crate::scene::{self, Scene, TextMetrics, Theme};
+use crate::scene::{self, Accessible, Scene, TextMetrics, Theme};
 use crate::sequence::{self, Sequence};
 use crate::syntax::SyntaxNode;
 use crate::theme::ThemeConfig;
@@ -554,6 +554,8 @@ pub struct Lowered {
     pub theme: ThemeConfig,
     /// The type the source was read as (LANGS-1); [`Kind::lang`] is its language.
     pub kind: Kind,
+    /// The diagram's `accTitle` and `accDescr` (DISPLA-15), which [`Lowered::scene`] keeps.
+    pub accessible: Accessible,
 }
 
 impl Lowered {
@@ -593,7 +595,9 @@ impl Lowered {
     /// The drawing in `theme` with the diagram's own theme settings applied over it, as
     /// `sirene svg` and `sirene png` draw it.
     pub fn scene(&self, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Scene> {
-        self.diagram.scene(metrics, &self.theme.apply(theme))
+        let mut scene = self.diagram.scene(metrics, &self.theme.apply(theme))?;
+        scene.accessible = self.accessible.clone();
+        Ok(scene)
     }
 
     /// The drawing as text, as `sirene ascii` prints it with the default options, or `sirene text`
@@ -850,6 +854,7 @@ fn lower_dot(src: &str) -> Lowered {
         diagnostics: l.diagnostics,
         theme,
         kind: Kind::Dot,
+        ..Default::default()
     }
 }
 
@@ -872,7 +877,12 @@ fn lower_prepared(src: &str, kind: Kind) -> Lowered {
         ($module:ident $(, $variant:ident)?) => {{
             let parsed = $module::parse(src);
             let mut lowered = into_lowered!(parsed.lower() $(, $variant)?);
-            lowered.theme = ThemeConfig::from_syntax(&parsed.syntax());
+            let root = parsed.syntax();
+            lowered.theme = ThemeConfig::from_syntax(&root);
+            // Few diagrams have it, so the tree is walked only for those that may.
+            if src.contains("acc") {
+                lowered.accessible = Accessible::from_syntax(&root);
+            }
             lowered.diagnostics.extend(lowered.theme.diagnostics());
             lowered
         }};
@@ -908,8 +918,8 @@ fn lowered_equation((equation, diagnostics): (Equation, Vec<Diagnostic>)) -> Low
     Lowered {
         diagram: Diagram::Equation(equation),
         diagnostics,
-        theme: ThemeConfig::default(),
         kind: Kind::Latex,
+        ..Default::default()
     }
 }
 
@@ -946,8 +956,8 @@ pub fn lower_bytes(bytes: &[u8], lang: Option<Lang>) -> Lowered {
             Lowered {
                 diagram: Diagram::Visio(v),
                 diagnostics,
-                theme: ThemeConfig::default(),
                 kind: Kind::Visio,
+                ..Default::default()
             }
         }
         Err(e) => Lowered {

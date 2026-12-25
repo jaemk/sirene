@@ -9,7 +9,7 @@ text "old" (79.0, 19.4) #333333
 path 2 points (66.4, 19.4)-(91.6, 19.4) stroke
 text "big" (114.4, 19.4) #333333
 path 4 points (137.2, 9.4)-(170.8, 29.4) fill
-text "note" (154.0, 19.4) #333333
+text "note" (154.0, 19.4) #222222
 text "code" (196.0, 19.4) #333333
 path 4 points (16.0, 46.9)-(174.8, 210.9) fill stroke
 text "Key" (36.6, 64.9) bold #333333

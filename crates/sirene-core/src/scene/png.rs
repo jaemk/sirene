@@ -279,11 +279,11 @@ mod tests {
     /// A 20x20 scene with a black square over (0,0)-(20,20), clipped to `clip`.
     fn square(clip: Option<Rect>) -> Scene {
         let (a, b) = (Pt::new(0.0, 0.0), Pt::new(20.0, 20.0));
-        Scene {
-            width: 20.0,
-            height: 20.0,
-            background: Color::rgb(0xffffff),
-            elements: vec![Element {
+        Scene::new(
+            20.0,
+            20.0,
+            Color::rgb(0xffffff),
+            vec![Element {
                 owner: Owner::Diagram,
                 primitive: Primitive::Path {
                     segments: vec![
@@ -298,8 +298,7 @@ mod tests {
                     clip,
                 },
             }],
-            links: Vec::new(),
-        }
+        )
     }
 
     fn dark(pixmap: &Pixmap, x: u32, y: u32) -> bool {

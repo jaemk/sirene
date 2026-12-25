@@ -44,6 +44,18 @@ and `root`, `document`, and `...Diagram` selecting no element. A selector may si
 before its `{`, `/* */` comments are skipped, and `</style>` may end a line. `!theme NAME` is a warning, as
 are stereotype selectors (`.name`) and `:hover`. Local and remote themes are not read (PUML-4).
 
+## PSKIN-4 Inline styles
+
+After the name of an element, container, state, class, or package, after a note's position or
+alias, and after the far end of a link, `#color` and parts separated by `;` style that one thing:
+`back:color` (the same as `#color`), `line:color`, `text:color`, `line.dashed`, `line.dotted`,
+and `line.bold`. `##color` and `##[dashed]color` (`dotted`, `bold`) set the border. On an element
+they are the `fill`, `stroke`, `color`, `stroke-dasharray` (`5 5`, `2 3`), and `stroke-width`
+(2 pixels) styles, after the settings of PSKIN-1; on a link `#color` is the line's, and the
+strokes are those of `-[dashed]->` (PCLS-4). A `:` ends the style unless it follows a part that
+takes a value, so `#pink;line:red : text` has a text. `header:color`, `shadowing:true`, and any
+other part are warnings, as is an unknown color. Tests: `plantuml::inline`.
+
 ## PSKIN-3 Open questions
 
 - Which of the roughly 150 parameters real files use most; the subset above comes from the

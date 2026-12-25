@@ -15,11 +15,11 @@ pub fn equation(equation: &Equation, metrics: &impl TextMetrics, theme: &Theme) 
     let size = theme.font_size;
     let width = metrics.width(&equation.source, size) + 2.0 * MARGIN;
     let height = theme.line_height + 2.0 * MARGIN;
-    Scene {
+    Scene::new(
         width,
         height,
-        background: theme.background,
-        elements: vec![Element {
+        theme.background,
+        vec![Element {
             owner: Owner::Diagram,
             primitive: Primitive::Text {
                 text: equation.source.clone(),
@@ -29,8 +29,7 @@ pub fn equation(equation: &Equation, metrics: &impl TextMetrics, theme: &Theme) 
                 style: TextStyle::default(),
             },
         }],
-        links: Vec::new(),
-    }
+    )
 }
 
 /// The left, top, right, and bottom of the paths of `primitives`, control points included. A
@@ -82,13 +81,12 @@ fn formula(equation: &Equation, theme: &Theme) -> Option<Scene> {
         Some((l, t, r, d)) => (l.min(0.0), t.min(0.0), r.max(box_w), d.max(box_h)),
         None => (0.0, 0.0, box_w, box_h),
     };
-    let mut scene = Scene {
-        width: x1 - x0 + 2.0 * MARGIN,
-        height: y1 - y0 + 2.0 * MARGIN,
-        background: theme.background,
-        elements: Vec::new(),
-        links: Vec::new(),
-    };
+    let mut scene = Scene::new(
+        x1 - x0 + 2.0 * MARGIN,
+        y1 - y0 + 2.0 * MARGIN,
+        theme.background,
+        Vec::new(),
+    );
     let origin = Pt::new(MARGIN - x0, MARGIN - y0 + ascent);
     f.draw_into(&mut scene, Owner::Diagram, origin, size, theme.text);
     Some(scene)

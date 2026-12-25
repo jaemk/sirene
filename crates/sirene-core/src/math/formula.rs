@@ -487,13 +487,7 @@ mod tests {
     #[test]
     fn draw_into_appends_elements_of_the_owner() {
         let f = typeset("x", MathStyle::Text).unwrap();
-        let mut scene = Scene {
-            width: 10.0,
-            height: 10.0,
-            background: Color::rgb(0xffffff),
-            elements: vec![],
-            links: Vec::new(),
-        };
+        let mut scene = Scene::new(10.0, 10.0, Color::rgb(0xffffff), vec![]);
         f.draw_into(&mut scene, Owner::Node(3), Pt::new(1.0, 8.0), 10.0, BLACK);
         assert!(!scene.elements.is_empty());
         assert!(scene.elements.iter().all(|e| e.owner == Owner::Node(3)));

@@ -209,13 +209,12 @@ pub fn ditaa(drawing: &Drawing, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             style: TextStyle::default(),
         }));
     }
-    Scene {
-        width: MARGIN * 2.0 + right,
-        height: MARGIN * 2.0 + drawing.rows as f32 * ch,
-        background: theme.background,
-        elements: out,
-        links: Vec::new(),
-    }
+    Scene::new(
+        MARGIN * 2.0 + right,
+        MARGIN * 2.0 + drawing.rows as f32 * ch,
+        theme.background,
+        out,
+    )
 }
 
 #[cfg(test)]

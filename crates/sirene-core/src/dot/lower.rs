@@ -69,65 +69,146 @@ fn get_text<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
     get(attrs, key).map(|a| &*a.value.text)
 }
 
-/// Attributes that change nothing in a drawing here, so they are ignored without a warning
-/// (DOT-3): links and names for other tools, output pages and resolution, and the positions a
-/// layout run writes into its output.
+/// Attributes ignored without a warning (DOT-3), as a drawing without them has the same content:
+/// links and names for other tools, output pages and resolution, the positions a layout run
+/// writes into its output, fonts, sizes, and what tunes Graphviz's layouts.
 const QUIET_ATTRS: &[&str] = &[
+    "Damping",
+    "K",
+    "TBbalance",
     "URL",
     "_background",
+    "area",
+    "arrowsize",
     "bb",
+    "beautify",
     "center",
     "charset",
     "class",
     "comment",
+    "concentrate",
+    "decorate",
+    "defaultdist",
+    "dim",
+    "dimen",
+    "diredgeconstraints",
     "dpi",
     "edgeURL",
     "edgehref",
     "edgetarget",
     "edgetooltip",
+    "epsilon",
+    "esep",
+    "fixedsize",
+    "fontname",
+    "fontnames",
+    "fontpath",
+    "fontsize",
+    "forcelabels",
+    "gradientangle",
     "headURL",
     "head_lp",
+    "headclip",
     "headhref",
     "headtarget",
     "headtooltip",
+    "height",
     "href",
     "id",
     "imagepath",
+    "imagepos",
+    "imagescale",
+    "inputscale",
     "labelURL",
+    "labelangle",
+    "labeldistance",
+    "labelfloat",
+    "labelfontname",
+    "labelfontsize",
     "labelhref",
+    "labeljust",
+    "labelloc",
     "labeltarget",
     "labeltooltip",
+    "layout",
+    "len",
+    "levels",
+    "levelsgap",
     "lheight",
+    "linelength",
     "lp",
     "lwidth",
+    "margin",
+    "maxiter",
+    "mclimit",
+    "mindist",
+    "mode",
+    "model",
+    "newrank",
+    "nodesep",
+    "nojustify",
+    "normalize",
+    "notranslate",
+    "nslimit",
+    "nslimit1",
+    "oneblock",
     "outputorder",
+    "overlap",
+    "overlap_scaling",
+    "overlap_shrink",
+    "pack",
+    "packmode",
     "pad",
     "page",
     "pagedir",
+    "pin",
     "pos",
+    "quadtree",
+    "quantum",
+    "radius",
+    "ranksep",
     "ratio",
     "rects",
+    "regular",
+    "remincross",
+    "repulsiveforce",
     "resolution",
+    "root",
+    "samehead",
+    "sametail",
+    "samplepoints",
+    "scale",
+    "searchsize",
+    "sep",
+    "showboxes",
     "size",
+    "smoothing",
+    "sortv",
+    "splines",
+    "start",
     "stylesheet",
     "tailURL",
     "tail_lp",
+    "tailclip",
     "tailhref",
     "tailtarget",
     "tailtooltip",
     "target",
     "tooltip",
+    "truecolor",
     "vertices",
     "viewport",
+    "voro_margin",
+    "weight",
+    "width",
     "xdotversion",
     "xlp",
+    "z",
 ];
 
 /// Whether `key` is one of [`QUIET_ATTRS`] or an `xdot` drawing (`_draw_`, `_ldraw_`, ...).
-fn is_quiet(key: &str, target: Target) -> bool {
-    QUIET_ATTRS.contains(&key)
-        || key == "margin" && target == Target::Graph
-        || key.starts_with('_') && key.ends_with("draw_")
+fn is_quiet(key: &str) -> bool {
+    QUIET_ATTRS.contains(&key) || key.starts_with('_') && key.ends_with("draw_")
 }
 
 /// Whether a `target` reads attribute `key`: a scope passes on only these as defaults. A
@@ -171,6 +252,8 @@ pub(crate) const GRAPH_ATTRS: &[&str] = &[
     "style",
     "compound",
     "ordering",
+    "peripheries",
+    "cluster",
 ];
 pub(crate) const NODE_ATTRS: &[&str] = &[
     "label",
@@ -183,9 +266,11 @@ pub(crate) const NODE_ATTRS: &[&str] = &[
     "penwidth",
     "ordering",
     "group",
+    "peripheries",
 ];
 pub(crate) const EDGE_ATTRS: &[&str] = &[
     "label",
+    "xlabel",
     "headlabel",
     "taillabel",
     "style",
@@ -298,7 +383,7 @@ struct EdgeLabelExpansion {
 impl EdgeLabelExpansion {
     fn new(attrs: &[Attr]) -> Self {
         let mut size = Self::default();
-        for key in ["label", "taillabel", "headlabel"] {
+        for key in ["label", "xlabel", "taillabel", "headlabel"] {
             let Some(attr) = get(attrs, key) else {
                 continue;
             };
@@ -446,6 +531,7 @@ fn label_of(text: impl Into<String>) -> Label {
         text: text.into(),
         markdown: false,
         delim: Delim::DollarRaw,
+        ..Label::default()
     }
 }
 
@@ -1039,6 +1125,11 @@ fn polygon(sides: &str) -> Shape {
     }
 }
 
+/// How many outlines `peripheries` asks for.
+fn peripheries(attrs: &[Attr]) -> Option<u32> {
+    get_text(attrs, "peripheries")?.trim().parse().ok()
+}
+
 /// The line width of `penwidth`, else of the older `style="setlinewidth(N)"`.
 fn pen_width(attrs: &[Attr]) -> Option<f32> {
     let number = |s: &str| {
@@ -1187,7 +1278,7 @@ impl Lowerer {
             }
             return;
         }
-        if is_quiet(&attr.key, target) {
+        if is_quiet(&attr.key) {
             return;
         }
         let what = match target {
@@ -1522,8 +1613,27 @@ impl Lowerer {
         }
     }
 
-    /// A subgraph: a cluster when its name starts with `cluster`; its defaults are scoped to
-    /// it. Returns the nodes mentioned in this body, and the subgraph's name, under which
+    /// Whether the body of a subgraph sets `cluster=true`, which makes it a cluster whatever its
+    /// name.
+    fn says_cluster(&mut self, sub: &SyntaxNode) -> bool {
+        let lists: Vec<Attr> = (sub.children())
+            .filter(|n| n.kind() == DOT_ATTR_STMT && keyword(n).as_deref() == Some("graph"))
+            .flat_map(|n| self.attr_lists_unchecked(&n))
+            .collect();
+        let assigned = (sub.children())
+            .filter(|n| n.kind() == DOT_ASSIGN)
+            .filter_map(|n| {
+                let mut it = ids(&n);
+                let (k, v) = (it.next()?, it.next()?);
+                (id_text(&k) == "cluster").then(|| id_text(&v))
+            });
+        assigned
+            .chain(get_text(&lists, "cluster").map(str::to_owned))
+            .any(|v| boolean(&v) == Some(true))
+    }
+
+    /// A subgraph: a cluster when its name starts with `cluster`, or its body says so; its
+    /// defaults are scoped to it. Returns the nodes mentioned in this body, and the subgraph's name, under which
     /// [`Self::operand_nodes`] finds the nodes of all its bodies.
     fn subgraph(&mut self, sub: &SyntaxNode, parent: &Scope) -> (Vec<usize>, Option<String>) {
         let name = ids(sub).next().map(|id| id_text(&id));
@@ -1531,7 +1641,7 @@ impl Lowerer {
         let cluster = name.as_ref().is_some_and(|n| {
             n.get(..7)
                 .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
-        });
+        }) || self.says_cluster(sub);
         let mut scope = Scope {
             node: parent.node.clone(),
             edge: parent.edge.clone(),
@@ -1541,7 +1651,8 @@ impl Lowerer {
             rank: None,
         };
         if cluster {
-            let id = name.unwrap_or_default();
+            // One without a name gets a name no node or subgraph is likely to have.
+            let id = name.unwrap_or_else(|| format!("%{}", self.clusters.len()));
             let c = match self.cluster_index.get(&id) {
                 Some(&c) => c,
                 None => {
@@ -1906,6 +2017,18 @@ impl Lowerer {
         {
             shape = polygon(sides);
         }
+        if peripheries(&attrs).is_some_and(|n| n > 1) {
+            if matches!(shape, Shape::Circle | Shape::Ellipse) {
+                shape = Shape::DoubleCircle;
+            } else if shape != Shape::DoubleCircle {
+                let range = get(&attrs, "peripheries").map_or_else(TextRange::default, |a| a.range);
+                self.warn_once(
+                    "<peripheries>",
+                    range,
+                    "`peripheries` draws a second outline only around circles and ellipses",
+                );
+            }
+        }
         let record = matches!(shape_name.as_deref(), Some("record" | "mrecord"));
         let raw = get(&attrs, "label")
             .map(|a| a.value.clone())
@@ -2086,7 +2209,9 @@ impl Lowerer {
         } else if let Some(c) = bg {
             out.push(style("fill", hex(c)));
         }
-        if let Some(c) = stroke {
+        if peripheries(attrs) == Some(0) {
+            out.push(style("stroke", "none"));
+        } else if let Some(c) = stroke {
             out.push(style("stroke", hex(c)));
         }
         if let Some(c) = color_at("fontcolor") {
@@ -2270,7 +2395,18 @@ impl Lowerer {
                 (label_of(text), a.range)
             })
         };
-        let labels = [label("label"), label("taillabel"), label("headlabel")];
+        // The label drawn off the line in Graphviz, which its orthogonal edges need.
+        let (own, beside) = (label("label"), label("xlabel"));
+        if own.is_some()
+            && let Some((_, at)) = beside
+        {
+            self.warn_once(
+                "edge:label+xlabel",
+                at,
+                "an edge with a `label` is drawn without its `xlabel`",
+            );
+        }
+        let labels = [own.or(beside), label("taillabel"), label("headlabel")];
         for (l, at) in labels.iter().flatten() {
             self.queue_formulas([l.text.as_str()], *at);
         }
@@ -2361,13 +2497,21 @@ impl Lowerer {
             })
             .unwrap_or_default();
         let words = Self::styles_of(&attrs);
-        // Clusters have no rounded corners.
         self.check_styles(
             &attrs,
             &words,
-            &["filled", "dashed", "dotted", "bold", "solid", "invis"],
+            &[
+                "filled", "rounded", "dashed", "dotted", "bold", "solid", "invis",
+            ],
         );
-        let styles = self.shape_styles(&attrs, &words, true);
+        let mut styles = self.shape_styles(&attrs, &words, true);
+        if words.iter().any(|w| w == "rounded") {
+            // Graphviz's radius: 12 points at 96 pixels an inch.
+            styles.push(Style {
+                property: "border-radius".to_owned(),
+                value: "16px".to_owned(),
+            });
+        }
         Subgraph {
             id: self.clusters[c].id.clone(),
             title: label_of(title),

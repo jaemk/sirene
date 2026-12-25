@@ -481,13 +481,12 @@ pub fn salt(wireframe: &Wireframe, metrics: &impl TextMetrics, theme: &Theme) ->
     };
     let dim = d.measure(&wireframe.root);
     d.grid(&wireframe.root, MARGIN, MARGIN);
-    Scene {
-        width: dim.w + MARGIN * 2.0,
-        height: dim.h + MARGIN * 2.0,
-        background: theme.background,
-        elements: d.out,
-        links: Vec::new(),
-    }
+    Scene::new(
+        dim.w + MARGIN * 2.0,
+        dim.h + MARGIN * 2.0,
+        theme.background,
+        d.out,
+    )
 }
 
 #[cfg(test)]

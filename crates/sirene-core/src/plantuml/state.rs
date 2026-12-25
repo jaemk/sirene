@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
+use super::inline;
 use super::lines::{self, Common, Cursor, Line, NoteStmt, id_of, name};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
@@ -360,25 +361,10 @@ impl Lower {
             } else if let Some(r) = rest.strip_prefix("[[") {
                 rest = r.find("]]").map_or("", |e| r[e + 2..].trim_start());
             } else if rest.starts_with('#') {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let end = rest[..end].find(['{', ':']).unwrap_or(end);
-                let spec = &rest[..end];
-                let fill = spec.split(';').next().unwrap_or(spec);
-                if fill.starts_with("##") {
-                    self.warn(
-                        line.range_of(spec),
-                        format!("`{spec}` borders are not drawn; ignoring it"),
-                    );
-                } else {
-                    match lines::color(fill) {
-                        Some(c) => self.fill(&id, c),
-                        None => self.warn(
-                            line.range_of(spec),
-                            format!("unknown color `{fill}`; drawing the default"),
-                        ),
-                    }
-                }
-                rest = rest[end..].trim_start();
+                let (spec, after) = inline::split(rest);
+                let styles = inline::element(spec, line.range_of(spec), &mut self.d);
+                self.style(&id, styles);
+                rest = after.trim_start();
             } else if let Some(text) = rest.strip_prefix(':') {
                 self.describe(&id, text);
                 break;
@@ -403,15 +389,11 @@ impl Lower {
         }
     }
 
-    fn fill(&mut self, id: &str, color: String) {
-        let style = Style {
-            property: "fill".into(),
-            value: color,
-        };
+    fn style(&mut self, id: &str, styles: Vec<Style>) {
         if let Some(&i) = self.index.get(id) {
-            self.chart.nodes[i].styles.push(style);
+            self.chart.nodes[i].styles.extend(styles);
         } else if let Some(&i) = self.subgraph_index.get(id) {
-            self.subgraphs[i].styles.push(style);
+            self.subgraphs[i].styles.extend(styles);
         }
     }
 

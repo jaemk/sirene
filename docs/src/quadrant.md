@@ -35,7 +35,7 @@ In the editor the drawing side takes only adding, renaming, and deleting points.
 | `"Name": [x, y]` | a quoted name, which may hold `:` |
 | `Name: [x, y] radius: 10, color: #f00` | a point's own style |
 | `Name:::cls: [x, y]` and `classDef cls color: #f00` | a style from a class; the point's own styles win |
-| `accTitle`, `accDescr` | kept in the model |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 
 A point's styles are `radius`, `color`, `stroke-color`, and `stroke-width`. A stroke is drawn only
 with `stroke-width`. With no points, quadrant labels sit in the middle of their quadrants.

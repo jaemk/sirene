@@ -47,7 +47,7 @@ diagonal one) to the next free cell, so
 its edge does not run through the item in the way; a group takes one cell of its parent's grid;
 `align` moves its members into one row or column.
 Each column and row is as large as its largest item, items are centered, and the boxes of a row
-share a middle line with labels below. The gap between two columns (or rows) is at least the
+share a middle line with labels below (a label beside a taller item adds no height). The gap between two columns (or rows) is at least the
 caller's, and wider where a labeled edge between items in them leaves and enters by facing sides,
 to fit its label with room for the line and arrowheads beside it (24 pixels more than the label,
 4 cells across and 2 rows down in text); a column with such an edge straight down it is as wide. Edges go straight or with one or two right-angle turns

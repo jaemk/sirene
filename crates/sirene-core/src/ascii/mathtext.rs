@@ -256,6 +256,7 @@ pub(super) fn tag_rows(rows: &Rows, text: &str, tags: bool) -> Option<(Vec<Strin
         text: text.to_owned(),
         markdown: false,
         delim: Delim::Latex,
+        ..Label::default()
     };
     if !label.styled() {
         return None;

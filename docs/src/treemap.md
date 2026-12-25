@@ -33,7 +33,7 @@ In the editor a treemap is read-only on the drawing side.
 | `'Name'` | single quotes work as well |
 | `"Name": 10:::cls` | a leaf or section styled by `classDef cls` (`fill`, `stroke`, `stroke-width`, `color`) |
 | `title`, frontmatter `title` | the title above |
-| `accTitle`, `accDescr` | read, not drawn |
+| `accTitle`, `accDescr` | the SVG's title and description ([Accessibility](syntax.md#accessibility)) |
 | `config.treemap.valueFormat` | a d3-format string such as `",.2f"`, `"$,"`, `".1%"`, or `".2s"` |
 | `config.treemap.showValues` | `false` leaves values out of the image (the text form keeps them) |
 | `config.treemap` | also `padding`, `diagramPadding`, `nodeWidth`, and `nodeHeight` |

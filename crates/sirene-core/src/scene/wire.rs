@@ -239,13 +239,12 @@ pub fn wire(wire: &Wire, metrics: &impl TextMetrics, theme: &Theme) -> Scene {
             e.primitive.translate(shift);
         }
     }
-    Scene {
-        width: extent.hi.x + shift.x + MARGIN,
-        height: extent.hi.y + shift.y + MARGIN,
-        background: theme.background,
-        elements: out,
-        links: Vec::new(),
-    }
+    Scene::new(
+        extent.hi.x + shift.x + MARGIN,
+        extent.hi.y + shift.y + MARGIN,
+        theme.background,
+        out,
+    )
 }
 
 #[cfg(test)]

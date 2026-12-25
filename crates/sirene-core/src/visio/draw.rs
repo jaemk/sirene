@@ -1307,13 +1307,12 @@ pub(crate) fn draw(visio: &Visio, metrics: &impl TextMetrics) -> Result<Drawn> {
     }
     let (page_w, page_h) = (d.page_w, d.page_h);
     Ok(Drawn {
-        scene: Scene {
-            width: (page_w * PX) as f32,
-            height: (page_h * PX) as f32,
-            background: Color::rgb(0xffffff),
-            elements: d.elements,
-            links: Vec::new(),
-        },
+        scene: Scene::new(
+            (page_w * PX) as f32,
+            (page_h * PX) as f32,
+            Color::rgb(0xffffff),
+            d.elements,
+        ),
         warnings: d.warnings,
     })
 }

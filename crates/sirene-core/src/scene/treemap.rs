@@ -378,13 +378,7 @@ pub fn treemap(treemap: &Treemap, metrics: &impl TextMetrics, theme: &Theme) -> 
         }
     }
 
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements: p.elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, p.elements)
 }
 
 #[cfg(test)]

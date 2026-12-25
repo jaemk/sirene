@@ -5,8 +5,8 @@ use super::mathtext::{Formulas, Title, block_size, draw_lines, sized, tag_runs};
 use super::shapes::{self, BoxF};
 use super::style::parse_color;
 use super::{
-    Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle,
-    Theme,
+    Accessible, Color, Element, Link, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics,
+    TextStyle, Theme,
 };
 use crate::flowchart::{Delim, Span};
 use crate::gantt::time::DAY;
@@ -463,6 +463,7 @@ fn finish<M: TextMetrics>(p: Painter<'_, M>, title: Option<Title>, height: f32) 
         background: p.theme.background,
         elements,
         links: p.links,
+        accessible: Accessible::default(),
     }
 }
 

@@ -359,7 +359,7 @@ pub(crate) enum NoteStmt {
     },
 }
 
-/// The `#color` at the start of `s` as a fill, and what follows it.
+/// The inline style at the start of `s` (PSKIN-4), and what follows it.
 pub(crate) fn leading_color<'a>(
     line: &Line,
     s: &'a str,
@@ -368,9 +368,9 @@ pub(crate) fn leading_color<'a>(
     if !s.starts_with('#') {
         return (Vec::new(), s);
     }
-    let end = s.find([' ', '\t', ':']).unwrap_or(s.len());
-    let fill = fill(&s[..end], line.range_of(&s[..end]), d);
-    (fill.into_iter().collect(), s[end..].trim_start())
+    let (spec, rest) = super::inline::split(s);
+    let styles = super::inline::element(spec, line.range_of(spec), d);
+    (styles, rest.trim_start())
 }
 
 /// `color` as a fill; `None`, with a warning at `at`, for one that is not known.

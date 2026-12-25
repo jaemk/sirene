@@ -542,13 +542,7 @@ pub fn timeline(timeline: &Timeline, metrics: &impl TextMetrics, theme: &Theme) 
         let at = (width / 2.0, MARGIN);
         elements.splice(0..0, t.draw(metrics, &p.formulas, at));
     }
-    Scene {
-        width,
-        height,
-        background: theme.background,
-        elements,
-        links: Vec::new(),
-    }
+    Scene::new(width, height, theme.background, elements)
 }
 
 #[cfg(test)]

@@ -9,7 +9,9 @@ A `@startcreole` document is formatted text, drawn as a left-aligned block. Its 
 as a `header`'s are (PCOM-1, `decor::lines`): headings (`= text` through `==== text`, drawn
 bold at the text size), bold, italic, monospace, strikethrough, underline, bullet and numbered
 lists with nesting, horizontal rules, tables, `<color:...>`, `<size:...>`, `<back:...>`,
-`<b>`-style tags, and `<latex>` and `<math>` formulas. The model is `Diagram::Decorated` around
+`<b>`-style tags, and `<latex>` and `<math>` formulas. A table cell (`|<#pink> a |`) or row
+(`<#pink>|a|b|`) may have a color; a border color after it (`<#white,#red>`) is not drawn. Text
+over a color, with none of its own, is black or white, whichever reads on it. The model is `Diagram::Decorated` around
 an empty drawing, the text its header. Blank lines before and after the text are dropped; those
 between are kept. An empty document draws nothing and reports nothing. Wave underline is text;
 icons, images, and `<U+XXXX>` codes are read as in labels (PCREO-4). Tests: `creole_documents` in

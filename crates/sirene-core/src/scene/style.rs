@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::Color;
-use crate::flowchart::{ClassDef, Style};
+use crate::flowchart::{ClassDef, Flowchart, Label, Row, Style};
 
 /// `classDef` styles by class name, in declaration order.
 #[derive(Debug, Default)]
@@ -27,8 +27,59 @@ pub(super) struct Resolved {
     pub stroke_width: Option<f32>,
     pub dash: Option<Option<(f32, f32)>>,
     pub color: Option<Color>,
-    /// The corner radius of a rectangle, from `border-radius`.
+    /// The corner radius of a rectangle, from `border-radius`, `rx`, or `ry`.
     pub radius: Option<f32>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+}
+
+impl Resolved {
+    fn set_label(&self, label: &mut Label) {
+        label.bold = self.bold == Some(true);
+        label.italic = self.italic == Some(true);
+    }
+
+    fn set_row(&self, row: &mut Row) {
+        row.bold |= self.bold == Some(true);
+        row.italic |= self.italic == Some(true);
+    }
+}
+
+/// `chart` with the `font-weight` and `font-style` of its items set on their text, so it is
+/// measured and drawn in them; `None` when it has neither.
+pub(super) fn fonts(chart: &Flowchart) -> Option<Flowchart> {
+    let all = (chart.classes.iter().map(|c| &c.styles))
+        .chain(chart.nodes.iter().map(|n| &n.styles))
+        .chain(chart.edges.iter().map(|e| &e.styles))
+        .chain(chart.subgraphs.iter().map(|s| &s.styles))
+        .chain([&chart.default_edge_styles]);
+    let is_font = |s: &Style| matches!(s.property.trim(), "font-weight" | "font-style");
+    if !all.flatten().any(is_font) {
+        return None;
+    }
+    let mut out = chart.clone();
+    let defs = Defs::new(&chart.classes);
+    for (n, from) in out.nodes.iter_mut().zip(&chart.nodes) {
+        let mut classes = vec!["default"];
+        classes.extend(from.classes.iter().map(String::as_str));
+        let r = resolve(&[], &classes, &from.styles, &defs);
+        r.set_label(&mut n.label);
+        for row in n.sections.iter_mut().flatten() {
+            r.set_row(row);
+        }
+    }
+    for s in &mut out.subgraphs {
+        let classes: Vec<&str> = s.classes.iter().map(String::as_str).collect();
+        resolve(&[], &classes, &s.styles, &defs).set_label(&mut s.title);
+    }
+    for e in &mut out.edges {
+        let classes: Vec<&str> = e.classes.iter().map(String::as_str).collect();
+        let r = resolve(&chart.default_edge_styles, &classes, &e.styles, &defs);
+        if let Some(l) = &mut e.label {
+            r.set_label(l);
+        }
+    }
+    Some(out)
 }
 
 /// Applies `base`, then the named classes in order, then the inline styles; later declarations
@@ -73,7 +124,22 @@ fn apply(out: &mut Resolved, property: &str, value: &str) {
                 out.stroke_width = Some(w.min(MAX_STROKE_WIDTH));
             }
         }
-        "border-radius" => {
+        "font-weight" => {
+            // CSS draws 600 and up with the bold face.
+            out.bold = match value.to_ascii_lowercase().as_str() {
+                "bold" | "bolder" => Some(true),
+                "normal" | "lighter" => Some(false),
+                v => v.parse::<u16>().map_or(out.bold, |w| Some(w >= 600)),
+            };
+        }
+        "font-style" => {
+            out.italic = match value.to_ascii_lowercase().as_str() {
+                "italic" | "oblique" => Some(true),
+                "normal" => Some(false),
+                _ => out.italic,
+            };
+        }
+        "border-radius" | "rx" | "ry" => {
             if let Some(r) = parse_length(value) {
                 out.radius = Some(r.min(MAX_RADIUS));
             }
@@ -473,6 +539,34 @@ mod tests {
         assert_eq!(radius("1e30"), Some(MAX_RADIUS));
         assert_eq!(radius("-1"), None);
         assert_eq!(radius("round"), None);
+        let rx = resolve(
+            &[],
+            &[],
+            &[style("rx", "5px"), style("ry", "7")],
+            &Defs::default(),
+        );
+        assert_eq!(rx.radius, Some(7.0));
+    }
+
+    #[test]
+    fn font_styles() {
+        let font = |p: &str, v: &str| {
+            let r = resolve(&[], &[], &[style(p, v)], &Defs::default());
+            (r.bold, r.italic)
+        };
+        for (value, bold) in [
+            ("bold", Some(true)),
+            ("Bolder", Some(true)),
+            ("600", Some(true)),
+            ("500", Some(false)),
+            ("normal", Some(false)),
+            ("heavy", None),
+        ] {
+            assert_eq!(font("font-weight", value), (bold, None), "{value}");
+        }
+        assert_eq!(font("font-style", "italic"), (None, Some(true)));
+        assert_eq!(font("font-style", "normal"), (None, Some(false)));
+        assert_eq!(font("font-style", "slanted"), (None, None));
     }
 
     #[test]

@@ -45,8 +45,12 @@ variant.
 
 ## DISPLA-6 Styles
 
-Node, edge, and subgraph styles apply `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, and
-`color` (text). Precedence, lowest first: for nodes, `classDef default`; for edges,
+Node, edge, and subgraph styles apply `fill`, `stroke`, `stroke-width`, `stroke-dasharray`,
+`color` (text), `font-weight` (bold for `bold`, `bolder`, and 600 and up), and `font-style`
+(`italic` and `oblique`). A font applies to all of an item's text, over its markdown: a node's
+label and compartment rows, a subgraph's title, and an edge's label, which are measured in it.
+`rx`, `ry`, and `border-radius` set one corner radius, of a rectangular node or a subgraph.
+Precedence, lowest first: for nodes, `classDef default`; for edges,
 `linkStyle default`; then the item's classes in order; then its own `style` or `linkStyle`
 declarations. Colors may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` and `hsl()`
 (also `rgba()` and `hsla()`; with commas, or with spaces and `/` before an alpha), a CSS color
@@ -89,7 +93,8 @@ runs carry `font-weight="bold"` and `font-style="italic"`; text is XML-escaped. 
 `xml:space="preserve"`, so text keeps the runs of spaces it was measured with. A path with a clip
 rectangle refers to a `clipPath` whose id starts with `sirene-` and a hash of the document's
 elements, so SVGs inlined in one HTML page do not share ids unless they draw the same. Items with
-a link are wrapped in an `a` element (DISPLA-14).
+a link are wrapped in an `a` element (DISPLA-14), and the root has the diagram's accessible title
+and description (DISPLA-15).
 
 ## DISPLA-10 Hit testing
 
@@ -161,3 +166,18 @@ in a page. The writer checks this itself, also for scenes built by hand. Lowerin
 that is not written, and the item is drawn without a link; `Scene::links` keeps it. A PNG has no
 links. Tests:
 `crates/sirene-core/tests/links.rs`, and unit tests in `crates/sirene-core/src/scene/link.rs`.
+
+## DISPLA-15 Accessible title and description
+
+`Scene::accessible` is what the drawing is called and what it shows, for assistive technology.
+`Lowered::accessible` reads it from the last `accTitle` and the last `accDescr` statement of any
+Mermaid type that has them, with entity codes decoded, each line of an `accDescr { ... }` block
+trimmed, and empty text dropped; `Lowered::scene` puts it in the scene, and the window does the same
+for its exports. The other languages have none.
+
+The SVG writer writes them as `title` and `desc`, the root's first children, and gives a root with
+either one `role="graphics-document document"`, as Mermaid does, so its text can still be read. An
+SVG without them has no role. PNGs and text drawings have neither. The web loader's `renderAll` uses
+the title as its image's `alt`, or else the language and "diagram". Tests:
+`crates/sirene-core/tests/accessible.rs`, `accessible_text_is_exported` in
+`crates/sirene-gui/src/document.rs`, and `scripts/wasm-test.mjs`.

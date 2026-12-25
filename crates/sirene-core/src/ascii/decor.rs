@@ -174,7 +174,7 @@ fn block(lines: &[String], within: HAlign, align: HAlign, charset: Charset, bull
             let cells = line
                 .cells
                 .iter()
-                .map(|c| text_rows(c, String::new(), charset))
+                .map(|c| text_rows(&c.runs, String::new(), charset))
                 .collect();
             tables.push(cells);
             continue;
