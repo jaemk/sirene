@@ -45,7 +45,7 @@ self_update = { version = "1.3.4", default-features = false, features = [
     "checksums",
     "signatures",
 ] }
-sirene-core = { workspace = true, features = ["png"] }
+sirene-core = { workspace = true, features = ["pdf"] }
 sirene-gui = { workspace = true, optional = true }
 
 [lints]

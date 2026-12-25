@@ -304,7 +304,7 @@ the whole file, and disk changes and Reload work on the whole file, keeping the 
   of a diagram to a Markdown file writes it in a block named for the diagram's language (its
   file extension's, or else detected). After Save As the diagram is read as the new file's
   language; a Save As that fails leaves the document on its old file, still edited.
-- Export suggests `STEM-N.png` or `.svg`, as `sirene png FILE.md` names block N.
+- Export suggests `STEM-N.png`, `.svg`, or `.pdf`, as `sirene png FILE.md` names block N.
 
 Tests: `crates/sirene-gui/src/window_tests/markdown.rs`.
 

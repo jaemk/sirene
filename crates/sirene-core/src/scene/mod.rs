@@ -25,6 +25,8 @@ mod mathtext;
 mod mindmap;
 mod packet;
 mod paint;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 mod pie;
 #[cfg(feature = "png")]
 pub mod png;

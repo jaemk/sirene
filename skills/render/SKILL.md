@@ -1,11 +1,11 @@
 ---
 name: render
-description: Render Mermaid, PlantUML, and Graphviz DOT diagrams to PNG, SVG, or terminal text with the sirene CLI, and check them for errors. Use to look at a diagram you wrote, show one in the terminal, make images for docs, or check the diagram blocks in a Markdown file.
+description: Render Mermaid, PlantUML, and Graphviz DOT diagrams to PNG, SVG, PDF, or terminal text with the sirene CLI, and check them for errors. Use to look at a diagram you wrote, show one in the terminal, make images for docs, or check the diagram blocks in a Markdown file.
 ---
 
 # render
 
-`sirene` renders Mermaid, PlantUML, and Graphviz DOT diagrams to PNG, SVG, and text. Mermaid
+`sirene` renders Mermaid, PlantUML, and Graphviz DOT diagrams to PNG, SVG, PDF, and text. Mermaid
 flowcharts and over 30 other Mermaid kinds are drawn (`sequenceDiagram`, `classDiagram`,
 `stateDiagram-v2`, `erDiagram`, `gantt`, ...); a Mermaid type it does not know is reported as
 unsupported. The language comes from the extension (`.mmd`, `.puml`, `.dot`, ...), the Markdown
@@ -46,6 +46,7 @@ sirene text diagram.mmd                      # print with box-drawing characters
 sirene png diagram.mmd -o diagram.png        # write a PNG
 sirene png diagram.mmd -o dark.png --theme dark --quality normal
 sirene svg diagram.mmd -o diagram.svg        # write an SVG (stdout without -o)
+sirene pdf diagram.mmd -o diagram.pdf        # write a one-page PDF, for LaTeX or printing
 sirene check notes.md docs                   # each diagram block, and all diagrams under docs/
 sirene ascii notes.md                        # print each diagram block as text (or `text`)
 sirene png notes.md -o out                   # out/notes-1.png, ... one per diagram block
@@ -59,9 +60,10 @@ printf 'flowchart LR\n  A --> B\n' | sirene ascii
 printf 'flowchart LR\n  A --> B\n' | sirene png -o ab.png
 ```
 
-`png` refuses to write to a terminal and to overwrite its input; pass `-o`. `--quality` is
-`draft`, `normal`, or `fine` (the default, 4x). `sirene png notes.md --link` also adds an image
-link after each block in the Markdown file; leave it off unless the user asks for that.
+`png` and `pdf` refuse to write to a terminal and to overwrite their input; pass `-o`. A PNG's
+`--quality` is `draft`, `normal`, or `fine` (the default, 4x). `sirene png notes.md --link` also
+adds an image link after each block in the Markdown file; leave it off unless the user asks for
+that.
 
 ## Diagnostics
 

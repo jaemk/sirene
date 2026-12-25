@@ -168,10 +168,10 @@ into that block; the rest of the file is not touched. Save writes the whole file
 
 ## Export
 
-- File > Export as PNG (secondary-shift-e) and Export as SVG write the drawing in the window's
-  colors, as `sirene png` and `sirene svg` would.
+- File > Export as PNG (secondary-shift-e), Export as SVG, and Export as PDF write the drawing in
+  the window's colors, as `sirene png`, `sirene svg`, and `sirene pdf` would.
 - Secondary-shift-c copies the drawing to the clipboard as a PNG.
-- The Export page of [Settings](settings.md) sets light or dark colors for both, whatever the
+- The Export page of [Settings](settings.md) sets light or dark colors for all of these, whatever the
   window's, a transparent background, and the detail of PNG files.
 
 ## Appearance

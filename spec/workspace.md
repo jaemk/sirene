@@ -137,9 +137,9 @@ installing a nested `sirene/sirene`.
 most 64 MiB (`source::MAX_INPUT`), naming UTF-16 or the first invalid byte otherwise; the CLI
 and the editor read files and stdin through it. `diagram::lower_as` reads a source, with
 `Lang::of_path` picking DOT or PlantUML from a file extension. `Lowered::ascii`, `Lowered::svg`,
-and `Lowered::png` (feature `png`) apply the diagram's own theme settings over the given theme
-and return what `sirene text`, `sirene svg`, and `sirene png` write for the same file and
-options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
+`Lowered::png` (feature `png`), and `Lowered::pdf` (feature `pdf`) apply the diagram's own theme
+settings over the given theme and return what `sirene text`, `sirene svg`, `sirene png`, and
+`sirene pdf` write for the same file and options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
 each lowered with `lower_as(&block.code, Some(block.lang))`. Choosing output paths and
 Markdown image links stay in the CLI.
 
@@ -209,7 +209,7 @@ The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `sce
 per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
 tests, and outside the semver check. docs.rs builds the reference with all features
 (`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
-names the `math` and `png` features. Items of the documented modules that only sirene's other
+names the `math`, `png`, and `pdf` features. Items of the documented modules that only sirene's other
 crates use, or whose types come from a crate before 1.0 (`flowchart::Parse::syntax`), are hidden
 the same way.
 

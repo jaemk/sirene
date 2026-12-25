@@ -1,17 +1,18 @@
 # Rust library
 
 [`sirene-core`](https://crates.io/crates/sirene-core) reads, lays out, and draws diagrams
-without the CLI, with the same output as `sirene ascii`, `sirene svg`, and `sirene png`. API
-reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
+without the CLI, with the same output as `sirene ascii`, `sirene svg`, `sirene png`, and `sirene
+pdf`. API reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
 
 ```toml
 [dependencies]
-sirene-core = { version = "0.13", features = ["png"] }  # `png` only for PNG output
+sirene-core = { version = "0.13", features = ["png"] }  # `png` only for PNG output, `pdf` for PDF
 ```
 
 Features: `math` (default) typesets formulas with embedded KaTeX fonts (without it a formula is
 drawn as its source, with a warning); `png` adds `Lowered::png`, `Lowered::svg_with_font`,
-`Lowered::png_with_font`, `scene::png`, and `scene::font`.
+`Lowered::png_with_font`, `scene::png`, and `scene::font`; `pdf` adds `Lowered::pdf`,
+`Lowered::pdf_with_font`, and `scene::pdf`, and all that `png` does.
 
 ```rust
 use std::path::Path;

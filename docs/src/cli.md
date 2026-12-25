@@ -6,15 +6,15 @@ sirene ascii [FILE|-]         print a diagram, or a Markdown file's diagrams, as
 sirene text [FILE|-]          the same, with box-drawing characters
 sirene svg [FILE|DIR|-]       print or write SVG
 sirene png [FILE|DIR|-]       write PNG
+sirene pdf [FILE|DIR|-]       write PDF
 sirene check [FILE|DIR|-]...  print diagnostics only
 sirene lsp                    serve the Language Server Protocol to another editor
 sirene completions SHELL      print a shell completion script
 sirene update                 replace sirene with the latest release
 ```
 
-`svg`, `png`, `ascii`, `text`, `check`, `lsp`, and `completions` never open a window, and work in a build without the GUI.
-`svg`, `png`, `ascii`, `text`, and `check` read stdin with `-`; all but `check` also read it with
-no FILE.
+Only `sirene [FILE...]` opens a window; the commands work in a build without the GUI. `svg`, `png`,
+`pdf`, `ascii`, `text`, and `check` read stdin with `-`; all but `check` also read it with no FILE.
 
 ## Languages
 
@@ -32,7 +32,7 @@ printf 'digraph { a -> b }\n' | sirene ascii --lang dot
 A `.tex` or `.latex` file (or `--lang latex`, also spelled `tex`) is one formula; see
 [LaTeX formulas](#latex-formulas). Directories do not pick up `.tex` files.
 
-A `.vsdx` file (or `--lang visio`) is a [Visio drawing](visio.md): `svg` and `png` write each
+A `.vsdx` file (or `--lang visio`) is a [Visio drawing](visio.md): `svg`, `png`, and `pdf` write each
 page, or one with `--page N`; `ascii` and `text` are refused. `--page` is for Visio drawings
 only; with a Markdown file it is a usage error.
 
@@ -143,11 +143,27 @@ e.g. `fonts-noto-cjk`.
 sirene refuses to write a PNG to a terminal, or to overwrite the input file. Directory and
 Markdown inputs refuse `-o -` with exit status 2. `--scale` takes a finite number above 0.
 
-`svg` and `png` refuse to replace a read-only output file, as a shell redirect would.
+`svg`, `png`, and `pdf` refuse to replace a read-only output file, as a shell redirect would.
+
+## `sirene pdf`
+
+Writes a one-page PDF the size of the drawing, for LaTeX, Pandoc, and printing:
+
+```
+sirene pdf login.mmd                              # login.pdf
+sirene pdf --background transparent login.mmd     # without the white page
+```
+
+- Text is drawn in the fonts `sirene png` uses, which are embedded in the file, and can be selected
+  and searched.
+- [Links](syntax.md#links) work, and `accTitle` and `accDescr` are the document's title and subject.
+- The options are those of `sirene png` without `--quality` and `--scale`. A diagram unit is a CSS
+  pixel, 1/96 inch. A drawing over 200 inches on a side is shrunk to that.
+- A Visio drawing's pages are a file each.
 
 ## Directories
 
-`sirene svg DIR` and `sirene png DIR` render every diagram file (by the extensions above, in any
+`sirene svg DIR`, `png DIR`, and `pdf DIR` render every diagram file (by the extensions above, in any
 case) under DIR, skipping hidden entries, `node_modules`, and symlinked directories. Each output
 is written beside its diagram, or with `-o OUTDIR` at the same relative path under OUTDIR:
 
@@ -171,9 +187,9 @@ any input, including the target of an input symlink, is skipped and reported.
 
 ## Markdown files
 
-`sirene svg FILE.md` and `sirene png FILE.md` (also `.markdown`) render each `mermaid`, `dot`,
-`graphviz`, `plantuml`, or `puml` code block to `STEM-N.svg` or `STEM-N.png` beside the file, N
-counting blocks from 1; `-o OUTDIR` writes them there instead. Blocks inside blockquotes and
+`sirene svg FILE.md`, `png FILE.md`, and `pdf FILE.md` (also `.markdown`) render each `mermaid`,
+`dot`, `graphviz`, `plantuml`, or `puml` code block to `STEM-N.svg`, `.png`, or `.pdf` beside the
+file, N counting blocks from 1; `-o OUTDIR` writes them there instead. Blocks inside blockquotes and
 list items count, and the name may be in any case or in braces (`{.mermaid}`, `{mermaid}`).
 
 The Markdown file is not changed unless `--link` is given. `--link` adds an image link on the
@@ -181,7 +197,8 @@ line after each rendered, closed block, and only when that line is not already t
 running it again changes nothing. When a new block shifts the numbering, the old
 `![diagram N](...)` line is replaced. The link is relative to the Markdown file (`../img/guide-1.svg` for
 `sirene svg docs/guide.md -o img --link`). The blocks themselves are never changed or removed.
-An unclosed block is still rendered, but no image link is inserted for it.
+An unclosed block is still rendered, but no image link is inserted for it. Links to PDFs are for
+Pandoc; browsers and GitHub do not show them.
 
 ```
 $ sirene svg guide.md --link
@@ -213,7 +230,7 @@ skipped with one warning per file.
 
 ## LaTeX formulas
 
-`sirene svg|png|ascii|text|check FILE.tex` reads one formula: a bare formula, or one wrapped in
+`sirene svg|png|pdf|ascii|text|check FILE.tex` reads one formula: a bare formula, or one wrapped in
 `$$...$$`, `$...$`, `\[...\]`, `\(...\)`, or a `displaymath` or `math` environment. `equation`,
 `align`, `gather`, and the other math environments are passed through. `%` starts a comment. A
 file with `\documentclass` or `\begin{document}` is refused with `full LaTeX documents are not
@@ -223,7 +240,7 @@ that does not typeset is drawn as its source, with one error at the offending co
 
 The math fonts (KaTeX's) cover Latin, Greek, and the math symbols. A character of another script
 (Cyrillic, CJK, Hangul, ...), e.g. in `\text{...}`, takes the room of an `M` and draws nothing
-in SVG and PNG; ASCII prints it. A formula with such characters, in a file, Markdown, or a
+in SVG, PNG, and PDF; ASCII prints it. A formula with such characters, in a file, Markdown, or a
 diagram's label, gets one warning naming them.
 
 ## `sirene check`

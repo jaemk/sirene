@@ -1,7 +1,7 @@
 # sirene
 
 A local editor and viewer for Mermaid, PlantUML, and Graphviz DOT diagrams. Edit the source or
-the drawing, and export SVG, PNG, or text for the terminal. Also a Rust library and a JavaScript
+the drawing, and export SVG, PNG, PDF, or text for the terminal. Also a Rust library and a JavaScript
 library (WebAssembly) for web pages and Node.
 
 **[Docs](https://jaemk.github.io/sirene/)**: guides and every diagram kind drawn.
@@ -26,13 +26,13 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene ascii
   flowchart in the drawing, and each change is written back to the source as a text edit.
   Sequence, class, state, ER, and other diagrams take
   [fewer edits](https://jaemk.github.io/sirene/guide/editor.html#diagrams-other-than-flowcharts).
-* Three outputs: SVG and PNG for documents, text for terminals, READMEs, and code comments
-  (plain ASCII, or box-drawing characters with `sirene text`).
-* One binary: no browser, Node, or network needed to render. PNG text uses embedded fonts, so
+* Four outputs: SVG, PNG, and PDF for documents, and text for terminals, READMEs, and code
+  comments (plain ASCII, or box-drawing characters with `sirene text`).
+* One binary: no browser, Node, or network needed to render. PNG and PDF text uses embedded fonts, so
   images are the same on every machine; installed fonts are used only for characters those lack,
   such as Chinese and emoji.
-* Scripts and CI: `sirene check` exits 1 on errors, `svg` and `png` render the diagram blocks in
-  Markdown files, and `--watch` renders again on each change.
+* Scripts and CI: `sirene check` exits 1 on errors, `svg`, `png`, and `pdf` render the diagram
+  blocks in Markdown files, and `--watch` renders again on each change.
 * Editor integration: `sirene lsp` is a Language Server for any editor, with completion, hover,
   go to definition, rename, and diagnostics in diagram files and in Markdown diagram blocks.
 
@@ -71,6 +71,7 @@ sirene ascii diagram.mmd     # print it as plain ASCII text
 sirene text diagram.mmd      # print it with Unicode box-drawing characters
 sirene svg diagram.mmd       # print SVG (--theme light|dark, -o FILE)
 sirene png diagram.mmd       # write diagram.png (--quality, --scale, --theme, --font, -o FILE)
+sirene pdf diagram.mmd       # write diagram.pdf, with selectable text and links
 sirene png --watch docs/     # write a .png beside each diagram under docs/, again on each change
 sirene svg README.md --link  # render each diagram block and link the images below it
 sirene check docs/ a.md      # report errors only; exit 1 if any
@@ -99,7 +100,7 @@ try: `sirene examples/login.mmd`.
 | PlantUML | sequence, activity, class, object, state, use case, component, deployment, timing, network, mindmap, WBS, gantt, JSON, YAML, DOT, EBNF, regex, Chen ER, chronology, file trees, Salt wireframes, ditaa, Creole, board, wire, LaTeX and AsciiMath formulas |
 | Graphviz | DOT graphs (`digraph`, `graph`), with records, clusters, and compass ports |
 | LaTeX | one formula per `.tex` file, and `$...$`, `$$...$$`, and `math` blocks in Markdown |
-| Visio | `.vsdx` drawings (shapes, masters, text, connectors), to SVG and PNG with `--page N`; not `.vsd`, and not editable |
+| Visio | `.vsdx` drawings (shapes, masters, text, connectors), to SVG, PNG, and PDF with `--page N`; not `.vsd`, and not editable |
 
 A file's language comes from its extension (`.mmd`, `.puml`, `.dot`, ...), its Markdown block
 (`mermaid`, `plantuml`, `dot`), or `--lang` (`mermaid`, `dot`, `plantuml`, `latex`, `visio`). Layouts are sirene's own, so drawings differ from
@@ -114,7 +115,7 @@ is not drawn; `spec/README.md` has the feature status table.
 | [Graphviz](https://graphviz.org/) | DOT | The reference DOT implementation, with several layout engines. sirene has its own layered layout. |
 | [PlantUML](https://plantuml.com/) | PlantUML | The reference implementation, running on Java. sirene draws a subset. |
 | [D2](https://d2lang.com/) | D2 | Its own language, with SVG and text output. sirene reads existing Mermaid, PlantUML, and DOT files, not D2. |
-| [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) | Mermaid flowcharts and sequence diagrams | Text output. sirene draws more diagram kinds as text, SVG, or PNG. |
+| [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) | Mermaid flowcharts and sequence diagrams | Text output. sirene draws more diagram kinds, as text, SVG, PNG, or PDF. |
 
 Where sirene is weaker: it does not reproduce the original tools' layouts or all of their syntax,
 and edges in dense graphs can be hard to follow.

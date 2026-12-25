@@ -19,8 +19,8 @@ Covered:
 
 Not covered, and can change in any release:
 
-- The drawing of a diagram: its layout, sizes, colors, and the SVG elements, PNG bytes, or
-  characters it is made of. Compare drawings by eye, or pin a version, rather than comparing
+- The drawing of a diagram: its layout, sizes, colors, and the SVG elements, PNG and PDF
+  bytes, or characters it is made of. Compare drawings by eye, or pin a version, rather than comparing
   output across versions.
 - Which sources get an error or a warning, and the wording. Mermaid, PlantUML, and Graphviz change
   their languages, and sirene follows them.

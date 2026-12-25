@@ -671,6 +671,10 @@ fn output_matches_the_library() {
             lowered.png(&Theme::LIGHT, Quality::Draft, None).unwrap(),
             "{name}"
         );
+        assert!(
+            out(&["pdf", file, "-o", "-"]) == lowered.pdf(&Theme::LIGHT).unwrap(),
+            "{name}"
+        );
     }
 }
 
@@ -800,6 +804,33 @@ fn png_quality() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("best"));
+}
+
+/// CLI-21: one PDF per diagram, beside it.
+#[test]
+fn pdf_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |name: &str| tmp.path().join(name);
+    let is_pdf = |name: &str| std::fs::read(file(name)).unwrap().starts_with(b"%PDF-");
+    std::fs::write(file("a.mmd"), "flowchart LR\nA --> B\n").unwrap();
+    std::fs::write(file("b.md"), "```mermaid\npie\n\"x\": 1\n```\n").unwrap();
+    let run = |args: &[&str], said: &'static str| {
+        let run = (sirene().current_dir(tmp.path()).args(args)).assert();
+        run.success().stdout("").stderr(said);
+    };
+    run(&["pdf", "a.mmd"], "");
+    assert!(is_pdf("a.pdf"));
+    run(
+        &["pdf", "--link", "b.md"],
+        "wrote b-1.pdf\nlinked the images in b.md\n",
+    );
+    assert!(is_pdf("b-1.pdf"));
+    let md = std::fs::read_to_string(file("b.md")).unwrap();
+    assert!(md.ends_with("```\n![diagram 1](b-1.pdf)\n"), "{md}");
+    run(&["pdf", ".", "-o", "out"], "");
+    assert!(is_pdf("out/a.pdf"));
+    let run = (sirene().arg("pdf").write_stdin("flowchart\nA\n")).assert();
+    assert!(run.success().get_output().stdout.starts_with(b"%PDF-"));
 }
 
 #[test]

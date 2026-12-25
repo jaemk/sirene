@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4.13"
-sirene-core = { path = "../crates/sirene-core", features = ["png"] }
+sirene-core = { path = "../crates/sirene-core", features = ["pdf"] }
 
 [[bin]]
 name = "parser"

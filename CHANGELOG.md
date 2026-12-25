@@ -17,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Files dropped on a window open.
 - The middle mouse button pans the drawing from anywhere, and a pinch on a trackpad zooms it.
 - `--background COLOR` for `sirene svg` and `sirene png`: what to draw on instead of the theme's or the diagram's background, such as `transparent`. The `export_background` setting (`transparent`) does the same for exports and copied images, and the `background` option for the web module.
+- `sirene pdf`, and File > Export as PDF... in the editor: a one-page PDF the size of the drawing, with embedded fonts, text that can be selected and searched, and links that work.
+- `sirene-core`: `Lowered::pdf`, `Lowered::pdf_with_font`, and `scene::pdf`, with the new `pdf` feature.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
 

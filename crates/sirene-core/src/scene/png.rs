@@ -228,28 +228,7 @@ fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<V
             "a {w}x{h} image is too large (at most {MAX_SIDE} pixels a side)"
         )));
     }
-    let (shape_rendering, text_rendering) = quality.rendering();
-    let phase = crate::profile::Phase::start("png.fonts");
-    let fonts = Fonts::new(scene, font);
-    drop(phase);
-    let options = usvg::Options {
-        font_family: FAMILY.to_owned(),
-        fontdb: fonts.db.clone(),
-        font_resolver: fonts.resolver(),
-        shape_rendering,
-        text_rendering,
-        ..usvg::Options::default()
-    };
-    let phase = crate::profile::Phase::start("png.svg");
-    let families = super::svg::families(font.map_or("", Font::family));
-    let svg = super::svg::document(scene, &[], &families, &|text, style| {
-        fonts.markup(text, style)
-    });
-    drop(phase);
-    let phase = crate::profile::Phase::start("png.parse");
-    let tree = usvg::Tree::from_str(&svg, &options)
-        .map_err(|e| crate::Error::with_source("cannot draw the diagram", e))?;
-    drop(phase);
+    let tree = tree(scene, font, quality)?;
     // Nonzero, as usvg rejects an empty SVG size above.
     let mut pixmap = Pixmap::new(w as u32, h as u32)
         .ok_or_else(|| crate::Error::new(format!("cannot allocate a {w}x{h} image")))?;
@@ -269,6 +248,36 @@ fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<V
         bytes.len()
     );
     Ok(bytes)
+}
+
+/// `scene` as the renderer reads it, without links: its text laid out in `font`, or else the
+/// embedded font, and in fallback fonts.
+pub(super) fn tree(
+    scene: &Scene,
+    font: Option<&Font>,
+    quality: Quality,
+) -> crate::Result<usvg::Tree> {
+    let (shape_rendering, text_rendering) = quality.rendering();
+    let phase = crate::profile::Phase::start("png.fonts");
+    let fonts = Fonts::new(scene, font);
+    drop(phase);
+    let options = usvg::Options {
+        font_family: FAMILY.to_owned(),
+        fontdb: fonts.db.clone(),
+        font_resolver: fonts.resolver(),
+        shape_rendering,
+        text_rendering,
+        ..usvg::Options::default()
+    };
+    let phase = crate::profile::Phase::start("png.svg");
+    let families = super::svg::families(font.map_or("", Font::family));
+    let svg = super::svg::document(scene, &[], &families, &|text, style| {
+        fonts.markup(text, style)
+    });
+    drop(phase);
+    let _phase = crate::profile::Phase::start("png.parse");
+    usvg::Tree::from_str(&svg, &options)
+        .map_err(|e| crate::Error::with_source("cannot draw the diagram", e))
 }
 
 #[cfg(test)]

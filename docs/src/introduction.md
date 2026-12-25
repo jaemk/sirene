@@ -1,8 +1,8 @@
 # sirene
 
 sirene is a local WYSIWYG editor and viewer for [Mermaid](https://mermaid.js.org),
-[PlantUML](plantuml.md), and [Graphviz DOT](dot.md) diagrams, with SVG, PNG, and terminal ASCII
-output. It is one Rust binary, and renders offline without a browser, Node, or Java. The same
+[PlantUML](plantuml.md), and [Graphviz DOT](dot.md) diagrams, with SVG, PNG, PDF, and terminal
+ASCII output. It is one Rust binary, and renders offline without a browser, Node, or Java. The same
 renderer is a [Rust library](library.md) and, compiled to WebAssembly, a
 [JavaScript library](embedding.md) for web pages and Node.
 
@@ -15,9 +15,9 @@ $ printf 'flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n' | sirene text
 
 - `sirene FILE` opens an editor window: the source on the left, a live drawing on the right.
   Edits on either side are written to the source as ordinary text edits.
-- `sirene svg`, `sirene png`, `sirene ascii`, and `sirene text` render a diagram file, a Markdown file's
+- `sirene svg`, `png`, `pdf`, `ascii`, and `text` render a diagram file, a Markdown file's
   diagram blocks, or stdin without opening a window, and can watch files for changes.
-  `svg` and `png` also render directories of diagrams and watch for new files.
+  `svg`, `png`, and `pdf` also render directories of diagrams and watch for new files.
 - `sirene lsp` gives other editors completion, hover, go to definition, rename, and diagnostics
   for diagram files and Markdown diagram blocks: see [Editor integration](language-server.md).
 - The parser keeps every byte of the source, so the editor never reformats a file. Diagnostics

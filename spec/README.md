@@ -4,7 +4,8 @@ Every feature is documented here before or as it lands, with its status.
 
 ## Feature status
 
-Status values: `done` (implemented and covered by tests), `pending` (documented,
+Status values: `done` (implemented and covered by tests), `partial` (the same, for the part
+of the original its doc does not list as not drawn), `pending` (documented,
 not yet built; the default), `research` (needs investigation or design before it
 can be built). Keep each row's status current with `spec.py set`.
 
@@ -24,7 +25,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | Markdown | done | [markdown.md](markdown.md) |
 | Agent Skill | done | [agent-skill.md](agent-skill.md) |
 | Self Update | done | [self-update.md](self-update.md) |
-| Diagram Languages | pending | [diagram-languages.md](diagram-languages.md) |
+| Diagram Languages | done | [diagram-languages.md](diagram-languages.md) |
 | Mermaid State Diagrams | done | [mermaid-state-diagrams.md](mermaid-state-diagrams.md) |
 | Mermaid Class Diagrams | done | [mermaid-class-diagrams.md](mermaid-class-diagrams.md) |
 | Mermaid ER Diagrams | done | [mermaid-er-diagrams.md](mermaid-er-diagrams.md) |
@@ -89,7 +90,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | LaTeX Prior Art and Tests | research | [latex-prior-art.md](latex-prior-art.md) |
 | PlantUML Ditaa | partial | [plantuml-ditaa.md](plantuml-ditaa.md) |
 | PlantUML Wire and Board | partial | [plantuml-wire-and-board.md](plantuml-wire-and-board.md) |
-| Visio | pending | [visio.md](visio.md) |
+| Visio | partial | [visio.md](visio.md) |
 | Error Handling and Logging | done | [error-handling-and-logging.md](error-handling-and-logging.md) |
 | Language Server | done | [language-server.md](language-server.md) |
 

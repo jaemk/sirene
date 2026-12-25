@@ -149,6 +149,7 @@ fn file_menu(state: &MenuState) -> Menu {
             MenuItem::separator(),
             MenuItem::action("Export as PNG...", ExportPng),
             MenuItem::action("Export as SVG...", ExportSvg),
+            MenuItem::action("Export as PDF...", ExportPdf),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
         ],

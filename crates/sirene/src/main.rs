@@ -20,8 +20,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use sirene_core::ascii::{Charset, Options};
 use sirene_core::diagram::{self, Lang, Lowered};
 use sirene_core::scene::font::Font;
-use sirene_core::scene::png;
 use sirene_core::scene::{Color, Theme, parse_color};
+use sirene_core::scene::{Scene, pdf, png};
 use sirene_core::{Error, Result, source};
 
 /// Mermaid, PlantUML, and Graphviz DOT diagram editor and viewer.
@@ -70,8 +70,8 @@ fn lang(named: Option<Lang>) -> Option<Lang> {
     FORCED_LANG.get().copied().flatten().or(named)
 }
 
-/// The page of a multi-page drawing to write, from 1, set once at startup by `svg` and `png`
-/// (VISIO-11). Unset for `ascii` and `text`, which print a drawing whole, never by page.
+/// The page of a multi-page drawing to write, from 1, set once at startup by `svg`, `png`, and
+/// `pdf` (VISIO-11). Unset for `ascii` and `text`, which print a drawing whole, never by page.
 static PAGE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
 
 /// What a diagram input held: UTF-8 text, or the bytes of a binary package such as `.vsdx`.
@@ -158,32 +158,21 @@ enum Command {
     },
     /// Write a diagram as a PNG image, or one per diagram in a directory or Markdown file.
     Png {
-        /// Diagram file or directory to read; stdin when omitted or `-`. A directory's diagram
-        /// files (`.mmd`, `.puml`, `.dot`, ...) are written as `.png` beside them, or under
-        /// --output. A Markdown file's diagram blocks are written as NAME-1.png, NAME-2.png, ...
-        file: Option<PathBuf>,
-        /// Write again each time an input changes, until interrupted.
-        #[arg(short, long)]
-        watch: bool,
-        /// For a Markdown file: add a link to each image after its block. The blocks are kept.
-        #[arg(long)]
-        link: bool,
         #[command(flatten)]
-        style: StyleArgs,
+        image: ImageArgs,
         /// Detail: draft (1x, no anti-aliasing), normal (2x), or fine (4x, exact text outlines).
         #[arg(long, value_enum, default_value_t = QualityArg::Fine)]
         quality: QualityArg,
         /// Pixels per diagram unit, instead of the quality's own.
         #[arg(long, value_parser = scale)]
         scale: Option<f32>,
-        /// Where to write the PNG (`-` is stdout); defaults to FILE with a .png extension, or
-        /// stdout for stdin. For a directory, the directory to write into.
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// For a Visio drawing: write page N (from 1). Without it each page is written as
-        /// STEM-N.png beside the output.
-        #[arg(long, value_name = "N")]
-        page: Option<usize>,
+    },
+    /// Write a diagram as a one-page PDF, or one per diagram in a directory or Markdown file.
+    ///
+    /// The page is the size of the drawing, its text can be selected, and its links work.
+    Pdf {
+        #[command(flatten)]
+        image: ImageArgs,
     },
     /// Serve the Language Server Protocol over stdin and stdout, for completion, hover, go to
     /// definition, references, rename, symbols, highlighting, and diagnostics in other editors.
@@ -210,7 +199,32 @@ enum Command {
     },
 }
 
-/// The colors and text of `svg` and `png`.
+/// What `png` and `pdf` read, and where they write.
+#[derive(Debug, clap::Args)]
+struct ImageArgs {
+    /// Diagram file or directory to read; stdin when omitted or `-`. A directory's diagram files
+    /// (`.mmd`, `.puml`, `.dot`, ...) are written beside them, or under --output. A Markdown file's
+    /// diagram blocks are written as NAME-1, NAME-2, ...
+    file: Option<PathBuf>,
+    /// Write again each time an input changes, until interrupted.
+    #[arg(short, long)]
+    watch: bool,
+    /// For a Markdown file: add a link to each image after its block. The blocks are kept.
+    #[arg(long)]
+    link: bool,
+    #[command(flatten)]
+    style: StyleArgs,
+    /// Where to write (`-` is stdout); defaults to FILE with the extension of the format, or stdout
+    /// for stdin. For a directory, the directory to write into.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// For a Visio drawing: write page N (from 1). Without it each page is written as STEM-N beside
+    /// the output.
+    #[arg(long, value_name = "N")]
+    page: Option<usize>,
+}
+
+/// The colors and text of `svg`, `png`, and `pdf`.
 #[derive(Debug, clap::Args)]
 struct StyleArgs {
     /// Colors to draw with.
@@ -386,12 +400,13 @@ fn mistaken_command(files: &[PathBuf]) -> Option<(String, Option<&'static str>)>
     if first.exists() || name.contains(['/', '\\', '.']) {
         return None;
     }
-    // One edit from a short command (so `pdf` is not `png`), two from a longer one.
+    // One edit from a short command (so `pic` is not `pdf`), two from a longer one.
     let like = [
         "ascii",
         "text",
         "svg",
         "png",
+        "pdf",
         "check",
         "lsp",
         "completions",
@@ -637,73 +652,102 @@ fn run(cli: Cli) -> ExitCode {
             convert(file, output, Some("svg"), watch, render)
         }
         Some(Command::Png {
+            image,
+            quality,
+            scale,
+        }) => {
+            let quality = quality.quality();
+            image.write("png", |l, theme, font| {
+                let scene = scene(l, theme, font)?;
+                let scale = scale.unwrap_or_else(|| png::fit(&scene, quality.scale()));
+                let options = png::Options::new(quality).with_scale(scale);
+                match font {
+                    Some(font) => png::write_with_font(&scene, options, font),
+                    None => png::write(&scene, options),
+                }
+            })
+        }
+        Some(Command::Pdf { image }) => image.write("pdf", |l, theme, font| {
+            let scene = scene(l, theme, font)?;
+            match font {
+                Some(font) => pdf::write_with_font(&scene, font),
+                None => pdf::write(&scene),
+            }
+        }),
+    }
+}
+
+/// The drawing of `l`, with text measured in `font` or else the embedded font. Warns about the
+/// characters drawn as empty boxes.
+fn scene(l: &Lowered, theme: &Theme, font: Option<&Font>) -> Result<Scene> {
+    let scene = match font {
+        Some(font) => l.scene(font, theme)?,
+        None => l.scene(&png::FontMetrics, theme)?,
+    };
+    warn_missing(&png::missing_glyphs(&scene, font));
+    Ok(scene)
+}
+
+impl ImageArgs {
+    /// Writes the images, in files with the extension `ext`, as `render` draws them.
+    fn write(
+        self,
+        ext: &'static str,
+        render: impl Fn(&Lowered, &Theme, Option<&Font>) -> Result<Vec<u8>>,
+    ) -> ExitCode {
+        let ImageArgs {
             file,
             watch,
             link,
             style,
-            quality,
-            scale,
             output,
             page,
-        }) => {
-            if let Err(e) = page_markdown(&file, page).and_then(|()| link_markdown(&file, link)) {
+        } = self;
+        if let Err(e) = page_markdown(&file, page).and_then(|()| link_markdown(&file, link)) {
+            diagnostic!("error: {}", e.report());
+            return ExitCode::from(2);
+        }
+        let _ = PAGE.set(page);
+        let (theme, font) = match style.load() {
+            Ok(loaded) => loaded,
+            Err(e) => {
                 diagnostic!("error: {}", e.report());
                 return ExitCode::from(2);
             }
-            let _ = PAGE.set(page);
-            let (theme, font) = match style.load() {
-                Ok(loaded) => loaded,
-                Err(e) => {
-                    diagnostic!("error: {}", e.report());
-                    return ExitCode::from(2);
-                }
-            };
-            let quality = quality.quality();
-            let render = |l: &Lowered| {
-                let scene = match &font {
-                    Some(font) => l.scene(font, &theme)?,
-                    None => l.scene(&png::FontMetrics, &theme)?,
-                };
-                warn_missing(&png::missing_glyphs(&scene, font.as_ref()));
-                let scale = scale.unwrap_or_else(|| png::fit(&scene, quality.scale()));
-                let options = png::Options::new(quality).with_scale(scale);
-                match &font {
-                    Some(font) => png::write_with_font(&scene, options, font),
-                    None => png::write(&scene, options),
-                }
-            };
-            let to_stdout = output.as_deref() == Some(Path::new("-"));
-            let output = match stdout_dash(&file, output) {
-                Ok(output) => output,
-                Err(e) => {
-                    diagnostic!("error: {}", e.report());
-                    return ExitCode::from(2);
-                }
-            };
-            if let Some(md) = markdown_file(&file) {
-                return markdown_blocks(md, watch, || {
-                    markdown::render(md, output.as_deref(), "png", link, &render)
-                });
+        };
+        let render = |l: &Lowered| render(l, &theme, font.as_ref());
+        let to_stdout = output.as_deref() == Some(Path::new("-"));
+        let output = match stdout_dash(&file, output) {
+            Ok(output) => output,
+            Err(e) => {
+                diagnostic!("error: {}", e.report());
+                return ExitCode::from(2);
             }
-            if file.as_ref().is_some_and(|f| f.is_dir()) {
-                return convert(file, output, Some("png"), watch, render);
-            }
-            let output = output.or_else(|| {
-                let default = file
-                    .as_ref()
-                    .filter(|f| f.as_os_str() != "-" && !to_stdout)
-                    .map(|f| f.with_extension("png"));
-                if let Some(d) = &default {
-                    log::debug!("no --output; writing next to the input as {}", d.display());
-                }
-                default
+        };
+        if let Some(md) = markdown_file(&file) {
+            return markdown_blocks(md, watch, || {
+                markdown::render(md, output.as_deref(), ext, link, &render)
             });
-            if output.is_none() && std::io::stdout().is_terminal() {
-                diagnostic!("error: refusing to write a PNG to a terminal; use --output");
-                return ExitCode::FAILURE;
-            }
-            convert(file, output, Some("png"), watch, render)
         }
+        if file.as_ref().is_some_and(|f| f.is_dir()) {
+            return convert(file, output, Some(ext), watch, render);
+        }
+        let output = output.or_else(|| {
+            let default = file
+                .as_ref()
+                .filter(|f| f.as_os_str() != "-" && !to_stdout)
+                .map(|f| f.with_extension(ext));
+            if let Some(d) = &default {
+                log::debug!("no --output; writing next to the input as {}", d.display());
+            }
+            default
+        });
+        if output.is_none() && std::io::stdout().is_terminal() {
+            let name = ext.to_uppercase();
+            diagnostic!("error: refusing to write a {name} to a terminal; use --output");
+            return ExitCode::FAILURE;
+        }
+        convert(file, output, Some(ext), watch, render)
     }
 }
 
@@ -737,7 +781,7 @@ fn stdout_dash(file: &Option<PathBuf>, output: Option<PathBuf>) -> Result<Option
 /// How many characters without a font a warning names before it stops with `...`.
 const MAX_NAMED: usize = 16;
 
-/// Warns about the characters a PNG shows as empty boxes.
+/// Warns about the characters drawn as empty boxes.
 fn warn_missing(chars: &[char]) {
     if chars.is_empty() {
         return;
@@ -1831,6 +1875,7 @@ mod tests {
             "sirene text",
             "sirene svg",
             "sirene png",
+            "sirene pdf",
             "sirene lsp",
             "sirene completions",
             "sirene update",
@@ -1945,6 +1990,7 @@ mod tests {
             (&["asciii"], "ascii"),
             (&["sgv"], "svg"),
             (&["pgn"], "png"),
+            (&["pfd"], "pdf"),
             (&["hlep"], "help"),
             (&["acsii"], "ascii"),
             (&["chekc"], "check"),
@@ -1954,12 +2000,12 @@ mod tests {
             assert_eq!(check(args), Some((args[0].into(), Some(cmd))));
         }
         // A bare word before other files is a command of some kind.
-        for args in [["render", "a.mmd"], ["pdf", "a.mmd"]] {
+        for args in [["render", "a.mmd"], ["jpg", "a.mmd"]] {
             assert_eq!(check(&args), Some((args[0].into(), None)));
         }
         // Short names two edits from a command are new files.
         for ok in [
-            &["pdf"][..],
+            &["jpg"][..],
             &["tests"],
             &["pu"],
             &["gv"],
