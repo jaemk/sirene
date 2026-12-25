@@ -3,6 +3,7 @@
 //! block that defines them.
 
 use std::ops::Range;
+use std::path::Path;
 
 use rowan::{TextRange, TextSize};
 
@@ -229,11 +230,24 @@ pub fn symbols(md: &str) -> Vec<Symbol> {
 /// The problems found reading each block and formula, with ranges in the Markdown. A block that
 /// only includes a file ([`Block::is_include`](markdown::Block::is_include)) has none.
 pub fn diagnostics(md: &str) -> Vec<Diagnostic> {
+    problems(md, None)
+}
+
+/// [`diagnostics`], reading the files that PlantUML blocks include from `dir`, the directory of the
+/// Markdown file (PPRE-6).
+pub fn diagnostics_in(md: &str, dir: &Path) -> Vec<Diagnostic> {
+    problems(md, Some(dir))
+}
+
+fn problems(md: &str, dir: Option<&Path>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for e in embeds(md) {
         let lowered = match &e.part {
             Part::Diagram(b) if b.is_include() => continue,
-            Part::Diagram(b) => diagram::lower_as(&b.code, Some(b.lang)),
+            Part::Diagram(b) => match dir {
+                Some(dir) => diagram::lower_in(&b.code, Some(b.lang), dir),
+                None => diagram::lower_as(&b.code, Some(b.lang)),
+            },
             Part::Math(m) => m.lower(),
         };
         for d in lowered.diagnostics {

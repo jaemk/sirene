@@ -125,8 +125,8 @@ in `crates/sirene/tests/cli.rs` and `arguments` in `crates/sirene/src/main.rs`.
 
 `sirene svg DIR`, `sirene png DIR`, and `sirene pdf DIR` render every diagram file under DIR (by `Lang::of_path`:
 `.mmd`, `.mermaid`, `.dot`, `.gv`, `.puml`, `.plantuml`, `.pu`, `.iuml`, and `.vsdx`, in any case; `.tex` and `.latex` files are not picked up, LEMB-3), recursing
-into subdirectories but skipping hidden entries, `node_modules`, and symlinked directories, in path
-order. Markdown files are drawn only when named (CLI-12). Scanning
+into subdirectories but skipping hidden entries, `node_modules`, symlinked directories, and `.iuml`
+files with no `@start` line, which are made for others to include (PPRE-6), in path order. Markdown files are drawn only when named (CLI-12). Scanning
 does not resolve unrelated symlinks; an unresolvable diagram-file symlink is reported. Each is
 written as `.svg`, `.png`, or `.pdf` beside it, or with `-o OUTDIR` to the same relative path under OUTDIR
 (directories are created as needed). Diagnostics follow CLI-3 for each file; one file's errors
@@ -157,7 +157,8 @@ cannot be listed (`error: cannot read DIR: REASON`), an OUTDIR that exists and i
 
 `-w, --watch` on `ascii`, `text`, `svg`, `png`, and `pdf` renders as usual, then keeps running until interrupted:
 every 500ms it renders again each input whose modification time or length changed, and in a
-directory, each diagram that appeared. It prints `watching PATH (Ctrl-C to stop)` to stderr at
+directory, each diagram that appeared. A change to a file that a PlantUML input includes (PPRE-6)
+counts as one of the input. It prints `watching PATH (Ctrl-C to stop)` to stderr at
 start, then `wrote OUTPUT` (or `printed FILE` for stdout) after each render, along with any
 diagnostics and read or write errors; none of these stop the watch. Failures to read, render, or
 write a present input are retried even when its stamp has not changed, with delays doubling

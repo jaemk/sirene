@@ -122,7 +122,9 @@ pub mod xychart;
 pub mod zenuml;
 
 pub use diagnostic::{Diagnostic, Severity};
-pub use diagram::{Diagram, Kind, Lang, Lowered, lower, lower_as, lower_bytes, lower_formula};
+pub use diagram::{
+    Diagram, Kind, Lang, Lowered, lower, lower_as, lower_bytes, lower_formula, lower_in,
+};
 pub use error::{Error, Result};
 pub use rowan::{TextRange, TextSize};
 pub use scene::Theme;

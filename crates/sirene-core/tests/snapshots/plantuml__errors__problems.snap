@@ -2,7 +2,7 @@
 source: crates/sirene-core/tests/plantuml.rs
 expression: "@startuml\n!include common.puml\nskinparam monochrome true\nparticipant A #red\nparticipant B <<service>>\nA -[#blue]> B : styled\nA ->o B : circle\nreturn nothing\nelse stray\nend\ndeactivate A\nautonumber 1.a\n{a} <-> {b} : a while\nnewpage\nhide circle\nalt open\nA -> B\nhello there\n@enduml\n@startuml\n@enduml\n"
 ---
-2:1: error: `!include` reads other files and is not supported
+2:1: error: `!include` reads a file, and this diagram is in no directory to read it from
 3:11: warning: `monochrome` is not drawn; ignoring it
 8:1: error: `return` needs a participant activated by a message
 9:1: error: `else` belongs in a frame such as `alt`

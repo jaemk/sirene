@@ -673,6 +673,14 @@ fn is_include(name: &str) -> bool {
     .contains(&name)
 }
 
+/// Why the include directive `name` that the preprocessor left in the text was not read (PPRE-6).
+pub(crate) fn not_included(name: &str) -> String {
+    match name {
+        "import" => "`!import` reads other files and is not supported".to_owned(),
+        _ => format!("`!{name}` reads a file, and this diagram is in no directory to read it from"),
+    }
+}
+
 /// Whether `line` starts a `<style>` block.
 fn is_style(line: &str) -> bool {
     line.get(..7)
@@ -689,10 +697,7 @@ pub(crate) fn common(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) 
         let name = word(directive).to_ascii_lowercase();
         let r = line.range_of(t);
         if is_include(&name) {
-            d.push(Diagnostic::new(
-                r,
-                format!("`!{name}` reads other files and is not supported"),
-            ));
+            d.push(Diagnostic::new(r, not_included(&name)));
         } else if !silent(&name) {
             // `!$a = 1` is named by its whole first token, not an empty directive.
             let shown = t.split_whitespace().next().unwrap_or(t);
@@ -1021,7 +1026,7 @@ mod tests {
         };
         assert_eq!(
             message("!include x.puml"),
-            "`!include` reads other files and is not supported"
+            "`!include` reads a file, and this diagram is in no directory to read it from"
         );
         assert_eq!(
             message("!define X 1"),

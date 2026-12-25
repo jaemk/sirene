@@ -6,11 +6,13 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rowan::{TextRange, TextSize};
 
 use super::c4lib;
+use super::include::{self, Included, Place};
 use crate::diagnostic::Diagnostic;
 
 /// How deep calls, define expansions, includes, and `!while` loops nest in total (PPRE-3).
@@ -23,7 +25,7 @@ const NEST_LIMIT: &str = "expressions nest more than 64 deep";
 const MAX_ITERATIONS: usize = 10_000;
 /// The most function and procedure calls in a document (PPRE-3).
 const MAX_CALLS: usize = 100_000;
-/// The most define expansions and `!includedef` runs in a document (PPRE-3).
+/// The most define expansions and includes in a document (PPRE-3).
 const MAX_EXPANSIONS: usize = 100_000;
 /// How long the expanded text may be (PPRE-3).
 const MAX_OUTPUT: usize = 16 << 20;
@@ -79,6 +81,8 @@ pub(crate) struct Expansion {
     pub diagnostics: Vec<Diagnostic>,
     /// Whether the document held `@startdef` blocks and nothing else to draw.
     pub only_definitions: bool,
+    /// The files included (PPRE-6), and those that could not be read.
+    pub files: Vec<Included>,
     segments: Vec<Segment>,
 }
 
@@ -90,9 +94,29 @@ struct Segment {
     source: Range<usize>,
     /// The text is the source's own, so offsets inside it map exactly.
     verbatim: bool,
+    /// The included file whose line it is.
+    file: Option<Rc<str>>,
+}
+
+/// `message`, about a line of the included `file` when there is one.
+fn located(file: Option<&Rc<str>>, message: String) -> String {
+    match file {
+        Some(file) => format!("in `{file}`: {message}"),
+        None => message,
+    }
 }
 
 impl Expansion {
+    /// Moves a diagnostic on the expanded text to the source, naming the included file it is in.
+    pub fn move_to_source(&self, d: &mut Diagnostic) {
+        let at = usize::from(d.range.start());
+        let i = self.segments.partition_point(|s| s.start <= at);
+        if let Some(s) = i.checked_sub(1).and_then(|i| self.segments.get(i)) {
+            d.message = located(s.file.as_ref(), std::mem::take(&mut d.message));
+        }
+        d.range = self.to_source(d.range);
+    }
+
     /// The source range an expanded range came from. Text the source holds itself keeps its exact
     /// range; text a directive or call produced maps to that directive or call.
     pub fn to_source(&self, range: TextRange) -> TextRange {
@@ -215,15 +239,18 @@ struct Function {
     procedure: bool,
 }
 
+/// A line of the document, or of a file it includes.
 #[derive(Debug, Clone)]
-struct Line {
-    text: String,
+pub(super) struct Line {
+    pub text: String,
     /// The line with its terminator.
     full: Range<usize>,
     /// The line without surrounding whitespace.
     trimmed: Range<usize>,
     /// The line is in a `/' ... '/` comment, which is not evaluated.
-    comment: bool,
+    pub comment: bool,
+    /// The line is of an included file, so its ranges are not in the document.
+    pub foreign: bool,
 }
 
 /// What running a block of lines ended with.
@@ -237,13 +264,14 @@ struct Branch {
     active: bool,
     /// A branch ran, or the `!if` is inside a skipped one.
     done: bool,
-    /// The `!if` line.
+    /// Where the `!if` line is in the document.
     at: Range<usize>,
 }
 
 /// Expands the preprocessor lines of `src`; `None` when it has none, or when its only `%name(...)`
-/// calls in text leave every line as written with nothing to report.
-pub(crate) fn expand(src: &str) -> Option<Expansion> {
+/// calls in text leave every line as written with nothing to report. The files it includes are
+/// read from `dir`, when it is given (PPRE-6).
+pub(crate) fn expand(src: &str, dir: Option<&Path>) -> Option<Expansion> {
     let (lines, sprite) = without_sprites(split(src));
     let directives = lines
         .iter()
@@ -256,6 +284,10 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
         .any(|l| !l.comment && included(l.text.trim()).and_then(c4lib::file).is_some());
     let mut pre = Pre {
         src,
+        dir,
+        file: None,
+        included: HashSet::new(),
+        files: Vec::new(),
         c4: None,
         c4_document,
         defines: HashMap::new(),
@@ -304,6 +336,7 @@ pub(crate) fn expand(src: &str) -> Option<Expansion> {
         text: pre.out,
         diagnostics: pre.diagnostics,
         only_definitions,
+        files: pre.files,
         segments: pre.segments,
     })
 }
@@ -370,7 +403,7 @@ fn builtin_call(line: &str) -> bool {
     })
 }
 
-fn split(src: &str) -> Vec<Line> {
+pub(super) fn split(src: &str) -> Vec<Line> {
     let mut at = 0;
     // Inside a `/' ... '/` comment that started on an earlier line.
     let mut in_comment = false;
@@ -399,6 +432,7 @@ fn split(src: &str) -> Vec<Line> {
                 full: at..at + raw.len(),
                 trimmed: at + lead..at + lead + t.len(),
                 comment,
+                foreign: false,
             };
             at += raw.len();
             line
@@ -561,8 +595,22 @@ fn definition_id(t: &str) -> Option<String> {
     Some(id.trim().trim_matches('"').to_owned())
 }
 
+/// The included file being read: its path, and its name as written.
+struct File {
+    path: PathBuf,
+    name: Rc<str>,
+}
+
 struct Pre<'a> {
     src: &'a str,
+    /// Where the files are that the document includes, when it may read them (PPRE-6).
+    dir: Option<&'a Path>,
+    /// The included file whose lines are running; none in a call, which is reported where it is.
+    file: Option<File>,
+    /// The files included so far, with the part of each.
+    included: HashSet<(PathBuf, Option<String>)>,
+    /// Every file named, in order.
+    files: Vec<Included>,
     /// The C4-PlantUML library, once the document has included it (PPRE-5).
     c4: Option<c4lib::Library>,
     /// Whether some line of the document includes it.
@@ -602,12 +650,19 @@ fn range(r: &Range<usize>) -> TextRange {
 }
 
 impl Pre<'_> {
+    /// The name of the included file whose lines are running.
+    fn file_name(&self) -> Option<Rc<str>> {
+        self.file.as_ref().map(|f| Rc::clone(&f.name))
+    }
+
     fn error(&mut self, at: &Range<usize>, message: impl Into<String>) {
+        let message = located(self.file_name().as_ref(), message.into());
         self.diagnostics.push(Diagnostic::new(range(at), message));
     }
 
     /// Reports a diagnostic once, however often its line runs.
-    fn once(&mut self, diagnostic: Diagnostic) {
+    fn once(&mut self, mut diagnostic: Diagnostic) {
+        diagnostic.message = located(self.file_name().as_ref(), diagnostic.message);
         let key = (
             usize::from(diagnostic.range.start()),
             usize::from(diagnostic.range.end()),
@@ -739,6 +794,7 @@ impl Pre<'_> {
             end: self.out.len(),
             source: line.full.clone(),
             verbatim: true,
+            file: None,
         });
     }
 
@@ -769,6 +825,7 @@ impl Pre<'_> {
             end: self.out.len(),
             source: end.full.clone(),
             verbatim: true,
+            file: None,
         });
     }
 
@@ -785,6 +842,7 @@ impl Pre<'_> {
             end: self.out.len(),
             source: at.clone(),
             verbatim: false,
+            file: self.file_name(),
         });
     }
 
@@ -884,7 +942,10 @@ impl Pre<'_> {
                     branches.push(Branch {
                         active: on,
                         done: on || !active,
-                        at: line.trimmed.clone(),
+                        at: match line.foreign {
+                            true => at,
+                            false => line.trimmed.clone(),
+                        },
                     });
                 }
                 "elseif" => {
@@ -946,6 +1007,7 @@ impl Pre<'_> {
                                     full: line.full.clone(),
                                     trimmed: line.trimmed.clone(),
                                     comment: false,
+                                    foreign: line.foreign,
                                 };
                                 (&header[..n], vec![body])
                             }
@@ -1013,7 +1075,8 @@ impl Pre<'_> {
                         }
                     }
                 }
-                "includedef" | "include" | "includeurl" | "include_once" | "include_many" => {
+                "includedef" | "include" | "includeurl" | "include_once" | "include_many"
+                | "includesub" => {
                     if !active {
                         continue;
                     }
@@ -1024,7 +1087,8 @@ impl Pre<'_> {
                     };
                     match id {
                         Some(id) => self.include(id.trim(), &at),
-                        None if self.library(args, &at) => {}
+                        None if name != "includesub" && self.library(args) => {}
+                        None if self.include_file(&name, args, &at) => {}
                         None => self.text_line(line, origin),
                     }
                 }
@@ -1300,22 +1364,102 @@ impl Pre<'_> {
         self.depth -= 1;
     }
 
-    /// An `!include` of the C4-PlantUML library, whose macros are read from here on (PPRE-5), or,
-    /// in a document that includes it, of another file, which holds icons. False for the rest.
-    fn library(&mut self, path: &str, at: &Range<usize>) -> bool {
-        if let Some(numbered) = c4lib::file(path) {
-            let src = self.src;
-            let c4 = self.c4.get_or_insert_with(|| c4lib::Library::new(src));
-            c4.numbered |= numbered;
+    /// An `!include` of the C4-PlantUML library, whose macros are read from here on (PPRE-5). False
+    /// for another file.
+    fn library(&mut self, path: &str) -> bool {
+        let Some(numbered) = c4lib::file(path) else {
+            return false;
+        };
+        let src = self.src;
+        let c4 = self.c4.get_or_insert_with(|| c4lib::Library::new(src));
+        c4.numbered |= numbered;
+        true
+    }
+
+    /// `!include FILE`, `!include_once`, `!include_many`, and `!includesub FILE!NAME`: runs the
+    /// lines of a file (PPRE-6). False when it is left for the parser to report.
+    fn include_file(&mut self, directive: &str, args: &str, at: &Range<usize>) -> bool {
+        let args = self.expand_text(args, at);
+        let place = Place::of(&args);
+        // In a document that includes the C4 library, the files that cannot be read hold icons.
+        let c4_document = self.c4_document || self.c4.is_some();
+        let (name, part) = match (place, self.dir) {
+            (Place::File(name, part), Some(_)) => (name, part.map(str::to_owned)),
+            _ if c4_document => {
+                self.once(Diagnostic::warning(
+                    range(at),
+                    format!(
+                        "`!{directive} {args}` is not read; the icons of a C4 diagram are not drawn"
+                    ),
+                ));
+                return true;
+            }
+            (Place::Library(name), _) => {
+                self.error(at, format!("the library file `{name}` is not built in"));
+                return true;
+            }
+            (Place::Url, Some(_)) => {
+                self.error(at, "sirene reads no URLs; include a copy of the file");
+                return true;
+            }
+            _ => return false,
+        };
+        let from = self.file.as_ref().and_then(|f| f.path.parent());
+        let path = from.or(self.dir).unwrap_or(Path::new("")).join(name);
+        let once = (include::identity(&path), part.clone());
+        // `!include` takes a file once, `!include_many` each time, and `!includesub` a part of one.
+        if ["include", "include_once"].contains(&directive) && self.included.contains(&once) {
+            if directive == "include_once" {
+                self.error(at, format!("`{name}` is included already"));
+            }
             return true;
         }
-        if self.c4_document {
-            self.once(Diagnostic::warning(
-                range(at),
-                format!("`!include {path}` is not read; the icons of a C4 diagram are not drawn"),
-            ));
+        if !self.expanded(at) || !self.deeper(at, "calls nest more than 64 deep") {
+            return true;
         }
-        self.c4_document
+        if !self.files.iter().any(|f| f.path() == path) {
+            self.files.push(Included::new(path.clone()));
+        }
+        let result = include::read(&path)
+            .map_err(|e| format!("cannot read `{name}`: {e}"))
+            .and_then(|text| {
+                self.work(text.len()).map_err(|_| WORK_LIMIT.to_owned())?;
+                self.lines_of(&text, directive, part.as_deref())
+                    .ok_or_else(|| match part.as_deref() {
+                        Some(part) => format!("`{name}` has no part `{part}`"),
+                        None => format!("expected `!includesub {name}!NAME`"),
+                    })
+            });
+        match result {
+            Ok(lines) => {
+                if directive != "includesub" {
+                    self.included.insert(once);
+                }
+                let file = File {
+                    path,
+                    name: name.into(),
+                };
+                let outer = self.file.replace(file);
+                self.exec(&lines, Some(at));
+                self.file = outer;
+            }
+            Err(message) if message == WORK_LIMIT => self.limit(at, WORK_LIMIT),
+            Err(message) => self.error(at, message),
+        }
+        self.depth -= 1;
+        true
+    }
+
+    /// The lines of a file's `text` that an include takes, whose `@startdef` blocks the document can
+    /// include from here on.
+    fn lines_of(&mut self, text: &str, directive: &str, part: Option<&str>) -> Option<Vec<Line>> {
+        let (mut lines, _) = without_sprites(split(text));
+        lines.iter_mut().for_each(|l| l.foreign = true);
+        if directive == "includesub" {
+            return include::sub(lines, part?);
+        }
+        let (lines, _) = self.take_blocks(lines);
+        include::block(lines, part).or_else(|| self.blocks.get(part?).cloned())
     }
 
     /// Expands the C4 macro call that the line `t` is, and writes the legend before an `@end`
@@ -1372,6 +1516,14 @@ impl Pre<'_> {
 
     /// Runs the function or procedure `name` on `args`; a function's value.
     fn call(&mut self, name: &str, args: Vec<Value>, at: &Range<usize>) -> Value {
+        // A problem in the body is reported at the call, whichever file has the body.
+        let file = self.file.take();
+        let value = self.run(name, args, at);
+        self.file = file;
+        value
+    }
+
+    fn run(&mut self, name: &str, args: Vec<Value>, at: &Range<usize>) -> Value {
         let Some(f) = self.functions.get(name).cloned() else {
             return Value::empty();
         };
@@ -2117,6 +2269,10 @@ fn matching_end(lines: &[Line], from: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expand(src: &str) -> Option<Expansion> {
+        super::expand(src, None)
+    }
 
     fn text(src: &str) -> String {
         expand(src).map_or_else(|| src.to_owned(), |e| e.text)

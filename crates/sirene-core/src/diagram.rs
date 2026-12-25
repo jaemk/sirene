@@ -1,6 +1,7 @@
 //! The entry point for every diagram sirene draws (LANGS-2).
 
 use std::borrow::Cow;
+use std::path::Path;
 
 use crate::architecture::{self, Architecture};
 use crate::ascii::{self, Options};
@@ -21,6 +22,7 @@ use crate::kanban::{self, Kanban};
 use crate::mindmap::{self, Mindmap};
 use crate::packet::{self, Packet};
 use crate::pie::{self, Pie};
+use crate::plantuml::{self, Included};
 use crate::quadrant::{self, QuadrantChart};
 use crate::radar::{self, Radar};
 use crate::railroad::{self, Railroad};
@@ -38,7 +40,7 @@ use crate::venn::{self, Venn};
 use crate::visio::Visio;
 use crate::wardley::{self, Wardley};
 use crate::xychart::{self, XyChart};
-use crate::{class, dot, er, plantuml, requirement, state, usecase, zenuml};
+use crate::{class, dot, er, requirement, state, usecase, zenuml};
 use rowan::TextRange;
 
 /// The type of diagram a source is. Mermaid's header keyword picks it (LANGS-1); a DOT or PlantUML
@@ -113,7 +115,7 @@ impl Lang {
     /// or `.gv` for DOT, `.puml`, `.plantuml`, `.pu`, or `.iuml` for PlantUML, and `.tex` or
     /// `.latex` for one TeX formula, and `.vsdx` for a Visio drawing, in any case (DOT-5, PSEQ-7,
     /// LEMB-3, VISIO-12).
-    pub fn of_path(path: &std::path::Path) -> Option<Lang> {
+    pub fn of_path(path: &Path) -> Option<Lang> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "mmd" | "mermaid" => Some(Lang::Mermaid),
@@ -556,6 +558,9 @@ pub struct Lowered {
     pub kind: Kind,
     /// The diagram's `accTitle` and `accDescr` (DISPLA-15), which [`Lowered::scene`] keeps.
     pub accessible: Accessible,
+    /// The other files the drawing is made from, which PlantUML's `!include` names, those that
+    /// could not be read too (PPRE-6). Empty unless [`lower_in`] read them.
+    pub files: Vec<Included>,
 }
 
 impl Lowered {
@@ -794,10 +799,17 @@ pub fn lower(src: &str) -> Lowered {
 
 /// [`lower`], reading `src` as `lang` when given instead of detecting it (DOT-5).
 pub fn lower_as(src: &str, lang: Option<Lang>) -> Lowered {
-    lower_as_with_limit(src, lang, u32::MAX as usize)
+    lower_with(src, lang, None, u32::MAX as usize)
 }
 
-fn lower_as_with_limit(src: &str, lang: Option<Lang>, limit: usize) -> Lowered {
+/// [`lower_as`], reading the files that a PlantUML document includes (`!include style.puml`) from
+/// `dir`, the directory `src` is from (PPRE-6). Only PlantUML files are read, by their extension.
+/// Without it, and in [`lower_as`], an `!include` of a file is an error.
+pub fn lower_in(src: &str, lang: Option<Lang>, dir: &Path) -> Lowered {
+    lower_with(src, lang, Some(dir), u32::MAX as usize)
+}
+
+fn lower_with(src: &str, lang: Option<Lang>, dir: Option<&Path>, limit: usize) -> Lowered {
     let _phase = crate::profile::Phase::start("lower");
     if let Some(diagnostic) = crate::lines::source_limit(src, limit) {
         return Lowered {
@@ -806,7 +818,7 @@ fn lower_as_with_limit(src: &str, lang: Option<Lang>, limit: usize) -> Lowered {
         };
     }
     let (kind, src) = prepare(src, lang);
-    let mut lowered = lower_prepared(&src, kind);
+    let mut lowered = lower_prepared(&src, kind, dir);
     lowered.kind = kind;
     lowered.diagnostics.sort_by_key(|d| d.range.start());
     cap(&mut lowered.diagnostics);
@@ -870,7 +882,7 @@ fn lower_dot(src: &str) -> Lowered {
     }
 }
 
-fn lower_prepared(src: &str, kind: Kind) -> Lowered {
+fn lower_prepared(src: &str, kind: Kind, dir: Option<&Path>) -> Lowered {
     macro_rules! into_lowered {
         ($value:expr) => {
             Lowered::from($value)
@@ -905,11 +917,13 @@ fn lower_prepared(src: &str, kind: Kind) -> Lowered {
         lower,
         lower_dot(src),
         {
-            let (diagram, diagnostics, theme) = plantuml::parse(src).lower_themed();
+            let parsed = plantuml::parse_with(src, dir);
+            let (diagram, diagnostics, theme) = parsed.lower_themed();
             Lowered {
                 diagram,
                 diagnostics,
                 theme,
+                files: parsed.files().to_vec(),
                 ..Default::default()
             }
         },
@@ -1308,7 +1322,7 @@ mod tests {
             Some(Lang::Dot),
             Some(Lang::PlantUml),
         ] {
-            let lowered = lower_as_with_limit(src, lang, 5);
+            let lowered = lower_with(src, lang, None, 5);
             assert_eq!(lowered.diagnostics.len(), 1);
             assert!(lowered.diagnostics[0].message.contains("limit of 5 bytes"));
             assert_eq!(lowered.theme, ThemeConfig::default());
@@ -1418,7 +1432,7 @@ mod tests {
         assert_eq!(Kind::Latex.lang(), Lang::Latex);
         assert_eq!(Kind::Gantt.lang(), Lang::Mermaid);
         // A source over the limit is not read as anything but the default.
-        assert_eq!(lower_as_with_limit("pie\n", None, 1).kind, Kind::Flowchart);
+        assert_eq!(lower_with("pie\n", None, None, 1).kind, Kind::Flowchart);
         // Every name is distinct.
         let names: std::collections::HashSet<_> = Kind::ALL.iter().map(|k| k.name()).collect();
         assert_eq!(names.len(), Kind::ALL.len());
@@ -1426,7 +1440,6 @@ mod tests {
 
     #[test]
     fn forced_languages() {
-        use std::path::Path;
         assert_eq!(Lang::of_path(Path::new("a/b.gv")), Some(Lang::Dot));
         assert_eq!(Lang::of_path(Path::new("b.DOT")), Some(Lang::Dot));
         assert_eq!(Lang::of_path(Path::new("b.Mermaid")), Some(Lang::Mermaid));

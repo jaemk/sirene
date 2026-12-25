@@ -67,8 +67,8 @@ by PSEQ.
 
 ## PUML-4 Preprocessor and settings
 
-`!include`, `!includeurl`, `!includesub`, `!include_many`, `!include_once`, and `!import` read
-other files or the network and are not followed: each is an error naming it. `!define`,
+`!include`, `!includesub`, `!include_many`, and `!include_once` read the PlantUML files beside the
+document (PPRE-6); a URL, a library other than C4 (PPRE-5), and `!import` are errors. `!define`,
 `!function`, variables, and conditionals are evaluated (PPRE-1). `!pragma`, `!option`, `!log`,
 `!startsub`, and `!endsub` change nothing that is drawn and are skipped; another directive is
 skipped with a warning naming it (`` `!foo` is not supported; ignoring the line ``). `skinparam`
@@ -173,7 +173,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 
 | Item | Spec | Status | Cost | Notes |
 |---|---|---|---|---|
-| Preprocessor | `plantuml-preprocessor.md` | done | medium | Stdlib `!include`s still fail. |
+| Preprocessor | `plantuml-preprocessor.md` | done | medium | The standard library is not bundled, C4 aside. |
 | Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
 | Salt | `plantuml-salt.md` | partial | large | Widgets, grids, group boxes, tabs, menu bars, trees, and scroll bars are drawn; menu drop-downs and tree line styles are not. |
 | Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; labels draw bold, italic, colors, and lists (PCREO-4). |

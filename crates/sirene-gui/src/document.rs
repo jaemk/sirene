@@ -8,6 +8,7 @@ use sirene_core::flowchart::Flowchart;
 use sirene_core::items::Items;
 use sirene_core::markdown::{Block, append_block, diagram_blocks, is_markdown};
 use sirene_core::mindmap::Mindmap;
+use sirene_core::plantuml::Included;
 use sirene_core::scene::{Accessible, Scene, TextMetrics, Theme};
 use sirene_core::sequence::Sequence;
 use sirene_core::theme::ThemeConfig;
@@ -95,6 +96,8 @@ pub enum Disk {
     Reloaded,
     /// The file changed under unsaved edits, which were kept.
     Conflict,
+    /// A file the diagram includes changed, and the diagram was read again (PPRE-6).
+    Included,
 }
 
 /// The current disk state requiring explicit confirmation before it may be overwritten.
@@ -144,6 +147,8 @@ pub struct Document {
     pub theme: ThemeConfig,
     /// The diagram's `accTitle` and `accDescr`, for its SVG export (DISPLA-15).
     accessible: Accessible,
+    /// The files the diagram includes (PPRE-6), for `poll`.
+    included: Vec<Included>,
     /// Why the file could not be read, when it could not.
     pub read_error: Option<Error>,
     /// Why the last save failed, until the next save or reload.
@@ -228,31 +233,60 @@ impl Document {
                 block: 0,
                 appended: None,
             });
-        let (code, lang) = match &markdown {
-            Some(md) => md
-                .blocks
-                .first()
-                .map_or_else(Default::default, |b| (b.code.clone(), Some(b.lang))),
-            None => (source.clone(), path.as_deref().and_then(Lang::of_path)),
+        let code = match &markdown {
+            Some(md) => (md.blocks.first()).map_or_else(String::new, |b| b.code.clone()),
+            None => source.clone(),
         };
-        let (chart, other, problems, theme, accessible) = parse(&code, lang);
-        Self {
+        let mut doc = Self {
             path,
             saved: source,
             source: code,
             markdown,
-            chart,
-            other,
-            problems,
-            theme,
-            accessible,
+            chart: Flowchart::default(),
+            other: None,
+            problems: Vec::new(),
+            theme: ThemeConfig::default(),
+            accessible: Accessible::default(),
+            included: Vec::new(),
             read_error: None,
             write_error: None,
             disk_changed: false,
             stamp: None,
             package: false,
             fingerprint: 0,
-        }
+        };
+        doc.lower();
+        doc
+    }
+
+    /// Reads the diagram again from its text and the files it includes: the graph (empty for other
+    /// types), any other diagram, the problems, and its theme settings.
+    fn lower(&mut self) {
+        let lang = self.lang();
+        let lowered = match self.path.as_deref().and_then(Path::parent) {
+            Some(dir) => diagram::lower_in(&self.source, lang, dir),
+            None => diagram::lower_as(&self.source, lang),
+        };
+        let lines = sirene_core::diagnostic::LineIndex::new(&self.source);
+        self.problems = (lowered.diagnostics.iter())
+            .map(|d| {
+                let (line, column) = lines.line_col(d);
+                Problem {
+                    range: d.range.into(),
+                    line,
+                    column,
+                    severity: d.severity,
+                    message: d.message.clone(),
+                }
+            })
+            .collect();
+        (self.chart, self.other) = match lowered.diagram {
+            Diagram::Graph(chart) => (chart, None),
+            other => (Flowchart::default(), Some(other)),
+        };
+        self.theme = lowered.theme;
+        self.accessible = lowered.accessible;
+        self.included = lowered.files;
     }
 
     /// The language the shown diagram is read as: its Markdown block's, or its file extension's,
@@ -464,13 +498,7 @@ impl Document {
         }
         md.block = i;
         self.source = block.code.clone();
-        (
-            self.chart,
-            self.other,
-            self.problems,
-            self.theme,
-            self.accessible,
-        ) = parse(&self.source, Some(block.lang));
+        self.lower();
         true
     }
 
@@ -589,14 +617,8 @@ impl Document {
             md.block = md.block.min(md.blocks.len().saturating_sub(1));
         }
         // Parsed after the block is placed, so a changed info string changes the language.
-        (
-            self.chart,
-            self.other,
-            self.problems,
-            self.theme,
-            self.accessible,
-        ) = parse(&source, self.lang());
         self.source = source;
+        self.lower();
         true
     }
 
@@ -608,6 +630,16 @@ impl Document {
     /// Checks the file for changes (WYSIWY-5): an unedited document takes the new text, an
     /// edited one keeps its text and records the conflict.
     pub fn poll(&mut self) -> Disk {
+        match self.poll_file() {
+            Disk::Unchanged if self.included.iter().any(Included::changed) => {
+                self.lower();
+                Disk::Included
+            }
+            disk => disk,
+        }
+    }
+
+    fn poll_file(&mut self) -> Disk {
         let Some(path) = &self.path else {
             return Disk::Unchanged;
         };
@@ -842,15 +874,11 @@ impl Document {
         let result = next.save_unchecked();
         match &result {
             Ok(()) => {
-                // The new file's extension may read the diagram as another language.
-                if next.lang() != lang {
-                    (
-                        next.chart,
-                        next.other,
-                        next.problems,
-                        next.theme,
-                        next.accessible,
-                    ) = parse(&next.source, next.lang());
+                // The new file's extension may read the diagram as another language, and its
+                // directory has other files to include.
+                let dir = |d: &Self| d.path.as_deref().and_then(Path::parent).map(Path::to_owned);
+                if next.lang() != lang || dir(&next) != dir(self) {
+                    next.lower();
                 }
                 *self = next;
             }
@@ -999,41 +1027,6 @@ fn fence_info(source: &str, lang: Option<Lang>) -> &'static str {
         Kind::PlantUml => "plantuml",
         _ => "mermaid",
     }
-}
-
-/// The graph (empty for other types), any other diagram, the problems in `source`, and its theme
-/// settings, read as `lang` when given.
-fn parse(
-    source: &str,
-    lang: Option<Lang>,
-) -> (
-    Flowchart,
-    Option<Diagram>,
-    Vec<Problem>,
-    ThemeConfig,
-    Accessible,
-) {
-    let lowered = diagram::lower_as(source, lang);
-    let lines = sirene_core::diagnostic::LineIndex::new(source);
-    let problems = lowered
-        .diagnostics
-        .iter()
-        .map(|d| {
-            let (line, column) = lines.line_col(d);
-            Problem {
-                range: d.range.into(),
-                line,
-                column,
-                severity: d.severity,
-                message: d.message.clone(),
-            }
-        })
-        .collect();
-    let (chart, other) = match lowered.diagram {
-        Diagram::Graph(chart) => (chart, None),
-        other => (Flowchart::default(), Some(other)),
-    };
-    (chart, other, problems, lowered.theme, lowered.accessible)
 }
 
 /// Writes `text` to a temporary file beside `path`, then renames it over `path`. A symlink is
@@ -1370,6 +1363,44 @@ mod tests {
             "{}",
             d.status()
         );
+    }
+
+    /// The files a PlantUML document includes are read from its directory, again when they change,
+    /// also under unsaved edits, and from the new directory after Save As (PPRE-6).
+    #[test]
+    fn included_files_are_polled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.puml");
+        std::fs::write(&path, "@startuml\n!include b.puml\nnode A\n@enduml\n").unwrap();
+        let mut d = Document::open(&path);
+        let nodes = |d: &Document| {
+            d.chart
+                .nodes
+                .iter()
+                .map(|n| n.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(nodes(&d), ["A"]);
+        assert_eq!(d.problems[0].message, "cannot read `b.puml`: no such file");
+        assert_eq!(d.poll(), Disk::Unchanged);
+
+        std::fs::write(tmp.path().join("b.puml"), "node B\n").unwrap();
+        assert_eq!(d.poll(), Disk::Included);
+        assert_eq!(nodes(&d), ["B", "A"]);
+        assert!(d.problems.is_empty());
+        assert_eq!(d.poll(), Disk::Unchanged);
+
+        let edited = d.source.replace("node A", "node Z");
+        assert!(d.set_source(edited));
+        std::fs::write(tmp.path().join("b.puml"), "node Bee\n").unwrap();
+        assert_eq!(d.poll(), Disk::Included);
+        assert_eq!(nodes(&d), ["Bee", "Z"]);
+        assert!(d.is_edited());
+
+        let other = tmp.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        d.save_as(other.join("a.puml")).unwrap();
+        assert_eq!(nodes(&d), ["Z"]);
     }
 
     #[test]

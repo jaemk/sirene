@@ -12,9 +12,9 @@ Evaluated: `!define NAME value` and `!define NAME(args) body`, `!definelong` ...
 `%strpos`, `%upper`, `%lower`, `%string`, `%intval`, `%boolval`, `%not`, `%true`, `%false`,
 `%chr`, `%ord`, `%mod`, `%dec2hex`, `%hex2dec`, `%newline`, `%n`, `%breakline`,
 `%variable_exists`, `%function_exists`). `%newline()`, `%n()`, and `%breakline()` are a line
-break inside the text around them (a written `\n`), never the end of a statement. Not evaluated, and still an error naming the directive:
-`!include` forms that read a file, the network, or a standard library other than C4 (PPRE-5),
-`!import`, `!exec`, and `%getenv`, `%load_json`, `%date`, `%now`, and the other builtins that
+break inside the text around them (a written `\n`), never the end of a statement. `!include` and its
+kin read files as PPRE-6 says. Not evaluated, and an error naming the directive: an include of a URL
+or of a standard library other than C4 (PPRE-5), `!import`, `!exec`, and `%getenv`, `%load_json`, `%date`, `%now`, and the other builtins that
 read the environment or the clock. Another `%name(...)` is an error in an expression, and in
 text a warning, kept as written. A `%name(...)` call in text is evaluated and reported whether
 or not the document has a directive line. An `!if` with no `!endif` is an error at the `!if`
@@ -44,13 +44,15 @@ at the line or call that crossed it and keeps what it had expanded. The limits a
 - `!while` runs at most 10,000 iterations in total ("`!while` runs more than 10,000
   iterations").
 - Functions and procedures are called at most 100,000 times ("functions are called more than
-  100,000 times"), and defines and `!includedef` blocks are expanded at most 100,000 times
-  ("defines and includes are expanded more than 100,000 times").
+  100,000 times"), and defines, `!includedef` blocks, and files are expanded at most 100,000
+  times ("defines and includes are expanded more than 100,000 times").
+- An included file is at most 16 MiB ("it is over 16 MiB"), and the text of all of them counts
+  against the 256 MiB below.
 - The expanded text is at most 16 MiB ("the expanded text is over 16 MiB"), and so is one text
   value ("the text is over 16 MiB").
 - Variables, call arguments, and partial results hold at most 64 MiB of text at once ("the
   preprocessor holds more than 64 MiB of text").
-- `+` on text, comparisons of text, and builtins copy or read at most 256 MiB of text in total
+- `+` on text, comparisons of text, builtins, and includes copy or read at most 256 MiB of text in total
   ("the preprocessor copies or compares more than 256 MiB of text").
 
 A line of unclosed `name(` calls, and `!if`s nested to any depth, are read in linear time.
@@ -97,6 +99,43 @@ reported at the call (PPRE-2).
 Arguments are given by position or by name (`$tags="v2"`). `$link` is the link of an element,
 boundary, deployment node, or relation (PUML-7). Icons (`$sprite`) and
 shapes (`$shape`) are not drawn, nor are the properties of `AddProperty`, which is a warning. In a
-document that includes the library, an `!include` of another file is a warning: it holds icons.
+document that includes the library, an `!include` of a URL or of another library, or of any file
+when none can be read (PPRE-6), is a warning: it holds icons.
 `C4_Sequence` is not built in, so including it is an error. Tests: `plantuml/c4lib.rs`, and the
 `c4_library` fixture.
+
+## PPRE-6 Included files
+
+`diagram::lower_in(src, lang, dir)` and `plantuml::parse_in(src, dir)` read the files a document
+includes; `lower`, `lower_as`, and `parse` read none, and an include is then an error ("`!include`
+reads a file, and this diagram is in no directory to read it from"). So the wasm module, which has no
+files, and an Untitled document read none. A name is joined to the directory of the file that names
+it: `dir` for the document, and an included file's own for the names in it. It may be in quotes, and
+its variables and defines are expanded.
+
+- `!include FILE` runs the lines between the `@start` and `@end` lines of the file's first diagram, or
+  all of them when it has no `@start` line, as if they were in the document. A file is taken once;
+  a later `!include` of it does nothing.
+- `!include FILE!N` and `!include FILE!ID` take the diagram numbered N from 0, or the one whose
+  `@start` line has `(id=ID)`, or a `@startdef` block of the file.
+- `!include_many` takes a file each time, and `!include_once` is an error on a repeat.
+- `!includesub FILE!NAME` runs the lines between `!startsub NAME` and `!endsub`, every such part.
+- `@startdef` blocks of an included file can be included by name from then on, as the document's own.
+
+Only files with a PlantUML extension (`.puml`, `.plantuml`, `.iuml`, `.pu`) are read, so a diagram
+from elsewhere cannot draw the text of any other file its reader has. A file that is missing, not a
+regular file, not UTF-8, or too large (PPRE-3), or that has no such part, is an error at the include,
+and the rest is drawn. A problem inside a file is reported at the document's include line with "in
+`FILE`: " before its message, since every range is in the document (PPRE-2).
+
+`Lowered::files` lists the files read and those that could not be, each with the modification time and
+length it had just before (`plantuml::Included::changed`). The command line reads the files beside
+the input, or for stdin those of the current directory; a Markdown file's blocks, those beside it;
+and `--watch` draws again when one changes (CLI-10). A directory run passes over `.iuml` files with
+no `@start` line (CLI-9). The editor polls them with the document and
+draws again, keeping unsaved edits. `sirene lsp` reads the files beside a `file:` document, as they
+are on disk, on each change of the document.
+
+Tests: `crates/sirene-core/tests/includes.rs`, `plantuml/include.rs`, `includes` and
+`watch_an_included_file` in `crates/sirene/tests/cli.rs`, `included_files` in
+`crates/sirene/tests/lsp.rs`, and `included_files_are_polled` in `crates/sirene-gui/src/document.rs`.
