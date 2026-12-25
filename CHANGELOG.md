@@ -30,6 +30,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A new document opened with secondary-n is placed below and right of the window it was opened from; it could be over another window, or centered.
 - Several running sirenes keep each other's recent files; the last one to save replaced the others'.
+- Undo and Redo step through typed changes and changes made on the drawing in the order they were made, from either pane. On the drawing, Undo did nothing after typing in the source, and in the source it brought back a change undone on the drawing.
 - Rename, Delete, Deselect, Pan, and Select Next and Previous Node in the menus act on the drawing while the source pane has the keyboard; they did nothing.
 - The last items of the Edit menu, Select All to Deselect, were below its edge with nothing to show it.
 - The Edit menu shows the usual keys for Copy and Paste, not ctrl-insert and shift-insert, and those of Undo, Redo, and Select All from the source pane too.

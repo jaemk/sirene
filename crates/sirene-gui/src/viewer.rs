@@ -13,8 +13,9 @@ use gpui::component::menu::{AppMenuBar, ContextMenuExt};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui::component::{ActiveTheme, Theme as KitTheme, ThemeMode};
 use gpui::{
-    App, Bounds, Context, Entity, ExternalPaths, FocusHandle, MouseButton, Pixels, Point,
-    PromptLevel, Render, Subscription, Task, Window, WindowAppearance, canvas, div, prelude::*, px,
+    Action, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, MouseButton,
+    Pixels, Point, PromptLevel, Render, Subscription, Task, Window, WindowAppearance, canvas, div,
+    prelude::*, px,
 };
 use sirene_core::Severity;
 use sirene_core::scene::{Scene, Theme};
@@ -65,9 +66,6 @@ pub struct Viewer {
     pub show_styles: bool,
     /// The settings, as last applied to the window.
     config: Config,
-    /// Drawing changes as (before, after) texts, for Undo and Redo (WYSIWY-13).
-    pub(crate) history: Vec<(String, String)>,
-    pub(crate) future: Vec<(String, String)>,
     /// Fit the drawing once the drawing area is known (GUISHE-8).
     pub(crate) fit_pending: bool,
     /// The outcome of the last export or copy, shown in the status bar until the document
@@ -212,6 +210,13 @@ impl Viewer {
                 .unwrap_or(true)
         });
         source.update(cx, |s, cx| s.focus(window, cx));
+        // The keyboard does not go to a hidden source pane.
+        let handle = source.read(cx).focus_handle(cx);
+        let hidden = cx.on_focus(&handle, window, |v, window, cx| {
+            if !v.show_source {
+                window.focus(&v.drawing_focus, cx);
+            }
+        });
         let dark = effective_dark(window, cx);
         KitTheme::change(theme_mode(dark), Some(window), cx);
         let remembered = settings::state(cx);
@@ -240,8 +245,6 @@ impl Viewer {
             styles,
             show_styles: false,
             config: settings::config(cx).clone(),
-            history: Vec::new(),
-            future: Vec::new(),
             fit_pending: true,
             notice: None,
             menu_bar: None,
@@ -252,7 +255,9 @@ impl Viewer {
             focus: cx.focus_handle(),
             drawing_focus: cx.focus_handle(),
             _watch: watch,
-            _subscriptions: vec![edits, appearance, chosen, resized, changed, activated],
+            _subscriptions: vec![
+                edits, hidden, appearance, chosen, resized, changed, activated,
+            ],
         };
         viewer.refresh(window, cx);
         // A new window is the one in front. Its bar is built with the menus set for it.
@@ -374,14 +379,12 @@ impl Viewer {
         self.show_fresh(window, cx);
     }
 
-    /// Starts over on the diagram the document shows: no selection or drawing history, fitted.
+    /// Starts over on the diagram the document shows: no selection, fitted.
     fn show_fresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.zoom = 1.0;
         self.pan = Point::default();
         self.selection.clear();
         self.label = None;
-        self.history.clear();
-        self.future.clear();
         self.fit_pending = true;
         self.load_source(window, cx);
     }
@@ -1038,17 +1041,29 @@ impl Viewer {
         self.drawing_focus.is_focused(window)
     }
 
-    // Edit > Undo, Redo, and Select All reach here when the drawing did not take them: the
-    // source pane or the label field has the keyboard, so they act on its text (GUISHE-12).
-
-    fn text_undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(Box::new(text::Undo), cx);
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        self.replay(text::Undo, window, cx);
     }
 
-    fn text_redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(Box::new(text::Redo), cx);
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.replay(text::Redo, window, cx);
     }
 
+    /// Undoes or redoes in the text field with the keyboard, such as a label's, else in the source
+    /// pane, whose history has the changes made on the drawing too (WYSIWY-13).
+    fn replay(&mut self, action: impl Action, window: &mut Window, cx: &mut Context<Self>) {
+        if window.context_stack().iter().any(|c| c.contains("Input")) {
+            window.dispatch_action(Box::new(action), cx);
+            return;
+        }
+        let source = self.source.read(cx).focus_handle(cx);
+        window.defer(cx, move |window, cx| {
+            source.dispatch_action(&action, window, cx);
+        });
+    }
+
+    /// Edit > Select All reaches here when the drawing did not take it: the source pane or the
+    /// label field has the keyboard, so it acts on that text (GUISHE-12).
     fn text_select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         window.dispatch_action(Box::new(text::SelectAll), cx);
     }
@@ -1126,8 +1141,6 @@ impl Render for Viewer {
             .id("drawing")
             .track_focus(&self.drawing_focus)
             .key_context("Drawing")
-            .on_action(cx.listener(Self::undo))
-            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::select_all))
             .relative()
             .flex_1()
@@ -1189,6 +1202,27 @@ impl Render for Viewer {
             .context_menu(move |menu, window, cx| {
                 crate::menu::build(&menu_viewer, menu, window, cx)
             });
+        let editor = Editor::new(&self.source)
+            .bordered(false)
+            // A Visio drawing has no text to edit (VISIO-12).
+            .readonly(self.doc.is_package())
+            .size_full()
+            .when_some(editor_font.family, |e, family| e.font_family(family))
+            .when_some(editor_font.size, |e, size| e.text_size(px(size)));
+        // A hidden source pane is still in the window, one pixel high above its top: its editor
+        // holds the undo history, and only an editor in the window takes actions (WYSIWY-13).
+        let (editor, hidden) = if self.show_source {
+            (Some(editor), None)
+        } else {
+            let away = div()
+                .absolute()
+                .top(px(-10.0))
+                .h(px(1.0))
+                .w(px(self.source_width))
+                .overflow_hidden()
+                .child(editor);
+            (None, Some(away))
+        };
         // The source pane is as wide as last dragged, in any window (GUISHE-11).
         let panes = h_resizable("panes")
             .with_state(&self.panes)
@@ -1212,17 +1246,7 @@ impl Render for Viewer {
                             .size_full()
                             .border_r_1()
                             .border_color(rule)
-                            .child(
-                                Editor::new(&self.source)
-                                    .bordered(false)
-                                    // A Visio drawing has no text to edit (VISIO-12).
-                                    .readonly(self.doc.is_package())
-                                    .size_full()
-                                    .when_some(editor_font.family, |e, family| {
-                                        e.font_family(family)
-                                    })
-                                    .when_some(editor_font.size, |e, size| e.text_size(px(size))),
-                            ),
+                            .children(editor),
                     ),
             )
             .child(
@@ -1300,8 +1324,8 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::pan_action))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::text_undo))
-            .on_action(cx.listener(Self::text_redo))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::text_select_all))
             .on_drop(cx.listener(Self::drop_files))
             .relative()
@@ -1320,6 +1344,7 @@ impl Render for Viewer {
                     .border_color(rule)
                     .child(bar)
             }))
+            .children(hidden)
             .child(body.child(panes))
             .child(
                 div()

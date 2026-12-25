@@ -143,9 +143,10 @@ Delete (backspace or delete, with the drawing focused) removes the selected node
 ## WYSIWY-13 Drawing edits and undo
 
 Changes made on the drawing are applied to the source pane's text as one edit each, so they mark
-the document edited and the pane's own undo reverts them. Undo (secondary-z) and Redo
-(secondary-shift-z) with the drawing focused step through the drawing's changes while the text
-still matches; typing in the pane clears that history.
+the document edited and the pane's own undo reverts them. The document has one history, the pane's:
+Undo (secondary-z) and Redo (secondary-shift-z) step through what was typed and what was changed on
+the drawing in the order it was done, from the drawing and from the pane, shown or hidden. Showing
+another document or Markdown block starts a new history.
 
 ## WYSIWY-14 Right-click menu
 

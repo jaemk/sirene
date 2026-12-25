@@ -7,7 +7,7 @@ use crate::drawing::Item;
 use crate::viewer::Viewer;
 use crate::{
     AddMember, AddNode, Delete, Deselect, MoveEarlier, MoveLater, RemoveMember, SetCardinality,
-    SetIdentifying, SetMessageArrow, SetRelationshipType,
+    SetIdentifying, SetMessageArrow, SetRelationshipType, ToggleSource,
 };
 use common::{SECONDARY, open, source};
 use gpui::{
@@ -224,7 +224,7 @@ fn unchanged_labels_make_no_edit(cx: &mut TestAppContext) {
         assert_eq!(field(&viewer, cx), None);
         assert_eq!(source(&viewer, cx), src);
         viewer.read_with(cx, |v, _| {
-            assert!(v.history.is_empty() && !v.doc.is_edited());
+            assert!(!v.doc.is_edited());
         });
     }
 }
@@ -346,22 +346,73 @@ fn deleting_and_undo(cx: &mut TestAppContext) {
         source(&viewer, cx),
         "flowchart TD\n    A[Alpha]\n    B[Beta]\n"
     );
+}
 
-    // Typing in the pane ends the drawing's history.
+/// WYSIWY-13: typed and drawn changes are undone in order, from the drawing and from the source
+/// pane, and with the pane hidden.
+#[gpui::test]
+fn one_history_for_the_drawing_and_the_source(cx: &mut TestAppContext) {
+    let (undo, redo) = (format!("{SECONDARY}-z"), format!("{SECONDARY}-shift-z"));
+    let (viewer, cx) = open_src(cx, SRC);
+    let deleted = "flowchart TD\n    A[Alpha]\n";
+    let typed = "flowchart TD\n    A[Alpha]\nQ";
+    let b = center(&viewer, cx, &node("B"));
+    click(cx, b, Modifiers::none());
+    keys(cx, "backspace");
     cx.update(|window, cx| {
         let editor = viewer.read(cx).source.clone();
         editor.update(cx, |s, cx| {
-            s.replace_all("flowchart TD\n    Q\n", window, cx)
+            s.set_selected_range(deleted.len()..deleted.len(), cx);
+            s.focus(window, cx);
         });
     });
+    cx.simulate_input("Q");
     cx.run_until_parked();
-    let q = center(&viewer, cx, &node("Q"));
-    click(cx, q, Modifiers::none());
-    keys(cx, &format!("{SECONDARY}-z"));
-    assert_eq!(source(&viewer, cx), "flowchart TD\n    Q\n");
-    keys(cx, &format!("{SECONDARY}-z"));
-    keys(cx, &format!("{SECONDARY}-shift-z"));
-    assert_eq!(source(&viewer, cx), "flowchart TD\n    Q\n");
+    assert_eq!(source(&viewer, cx), typed);
+
+    for hidden in [false, true] {
+        if hidden {
+            cx.dispatch_action(ToggleSource);
+            assert!(viewer.read_with(cx, |v, _| !v.show_source));
+        }
+        let a = center(&viewer, cx, &node("A"));
+        click(cx, a, Modifiers::none());
+        assert!(cx.update(|window, cx| viewer.read(cx).drawing_focused(window)));
+        for (key, after) in [
+            (&undo, deleted),
+            (&undo, SRC),
+            (&undo, SRC),
+            (&redo, deleted),
+            (&redo, typed),
+            (&redo, typed),
+        ] {
+            keys(cx, key);
+            assert_eq!(source(&viewer, cx), after, "{key}, hidden: {hidden}");
+        }
+        assert!(cx.update(|window, cx| viewer.read(cx).drawing_focused(window)));
+    }
+
+    // From the pane a drawn change is undone too.
+    cx.dispatch_action(ToggleSource);
+    keys(cx, &undo);
+    keys(cx, &undo);
+    assert_eq!(source(&viewer, cx), SRC);
+    assert!(!cx.update(|window, cx| viewer.read(cx).drawing_focused(window)));
+}
+
+/// The keyboard does not go to the editor of a hidden source pane.
+#[gpui::test]
+fn a_hidden_source_pane_has_no_focus(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_src(cx, SRC);
+    cx.dispatch_action(ToggleSource);
+    cx.update(|window, cx| {
+        let source = viewer.read(cx).source.clone();
+        source.update(cx, |s, cx| s.focus(window, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| viewer.read(cx).drawing_focused(window)));
+    cx.simulate_input("typed");
+    assert_eq!(source(&viewer, cx), SRC);
 }
 
 #[gpui::test]

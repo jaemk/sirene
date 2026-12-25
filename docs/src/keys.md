@@ -1,8 +1,8 @@
 # Keys
 
 Secondary is Cmd on macOS and Ctrl elsewhere. Keys marked "drawing" act only while the drawing
-has the keyboard (click it first); while the source pane or a label field has it, Undo, Redo, and
-Select All act on that text instead.
+has the keyboard (click it first). While the source pane or a label field has it, Select All acts
+on that text, and in a label field Undo and Redo do too.
 
 ## Files and windows
 
@@ -33,7 +33,7 @@ Select All act on that text instead.
 | enter (drawing) | Edit the selected item's label |
 | backspace, delete (drawing) | Delete the selection |
 | escape (drawing) | Clear the selection |
-| secondary-z | Undo |
+| secondary-z | Undo the last change, typed or made on the drawing |
 | secondary-shift-z | Redo; also ctrl-y except on macOS |
 | secondary-a | Select every node and edge (drawing), or all text |
 | tab, shift-tab (drawing) | Select the next or previous node |

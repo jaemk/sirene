@@ -35,7 +35,8 @@ Right-click the drawing for [more](#the-right-click-menu), such as shapes and li
 ## Editing on the drawing
 
 Each change on the drawing is written to the source as one ordinary text edit: comments,
-spacing, and statement order are kept, and secondary-z undoes it.
+spacing, and statement order are kept. Secondary-z undoes the last change, typed or made on the
+drawing, wherever the keyboard is.
 
 - Select: click a node or edge; shift-click adds or removes. Escape or a click on empty space
   clears the selection. Selecting one item highlights its source.

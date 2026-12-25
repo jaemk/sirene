@@ -17,8 +17,8 @@ use crate::refusal;
 use crate::viewer::{Viewer, place};
 use crate::{
     AddNode, AddNodeBefore, AddShape, ConnectFrom, ConnectTo, Delete, Deselect, Group,
-    KeepTogether, LongerEdge, MoveEarlier, MoveLater, MoveTo, Redo, Rename, ReverseEdge, SetArrows,
-    SetDirection, SetShape, SetStroke, ShorterEdge, Undo, Ungroup,
+    KeepTogether, LongerEdge, MoveEarlier, MoveLater, MoveTo, Rename, ReverseEdge, SetArrows,
+    SetDirection, SetShape, SetStroke, ShorterEdge, Ungroup,
 };
 
 /// A selectable diagram item: a node by id, or an edge by index.
@@ -223,61 +223,14 @@ impl Viewer {
         self.record(edit, window, cx);
     }
 
-    /// Applies `edit` as one undoable drawing change, whatever the diagram's type.
+    /// Applies `edit` as one undoable drawing change, whatever the diagram's type: replaces text
+    /// in the editor, and takes the result at once.
     pub(crate) fn record(&mut self, edit: TextEdit, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.doc.source.clone();
-        let after = edit.apply(&before);
-        self.history.push((before, after));
-        self.future.clear();
-        self.write(edit, window, cx);
-    }
-
-    /// Replaces text in the editor as one undoable edit, and takes the result at once.
-    fn write(&mut self, edit: TextEdit, window: &mut Window, cx: &mut Context<Self>) {
         self.source.update(cx, |s, cx| {
             s.set_selected_range(edit.range, cx);
             s.replace(edit.text, window, cx);
         });
         self.edited(window, cx);
-    }
-
-    pub(crate) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
-        // The label field's own text comes first (GUISHE-12).
-        if self.label.is_some() {
-            cx.propagate();
-            return;
-        }
-        let Some((before, after)) = self.history.pop() else {
-            return;
-        };
-        if self.doc.source != after {
-            self.history.clear();
-            self.future.clear();
-            return;
-        }
-        if let Some(e) = TextEdit::between(&after, &before) {
-            self.write(e, window, cx);
-        }
-        self.future.push((before, after));
-    }
-
-    pub(crate) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
-        if self.label.is_some() {
-            cx.propagate();
-            return;
-        }
-        let Some((before, after)) = self.future.pop() else {
-            return;
-        };
-        if self.doc.source != before {
-            self.history.clear();
-            self.future.clear();
-            return;
-        }
-        if let Some(e) = TextEdit::between(&before, &after) {
-            self.write(e, window, cx);
-        }
-        self.history.push((before, after));
     }
 
     pub(crate) fn mouse_down(

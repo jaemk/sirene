@@ -72,8 +72,8 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | Delete | backspace or delete on the drawing | delete the selection (WYSIWY-12) |
 | Deselect | escape on the drawing | clear the selection (WYSIWY-9) |
 | ToggleFullScreen | f11, ctrl-cmd-f on macOS | fill the screen with the window, or stop |
-| Undo | secondary-z | undo a drawing change (WYSIWY-13), or text (GUISHE-12) |
-| Redo | secondary-shift-z, and ctrl-y except on macOS | redo a drawing change (WYSIWY-13), or text (GUISHE-12) |
+| Undo | secondary-z | undo the last change, typed or drawn (WYSIWY-13) |
+| Redo | secondary-shift-z, and ctrl-y except on macOS | redo what was undone (WYSIWY-13) |
 | Cut, Copy, Paste | the text field's own keys | edit the focused text (GUISHE-12) |
 | Find | secondary-f | find text in the source (GUISHE-12) |
 | Replace | ctrl-h, cmd-shift-f on macOS | find and replace text in the source (GUISHE-12) |
@@ -244,9 +244,10 @@ keys do so only from the drawing.
 Find and Replace open the search bar of the source pane, from the drawing too, showing the pane when
 it is hidden.
 
-Edit > Undo, Redo, and Select All act on the drawing while it has the keyboard (WYSIWY-13,
-GUISHE-8). While the source pane or a label field has it, they act on that text, as the field's
-own keys do, and leave the drawing's selection alone. Edit > Cut, Copy, and Paste act on the
+Edit > Undo and Redo step through the document's changes (WYSIWY-13), or through what was typed in a
+label or other field while it has the keyboard. Select All selects the drawing's nodes and edges
+while the drawing has the keyboard (GUISHE-8), and else the focused text, leaving the drawing's
+selection alone. The keyboard never goes to a hidden source pane. Edit > Cut, Copy, and Paste act on the
 focused text and do nothing elsewhere.
 
 While the drawing has the keyboard (after clicking it, or hiding the source pane), a 2px frame
