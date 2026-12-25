@@ -1,8 +1,8 @@
 # Keys
 
 Secondary is Cmd on macOS and Ctrl elsewhere. Keys marked "drawing" act only while the drawing
-has the keyboard (click it first); while the source pane or a label field has it, Undo, Redo, and
-Select All act on that text instead.
+has the keyboard (click it first). While the source pane or a label field has it, Select All acts
+on that text, and in a label field Undo and Redo do too.
 
 ## Files and windows
 
@@ -18,9 +18,10 @@ Select All act on that text instead.
 | secondary-w | Close the window |
 | secondary-q | Quit |
 | secondary-, | Settings |
-| cmd-h, cmd-alt-h | Hide sirene, hide the other apps (macOS) |
+| cmd-h, cmd-alt-h, cmd-m | Hide sirene, hide the other apps, minimize the window (macOS) |
 | secondary-e | Show or hide the source pane |
 | secondary-i | Show or hide the styles panel |
+| f11 (ctrl-cmd-f on macOS) | Full screen |
 | secondary-shift-] | Next diagram block of a Markdown file |
 | secondary-shift-[ | Previous diagram block of a Markdown file |
 
@@ -32,12 +33,14 @@ Select All act on that text instead.
 | enter (drawing) | Edit the selected item's label |
 | backspace, delete (drawing) | Delete the selection |
 | escape (drawing) | Clear the selection |
-| secondary-z | Undo |
-| secondary-shift-z | Redo |
+| secondary-z | Undo the last change, typed or made on the drawing |
+| secondary-shift-z | Redo; also ctrl-y except on macOS |
 | secondary-a | Select every node and edge (drawing), or all text |
 | tab, shift-tab (drawing) | Select the next or previous node |
 | secondary-g (drawing) | Group the selected nodes in a subgraph |
 | alt-up, alt-down (drawing) | Move the selected statement earlier or later |
+| secondary-f | Find in the source |
+| ctrl-h (cmd-shift-f on macOS) | Find and replace in the source |
 | ctrl-space (source pane) | Show completions; they also show as you type |
 | secondary-click (source pane) | Go to the first mention of the name clicked |
 
@@ -65,3 +68,6 @@ Select All act on that text instead.
 | drag from a node to empty space | Add a node linked from it |
 | drag a node onto a subgraph | Move it into the subgraph |
 | drag empty space, or scroll | Pan |
+| drag with the middle button | Pan, from anywhere |
+| secondary-scroll, or pinch | Zoom at the pointer |
+| drop files on the window | Open them |

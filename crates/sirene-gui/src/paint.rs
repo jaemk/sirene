@@ -75,6 +75,14 @@ impl Placement {
             self.origin.y + px(p.y * self.zoom),
         )
     }
+
+    /// The scene point drawn at `p`.
+    pub fn unmap(&self, p: Point<Pixels>) -> Pt {
+        Pt::new(
+            f32::from(p.x - self.origin.x) / self.zoom,
+            f32::from(p.y - self.origin.y) / self.zoom,
+        )
+    }
 }
 
 fn build(mut b: PathBuilder, segments: &[Segment], at: &Placement) -> PathBuilder {

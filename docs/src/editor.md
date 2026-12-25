@@ -1,10 +1,20 @@
 # The editor
 
 `sirene FILE` opens a window with the source on the left and a live drawing on the right.
-Secondary below is Cmd on macOS and Ctrl elsewhere. Every action is also in the menus: the menu
-bar on macOS, a bar at the top of each window elsewhere. [Keys](keys.md) lists them all, and
-sirene > Settings... (secondary-,) changes the [settings](settings.md). Help opens these docs or the
-issue tracker, and sirene > About sirene shows the version.
+Secondary below is Cmd on macOS and Ctrl elsewhere. [Keys](keys.md) lists all keys.
+
+The menus are the menu bar on macOS and a bar at the top of each window elsewhere:
+
+| Menu | Items |
+|---|---|
+| sirene | About, [Settings](settings.md) (secondary-,), Quit |
+| File | New, Open, Open Recent, Save, Reload, export |
+| Edit | undo and redo, the clipboard, find and replace, selection |
+| View | which panes are shown, zoom, light or dark, full screen |
+| Diagram | what changes the drawing: add, rename, delete, edges, direction and layout; and the file's other diagrams |
+| Help | these docs, the list of keys, the issue tracker |
+
+Right-click the drawing for [more](#the-right-click-menu), such as shapes and line styles.
 
 ## Source and drawing
 
@@ -18,13 +28,15 @@ issue tracker, and sirene > About sirene shows the version.
   and secondary-click on a name (or Go to Definition in the right-click menu) jumps to its first
   mention. Other editors get the same through [`sirene lsp`](language-server.md).
 - Secondary-e shows or hides the source pane; the divider between the panes drags.
+- Secondary-f finds text in the source, and ctrl-h (cmd-shift-f on macOS) replaces it.
 - Click the drawing to give it the keyboard. It shows a frame in the accent color while it has
   it; keys such as enter, backspace, the arrows, and tab go to the drawing only then.
 
 ## Editing on the drawing
 
 Each change on the drawing is written to the source as one ordinary text edit: comments,
-spacing, and statement order are kept, and secondary-z undoes it.
+spacing, and statement order are kept. Secondary-z undoes the last change, typed or made on the
+drawing, wherever the keyboard is.
 
 - Select: click a node or edge; shift-click adds or removes. Escape or a click on empty space
   clears the selection. Selecting one item highlights its source.
@@ -85,7 +97,8 @@ from a key, the status bar says `Can't move earlier: ...` instead.
 
 Mermaid has no positions, so sirene changes the layout through the source:
 
-- Direction sets `flowchart TD`, `LR`, and so on, or a subgraph's `direction` line.
+- Direction (Diagram > Direction, or a right click) sets `flowchart TD`, `LR`, and so on, or a
+  subgraph's `direction` line.
 - Group (secondary-g) puts the selected nodes in a new subgraph; Ungroup removes one and keeps
   its contents. An edge to the subgraph then goes to each of its members (`A & B --> C`).
 - Move To moves a node into another subgraph, or out to the top level. Dragging a node onto a
@@ -98,7 +111,7 @@ Mermaid has no positions, so sirene changes the layout through the source:
 
 ## Styles
 
-View > Show or Hide Styles (secondary-i) opens a panel listing the document's classes:
+View > Styles Panel (secondary-i) opens a panel listing the document's classes:
 
 - Check a class to give it to the selected nodes, uncheck to take it away.
 - New Class defines a class with a light fill and a blue stroke, gives it to the selected nodes,
@@ -115,9 +128,12 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 
 ## Moving around
 
-- Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further.
-- Secondary-scroll zooms ([Settings](settings.md) can swap the two). Secondary-= and secondary-- zoom in and out, secondary-0 is 100%,
-  secondary-9 fits the window, secondary-8 fits the selection.
+- Scroll or drag empty space to pan; the arrow keys pan by a step, shift for further. The middle
+  button pans from anywhere, over a node too.
+- Secondary-scroll zooms at the pointer ([Settings](settings.md) can swap the two), and so does a
+  pinch on a trackpad.
+- Secondary-= and secondary-- zoom in and out of the middle, secondary-0 is 100%, secondary-9 fits
+  the window, secondary-8 fits the selection.
 - Tab and shift-tab step through the nodes in source order: participants, mindmap nodes,
   timeline periods, and chart items too.
 - A drawing larger than the window is zoomed to fit when it is first shown.
@@ -133,6 +149,7 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
   discarding the edits, and Save asks before overwriting the newer file. Untitled documents
   have nothing to reload.
 - File > Open Recent lists the last 10 files.
+- Files dropped on a window open as with Open.
 
 ## Markdown files
 

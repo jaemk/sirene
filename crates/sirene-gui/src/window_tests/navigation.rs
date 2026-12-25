@@ -8,7 +8,10 @@ use crate::navigation::{PAN_FAR, PAN_STEP, SELECTION_ZOOM};
 use crate::viewer::Viewer;
 use crate::{ActualSize, Pan, ZoomToSelection};
 use common::{SECONDARY, open};
-use gpui::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Entity, Modifiers, MouseButton, PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px,
+};
 
 fn node(id: &str) -> Item {
     Item::Node(id.to_owned())
@@ -119,6 +122,92 @@ fn zoom_to_selection(cx: &mut TestAppContext) {
     for item in [&ten[0], &ten[9]] {
         assert!(in_view(&viewer, cx, item), "{item:?}");
     }
+}
+
+/// Zooming keeps what is under the pointer in place, and a key what is in the middle.
+#[gpui::test]
+fn zooming_keeps_its_place(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_src(cx, "flowchart TD\nA --> B --> C\n");
+    let center = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|window, cx| viewer.update(cx, |v, _| v.item_center(&node(id), window)))
+            .unwrap()
+    };
+    let near = |a: Point<Pixels>, b: Point<Pixels>| {
+        assert!(
+            (a.x - b.x).abs() < px(0.1) && (a.y - b.y).abs() < px(0.1),
+            "{a:?} {b:?}"
+        );
+    };
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let at = center(cx, "C");
+    let start = center(cx, "A");
+    // In until the drawing is larger than the window, and out until it is smaller again.
+    for lines in [-5.0, -5.0, -5.0, 5.0, 5.0, 5.0] {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Lines(point(0.0, lines)),
+            modifiers: secondary,
+            ..Default::default()
+        });
+        near(center(cx, "C"), at);
+    }
+    near(center(cx, "A"), start);
+    let zoom = zoom_pan(&viewer, cx).0;
+    assert!((zoom - 1.0).abs() < 1e-3, "{zoom}");
+
+    let at = center(cx, "A");
+    cx.simulate_event(PinchEvent {
+        position: at,
+        delta: 0.5,
+        ..Default::default()
+    });
+    let zoom = zoom_pan(&viewer, cx).0;
+    assert!((zoom - 1.5).abs() < 1e-3, "{zoom}");
+    near(center(cx, "A"), at);
+    // No further than the smallest zoom, where the drawing stays too.
+    for _ in 0..2 {
+        cx.simulate_event(PinchEvent {
+            position: at,
+            delta: -2.0,
+            ..Default::default()
+        });
+        assert_eq!(zoom_pan(&viewer, cx).0, crate::viewer::MIN_ZOOM);
+        near(center(cx, "A"), at);
+    }
+
+    // The keys zoom at the middle, here of a selected node.
+    viewer.update(cx, |v, cx| v.select(vec![node("B")], cx));
+    cx.dispatch_action(ZoomToSelection);
+    let middle = viewer.read_with(cx, |v, _| v.frame()).center();
+    near(center(cx, "B"), middle);
+    keys(cx, &format!("{SECONDARY}-="));
+    near(center(cx, "B"), middle);
+    keys(cx, &format!("{SECONDARY}--"));
+    keys(cx, &format!("{SECONDARY}--"));
+    near(center(cx, "B"), middle);
+}
+
+/// Dragging with the middle button pans from anywhere, and changes neither the selection nor the
+/// diagram.
+#[gpui::test]
+fn the_middle_button_pans(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_src(cx, "flowchart TD\nA --> B\n");
+    let from = cx
+        .update(|window, cx| viewer.update(cx, |v, _| v.item_center(&node("A"), window)))
+        .unwrap();
+    let source = common::source(&viewer, cx);
+    let (button, none) = (MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_down(from, button, none);
+    cx.simulate_mouse_move(from + point(px(30.0), px(20.0)), button, none);
+    cx.simulate_mouse_move(from + point(px(50.0), px(-10.0)), button, none);
+    cx.simulate_mouse_up(from + point(px(50.0), px(-10.0)), button, none);
+    let moved = point(px(50.0), px(-10.0));
+    assert_eq!(zoom_pan(&viewer, cx).1, moved);
+    assert!(selection(&viewer, cx).is_empty());
+    assert_eq!(common::source(&viewer, cx), source);
+    // Until it is let go.
+    cx.simulate_mouse_move(from, None, none);
+    assert_eq!(zoom_pan(&viewer, cx).1, moved);
 }
 
 #[gpui::test]

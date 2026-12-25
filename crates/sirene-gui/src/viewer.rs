@@ -13,20 +13,22 @@ use gpui::component::menu::{AppMenuBar, ContextMenuExt};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui::component::{ActiveTheme, Theme as KitTheme, ThemeMode};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, MouseButton, Pixels, Point, PromptLevel, Render,
-    ScrollEvent, Subscription, Task, Window, WindowAppearance, canvas, div, prelude::*, px,
+    Action, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, MouseButton,
+    Pixels, Point, PromptLevel, Render, Subscription, Task, Window, WindowAppearance, canvas, div,
+    prelude::*, px,
 };
 use sirene_core::Severity;
 use sirene_core::scene::{Scene, Theme};
 
 use crate::document::{Disk, Document};
 use crate::drawing::{Drag, Item, LabelEdit};
+use crate::menu_bar::{self, MenuState};
 use crate::paint::{self, Metrics, Placement};
-use crate::settings::{self, Config, FontChoice, Scroll, Settings};
+use crate::settings::{self, Config, FontChoice, Settings};
 use crate::styles::StylePanel;
 use crate::{
-    About, ActualSize, CloseWindow, FitWindow, NextDiagram, Open, PreviousDiagram, Redo, Reload,
-    Save, SaveAs, SelectAll, ToggleSource, ToggleStyles, Undo, ZoomIn, ZoomOut,
+    About, ActualSize, CloseWindow, Find, FitWindow, NextDiagram, Open, PreviousDiagram, Redo,
+    Reload, Replace, Save, SaveAs, SelectAll, ToggleFullScreen, ToggleSource, ToggleStyles, Undo,
 };
 use gpui::base::Disableable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -35,7 +37,6 @@ use gpui::component::button::{Button, ButtonVariants};
 pub const POLL: Duration = Duration::from_millis(500);
 pub const MIN_ZOOM: f32 = 0.1;
 pub const MAX_ZOOM: f32 = 8.0;
-const ZOOM_STEP: f32 = 1.25;
 /// The width of the styles panel (WYSIWY-17).
 const STYLES_WIDTH: f32 = 240.0;
 /// The status bar's height, the same with or without the diagram switcher (GUISHE-7).
@@ -65,9 +66,6 @@ pub struct Viewer {
     pub show_styles: bool,
     /// The settings, as last applied to the window.
     config: Config,
-    /// Drawing changes as (before, after) texts, for Undo and Redo (WYSIWY-13).
-    pub(crate) history: Vec<(String, String)>,
-    pub(crate) future: Vec<(String, String)>,
     /// Fit the drawing once the drawing area is known (GUISHE-8).
     pub(crate) fit_pending: bool,
     /// The outcome of the last export or copy, shown in the status bar until the document
@@ -75,8 +73,8 @@ pub struct Viewer {
     pub notice: Option<String>,
     /// The menus drawn in the window, where the platform has no menu bar (GUISHE-12).
     pub menu_bar: Option<Entity<AppMenuBar>>,
-    /// The recent files the menu bar was last built with.
-    menu_recent: Vec<PathBuf>,
+    /// What the menus last showed of this window.
+    pub(crate) menu_state: MenuState,
     scene: Option<Rc<Scene>>,
     /// The shape bar's icons, in the current theme (WYSIWY-15).
     icons: Option<Rc<Vec<Scene>>>,
@@ -178,19 +176,25 @@ impl Viewer {
             if v.config != *settings::config(cx) {
                 v.set_config(settings::config(cx).clone(), window, cx);
             }
-            // Open Recent changed: rebuild the window's menus.
-            let recent = &settings::state(cx).recent;
-            if let Some(bar) = &v.menu_bar
-                && v.menu_recent != *recent
-            {
-                v.menu_recent = recent.clone();
-                bar.update(cx, |bar, cx| bar.reload(cx));
-            }
+            v.sync_menus(window, cx);
         });
-        let resized = cx.observe_window_bounds(window, |_, window, cx| {
+        let resized = cx.observe_window_bounds(window, |v, window, cx| {
             let size = window.window_bounds().get_bounds().size;
             let size = (f32::from(size.width), f32::from(size.height));
             settings::remember(cx, |s| s.window = Some(size));
+            v.sync_menus(window, cx);
+        });
+        // The menus follow the window, and the platform's the last window used (GUISHE-12).
+        let me = cx.entity();
+        let changed = cx.observe_in(&me, window, |v, _, window, cx| v.sync_menus(window, cx));
+        let activated = cx.observe_window_activation(window, |v, window, cx| {
+            if window.is_window_active() {
+                menu_bar::set_front(cx.entity_id(), cx);
+                // A window's own bar shows its state already, and may have a menu open.
+                if v.menu_bar.is_none() {
+                    v.set_menus(cx);
+                }
+            }
         });
         let watch = cx.spawn_in(window, async move |this, cx| {
             while this
@@ -206,6 +210,13 @@ impl Viewer {
                 .unwrap_or(true)
         });
         source.update(cx, |s, cx| s.focus(window, cx));
+        // The keyboard does not go to a hidden source pane.
+        let handle = source.read(cx).focus_handle(cx);
+        let hidden = cx.on_focus(&handle, window, |v, window, cx| {
+            if !v.show_source {
+                window.focus(&v.drawing_focus, cx);
+            }
+        });
         let dark = effective_dark(window, cx);
         KitTheme::change(theme_mode(dark), Some(window), cx);
         let remembered = settings::state(cx);
@@ -216,8 +227,6 @@ impl Viewer {
             f32::from(window.viewport_size().width),
         );
         let panes = cx.new(|_| ResizableState::default());
-        let menu_bar = crate::IN_WINDOW_MENUS.then(|| AppMenuBar::new(cx));
-        let menu_recent = settings::state(cx).recent.clone();
         let me = cx.entity().downgrade();
         let styles = cx.new(|cx| StylePanel::new(me, window, cx));
         let mut viewer = Self {
@@ -236,22 +245,60 @@ impl Viewer {
             styles,
             show_styles: false,
             config: settings::config(cx).clone(),
-            history: Vec::new(),
-            future: Vec::new(),
             fit_pending: true,
             notice: None,
-            menu_bar,
-            menu_recent,
+            menu_bar: None,
+            menu_state: MenuState::default(),
             scene: None,
             icons: None,
             viewport: Rc::default(),
             focus: cx.focus_handle(),
             drawing_focus: cx.focus_handle(),
             _watch: watch,
-            _subscriptions: vec![edits, appearance, chosen, resized],
+            _subscriptions: vec![
+                edits, hidden, appearance, chosen, resized, changed, activated,
+            ],
         };
         viewer.refresh(window, cx);
+        // A new window is the one in front. Its bar is built with the menus set for it.
+        menu_bar::set_front(cx.entity_id(), cx);
+        viewer.menu_state = viewer.menus_now(window, cx);
+        viewer.set_menus(cx);
+        viewer.menu_bar = menu_bar::IN_WINDOW_MENUS.then(|| AppMenuBar::new(cx));
         viewer
+    }
+
+    /// What the menus are to show of this window (GUISHE-12).
+    fn menus_now(&self, window: &Window, cx: &App) -> MenuState {
+        // Asked at every change of the view, so nothing here may parse the document.
+        let flowchart = self.doc.takes_shapes();
+        MenuState {
+            source: self.show_source,
+            styles: self.show_styles,
+            full_screen: window.is_fullscreen(),
+            more_diagrams: self.doc.block_info().is_some_and(|(_, count, _)| count > 1),
+            direction: flowchart.then_some(self.doc.chart.direction),
+            ..MenuState::of_settings(cx)
+        }
+    }
+
+    /// Updates the menus when what they show of this window has changed.
+    fn sync_menus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = self.menus_now(window, cx);
+        if self.menu_state != now {
+            self.menu_state = now;
+            self.set_menus(cx);
+        }
+    }
+
+    /// Sets this window's menu bar, or the platform's when it follows this window.
+    fn set_menus(&self, cx: &mut Context<Self>) {
+        if menu_bar::IN_WINDOW_MENUS || menu_bar::is_front(cx.entity_id(), cx) {
+            menu_bar::set(&self.menu_state, cx);
+        }
+        if let Some(bar) = &self.menu_bar {
+            bar.update(cx, |bar, cx| bar.reload(cx));
+        }
     }
 
     /// Takes the editor's text after an edit (WYSIWY-2).
@@ -332,14 +379,12 @@ impl Viewer {
         self.show_fresh(window, cx);
     }
 
-    /// Starts over on the diagram the document shows: no selection or drawing history, fitted.
+    /// Starts over on the diagram the document shows: no selection, fitted.
     fn show_fresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.zoom = 1.0;
         self.pan = Point::default();
         self.selection.clear();
         self.label = None;
-        self.history.clear();
-        self.future.clear();
         self.fit_pending = true;
         self.load_source(window, cx);
     }
@@ -511,14 +556,6 @@ impl Viewer {
         cx.notify();
     }
 
-    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_zoom(self.zoom * ZOOM_STEP, cx);
-    }
-
-    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_zoom(self.zoom / ZOOM_STEP, cx);
-    }
-
     fn actual_size(&mut self, _: &ActualSize, _: &mut Window, cx: &mut Context<Self>) {
         self.pan = Point::default();
         self.set_zoom(1.0, cx);
@@ -611,6 +648,34 @@ impl Viewer {
             }
         }
         cx.notify();
+    }
+
+    fn toggle_full_screen(
+        &mut self,
+        _: &ToggleFullScreen,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        window.toggle_fullscreen();
+    }
+
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.search(false, window, cx);
+    }
+
+    fn replace(&mut self, _: &Replace, window: &mut Window, cx: &mut Context<Self>) {
+        self.search(true, window, cx);
+    }
+
+    /// Opens the source pane's search, showing the pane first when it is hidden (GUISHE-12).
+    fn search(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_source {
+            self.toggle_source(&ToggleSource, window, cx);
+        }
+        self.source.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.open_search(replace, cx);
+        });
     }
 
     /// Shows the version, license, and home page in a dialog (GUISHE-15).
@@ -765,7 +830,7 @@ impl Viewer {
                     .save_as_confirmed(path.clone(), conflict.as_ref())
                     .is_ok();
                 if saved {
-                    crate::note_recent(&path, cx);
+                    settings::add_recent(&path, cx);
                 }
                 v.refresh(window, cx);
                 saved
@@ -880,7 +945,7 @@ impl Viewer {
     pub fn show_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let rest = match paths.split_first() {
             Some((first, rest)) if self.is_blank() && !crate::focus_existing(first, cx) => {
-                crate::note_recent(first, cx);
+                settings::add_recent(first, cx);
                 self.set_document(Document::open(first), window, cx);
                 rest
             }
@@ -889,14 +954,15 @@ impl Viewer {
         crate::open_paths(rest, cx).detach();
     }
 
-    fn scroll(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let delta = e.delta.pixel_delta(px(20.0));
-        let zooms = settings::config(cx).scroll == Scroll::Zoom;
-        if e.modifiers.secondary(cx) != zooms {
-            let factor = (-f32::from(delta.y) / 200.0).exp();
-            self.set_zoom(self.zoom * factor, cx);
-        } else {
-            self.pan += delta;
+    /// Opens the files dropped on the window, and says that directories are not (GUISHE-1).
+    fn drop_files(&mut self, dropped: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let (dirs, files): (Vec<_>, Vec<_>) =
+            (dropped.paths().iter().cloned()).partition(|path| path.is_dir());
+        if !files.is_empty() {
+            self.show_paths(&files, window, cx);
+        }
+        if let Some(dir) = dirs.first() {
+            self.notice = Some(format!("cannot open {}: it is a directory", dir.display()));
             cx.notify();
         }
     }
@@ -975,17 +1041,29 @@ impl Viewer {
         self.drawing_focus.is_focused(window)
     }
 
-    // Edit > Undo, Redo, and Select All reach here when the drawing did not take them: the
-    // source pane or the label field has the keyboard, so they act on its text (GUISHE-12).
-
-    fn text_undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(Box::new(text::Undo), cx);
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        self.replay(text::Undo, window, cx);
     }
 
-    fn text_redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(Box::new(text::Redo), cx);
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.replay(text::Redo, window, cx);
     }
 
+    /// Undoes or redoes in the text field with the keyboard, such as a label's, else in the source
+    /// pane, whose history has the changes made on the drawing too (WYSIWY-13).
+    fn replay(&mut self, action: impl Action, window: &mut Window, cx: &mut Context<Self>) {
+        if window.context_stack().iter().any(|c| c.contains("Input")) {
+            window.dispatch_action(Box::new(action), cx);
+            return;
+        }
+        let source = self.source.read(cx).focus_handle(cx);
+        window.defer(cx, move |window, cx| {
+            source.dispatch_action(&action, window, cx);
+        });
+    }
+
+    /// Edit > Select All reaches here when the drawing did not take it: the source pane or the
+    /// label field has the keyboard, so it acts on that text (GUISHE-12).
     fn text_select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         window.dispatch_action(Box::new(text::SelectAll), cx);
     }
@@ -1063,25 +1141,24 @@ impl Render for Viewer {
             .id("drawing")
             .track_focus(&self.drawing_focus)
             .key_context("Drawing")
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::rename))
-            .on_action(cx.listener(Self::deselect))
-            .on_action(cx.listener(Self::undo))
-            .on_action(cx.listener(Self::redo))
-            .on_action(cx.listener(Self::pan_action))
             .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_previous))
             .relative()
             .flex_1()
             .h_full()
             .overflow_hidden()
+            .when(matches!(self.drag, Some(Drag::Pan { .. })), |d| {
+                d.cursor_grabbing()
+            })
             .on_scroll(cx.listener(Self::scroll))
+            .on_pinch(cx.listener(Self::pinch))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::middle_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .child(
                 canvas(
                     {
@@ -1125,6 +1202,27 @@ impl Render for Viewer {
             .context_menu(move |menu, window, cx| {
                 crate::menu::build(&menu_viewer, menu, window, cx)
             });
+        let editor = Editor::new(&self.source)
+            .bordered(false)
+            // A Visio drawing has no text to edit (VISIO-12).
+            .readonly(self.doc.is_package())
+            .size_full()
+            .when_some(editor_font.family, |e, family| e.font_family(family))
+            .when_some(editor_font.size, |e, size| e.text_size(px(size)));
+        // A hidden source pane is still in the window, one pixel high above its top: its editor
+        // holds the undo history, and only an editor in the window takes actions (WYSIWY-13).
+        let (editor, hidden) = if self.show_source {
+            (Some(editor), None)
+        } else {
+            let away = div()
+                .absolute()
+                .top(px(-10.0))
+                .h(px(1.0))
+                .w(px(self.source_width))
+                .overflow_hidden()
+                .child(editor);
+            (None, Some(away))
+        };
         // The source pane is as wide as last dragged, in any window (GUISHE-11).
         let panes = h_resizable("panes")
             .with_state(&self.panes)
@@ -1148,17 +1246,7 @@ impl Render for Viewer {
                             .size_full()
                             .border_r_1()
                             .border_color(rule)
-                            .child(
-                                Editor::new(&self.source)
-                                    .bordered(false)
-                                    // A Visio drawing has no text to edit (VISIO-12).
-                                    .readonly(self.doc.is_package())
-                                    .size_full()
-                                    .when_some(editor_font.family, |e, family| {
-                                        e.font_family(family)
-                                    })
-                                    .when_some(editor_font.size, |e, size| e.text_size(px(size))),
-                            ),
+                            .children(editor),
                     ),
             )
             .child(
@@ -1193,6 +1281,9 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reload))
             .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_styles))
+            .on_action(cx.listener(Self::toggle_full_screen))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(Self::replace))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(Self::next_diagram))
             .on_action(cx.listener(Self::previous_diagram))
@@ -1225,9 +1316,19 @@ impl Render for Viewer {
             .on_action(cx.listener(Self::reverse_edge))
             .on_action(cx.listener(Self::connect_to))
             .on_action(cx.listener(Self::connect_from))
-            .on_action(cx.listener(Self::text_undo))
-            .on_action(cx.listener(Self::text_redo))
+            // From the menus these act on the drawing whatever has the keyboard. Their keys are
+            // the drawing's (GUISHE-12).
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::rename))
+            .on_action(cx.listener(Self::deselect))
+            .on_action(cx.listener(Self::pan_action))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::text_select_all))
+            .on_drop(cx.listener(Self::drop_files))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1243,6 +1344,7 @@ impl Render for Viewer {
                     .border_color(rule)
                     .child(bar)
             }))
+            .children(hidden)
             .child(body.child(panes))
             .child(
                 div()
@@ -1267,6 +1369,16 @@ impl Render for Viewer {
                             .children(self.block_switcher(cx))
                             .child(format!("{:.0}%", self.zoom * 100.0)),
                     ),
+            )
+            // A border around the window while files are dragged over it.
+            .child(
+                div()
+                    .id("drop-files")
+                    .absolute()
+                    .inset_0()
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                        style.border_2().border_color(accent)
+                    }),
             )
     }
 }

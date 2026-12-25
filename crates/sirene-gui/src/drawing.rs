@@ -3,13 +3,13 @@
 
 use gpui::component::input::{InputEvent, InputState};
 use gpui::{
-    AppContext, Context, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Subscription, Window, point, px,
+    AppContext, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Subscription, Window, point, px,
 };
 use sirene_core::diagram::Lang;
 use sirene_core::flowchart::edit::{self, Line, TextEdit};
 use sirene_core::flowchart::{self, Flowchart, Shape};
-use sirene_core::scene::{Owner, Pt};
+use sirene_core::scene::Owner;
 
 use crate::document::Graph;
 use crate::paint::Placement;
@@ -17,8 +17,8 @@ use crate::refusal;
 use crate::viewer::{Viewer, place};
 use crate::{
     AddNode, AddNodeBefore, AddShape, ConnectFrom, ConnectTo, Delete, Deselect, Group,
-    KeepTogether, LongerEdge, MoveEarlier, MoveLater, MoveTo, Redo, Rename, ReverseEdge, SetArrows,
-    SetDirection, SetShape, SetStroke, ShorterEdge, Undo, Ungroup,
+    KeepTogether, LongerEdge, MoveEarlier, MoveLater, MoveTo, Rename, ReverseEdge, SetArrows,
+    SetDirection, SetShape, SetStroke, ShorterEdge, Ungroup,
 };
 
 /// A selectable diagram item: a node by id, or an edge by index.
@@ -89,10 +89,7 @@ impl Viewer {
             return None;
         }
         let at = self.placement(window);
-        let q = Pt::new(
-            f32::from(p.x - at.origin.x) / at.zoom,
-            f32::from(p.y - at.origin.y) / at.zoom,
-        );
+        let q = at.unmap(p);
         let owner = self.scene(window).hit(q, SLOP / at.zoom)?;
         if sequence {
             return self.sequence_item(owner);
@@ -226,61 +223,14 @@ impl Viewer {
         self.record(edit, window, cx);
     }
 
-    /// Applies `edit` as one undoable drawing change, whatever the diagram's type.
+    /// Applies `edit` as one undoable drawing change, whatever the diagram's type: replaces text
+    /// in the editor, and takes the result at once.
     pub(crate) fn record(&mut self, edit: TextEdit, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.doc.source.clone();
-        let after = edit.apply(&before);
-        self.history.push((before, after));
-        self.future.clear();
-        self.write(edit, window, cx);
-    }
-
-    /// Replaces text in the editor as one undoable edit, and takes the result at once.
-    fn write(&mut self, edit: TextEdit, window: &mut Window, cx: &mut Context<Self>) {
         self.source.update(cx, |s, cx| {
             s.set_selected_range(edit.range, cx);
             s.replace(edit.text, window, cx);
         });
         self.edited(window, cx);
-    }
-
-    pub(crate) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
-        // The label field's own text comes first (GUISHE-12).
-        if self.label.is_some() {
-            cx.propagate();
-            return;
-        }
-        let Some((before, after)) = self.history.pop() else {
-            return;
-        };
-        if self.doc.source != after {
-            self.history.clear();
-            self.future.clear();
-            return;
-        }
-        if let Some(e) = TextEdit::between(&after, &before) {
-            self.write(e, window, cx);
-        }
-        self.future.push((before, after));
-    }
-
-    pub(crate) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
-        if self.label.is_some() {
-            cx.propagate();
-            return;
-        }
-        let Some((before, after)) = self.future.pop() else {
-            return;
-        };
-        if self.doc.source != before {
-            self.history.clear();
-            self.future.clear();
-            return;
-        }
-        if let Some(e) = TextEdit::between(&before, &after) {
-            self.write(e, window, cx);
-        }
-        self.history.push((before, after));
     }
 
     pub(crate) fn mouse_down(
@@ -343,8 +293,20 @@ impl Viewer {
                     self.select(Vec::new(), cx);
                 }
                 self.drag = Some(Drag::Pan { last: e.position });
+                cx.notify();
             }
         }
+    }
+
+    /// Dragging with the middle button pans, whatever is under it (GUISHE-2).
+    pub(crate) fn middle_down(
+        &mut self,
+        e: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drag = Some(Drag::Pan { last: e.position });
+        cx.notify();
     }
 
     pub(crate) fn mouse_move(
@@ -353,8 +315,14 @@ impl Viewer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !e.dragging() {
-            self.drag = None;
+        if !matches!(
+            e.pressed_button,
+            Some(MouseButton::Left | MouseButton::Middle)
+        ) {
+            // The button was let go where the window did not see it.
+            if self.drag.take().is_some() {
+                cx.notify();
+            }
             return;
         }
         match &mut self.drag {
@@ -592,10 +560,7 @@ impl Viewer {
     /// The subgraph drawn at window position `p`, when no node or edge is.
     pub fn subgraph_at(&mut self, p: Point<Pixels>, window: &Window) -> Option<String> {
         let at = self.placement(window);
-        let q = Pt::new(
-            f32::from(p.x - at.origin.x) / at.zoom,
-            f32::from(p.y - at.origin.y) / at.zoom,
-        );
+        let q = at.unmap(p);
         match self.scene(window).hit(q, SLOP / at.zoom)? {
             Owner::Cluster(i) => self.doc.chart.subgraphs.get(i).map(|s| s.id.clone()),
             _ => None,

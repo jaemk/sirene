@@ -143,9 +143,10 @@ Delete (backspace or delete, with the drawing focused) removes the selected node
 ## WYSIWY-13 Drawing edits and undo
 
 Changes made on the drawing are applied to the source pane's text as one edit each, so they mark
-the document edited and the pane's own undo reverts them. Undo (secondary-z) and Redo
-(secondary-shift-z) with the drawing focused step through the drawing's changes while the text
-still matches; typing in the pane clears that history.
+the document edited and the pane's own undo reverts them. The document has one history, the pane's:
+Undo (secondary-z) and Redo (secondary-shift-z) step through what was typed and what was changed on
+the drawing in the order it was done, from the drawing and from the pane, shown or hidden. Showing
+another document or Markdown block starts a new history.
 
 ## WYSIWY-14 Right-click menu
 
@@ -237,7 +238,7 @@ Styling from the drawing writes classes, not one-off `style` statements:
   left empty, and removes their `:::NAME` shorthands.
 - `fresh_class_name`: the first `styleN` not used.
 
-ToggleStyles (View > Show or Hide Styles, secondary-i) shows a 240px panel right of the drawing.
+ToggleStyles (View > Styles Panel, secondary-i) shows a 240px panel right of the drawing.
 It lists the document's classes, each with a checkbox (checked when every selected node has the
 class; checking applies it to the selected nodes, unchecking removes it), a swatch of its fill
 and stroke, and Edit. New Class defines `styleN` with `fill:#e8f1fb,stroke:#3b6ea5`, applies it
@@ -291,7 +292,7 @@ document is edited while the whole file differs from the text last read or saved
 the whole file, and disk changes and Reload work on the whole file, keeping the block shown.
 
 - The status bar has previous and next buttons around `Diagram N of M (line L)`, L being the
-  block's first code line. View > Next Diagram (secondary-shift-]) and Previous Diagram
+  block's first code line. Diagram > Next Diagram (secondary-shift-]) and Previous Diagram
   (secondary-shift-[) do the same, wrapping around. Showing another block clears the selection
   and the drawing's undo history, and fits the drawing.
 - A file with no diagram blocks shows an empty source and says so in the status bar; the first
