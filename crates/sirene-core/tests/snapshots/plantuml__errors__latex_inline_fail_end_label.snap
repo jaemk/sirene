@@ -8,7 +8,7 @@ expression: "@startuml\nclass Order\nclass Item\nOrder \"<latex>\\alpha</latex>\
 │ Order │
 └───┬───┘
     │α
-    ▼<lat
+    ▼<latex>\bar{</latex>
 ┌──────┐
 │ Item │
 └──────┘

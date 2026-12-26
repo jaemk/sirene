@@ -168,6 +168,7 @@ impl Lowerer {
             styles: Vec::new(),
             click: None,
             tooltip: None,
+            peripheries: 1,
             metadata: Vec::new(),
             mentions: Vec::new(),
         });
@@ -468,6 +469,7 @@ impl Lowerer {
                 styles: Vec::new(),
                 click: None,
                 tooltip: None,
+                peripheries: 1,
                 metadata: Vec::new(),
                 mentions: vec![stmt.text_range()],
             });
@@ -476,6 +478,7 @@ impl Lowerer {
         };
         self.class(&target);
         self.chart.notes.push(Note {
+            bare: false,
             target,
             side: NoteSide::After,
             label: text::label(&body, false),

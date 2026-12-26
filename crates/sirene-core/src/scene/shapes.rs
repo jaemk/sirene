@@ -405,6 +405,27 @@ pub(super) fn rounded(b: BoxF, r: f32) -> Vec<Segment> {
     ]
 }
 
+/// The box `d` inside `b` on every side.
+pub(super) fn inset(b: BoxF, d: f32) -> BoxF {
+    BoxF {
+        x: b.x + d,
+        y: b.y + d,
+        w: b.w - 2.0 * d,
+        h: b.h - 2.0 * d,
+    }
+}
+
+/// The outer edge of `shape` filling `b`, as a path.
+pub(super) fn ring(shape: Shape, b: BoxF) -> Vec<Segment> {
+    let o = outline(shape, b);
+    if o.body.is_empty() || !o.parts.is_empty() || o.bare || o.ghost {
+        let points: Vec<(f32, f32)> = o.boundary.iter().map(|p| (p.x, p.y)).collect();
+        polygon(&points)
+    } else {
+        o.body
+    }
+}
+
 /// The drawing of a node of `shape` filling `b`.
 pub(super) fn outline(shape: Shape, b: BoxF) -> Outline {
     let (x, y, r, bottom) = (b.x, b.y, b.right(), b.bottom());

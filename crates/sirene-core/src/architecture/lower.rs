@@ -206,6 +206,7 @@ impl Lowerer {
                 styles: Vec::new(),
                 click: None,
                 tooltip: None,
+                peripheries: 1,
                 metadata: Vec::new(),
                 mentions: vec![id.text_range()],
             });

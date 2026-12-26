@@ -319,6 +319,7 @@ impl Lowerer {
                     styles: Vec::new(),
                     click: None,
                     tooltip: None,
+                    peripheries: 1,
                     metadata: Vec::new(),
                     mentions: Vec::new(),
                 });
@@ -615,6 +616,7 @@ impl Lowerer {
             return;
         };
         self.notes.push(Note {
+            bare: false,
             target: target.text().to_owned(),
             side: NoteSide::After,
             label: label_of(&label),

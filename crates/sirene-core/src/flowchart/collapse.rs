@@ -107,6 +107,7 @@ impl Flowchart {
                 styles: s.styles.clone(),
                 click: s.click.clone(),
                 tooltip: s.tooltip.clone(),
+                peripheries: 1,
                 metadata: s.metadata.clone(),
                 mentions: Vec::new(),
             }

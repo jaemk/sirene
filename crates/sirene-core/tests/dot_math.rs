@@ -82,16 +82,13 @@ fn the_fixtures_hold_the_counted_formulas() {
     assert_eq!(count(&errors[0].1), FAILING);
 }
 
-/// A node's `xlabel` is not drawn, so it is one warning, not a position. An edge's is its label.
+/// A node's `xlabel` is beside it. An edge's is its label.
 #[test]
 fn xlabels() {
-    let l = lower("digraph { a [xlabel=\"$$x$$\"] }");
-    let [d] = l.diagnostics.as_slice() else {
-        panic!("{:?}", l.diagnostics)
-    };
-    assert_eq!(d.severity, Severity::Warning);
-    assert!(d.message.contains("`xlabel`"), "{}", d.message);
-    assert!(d.message.contains("not supported"), "{}", d.message);
+    let src = "digraph { a [xlabel=\"$$y^2$$ here\"] }";
+    let text = ascii(src);
+    assert!(text.contains("here"), "{text}");
+    assert_eq!(text.contains("$$"), cfg!(not(feature = "math")), "{text}");
     let edge = |key: &str| ascii(&format!("digraph {{ a -> b [{key}=\"$$y^2$$\"] }}"));
     assert_eq!(edge("xlabel"), edge("label"));
 }

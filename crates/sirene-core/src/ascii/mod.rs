@@ -217,7 +217,35 @@ fn guillemets_to_ascii(chart: &Flowchart) -> Option<Flowchart> {
 
 /// Draws `chart` placed by `layout`, in cells, with the formulas already set in `rows`.
 fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: &Rows) -> String {
-    let mut canvas = Canvas::new(layout.size.w, layout.size.h);
+    // An endpoint's rect, and whether it is one character that edges stop short of.
+    // Nodes first, so a subgraph wins when both have the id.
+    let mut ends: std::collections::HashMap<&str, (Rect, bool)> = chart
+        .nodes
+        .iter()
+        .zip(&layout.nodes)
+        .map(|(n, &r)| (n.id.as_str(), (r, matches!(frame_of(n), Frame::Glyph(_)))))
+        .collect();
+    for (s, &r) in chart.subgraphs.iter().zip(&layout.clusters) {
+        ends.insert(s.id.as_str(), (r, false));
+    }
+    let rect_of = |id: &str| -> (Rect, bool) { ends[id] };
+    // The layout has no room for the labels of an edge's ends, which may be right of all else.
+    let mut w = layout.size.w;
+    for (e, route) in chart.edges.iter().zip(&layout.edges) {
+        if let Some(route) = route
+            && e.stroke != Stroke::Invisible
+            && (e.start_label.is_some() || e.end_label.is_some())
+            && let Some(path) = Path::new(&route.points)
+            && let Some(drawn) = path.outside(rect_of(&e.from).0, rect_of(&e.to).0)
+        {
+            for (at, text) in end_labels(e, &path, drawn, rows) {
+                w = w.max(at.x.saturating_add(width(&text)));
+            }
+        }
+    }
+    // Never so wide that rows are cut off for it.
+    let most = canvas::MAX_CELLS as i32 / layout.size.h.max(1);
+    let mut canvas = Canvas::new(w.min(most.max(layout.size.w)), layout.size.h);
 
     for (s, r) in chart.subgraphs.iter().zip(&layout.clusters) {
         let line = if s.region { Line::Dotted } else { Line::Light };
@@ -229,6 +257,10 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
     let mut starts: std::collections::HashMap<(layout::Item, u8), i32> =
         std::collections::HashMap::new();
     for ((target, note), &r) in chart.placed_notes().zip(&layout.notes) {
+        if note.bare {
+            draw_lines(&mut canvas, &lines_in(rows, &note.label), r.x, r.w, r.y);
+            continue;
+        }
         let n = match target {
             layout::Item::Node(i) => layout.nodes[i],
             layout::Item::Cluster(c) => layout.clusters[c],
@@ -269,18 +301,6 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
     for (n, r) in chart.nodes.iter().zip(&layout.nodes) {
         draw_node_frame(&mut canvas, n, *r, rows);
     }
-    // An endpoint's rect, and whether it is one character that edges stop short of.
-    // Nodes first, so a subgraph wins when both have the id.
-    let mut ends: std::collections::HashMap<&str, (Rect, bool)> = chart
-        .nodes
-        .iter()
-        .zip(&layout.nodes)
-        .map(|(n, &r)| (n.id.as_str(), (r, matches!(frame_of(n), Frame::Glyph(_)))))
-        .collect();
-    for (s, &r) in chart.subgraphs.iter().zip(&layout.clusters) {
-        ends.insert(s.id.as_str(), (r, false));
-    }
-    let rect_of = |id: &str| -> (Rect, bool) { ends[id] };
     let mut pen = Pen::default();
     for (e, route) in chart.edges.iter().zip(&layout.edges) {
         if let Some(route) = route
@@ -789,7 +809,7 @@ fn draw_node_frame(canvas: &mut Canvas, node: &Node, r: Rect, rows: &Rows) {
     draw_box(
         canvas,
         r,
-        if f == Frame::Double {
+        if f == Frame::Double || node.peripheries > 1 {
             Line::Double
         } else {
             Line::Light
@@ -1127,6 +1147,13 @@ impl Path {
         })
     }
 
+    /// The first and last positions of an edge between `from` and `to`, if any is outside them.
+    fn outside(&self, from: Rect, to: Rect) -> Option<(Pos, Pos)> {
+        let first = self.first_outside(from)?;
+        let last = self.last_outside(to)?;
+        (first <= last).then_some((first, last))
+    }
+
     /// The cell after `pos`, if any.
     fn after(&self, (r, k): Pos) -> Option<Point> {
         let run = self.runs.get(r)?;
@@ -1305,15 +1332,9 @@ fn draw_edge_in(
     let Some(path) = Path::new(points) else {
         return;
     };
-    let Some(first) = path.first_outside(from) else {
+    let Some((first, last)) = path.outside(from, to) else {
         return;
     };
-    let Some(last) = path.last_outside(to) else {
-        return;
-    };
-    if first > last {
-        return;
-    }
     // The steps after `first` up to `last`, each joining a cell to the one before it.
     for (r, run) in path.runs.iter().enumerate().take(last.0 + 1).skip(first.0) {
         let lo = if r == first.0 { first.1 + 1 } else { 1 };
@@ -1339,8 +1360,20 @@ fn draw_edge_in(
             Some(a) => canvas.arrow(o.x, o.y, arrow_glyph(a, bits(o, i).0)),
         }
     }
-    // End labels beside the line's outermost cells: right of a vertical run, above a
-    // horizontal one (LANGS-3).
+    for (at, text) in end_labels(edge, &path, (first, last), rows) {
+        canvas.text(at.x, at.y, &text);
+    }
+}
+
+/// The rows of text of an edge's end labels, and where each starts: beside the line's outermost
+/// cells, right of a vertical run and above a horizontal one (LANGS-3).
+fn end_labels(
+    edge: &Edge,
+    path: &Path,
+    (first, last): (Pos, Pos),
+    rows: &Rows,
+) -> Vec<(Point, String)> {
+    let mut out = Vec::new();
     for (label, p, next) in [
         (&edge.start_label, path.cell(first), path.after(first)),
         (&edge.end_label, path.cell(last), path.before(last)),
@@ -1356,20 +1389,23 @@ fn draw_edge_in(
         };
         let vertical = next.is_none_or(|q| q.x == p.x);
         let rows_above = text.len() as i32;
-        for (i, text) in text.iter().enumerate() {
-            if vertical {
-                canvas.text(p.x + 1, p.y + i as i32, text);
+        for (i, text) in text.into_iter().enumerate() {
+            let i = i as i32;
+            let at = if vertical {
+                Point::new(p.x + 1, p.y + i)
             } else {
                 let x = if next.is_some_and(|q| q.x < p.x) {
-                    p.x - width(text) + 1
+                    p.x - width(&text) + 1
                 } else {
                     p.x
                 };
                 // Above the line, the last row next to it.
-                canvas.text(x, p.y - rows_above + i as i32, text);
-            }
+                Point::new(x, p.y - rows_above + i)
+            };
+            out.push((at, text));
         }
     }
+    out
 }
 
 #[cfg(test)]
@@ -1385,6 +1421,25 @@ mod draw_tests {
             .diagram
             .ascii(&Options::ASCII)
             .unwrap()
+    }
+
+    /// The label of an edge's end is drawn whole where it is the rightmost text.
+    #[test]
+    fn end_labels_have_room() {
+        for src in [
+            "digraph { a -> b [headlabel=\"a long head\", taillabel=\"a long tail\"] }",
+            "classDiagram\n  A \"a long tail\" --> \"a long head\" B\n",
+        ] {
+            let out = ascii(src);
+            assert!(out.contains("a long head"), "{out}");
+            assert!(out.contains("a long tail"), "{out}");
+        }
+        // A label too wide for the canvas is cut, not the rows of the drawing.
+        let long = "x".repeat(canvas::MAX_CELLS / 4);
+        let out = ascii(&format!(
+            "digraph {{ a -> b [headlabel=\"{long}\"]; b -> c }}"
+        ));
+        assert!(out.contains("( c )"));
     }
 
     /// Each note's connector stops at the note before it on that side, so earlier note boxes

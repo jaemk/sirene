@@ -1415,6 +1415,7 @@ impl Lower {
             );
         };
         self.chart.notes.push(Note {
+            bare: false,
             target,
             side,
             label: Label::plain(text),

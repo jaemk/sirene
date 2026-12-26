@@ -13,9 +13,10 @@ use crate::flowchart::formula;
 use crate::flowchart::text::decode_html_entities;
 use crate::flowchart::{
     Align, Arrow, Click, Compass, Delim, Direction, Edge, EdgeOrder, Field as RecordField,
-    Flowchart, Label, Node, RankEnd, Record, Row, Shape, Stroke, Style, Subgraph,
+    Flowchart, Label, Node, Note, NoteSide, RankEnd, Record, Row, Shape, Span, Stroke, Style,
+    Subgraph,
 };
-use crate::scene::{Color, parse_color};
+use crate::scene::{Color, Theme, parse_color};
 use crate::syntax::SyntaxKind::*;
 use crate::syntax::{SyntaxNode, SyntaxToken};
 
@@ -257,6 +258,7 @@ pub(crate) const GRAPH_ATTRS: &[&str] = &[
 ];
 pub(crate) const NODE_ATTRS: &[&str] = &[
     "label",
+    "xlabel",
     "shape",
     "sides",
     "style",
@@ -417,10 +419,11 @@ impl EdgeLabelExpansion {
             let Some(attr) = get(attrs, key) else {
                 continue;
             };
-            size.base = size.base.saturating_add(attr.value.text.len());
             if attr.value.html {
+                size.base = size.base.saturating_add(html_bound(&attr.value.text));
                 continue;
             }
+            size.base = size.base.saturating_add(attr.value.text.len());
             let mut chars = attr.value.text.chars();
             while let Some(c) = chars.next() {
                 if c != '\\' {
@@ -455,11 +458,11 @@ const MAX_LABEL_BYTES: usize = 64 * 1024 * 1024;
 
 /// An upper bound on a node, cluster, or graph label's size once `\N` is put in as a name of
 /// `node` bytes and `\G` as one of `graph` bytes. Other escapes and entities do not lengthen
-/// it, and an HTML label's text is no longer than its source.
+/// it, and an HTML label is counted as [`html_bound`].
 fn label_bound(v: &Value, graph: usize, node: usize) -> usize {
     let len = v.text.len();
     if v.html {
-        return len;
+        return html_bound(&v.text);
     }
     let (mut n, mut g) = (0usize, 0usize);
     for pair in v.text.as_bytes().windows(2) {
@@ -553,6 +556,8 @@ struct Lowerer {
     checked: HashSet<TextRange>,
     /// Each queued label's lines, with the attribute they are written in.
     formulas: Vec<(Vec<String>, TextRange)>,
+    /// The nodes' `xlabel`s.
+    notes: Vec<Note>,
 }
 
 /// A DOT label: `$$...$$` is a formula, set as written (a sirene extension, LEMB-1).
@@ -563,6 +568,28 @@ fn label_of(text: impl Into<String>) -> Label {
         delim: Delim::DollarRaw,
         ..Label::default()
     }
+}
+
+/// An HTML label: its text, with its runs when some have a style. One with a formula is drawn
+/// without its styles.
+fn html_label(lines: Vec<Vec<Span>>) -> Label {
+    let mut label = label_of(text_of(&lines));
+    if has_style(&lines) && !label.has_formula() {
+        label.rich = lines;
+    }
+    label
+}
+
+/// Whether some run is more than text.
+fn has_style(lines: &[Vec<Span>]) -> bool {
+    (lines.iter().flatten()).any(|s| !s.same_style(&Span::default()))
+}
+
+fn text_of(lines: &[Vec<Span>]) -> String {
+    let lines: Vec<String> = (lines.iter())
+        .map(|l| l.iter().map(|s| s.text.as_str()).collect())
+        .collect();
+    lines.join("\n")
 }
 
 fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
@@ -775,42 +802,162 @@ impl Names<'_> {
     }
 }
 
-/// An HTML label's text: tags dropped, a line per `<br/>` and per table row with a space
-/// between its cells, and the common entities decoded. Line breaks in the source are not text,
-/// as in Graphviz.
+/// An HTML label's text ([`html_runs`]).
 fn html_text(s: &str) -> String {
-    let mut out = String::new();
+    text_of(&html_runs(s))
+}
+
+/// Graphviz's default text size, in points, which a `POINT-SIZE` is relative to.
+const POINTS: f32 = 14.0;
+
+/// The lines of an HTML label as runs of text in the styles of `<B>`, `<I>`, `<U>`, `<S>`, and
+/// `<FONT>` (`COLOR` and `POINT-SIZE`): other tags are dropped, a line per `<br/>` and per table
+/// row with a space between its cells, and the common entities decoded. Line breaks in the source
+/// are not text, as in Graphviz. No lines without text.
+fn html_runs(s: &str) -> Vec<Vec<Span>> {
+    fn push(line: &mut Vec<Span>, text: &str, style: &Span) {
+        match line.last_mut() {
+            Some(s) if s.same_style(style) => s.text.push_str(text),
+            _ => line.push(style.like(text)),
+        }
+    }
+    let mut lines: Vec<Vec<Span>> = Vec::new();
+    let mut line: Vec<Span> = Vec::new();
+    // The style of the text here, and the style outside each style tag still open.
+    let mut style = Span::default();
+    let mut open: Vec<(String, Span)> = Vec::new();
     let mut rest = s;
-    while let Some(i) = rest.find('<') {
-        out.extend(rest[..i].chars().filter(|c| !c.is_control()));
+    loop {
+        let i = rest.find('<').unwrap_or(rest.len());
+        let text: String = rest[..i].chars().filter(|c| !c.is_control()).collect();
+        if !text.is_empty() {
+            push(&mut line, &text, &style);
+        }
+        if i == rest.len() {
+            break;
+        }
         let (tag, after) = match rest[i..].find('>') {
             Some(j) => (&rest[i + 1..i + j], i + j + 1),
             None => (&rest[i + 1..], rest.len()),
         };
-        let tag = tag.trim().to_ascii_lowercase();
-        let name = tag.trim_end_matches('/').split_whitespace().next();
-        match name {
-            Some("br") => out.push('\n'),
-            // Nested tables end several rows at once.
-            Some("/tr") if !out.trim_end_matches(' ').ends_with('\n') => out.push('\n'),
-            Some("/td") => out.push(' '),
-            _ => {}
-        }
         rest = &rest[after..];
+        let tag = tag.trim();
+        let whole = tag.trim_end_matches('/');
+        let name = whole.split_whitespace().next().unwrap_or("");
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "br" => lines.push(std::mem::take(&mut line)),
+            // Nested tables end several rows at once.
+            "/tr" if lines.is_empty() || line.iter().any(|s| s.text.contains(|c| c != ' ')) => {
+                lines.push(std::mem::take(&mut line));
+            }
+            "/td" => push(&mut line, " ", &style),
+            "b" | "i" | "u" | "s" | "font" if whole.len() == tag.len() => {
+                let outer = style.clone();
+                match name.as_str() {
+                    "b" => style.bold = true,
+                    "i" => style.italic = true,
+                    "u" => style.underline = true,
+                    "s" => style.strike = true,
+                    _ => {
+                        let given = tag_attr(tag, "color").and_then(|c| color(&c));
+                        style.color = given.or(style.color);
+                        let points = tag_attr(tag, "point-size").and_then(|p| p.parse().ok());
+                        if let Some(p) = points.filter(|p: &f32| p.is_finite() && *p > 0.0) {
+                            let default = Theme::LIGHT.font_size;
+                            let size = (p * default / POINTS).round().clamp(1.0, 200.0);
+                            style.size = (size != default).then_some(size as u32);
+                        }
+                    }
+                }
+                open.push((name, outer));
+            }
+            // A closing tag that closes nothing is dropped.
+            closing => {
+                if let Some(name) = closing.strip_prefix('/')
+                    && let Some((_, outer)) = open.pop_if(|(n, _)| n == name)
+                {
+                    style = outer;
+                }
+            }
+        }
     }
-    out.extend(rest.chars().filter(|c| !c.is_control()));
+    lines.push(line);
     // Source indentation is not text, but `&nbsp;` padding is.
-    let blank = |c: char| c.is_ascii_whitespace();
-    let out = out
-        .lines()
-        .map(|l| l.trim_matches(blank))
-        .collect::<Vec<_>>()
-        .join("\n");
-    decode_html_entities(out.trim_matches(blank))
+    for line in &mut lines {
+        trim(line);
+    }
+    let first = (lines.iter().position(|l| !l.is_empty())).unwrap_or(lines.len());
+    lines.drain(..first);
+    lines.truncate((lines.iter().rposition(|l| !l.is_empty())).map_or(0, |i| i + 1));
+    // An entity may be a line break.
+    let mut out = Vec::new();
+    for line in lines {
+        let mut decoded = Vec::new();
+        for s in line {
+            for (k, part) in decode_html_entities(&s.text).split('\n').enumerate() {
+                if k > 0 {
+                    out.push(std::mem::take(&mut decoded));
+                }
+                decoded.push(s.like(part));
+            }
+        }
+        decoded.shrink_to_fit();
+        out.push(decoded);
+    }
+    out
 }
 
-/// A cell of an HTML table: its text and its `PORT`.
-type Cell = (String, Option<String>);
+/// About the most memory the text of an HTML label takes, for the label budgets: its source, and
+/// with styles a run for each tag and for each entity that may be a line break.
+fn html_bound(s: &str) -> usize {
+    if !["b", "i", "u", "s", "font"].iter().any(|t| has_tag(s, t)) {
+        return s.len();
+    }
+    let runs = s.matches('<').count() + s.matches("&#").count() + 1;
+    (runs.saturating_mul(std::mem::size_of::<Span>())).saturating_add(s.len())
+}
+
+/// Drops the ASCII white space at the ends of a line.
+fn trim(line: &mut Vec<Span>) {
+    let blank = |c: char| c.is_ascii_whitespace();
+    let first = line.iter().position(|s| s.text.contains(|c| !blank(c)));
+    let last = line.iter().rposition(|s| s.text.contains(|c| !blank(c)));
+    let (Some(first), Some(last)) = (first, last) else {
+        line.clear();
+        return;
+    };
+    line.truncate(last + 1);
+    line.drain(..first);
+    let end = line.len() - 1;
+    line[0].text = line[0].text.trim_start_matches(blank).to_owned();
+    line[end].text = line[end].text.trim_end_matches(blank).to_owned();
+}
+
+/// Lines of runs one after another on one line, a space between two.
+fn one_line(lines: Vec<Vec<Span>>) -> Vec<Span> {
+    let mut out = Vec::new();
+    for (k, line) in lines.into_iter().enumerate() {
+        if k > 0 {
+            out.push(Span::plain(" "));
+        }
+        out.extend(line);
+    }
+    out
+}
+
+/// Whether the HTML label `s` has a `<name>` tag.
+fn has_tag(s: &str, name: &str) -> bool {
+    s.match_indices('<').any(|(i, _)| {
+        let tag = &s[i + 1..];
+        tag.get(..name.len())
+            .is_some_and(|t| t.eq_ignore_ascii_case(name))
+            && !tag[name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+/// A cell of an HTML table: its lines and its `PORT`.
+type Cell = (Vec<Vec<Span>>, Option<String>);
 
 /// The value of attribute `key` in a tag's text (`td port="p"`), in any case.
 fn tag_attr(tag: &str, key: &str) -> Option<String> {
@@ -874,7 +1021,7 @@ fn html_table(s: &str) -> Option<Vec<Vec<Vec<Cell>>>> {
             "td" if depth == 1 => cell = Some((end, tag_attr(tag, "port"))),
             "/td" if depth == 1 => {
                 if let Some((from, port)) = cell.take() {
-                    let text = html_text(&s[from..start]);
+                    let text = html_runs(&s[from..start]);
                     let row = sections.last_mut()?;
                     if row.is_empty() {
                         row.push(Vec::new());
@@ -1155,6 +1302,9 @@ fn polygon(sides: &str) -> Shape {
     }
 }
 
+/// The most outlines drawn around a node.
+const MAX_PERIPHERIES: u32 = 8;
+
 /// How many outlines `peripheries` asks for.
 fn peripheries(attrs: &[Attr]) -> Option<u32> {
     get_text(attrs, "peripheries")?.trim().parse().ok()
@@ -1299,12 +1449,24 @@ impl Lowerer {
             Target::Edge => EDGE_ATTRS,
         };
         if known.contains(&attr.key.as_str()) {
-            // A node's table label is drawn as compartments.
-            let table = target == Target::Node
-                && attr.key == "label"
-                && html_table(&attr.value.text).is_some();
-            if attr.value.html && attr.key.ends_with("label") && !table {
-                self.warn_once("<html>", attr.range, "HTML labels are drawn as their text");
+            if attr.value.html && attr.key.ends_with("label") {
+                let html = &attr.value.text;
+                if has_tag(html, "img") {
+                    self.warn_once(
+                        "<img>",
+                        attr.range,
+                        "the images in HTML labels are not drawn",
+                    );
+                }
+                // A node's table label is drawn as compartments.
+                let node = target == Target::Node && attr.key == "label";
+                if has_tag(html, "table") && !(node && html_table(html).is_some()) {
+                    self.warn_once(
+                        "<table>",
+                        attr.range,
+                        "a table is drawn as its text, unless it is all of a node's `label`",
+                    );
+                }
             }
             return;
         }
@@ -1798,7 +1960,8 @@ impl Lowerer {
         }
         self.horizontal = matches!(chart.direction, Direction::LeftRight | Direction::RightLeft);
         if let Some(a) = get(&root, "label") {
-            let title = self.budgeted_label(&a.value, &graph, "", a.range);
+            // The title has one style.
+            let title = self.budgeted_label(&a.value, &graph, "", a.range).text;
             self.queue_formulas([title.as_str()], a.range);
             chart.title = Some(title).filter(|t| !t.trim().is_empty());
         }
@@ -1833,6 +1996,7 @@ impl Lowerer {
             let node = self.lower_node(i, &graph);
             chart.nodes.push(node);
         }
+        chart.notes = std::mem::take(&mut self.notes);
         let edges = self.merge_edges();
         for e in edges {
             let edge = self.lower_edge(&e, &graph);
@@ -1930,9 +2094,9 @@ impl Lowerer {
         out
     }
 
-    fn label_text(&self, text: &str, html: bool, graph: &str, node: &str) -> String {
+    fn label(&self, text: &str, html: bool, graph: &str, node: &str) -> Label {
         if html {
-            return html_text(text);
+            return html_label(html_runs(text));
         }
         let names = Names {
             graph,
@@ -1941,7 +2105,7 @@ impl Lowerer {
             head: "",
             directed: self.directed,
         };
-        escape(text, &names)
+        label_of(escape(text, &names))
     }
 
     /// Charges a label of at most `bytes` once expanded to the label budget (DOT-6). False when
@@ -1966,12 +2130,12 @@ impl Lowerer {
         }
     }
 
-    /// A cluster or graph label's text, empty when the label budget is spent.
-    fn budgeted_label(&mut self, v: &Value, graph: &str, node: &str, at: TextRange) -> String {
+    /// A label beside a node, or of a cluster or the graph, empty when the label budget is spent.
+    fn budgeted_label(&mut self, v: &Value, graph: &str, node: &str, at: TextRange) -> Label {
         if self.charge_label(label_bound(v, graph.len(), node.len()), at) {
-            self.label_text(&v.text, v.html, graph, node)
+            self.label(&v.text, v.html, graph, node)
         } else {
-            String::new()
+            label_of("")
         }
     }
 
@@ -2093,17 +2257,36 @@ impl Lowerer {
         {
             shape = polygon(sides);
         }
-        if peripheries(&attrs).is_some_and(|n| n > 1) {
-            if matches!(shape, Shape::Circle | Shape::Ellipse) {
-                shape = Shape::DoubleCircle;
-            } else if shape != Shape::DoubleCircle {
-                let range = get(&attrs, "peripheries").map_or_else(TextRange::default, |a| a.range);
-                self.warn_once(
-                    "<peripheries>",
-                    range,
-                    "`peripheries` draws a second outline only around circles and ellipses",
-                );
+        // The outlines given, else those the shape has of its own.
+        let given = peripheries(&attrs);
+        let outlines = given.unwrap_or(match shape_name.as_deref() {
+            Some("doublecircle" | "doubleoctagon") => 2,
+            Some("tripleoctagon") => 3,
+            _ => 1,
+        });
+        let mut rings = outlines.clamp(1, MAX_PERIPHERIES) as u8;
+        match shape {
+            Shape::Circle | Shape::DoubleCircle if rings == 2 => {
+                (shape, rings) = (Shape::DoubleCircle, 1);
             }
+            Shape::DoubleCircle => shape = Shape::Circle,
+            // A point in a circle.
+            Shape::FilledCircle => {
+                if rings > 1 {
+                    shape = Shape::FramedCircle;
+                }
+                rings = 1;
+            }
+            // Text has no outline unless it is given one.
+            Shape::Text => {
+                let boxed = shape_name.as_deref() != Some("underline");
+                if boxed && given.is_some_and(|n| n > 0) {
+                    shape = Shape::Rect;
+                } else {
+                    rings = 1;
+                }
+            }
+            _ => {}
         }
         let record = matches!(shape_name.as_deref(), Some("record" | "mrecord"));
         let raw = get(&attrs, "label")
@@ -2113,7 +2296,7 @@ impl Lowerer {
                 html: false,
             });
         // A record's fields and a table's cells are parts of the label, so the bound covers them.
-        let drawn = shape != Shape::FilledCircle && {
+        let drawn = !matches!(shape, Shape::FilledCircle | Shape::FramedCircle) && {
             let at = get(&attrs, "label")
                 .map(|a| a.range)
                 .or_else(|| self.mentions[i].first().copied())
@@ -2123,7 +2306,7 @@ impl Lowerer {
         let mut sections = Vec::new();
         let mut node_record = None;
         let label = if !drawn {
-            String::new()
+            label_of("")
         } else if record && !raw.html {
             let names = Names {
                 graph,
@@ -2154,7 +2337,7 @@ impl Lowerer {
             } else {
                 self.record_ports[i] = ports.into_keys().map(|p| (p, 0)).collect();
             }
-            title
+            label_of(title)
         } else if raw.html
             && let Some(mut table) = html_table(&raw.text)
         {
@@ -2170,18 +2353,22 @@ impl Lowerer {
                 table[0].remove(0)
             };
             let mut ports = HashMap::new();
-            let title = first
-                .iter()
-                .map(|(t, _)| t.as_str())
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            for (_, port) in first {
+            let mut title: Vec<Vec<Span>> = Vec::new();
+            for (text, port) in first {
                 if let Some(p) = port {
                     ports.entry(p).or_insert(0);
                 }
+                let mut text = text.into_iter();
+                // A cell goes on from the last line of the one before it.
+                if let Some(last) = title.last_mut()
+                    && let Some(next) = text.next()
+                {
+                    last.push(Span::plain(" "));
+                    last.extend(next);
+                }
+                title.extend(text);
             }
-            let mut row = if blank { 0 } else { title.split('\n').count() };
+            let mut row = title.len();
             for rows in table.into_iter().filter(|rows| !rows.is_empty()) {
                 let mut lines = Vec::new();
                 for cells in rows {
@@ -2190,11 +2377,19 @@ impl Lowerer {
                             ports.entry(p.clone()).or_insert(row);
                         }
                     }
+                    let cells: Vec<Label> = (cells.into_iter())
+                        .map(|(t, _)| html_label(vec![one_line(t)]))
+                        .collect();
+                    // The runs of each cell, when some cell has styles.
+                    let styled = cells.iter().any(|c| !c.rich.is_empty());
+                    let rich = |c: &Label| c.rich.first().cloned().unwrap_or_default();
                     lines.push(Row {
-                        cells: cells
-                            .into_iter()
-                            .map(|(t, _)| t.replace('\n', " "))
-                            .collect(),
+                        rich: if styled {
+                            cells.iter().map(rich).collect()
+                        } else {
+                            Vec::new()
+                        },
+                        cells: cells.into_iter().map(|c| c.text).collect(),
                         ..Row::default()
                     });
                     row += 1;
@@ -2203,7 +2398,7 @@ impl Lowerer {
             }
             self.record_ports[i] = ports;
             self.tables.insert(i);
-            title
+            html_label(title)
         } else if !raw.html && matches!(shape, Shape::Rect | Shape::Rounded) {
             // A box whose lines end in `\l` or `\r` is a record of one field, to keep them on
             // that side.
@@ -2224,9 +2419,9 @@ impl Lowerer {
                     across: true,
                 });
             }
-            text
+            label_of(text)
         } else {
-            self.label_text(&raw.text, raw.html, graph, &id)
+            self.label(&raw.text, raw.html, graph, &id)
         };
 
         let words = Self::styles_of(&attrs);
@@ -2248,7 +2443,7 @@ impl Lowerer {
                 .iter()
                 .flat_map(|r| r.texts().into_iter().skip(1));
             self.queue_formulas(
-                std::iter::once(label.as_str())
+                std::iter::once(label.text.as_str())
                     .chain(cells.map(String::as_str))
                     .chain(fields.map(|(l, _)| l.text.as_str())),
                 at,
@@ -2263,10 +2458,25 @@ impl Lowerer {
         };
         let at = self.mentions[i].first().copied().unwrap_or_default();
         let (click, tooltip) = self.link(&attrs, &names, &[LINK], Some(at));
+        if let Some(a) = get(&attrs, "xlabel").filter(|_| !words.iter().any(|w| w == "invis")) {
+            let beside = self.budgeted_label(&a.value, graph, &id, a.range);
+            if !beside.text.trim().is_empty() {
+                self.queue_formulas([beside.text.as_str()], a.range);
+                self.notes.push(Note {
+                    bare: true,
+                    target: id.clone(),
+                    side: NoteSide::After,
+                    label: beside,
+                    styles: (styles.iter().filter(|s| s.property == "color").cloned()).collect(),
+                    range: a.range,
+                });
+            }
+        }
         Node {
             id,
-            label: label_of(label),
+            label,
             shape,
+            peripheries: rings,
             sections,
             record: node_record,
             classes: Vec::new(),
@@ -2472,12 +2682,12 @@ impl Lowerer {
         };
         let label = |key: &str| {
             get(attrs, key).map(|a| {
-                let text = if a.value.html {
-                    html_text(&a.value.text)
+                let label = if a.value.html {
+                    html_label(html_runs(&a.value.text))
                 } else {
-                    escape(&a.value.text, &names)
+                    label_of(escape(&a.value.text, &names))
                 };
-                (label_of(text), a.range)
+                (label, a.range)
             })
         };
         // The label drawn off the line in Graphviz, which its orthogonal edges need.
@@ -2581,10 +2791,10 @@ impl Lowerer {
             .map(|a| (a.value.clone(), a.range))
             .map(|(v, at)| (self.budgeted_label(&v, &name, "", at), at))
             .map(|(t, at)| {
-                self.queue_formulas([t.as_str()], at);
+                self.queue_formulas([t.text.as_str()], at);
                 t
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| label_of(""));
         let words = Self::styles_of(&attrs);
         self.check_styles(
             &attrs,
@@ -2612,7 +2822,7 @@ impl Lowerer {
         let (click, tooltip) = self.link(&attrs, &names, &[LINK], Some(range));
         Subgraph {
             id: self.clusters[c].id.clone(),
-            title: label_of(title),
+            title,
             direction: None,
             members,
             classes: Vec::new(),
@@ -2929,6 +3139,72 @@ mod tests {
     }
 
     #[test]
+    fn html_styles() {
+        let show = |s: &str| -> Vec<Vec<String>> {
+            let run = |s: &Span| {
+                let marks = [
+                    (s.bold, "b"),
+                    (s.italic, "i"),
+                    (s.underline, "u"),
+                    (s.strike, "s"),
+                ];
+                let mut out: String = marks.iter().filter(|(on, _)| *on).map(|m| m.1).collect();
+                out.extend(s.color.map(hex));
+                out.extend(s.size.map(|n| n.to_string()));
+                format!("{out}:{}", s.text)
+            };
+            (html_runs(s).iter())
+                .map(|l| l.iter().map(run).collect())
+                .collect()
+        };
+        assert_eq!(
+            show("<B>a <I>b</I></B> <u>c</u><S>d</S>"),
+            [["b:a ", "bi:b", ": ", "u:c", "s:d"]]
+        );
+        // A style goes on over a line break, and one of its own size at the default is none.
+        assert_eq!(
+            show("<FONT COLOR=\"red\" POINT-SIZE='20'>a<BR/>b</FONT>c<font point-size=14>d</font>"),
+            [vec!["#ff000020:a"], vec!["#ff000020:b", ":cd"]]
+        );
+        // Sizes are bounded, and what is not a color or a size is ignored.
+        assert_eq!(
+            show(
+                "<font point-size=\"1e9\">a</font><font point-size=\"-3\" color=\"nope\" face=\"x\">b</font>"
+            ),
+            [["200:a", ":b"]]
+        );
+        // A closing tag closes the last style tag, and only that; one that is empty has no text.
+        assert_eq!(show("<b>a<i>b</b>c</i>d"), [["b:a", "bi:bc", "b:d"]]);
+        assert_eq!(show("</b>a<b/>b"), [[":ab"]]);
+        // Tags are read whole, so `<br>` is no bold and `<sub>` no strike.
+        assert_eq!(show("a<sub>2</sub><O>x</O>"), [[":a2x"]]);
+        assert_eq!(show("<b> </b>"), Vec::<Vec<String>>::new());
+        // Text is trimmed over runs, and an entity may be a line break.
+        assert_eq!(show(" <b> a </b> "), [["b:a"]]);
+        assert_eq!(show("<b>a&#10;b</b>"), [["b:a"], ["b:b"]]);
+        // Many open tags are read once.
+        let deep = "<b>".repeat(50_000) + "x";
+        assert_eq!(show(&deep), [["b:x"]]);
+    }
+
+    #[test]
+    fn html_bound_covers_the_runs() {
+        assert_eq!(html_bound("a<br/>b"), 7);
+        for s in [
+            "<b>a</b>",
+            "<b>a</b>b<i>c</i>",
+            "<u>a<br>b&#10;c</u>",
+            "<s><s><s>x",
+        ] {
+            let runs = html_runs(s);
+            let size: usize = (runs.iter().flatten())
+                .map(|r| r.text.len() + std::mem::size_of::<Span>())
+                .sum();
+            assert!(size <= html_bound(s), "{s}");
+        }
+    }
+
+    #[test]
     fn html_tables() {
         assert_eq!(tag_attr("TD PORT=\"a b\"", "port").as_deref(), Some("a b"));
         assert_eq!(
@@ -2938,7 +3214,7 @@ mod tests {
         assert_eq!(tag_attr("td port=x/", "port").as_deref(), Some("x"));
         assert_eq!(tag_attr("td import=x", "port"), None);
         assert_eq!(tag_attr("td port", "port"), None);
-        let cell = |t: &str| (t.to_owned(), None);
+        let cell = |t: &str| (vec![vec![Span::plain(t)]], None);
         assert_eq!(
             html_table("<table><tr><td>a</td><td>b</td></tr><hr/><tr><td>c</td></tr></table>"),
             Some(vec![

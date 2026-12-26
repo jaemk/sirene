@@ -32,13 +32,14 @@ drawn.
 | `shape` | the nearest sirene shape; `record` and `Mrecord` divided into fields, turned by `{...}` |
 | `style` | `filled`, `rounded`, `dashed`, `dotted`, `bold`, `invis` |
 | `color`, `fillcolor`, `fontcolor`, `penwidth` | border, fill, text color, line width |
-| `peripheries` | `2` a double circle, `0` no border |
-| `label`, `headlabel`, `taillabel`, an edge's `xlabel` | labels, with `\n`, `\N`, `\G`, `\E`, `\T`, `\H`; `\l` and `\r` align lines in boxes and records |
+| `peripheries` | how many borders: `2` a double one, `0` none |
+| `label`, `headlabel`, `taillabel`, `xlabel` | labels (`xlabel` beside a node, or on an edge without a `label`), with `\n`, `\N`, `\G`, `\E`, `\T`, `\H`; `\l` and `\r` align lines in boxes and records |
 | `arrowhead`, `arrowtail`, `dir`, `minlen` | end markers, which ends have them, and rank span |
 | `rank=same`, `min`, `max`, `source`, `sink` | nodes sharing a rank, or in the first or last |
 | `constraint=false`, `group`, `ordering` | edges that do not rank, straight edges in a group, source order |
 | `compound=true` with `lhead`, `ltail` | edges ending at a cluster's border |
 | `a:e`, `a:p`, `tailport`, `headport` | compass ports; record fields; table cells with `rankdir=LR` or `RL` |
+| HTML labels | text with `<B>`, `<I>`, `<U>`, `<S>`, and `<FONT>` with `COLOR` and `POINT-SIZE` |
 | HTML `<TABLE>` node labels | compartments, with `<HR/>` sections and `PORT` cells |
 
 Colors are X11 names, `#rrggbb`, `#rrggbbaa`, or `H,S,V` fractions. See
@@ -73,6 +74,7 @@ out and later labels are drawn empty, with one warning for each limit.
 
 The layout is sirene's, not Graphviz's, and so is the font. Attributes that tune Graphviz's
 (`splines`, `nodesep`, `weight`), sizes (`width`, `fontsize`), fonts, page setup,
-and the positions a layout run writes (`pos`, `bb`) are ignored without a warning. Images, a
-node's `xlabel`, and table ports in top-down graphs (the edge joins the node) are warned about and
-ignored. HTML labels other than node tables are drawn as their text, also with a warning.
+the positions a layout run writes (`pos`, `bb`), and the colors and borders of HTML tables are
+ignored without a warning. Images and table ports in top-down graphs (the edge joins the node) are
+warned about and ignored. An HTML table that is not a whole node label is drawn as its text, also
+with a warning.
