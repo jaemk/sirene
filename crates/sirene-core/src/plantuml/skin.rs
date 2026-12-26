@@ -1,6 +1,6 @@
-//! `skinparam` and `<style>` (PSKIN-*): a subset of PlantUML's appearance settings read from a
-//! document and mapped onto the theme variables (the whole diagram) and the styles of the
-//! elements of one kind (graph models).
+//! `skinparam`, `<style>`, and `!theme` (PSKIN-*): a subset of PlantUML's appearance settings
+//! read from a document and mapped onto the theme variables (the whole diagram) and the styles of
+//! the elements of one kind (graph and sequence models).
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -10,9 +10,32 @@ use rowan::{TextRange, TextSize};
 
 use super::Kind;
 use super::description::ELEMENTS;
+use super::themes::{self, Colors};
 use crate::diagnostic::Diagnostic;
 use crate::diagram::Diagram;
 use crate::flowchart::{Flowchart, Shape, Style};
+use crate::scene::{Color, contrast, parse_color};
+use crate::sequence::{Event, ParticipantKind, Sequence};
+
+/// The key of a `!theme` line, whose value is the name.
+const THEME: &str = "!theme";
+
+/// The participants of a sequence diagram by the names their settings have.
+const PARTICIPANTS: [(&str, ParticipantKind); 8] = [
+    ("participant", ParticipantKind::Participant),
+    ("actor", ParticipantKind::Actor),
+    ("boundary", ParticipantKind::Boundary),
+    ("control", ParticipantKind::Control),
+    ("entity", ParticipantKind::Entity),
+    ("database", ParticipantKind::Database),
+    ("collections", ParticipantKind::Collections),
+    ("queue", ParticipantKind::Queue),
+];
+
+/// The elements of a class diagram that the settings of `class` are not for.
+const NOT_CLASSES: [&str; 8] = [
+    "class", "object", "map", "json", "circle", "diamond", "note", "package",
+];
 
 /// One setting as written: its key (the element name and the property, lowercase, with no
 /// separators) and its value.
@@ -102,6 +125,8 @@ struct Setting {
 pub(crate) struct Skin {
     /// Mermaid theme variables, in the order set.
     pub theme: Vec<(String, String)>,
+    /// The colors of a `!theme`, which every setting wins over.
+    palette: Vec<Colors>,
     elements: Vec<Setting>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -219,7 +244,7 @@ fn range(start: usize, len: usize) -> TextRange {
     TextRange::at(size(start), size(len))
 }
 
-/// The `skinparam` and `<style>` settings of `text`, in source order.
+/// The `skinparam`, `<style>`, and `!theme` settings of `text`, in source order.
 pub(crate) fn read(text: &str) -> Vec<Param> {
     let mut params = Vec::new();
     let mut at = 0;
@@ -291,6 +316,13 @@ pub(crate) fn read(text: &str) -> Vec<Param> {
                 push_style_line(l, o, &mut body, &mut starts);
             }
             style_params(&body, &starts, closed, &mut params);
+        } else if lower == THEME || rest_starts_blank(&lower, THEME) {
+            let lead = line.len() - line.trim_start().len();
+            params.push(Param {
+                key: THEME.to_owned(),
+                value: t[THEME.len()..].trim().to_owned(),
+                range: range(offset + lead, t.len()),
+            });
         }
     }
     params
@@ -611,7 +643,7 @@ fn color(value: &str) -> Option<String> {
     } else {
         first.to_ascii_lowercase()
     };
-    crate::scene::parse_color(&css).map(|_| css)
+    parse_color(&css).map(|_| css)
 }
 
 /// The CSS value of the element setting `value` for the property `css`: a color, a width in
@@ -662,6 +694,10 @@ fn is_element(word: &str) -> bool {
 /// The theme variables and element styles `params` set in a diagram of `kind`.
 pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
     let mut skin = Skin::default();
+    let (named, params): (Vec<_>, Vec<_>) = params.iter().partition(|p| p.key == THEME);
+    for p in named {
+        skin.set_theme(p);
+    }
     for p in params {
         // A `skinparam` names a stereotype as `<<name>>`, and a `<style>` block as `.name`.
         let (key, mut stereotype) = split_stereotype(&p.key);
@@ -718,6 +754,9 @@ pub(crate) fn resolve(params: &[Param], kind: Kind) -> Skin {
             None => skin.unsupported(p),
         }
     }
+    if !skin.palette.is_empty() {
+        skin.labels_on_page();
+    }
     skin
 }
 
@@ -730,6 +769,31 @@ fn cosmetic(key: &str) -> bool {
 fn off(value: &str) -> bool {
     let v = value.trim().trim_end_matches(';').trim_end();
     v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") || v.parse() == Ok(0.0)
+}
+
+/// The colors of an element of a sequence diagram.
+struct Look {
+    fill: Option<Color>,
+    border: Option<Color>,
+    text: Option<Color>,
+    /// The text of a label that is on the theme's fill.
+    on_fill: Option<Color>,
+}
+
+impl Look {
+    /// Sets the colors an element does not have; `label_on_fill` when its label is on this fill.
+    fn paint(
+        &self,
+        fill: &mut Option<Color>,
+        border: &mut Option<Color>,
+        text: &mut Option<Color>,
+        label_on_fill: bool,
+    ) {
+        *fill = fill.or(self.fill);
+        *border = border.or(self.border);
+        let on_fill = self.on_fill.filter(|_| label_on_fill);
+        *text = text.or(self.text).or(on_fill);
+    }
 }
 
 enum Target {
@@ -820,17 +884,9 @@ fn effect(element: &str, stereotyped: bool, prop: &str, kind: Kind) -> Option<Ta
         }));
     }
     if kind == Kind::Sequence {
-        let family = [
-            "participant",
-            "sequenceparticipant",
-            "actor",
-            "sequenceactor",
-        ];
-        return (!stereotyped && family.contains(&element)).then_some(Target::Theme(match prop {
-            "backgroundcolor" => &["mainBkg"],
-            "bordercolor" => &["nodeBorder"],
-            _ => &["nodeTextColor"],
-        }));
+        let element = element.strip_prefix("sequence").unwrap_or(element);
+        let drawn = element == "note" || PARTICIPANTS.iter().any(|(name, _)| *name == element);
+        return (!stereotyped && drawn).then(|| Target::Element(element.to_owned(), css));
     }
     // The elements each kind draws; a setting for another is a warning.
     let drawn = match kind {
@@ -862,14 +918,142 @@ impl Skin {
         ));
     }
 
+    /// Takes the colors of the theme `p` names. A later theme replaces an earlier one.
+    fn set_theme(&mut self, p: &Param) {
+        let Some(palette) = themes::find(&p.value) else {
+            let message = if p.value.split_whitespace().any(|w| w == "from") {
+                "a theme `from` a file is not supported; ignoring the line".to_owned()
+            } else if p.value.is_empty() {
+                "`!theme` needs a name; ignoring the line".to_owned()
+            } else {
+                format!("`{}` is not a PlantUML theme; ignoring the line", p.value)
+            };
+            self.diagnostics.push(Diagnostic::warning(p.range, message));
+            return;
+        };
+        self.theme.clear();
+        for c in &palette {
+            let vars: [&str; 3] = match c.element {
+                "page" => ["background", "lineColor", "nodeTextColor"],
+                "box" => ["mainBkg", "nodeBorder", ""],
+                "package" => ["clusterBkg", "clusterBorder", ""],
+                _ => continue,
+            };
+            for (var, value) in vars.into_iter().zip([&c.fill, &c.border, &c.text]) {
+                if !var.is_empty() {
+                    self.theme.push((var.to_owned(), value.clone()));
+                }
+            }
+        }
+        self.palette = palette;
+    }
+
+    /// The last value of the theme variable `name`.
+    fn variable(&self, name: &str) -> Option<&str> {
+        let mut all = self.theme.iter().rev();
+        all.find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
+    /// Puts the labels of lines on the page's color, and drops a theme's text colors when a
+    /// setting gives one for all text.
+    fn labels_on_page(&mut self) {
+        if let Some(page) = self.variable("background") {
+            let page = page.to_owned();
+            self.theme.push(("edgeLabelBackground".to_owned(), page));
+        }
+        let text = self.variable("nodeTextColor").map(str::to_owned);
+        if let Some(text) = text
+            && (self.palette.first()).is_some_and(|page| page.text != text)
+        {
+            for c in &mut self.palette {
+                c.text.clone_from(&text);
+            }
+        }
+    }
+
+    /// The theme's colors for `element`, else for `other`.
+    fn colors(&self, element: &str, other: &str) -> Option<&Colors> {
+        let of = |name: &str| self.palette.iter().find(|c| c.element == name);
+        of(element).or_else(|| of(other))
+    }
+
     /// Styles the elements `self` names in `diagram` and clears the declared elements.
-    pub fn apply(&self, diagram: &mut Diagram, kind: Kind) {
+    pub fn apply(&mut self, diagram: &mut Diagram, kind: Kind) {
         let tags = take_tags();
-        if self.elements.is_empty() {
+        if self.elements.is_empty() && self.palette.is_empty() {
             return;
         }
-        if let Diagram::Graph(chart) = diagram {
-            self.style_graph(chart, kind, &tags);
+        match diagram {
+            Diagram::Graph(chart) => self.style_graph(chart, kind, &tags),
+            Diagram::Sequence(seq) => self.style_sequence(seq),
+            // Its labels are in a color that reads on the fill.
+            Diagram::Timing(_) => {}
+            _ => self.mix_fill(),
+        }
+    }
+
+    /// Mixes a theme's fill into the page's color where the diagram has one text color, and it
+    /// does not read on the fill.
+    fn mix_fill(&mut self) {
+        let of = |name: &str| self.variable(name).and_then(parse_color);
+        if self.palette.is_empty() {
+            return;
+        }
+        if let (Some(fill), Some(text), Some(page)) =
+            (of("mainBkg"), of("nodeTextColor"), of("background"))
+            && contrast(fill, text) < 3.0
+        {
+            let Color { r, g, b, .. } = fill.with_alpha(0x40).over(page);
+            let mixed = format!("#{r:02x}{g:02x}{b:02x}");
+            self.theme.push(("mainBkg".to_owned(), mixed));
+        }
+    }
+
+    /// Colors the participants and notes of a sequence diagram that have no color of their own.
+    fn style_sequence(&self, seq: &mut Sequence) {
+        let set = |element: &str, property: &str| {
+            let mut all = self.elements.iter().rev();
+            all.find(|s| s.element == element && s.property == property)
+                .and_then(|s| parse_color(&s.value))
+        };
+        // The fill, border, and text of an element, and the text a theme gives it on its own fill.
+        let look = |element: &str| {
+            let theme = self.colors(element, "box");
+            // The colors of a box are the theme's variables.
+            let own = theme.filter(|c| c.element != "box");
+            let of = |c: Option<&Colors>, part: fn(&Colors) -> &str| {
+                c.and_then(|c| parse_color(part(c)))
+            };
+            let fill = set(element, "fill");
+            Look {
+                fill: fill.or(of(own, |c| &c.fill)),
+                border: set(element, "stroke").or(of(own, |c| &c.border)),
+                text: set(element, "color"),
+                on_fill: of(theme.filter(|_| fill.is_none()), |c| &c.text),
+            }
+        };
+        let looks = PARTICIPANTS.map(|(name, kind)| (kind, look(name)));
+        for p in &mut seq.participants {
+            let Some((_, look)) = looks.iter().find(|(kind, _)| *kind == p.kind) else {
+                continue;
+            };
+            // The label of a figure is on the page.
+            let on_fill = p.color.is_none()
+                && !matches!(
+                    p.kind,
+                    ParticipantKind::Actor
+                        | ParticipantKind::Boundary
+                        | ParticipantKind::Control
+                        | ParticipantKind::Entity
+                );
+            look.paint(&mut p.color, &mut p.border, &mut p.text_color, on_fill);
+        }
+        let look = look("note");
+        for e in &mut seq.events {
+            if let Event::Note(n) = e {
+                let on_fill = n.color.is_none();
+                look.paint(&mut n.color, &mut n.border, &mut n.text_color, on_fill);
+            }
         }
     }
 
@@ -889,13 +1073,21 @@ impl Skin {
         let of = |stereotype: Option<&str>, element: &str| {
             by.get(&(stereotype, element)).cloned().unwrap_or_default()
         };
+        // The settings of `class` are for everything drawn as one, under those of its keyword.
+        let of_kind = |stereotype: Option<&str>, keyword: &str| -> Vec<Style> {
+            let mut styles = of(stereotype, keyword);
+            if kind == Kind::Class && !NOT_CLASSES.contains(&keyword) {
+                styles.splice(0..0, of(stereotype, "class"));
+            }
+            styles
+        };
         // The settings of a stereotype win over those of a kind of element, and these over those
         // of every element.
         let stereotyped = |keyword: &str, tag: Option<&Tag>| -> Vec<Style> {
             let names = || tag.into_iter().flat_map(|t| &t.stereotypes);
             let every = names().flat_map(|s| of(Some(s), ""));
             every
-                .chain(names().flat_map(|s| of(Some(s), keyword)))
+                .chain(names().flat_map(|s| of_kind(Some(s), keyword)))
                 .collect()
         };
         let styles = |keyword: &str, tag: Option<&Tag>| -> Vec<Style> {
@@ -905,8 +1097,33 @@ impl Skin {
             } else {
                 of(None, "")
             };
-            [every, of(None, keyword), stereotyped(keyword, tag)].concat()
+            [every, of_kind(None, keyword), stereotyped(keyword, tag)].concat()
         };
+        // `styles` over the theme's for `element`, whose text color goes with its fill.
+        let themed =
+            |element: &str, other: &str, styles: Vec<Style>, own: &[Style], parts: (bool, bool)| {
+                let Some(c) = self.colors(element, other) else {
+                    return styles;
+                };
+                let filled = styles.iter().chain(own).any(|s| s.property == "fill");
+                let mut out = Vec::new();
+                let mut push = |property: &str, value: &str| {
+                    out.push(Style {
+                        property: property.to_owned(),
+                        value: value.to_owned(),
+                    });
+                };
+                // The colors of `box` and `package` are the theme's variables.
+                if c.element != other && parts.0 {
+                    push("fill", &c.fill);
+                    push("stroke", &c.border);
+                }
+                if !filled && parts.1 {
+                    push("color", &c.text);
+                }
+                out.extend(styles);
+                out
+            };
         for n in &mut chart.nodes {
             // Start and end circles, choices, and fork bars are not actions or states.
             let pseudo = matches!(
@@ -929,13 +1146,39 @@ impl Skin {
                     _ => None,
                 }
             };
-            if let Some(k) = keyword {
-                // Ahead of the element's own `#color`, which wins.
-                n.styles.splice(0..0, styles(k, tag));
+            let set = keyword.map_or_else(Vec::new, |k| styles(k, tag));
+            // Whether a theme's fill and border are for its shape, and the text for its label.
+            let parts = match n.shape {
+                // The label is under the figure.
+                Shape::Actor | Shape::AwesomeActor | Shape::HollowActor => (true, false),
+                Shape::Text => (false, false),
+                _ if pseudo && kind != Kind::Description => (false, true),
+                _ => (true, true),
+            };
+            // Elements have colors of their own where each is drawn in its own way.
+            let element = match keyword {
+                Some("note") => "note",
+                Some(k) if kind == Kind::Description => k,
+                _ => "box",
+            };
+            // Ahead of the element's own `#color`, which wins.
+            let mut all = themed(element, "box", set, &n.styles, parts);
+            // The ring of an end circle shows on the page, not on a box's fill.
+            if n.shape == Shape::FramedCircle && !self.palette.is_empty() {
+                let of = |property: &str, name: &str| {
+                    self.variable(name).map(|v| Style {
+                        property: property.to_owned(),
+                        value: v.to_owned(),
+                    })
+                };
+                let ring = [of("fill", "background"), of("stroke", "lineColor")];
+                all.splice(0..0, ring.into_iter().flatten());
             }
+            n.styles.splice(0..0, all);
         }
         for n in &mut chart.notes {
-            n.styles.splice(0..0, styles("note", None));
+            let all = themed("note", "box", styles("note", None), &n.styles, (true, true));
+            n.styles.splice(0..0, all);
         }
         for s in &mut chart.subgraphs {
             let tag = tags.get(&(true, s.id.clone()));
@@ -946,7 +1189,12 @@ impl Skin {
                 (Kind::State, Some(_)) => stereotyped("state", tag),
                 _ => Vec::new(),
             };
-            s.styles.splice(0..0, own);
+            let element = match (kind, tag) {
+                (Kind::Description, Some(t)) => t.keyword.as_str(),
+                _ => "package",
+            };
+            let all = themed(element, "package", own, &s.styles, (true, true));
+            s.styles.splice(0..0, all);
         }
     }
 }
@@ -1247,12 +1495,84 @@ mod tests {
     }
 
     #[test]
-    fn sequence_participants_set_the_node_colors() {
-        let params =
-            read("skinparam ParticipantBackgroundColor #ddd\nskinparam rectangleBorderColor red\n");
+    fn sequence_elements() {
+        let params = read(
+            "skinparam ParticipantBackgroundColor #ddd\nskinparam rectangleBorderColor red\n\
+             skinparam sequenceActorFontColor blue\nskinparam noteBorderColor lime\n",
+        );
         let skin = resolve(&params, Kind::Sequence);
-        assert_eq!(skin.theme, [p("mainBkg", "#ddd")]);
+        assert!(skin.theme.is_empty(), "{:?}", skin.theme);
+        assert_eq!(
+            skin.elements,
+            [
+                set("participant", "fill", "#ddd"),
+                set("actor", "color", "blue"),
+                set("note", "stroke", "lime"),
+            ]
+        );
         assert_eq!(skin.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn themes_are_under_the_settings() {
+        let src = "note left\n!theme nope\nend note\nskinparam backgroundColor red\n\
+                   !theme plain\n  !theme Mono\n";
+        let named: Vec<_> = read(src).into_iter().filter(|p| p.key == THEME).collect();
+        assert_eq!(named.len(), 2);
+        let r = named[1].range;
+        assert_eq!(
+            &src[usize::from(r.start())..usize::from(r.end())],
+            "!theme Mono"
+        );
+
+        let skin = resolve(&read(src), Kind::Class);
+        assert!(skin.diagnostics.is_empty(), "{:?}", skin.diagnostics);
+        assert_eq!(skin.variable("background"), Some("red"));
+        assert_eq!(skin.variable("edgeLabelBackground"), Some("red"));
+        assert_eq!(skin.variable("lineColor"), Some("#000000"));
+
+        // One color for all text is for the theme's elements too.
+        let skin = resolve(
+            &read("!theme cerulean\nskinparam fontColor navy\n"),
+            Kind::Class,
+        );
+        assert!(skin.palette.iter().all(|c| c.text == "navy"));
+
+        for (line, message) in [
+            (
+                "!theme nope",
+                "`nope` is not a PlantUML theme; ignoring the line",
+            ),
+            ("!theme", "`!theme` needs a name; ignoring the line"),
+            (
+                "!theme mine from ./themes",
+                "a theme `from` a file is not supported; ignoring the line",
+            ),
+        ] {
+            assert_eq!(messages(line, Kind::State), [message]);
+        }
+        assert!(read("!themes x\n").is_empty());
+    }
+
+    /// Where a kind has one color for its text, that reads on the fill a theme gives.
+    #[test]
+    fn one_text_color_reads_on_a_theme() {
+        use crate::scene::Theme;
+        for name in themes::names().filter(|n| *n != "_none_") {
+            for (kind, body) in [("salt", "{\n[OK]\n}"), ("regex", "a+b")] {
+                let src = format!("@start{kind}\n!theme {name}\n{body}\n@end{kind}\n");
+                let lowered = crate::diagram::lower(&src);
+                assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+                let theme = lowered.theme.apply(&Theme::LIGHT);
+                assert_ne!(theme.node_fill, Theme::LIGHT.node_fill, "{name}");
+                assert!(
+                    contrast(theme.node_fill, theme.text) >= 3.0,
+                    "{name}, {kind}: {:?} on {:?}",
+                    theme.text,
+                    theme.node_fill
+                );
+            }
+        }
     }
 
     #[test]

@@ -398,8 +398,8 @@ const MAX_SIZE: u32 = 200;
 /// The most characters a `<color:...>`, `<size:...>`, or `<back:...>` tag may have.
 const MAX_TAG: usize = 64;
 
-/// A style marker that is a pair of characters.
-const PAIRS: [&str; 3] = ["__", "--", "\"\""];
+/// A style marker that is a pair of characters. `~~` is a wavy underline, drawn straight.
+const PAIRS: [&str; 4] = ["__", "~~", "--", "\"\""];
 
 impl State {
     /// Reads the first `len` bytes of `tail` (the rest of the line from here), adding its runs
@@ -487,7 +487,7 @@ impl State {
                 continue;
             }
             let on = match pair {
-                "__" => self.underline,
+                "__" | "~~" => self.underline,
                 "--" => self.strike,
                 _ => self.mono,
             };
@@ -502,7 +502,7 @@ impl State {
                 return None;
             }
             let change = match pair {
-                "__" => Change::Underline(!on),
+                "__" | "~~" => Change::Underline(!on),
                 "--" => Change::Strike(!on),
                 _ => Change::Mono(!on),
             };
@@ -771,6 +771,7 @@ mod tests {
             ("~[[https://a.b text]]", "[[https://a.b text]]"),
             ("~* a", "* a"),
             ("~a ~ b~", "~a ~ b~"),
+            ("a ~~ b", "a ~~ b"),
         ] {
             assert_eq!(label_spans(line), [Span::plain(text)], "{line}");
         }
@@ -780,6 +781,15 @@ mod tests {
             first_link("~[[https://a]] [[https://b]]"),
             Some("[[https://b]]")
         );
+    }
+
+    #[test]
+    fn a_wave_is_an_underline() {
+        let spans = label_spans("a ~~wavy~~ b");
+        let read: Vec<_> = (spans.iter())
+            .map(|s| (s.text.as_str(), s.underline))
+            .collect();
+        assert_eq!(read, [("a ", false), ("wavy", true), (" b", false)]);
     }
 
     #[test]

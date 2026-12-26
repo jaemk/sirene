@@ -93,6 +93,7 @@ pub use self::{
 };
 pub use link::Link;
 pub(crate) use link::url_problem;
+pub(crate) use paint::contrast;
 pub use style::parse_color;
 
 /// A point in scene coordinates (pixels, y down).

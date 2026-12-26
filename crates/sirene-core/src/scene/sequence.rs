@@ -10,7 +10,9 @@ use super::{
 use crate::flowchart::{Delim, Shape, Span};
 use crate::plantuml::creole;
 use crate::sequence::layout::{self, Placed, Sizes, Spacing};
-use crate::sequence::{BlockKind, Event, Head, LineStyle, Number, ParticipantKind, Sequence};
+use crate::sequence::{
+    BlockKind, Event, Head, LineStyle, Number, Participant, ParticipantKind, Sequence,
+};
 
 const SPACING: Spacing = Spacing {
     margin: 16.0,
@@ -281,26 +283,32 @@ impl<M: TextMetrics> Painter<'_, M> {
         }
     }
 
-    /// Runs `draw` with labels in a color that reads on `fill`, when there is one.
-    fn on(&mut self, fill: Option<Color>, draw: impl FnOnce(&mut Self)) {
-        let ink = self.ink;
-        if let Some(fill) = fill {
-            self.ink = text_on(fill, self.theme);
+    /// Runs `draw` with labels in `ink`, or else in a color that reads on `fill`, when there is
+    /// one.
+    fn on(&mut self, fill: Option<Color>, ink: Option<Color>, draw: impl FnOnce(&mut Self)) {
+        let before = self.ink;
+        if let Some(ink) = ink.or(fill.map(|f| text_on(f, self.theme))) {
+            self.ink = ink;
         }
         draw(self);
-        self.ink = ink;
+        self.ink = before;
     }
 
-    /// Draws a header filling `b`, its symbol filled with `color` when it has one.
-    fn header(&mut self, kind: ParticipantKind, lines: &[String], color: Option<Color>, b: BoxF) {
-        let fill = Some(color.unwrap_or(self.theme.node_fill));
-        let stroke = Some(solid(1.5, self.theme.node_stroke));
+    /// Draws the header of `part` filling `b`.
+    fn header(&mut self, part: &Participant, b: BoxF) {
+        let (kind, lines) = (part.kind, &part.label);
+        let fill = Some(part.color.unwrap_or(self.theme.node_fill));
+        let stroke = Some(solid(1.5, part.border.unwrap_or(self.theme.node_stroke)));
         let cx = b.x + b.w / 2.0;
         let (_, th) = self.measure(lines);
         let centered = |p: &mut Self, t: BoxF| {
-            p.on(color, |p| {
+            p.on(part.color, part.text_color, |p| {
                 p.lines(lines, t.x + t.w / 2.0, t.y + (t.h - th) / 2.0)
             })
+        };
+        // The label of a figure is under it.
+        let under = |p: &mut Self, y: f32| {
+            p.on(None, part.text_color, |p| p.lines(lines, cx, y));
         };
         match kind {
             ParticipantKind::Participant => {
@@ -382,7 +390,7 @@ impl<M: TextMetrics> Painter<'_, M> {
                     None,
                     s,
                 );
-                self.lines(lines, cx, y + FIGURE + BELOW);
+                under(self, y + FIGURE + BELOW);
             }
             ParticipantKind::Boundary | ParticipantKind::Control | ParticipantKind::Entity => {
                 let cy = b.y + ICON / 2.0;
@@ -423,7 +431,7 @@ impl<M: TextMetrics> Painter<'_, M> {
                         );
                     }
                 }
-                self.lines(lines, cx, b.y + ICON + BELOW);
+                under(self, b.y + ICON + BELOW);
             }
             ParticipantKind::Hidden => {}
         }
@@ -511,7 +519,7 @@ impl<M: TextMetrics> Painter<'_, M> {
             Some(solid(1.0, self.theme.edge)),
         );
         let center = Pt::new(b.x + w / 2.0, b.y + h / 2.0);
-        self.on(color, |p| p.draw1(name, center, true));
+        self.on(color, None, |p| p.draw1(name, center, true));
     }
 
     /// The circle of a central connection, centered on `at`.
@@ -879,9 +887,9 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                 p.path(
                     rect(b),
                     Some(n.color.unwrap_or(theme.cluster_fill)),
-                    Some(solid(1.0, theme.cluster_stroke)),
+                    Some(solid(1.0, n.border.unwrap_or(theme.cluster_stroke))),
                 );
-                p.on(n.color, |p| {
+                p.on(n.color, n.text_color, |p| {
                     p.note_lines(&n.text, x + w / 2.0, y + NOTE_PAD)
                 });
             }
@@ -939,7 +947,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             w,
             h,
         };
-        p.header(part.kind, &part.label, part.color, top);
+        p.header(part, top);
         if l.destroyed[i] {
             let c = Pt::new(l.x[i], l.life_end[i]);
             let d = 8.0;
@@ -959,7 +967,7 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                 y: l.footer_y,
                 ..top
             };
-            p.header(part.kind, &part.label, part.color, bottom);
+            p.header(part, bottom);
         }
     }
     p.owner = Owner::Diagram;

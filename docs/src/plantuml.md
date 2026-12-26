@@ -330,7 +330,8 @@ ellipse, `{s}` cylinder. `scale=N` follows `@startditaa`.
 ## Creole
 
 `@startcreole` draws its lines as formatted text, read as a `header`'s are: `= heading`
-(through `====`), `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<color:red>`,
+(through `====`), `**bold**`, `//italic//`, `__underline__`, `~~wave~~` (a straight
+underline), `--strike--`, `<color:red>`,
 `<size:18>`, `<back:yellow>`, `*` and `#` lists, `----` rules, `|= a | b |` tables, and
 `<latex>`/`<math>` formulas. `<#pink>` first in a table cell colors the cell, and before a row
 colors the row.
@@ -503,8 +504,10 @@ with no element sets the whole diagram: `BackgroundColor`, `BorderColor` (nodes)
 `FontSize` or `defaultFontSize`, `ArrowColor`, and `RoundCorner`. A setting for an element sets that
 kind of element: `rectangleBackgroundColor`, `classBorderColor`, `noteFontColor`, ... in use case,
 component, deployment, class, state, and activity diagrams, with `BackgroundColor`, `BorderColor`,
-and `FontColor`; `ParticipantBackgroundColor` and the same in sequence diagrams. In class diagrams
-each declaration keyword (`class`, `interface`, `enum`, ...) and `package` is an element; in
+and `FontColor`. In sequence diagrams the elements are `participant`, `actor`, `database`, and the
+other kinds of participants, and `note`. In class diagrams
+each declaration keyword (`class`, `interface`, `enum`, ...) and `package` is an element, and the
+settings of `class` are for the others too; in
 state diagrams `state`, and in activity diagrams `activity` (the actions), style no start, end,
 choice, or fork shapes. An element the diagram does not draw is a warning. Settings inside a
 closed note, legend, header, footer, title, or ref block are text. In a `<style>` block,
@@ -516,6 +519,31 @@ dashes, and its `RoundCorner` (0 to 32) sets the corner radius of rectangles, ex
 sequence diagrams. In use case diagrams `skinparam actorStyle awesome` or `hollow` sets the actor
 shape. JSON, YAML, EBNF, regular expression, Salt, board, and wire documents read the settings of the
 whole diagram.
+
+`!theme NAME` draws the diagram in the colors of one of the themes PlantUML comes with:
+
+```plantuml
+@startuml
+!theme cerulean
+actor Customer
+participant Shop
+database Orders
+Customer -> Shop : buy
+Shop -> Orders : save
+note right : in one transaction
+@enduml
+```
+
+The names are `amiga`, `aws-orange`, `black-knight`, `bluegray`, `blueprint`, `carbon-gray`,
+`cerulean`, `cerulean-outline`, `cloudscape-design`, `crt-amber`, `crt-green`, `cyborg`,
+`cyborg-outline`, `hacker`, `lightgray`, `mars`, `materia`, `materia-outline`, `metal`, `mimeograph`,
+`minty`, `mono`, `plain`, `reddress-darkblue`, `reddress-darkgreen`, `reddress-darkorange`,
+`reddress-darkred`, `reddress-lightblue`, `reddress-lightgreen`, `reddress-lightorange`,
+`reddress-lightred`, `sandstone`, `silver`, `sketchy`, `sketchy-outline`, `spacelab`,
+`spacelab-white`, `superhero`, `superhero-outline`, `toy`, `united`, and `vibrant`. Any other name, and a
+theme `from` a file, is a warning. A theme sets colors, not fonts or corners, and text that would not
+read on its fill has a color that does. The branches of mindmaps and the bars of Gantt charts keep
+their own colors. Settings and the colors of elements win over it.
 
 Settings can be for the elements with a stereotype. `hide stereotype` draws the elements without the
 names of their stereotypes:
@@ -539,7 +567,7 @@ Shop --> Orders
 In a `<style>` block these are `.external { ... }`. Settings that only change the look, not what the
 diagram says, are ignored: fonts, padding, `shadowing`, `linetype` (edges keep sirene's routing),
 `nodesep`, `dpi`, `handwritten`, `scale`, `skin rose`, and the like. Any other is a warning naming it,
-such as `monochrome true`, and so is `!theme`.
+such as `monochrome true`.
 
 ## Errors
 
@@ -547,7 +575,7 @@ Syntax a kind does not read is an error on its line; a construct that is read bu
 (`newpage`, an unknown attribute, `manual time-axis`) is a warning.
 An `!include` of a file that cannot be read, of a URL, or of a library other than
 [C4](#c4-diagrams) is an error, and so are `!import` and the `%` builtins that read the environment
-(`%getenv`, `%load_json`, ...); other `!` lines (`!theme`, ...) are warnings and skipped, and
+(`%getenv`, `%load_json`, ...); other `!` lines are warnings and skipped, and
 `!pragma` is skipped. A second `@start` block in a file is a warning. Blocks (packages, containers, `if`,
 `while`, partitions, Salt grids, ...) nest at most 64 deep: a deeper block is left out through its
 closer, with one error, and the rest is drawn.
