@@ -12,7 +12,8 @@ use crate::action::*;
 use crate::menu::DIRECTIONS;
 use crate::navigation::PAN_STEP;
 use crate::settings::{self, Appearance};
-use crate::{OpenRecent, Pan, SetDirection};
+use crate::starters::{self, Starter};
+use crate::{NewDiagram, OpenRecent, Pan, SetDirection};
 
 /// Whether windows draw the menus themselves: everywhere but macOS, whose menu bar is the only
 /// one gpui shows.
@@ -126,6 +127,21 @@ fn app_menu() -> Menu {
     menu("sirene", items)
 }
 
+/// A small document of each diagram type to start from. The types less used are in submenus of
+/// their own, which keeps each short enough to show whole.
+fn new_menu() -> Menu {
+    let item = |(name, source): &Starter| MenuItem::action(*name, NewDiagram { source });
+    let items = |starters: &[Starter]| starters.iter().map(item).collect();
+    let mut all: Vec<MenuItem> = items(starters::MERMAID);
+    all.extend([
+        MenuItem::submenu(menu("More Mermaid", items(starters::MORE_MERMAID))),
+        MenuItem::separator(),
+        MenuItem::submenu(menu("PlantUML", items(starters::PLANTUML))),
+        item(&starters::DOT),
+    ]);
+    menu("New Diagram", all)
+}
+
 fn file_menu(state: &MenuState) -> Menu {
     let mut recent: Vec<MenuItem> = state
         .recent
@@ -140,6 +156,7 @@ fn file_menu(state: &MenuState) -> Menu {
         "File",
         vec![
             MenuItem::action("New", New),
+            MenuItem::submenu(new_menu()),
             MenuItem::action("Open...", Open),
             MenuItem::submenu(menu("Open Recent", recent)),
             MenuItem::separator(),

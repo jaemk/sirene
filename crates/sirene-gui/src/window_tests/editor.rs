@@ -4,7 +4,7 @@ use super::common;
 
 use crate::document::{Document, STARTER};
 use crate::viewer::{POLL, Viewer};
-use crate::{CloseWindow, New, Open, Reload, Save, SaveAs};
+use crate::{CloseWindow, New, NewDiagram, Open, Reload, Save, SaveAs};
 use common::{SECONDARY, open, open_another, source, texts, write};
 use futures::FutureExt;
 use gpui::component::input::Position;
@@ -365,6 +365,39 @@ fn new_and_open(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 4);
     assert_eq!(title(vcx), "a.mmd");
+}
+
+/// File > New Diagram opens a document of the type chosen, saved under its language's extension.
+#[gpui::test]
+fn new_diagram_of_a_type(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, vcx) = open(cx, Document::untitled());
+    let source_text = crate::starters::DOT.1;
+    vcx.dispatch_action(NewDiagram {
+        source: source_text,
+    });
+    vcx.run_until_parked();
+    let window = *cx.windows().last().unwrap();
+    assert_eq!(cx.windows().len(), 2);
+    let viewer = window
+        .update(cx, |_, window, cx| crate::viewer_in(window, cx).unwrap())
+        .unwrap();
+    let mut vcx = gpui::VisualTestContext::from_window(window, cx);
+    assert_eq!(title(&mut vcx), "Untitled");
+    assert_eq!(source(&viewer, &mut vcx), source_text);
+    let suggested = |v: &gpui::Entity<crate::Viewer>, cx: &TestAppContext| {
+        v.read_with(cx, |v, _| v.doc.suggested_name())
+    };
+    assert_eq!(suggested(&viewer, &vcx), "diagram.dot");
+    // It is as blank as any new document, so Open shows its file there.
+    let file = write(dir.path(), "a.puml", "@startuml\nA -> B\n@enduml\n");
+    vcx.dispatch_action(Open);
+    vcx.run_until_parked();
+    cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+    assert_eq!(title(&mut vcx), "a.puml");
+    assert_eq!(suggested(&viewer, &vcx), "diagram.puml");
 }
 
 #[gpui::test]
