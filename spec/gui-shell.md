@@ -57,6 +57,7 @@ ems a character of text) lies wholly outside the drawing area is skipped.
 | FitWindow | secondary-9 | zoom so the drawing fits, no pan |
 | Reload | secondary-r | re-read the file, asking first when there are unsaved edits; nothing for Untitled (WYSIWY-5) |
 | New | secondary-n | open a new document (WYSIWY-7) |
+| NewDiagram | (menu) | open a new document of a chosen diagram type (WYSIWY-7) |
 | Open | secondary-o | choose files; an unedited Untitled window shows the first, others open new windows |
 | Save | secondary-s | save (WYSIWY-4) |
 | SaveAs | secondary-shift-s | save to a chosen path (WYSIWY-4) |

@@ -180,6 +180,8 @@ fn the_platform_menus_follow_the_active_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn every_action_can_be_reached(cx: &mut TestAppContext) {
     fn actions(items: &[MenuItem], names: &mut Vec<String>) {
+        // A longer popup scrolls, which nothing shows.
+        assert!(items.len() <= 20, "{} items", items.len());
         for item in items {
             match item {
                 MenuItem::Action { action, .. } => names.push(action.name().to_owned()),
@@ -195,13 +197,6 @@ fn every_action_can_be_reached(cx: &mut TestAppContext) {
     };
     let mut reached = Vec::new();
     for m in menus(&state) {
-        // A longer popup scrolls, which nothing shows.
-        assert!(
-            m.items.len() <= 20,
-            "{} has {} items",
-            m.name,
-            m.items.len()
-        );
         actions(&m.items, &mut reached);
     }
     let no_state = menus(&MenuState::default());

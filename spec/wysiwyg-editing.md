@@ -33,7 +33,8 @@ the rename, the file keeps its permissions, owner, and group, and a symlinked fi
 temporary file without disturbing existing files. When the owner cannot be kept (another user's file), or the directory does not allow a new file,
 the file is overwritten in place instead. A read-only file is not saved: `cannot write PATH: the file is read-only`. Save As (secondary-shift-s), and
 Save on an Untitled document, ask for a path first (starting in the directory an export would,
-GUISHE-9, with `diagram.mmd` for Untitled); the window then shows that file. A failed
+GUISHE-9, with `diagram.mmd` for Untitled, or `diagram.puml` or `diagram.dot` when that is its
+language); the window then shows that file. A failed
 write leaves the document edited and shows the error in the status bar.
 
 ## WYSIWY-5 Changes on disk
@@ -66,8 +67,11 @@ first Cancel.
 ## WYSIWY-7 New documents
 
 New (secondary-n), and launching with no files, open a window with an Untitled document whose
-text is a starter flowchart: `flowchart TD` and one `A --> B` edge. Open (GUISHE-5) shows its
-first file in such a window while it is not edited.
+text is a starter flowchart: `flowchart TD` and one `A --> B` edge. File > New Diagram opens one
+that starts as a small diagram of the type chosen: a Mermaid type (those less used under More
+Mermaid), a PlantUML type, or DOT. Open (GUISHE-5) shows its first file in such a window while it is
+not edited. The documents are in `crates/sirene-gui/src/starters.rs`. Tests: `starters_are_drawn`
+there, and `new_diagram_of_a_type` in `crates/sirene-gui/src/window_tests/editor.rs`.
 
 ## WYSIWY-8 Source edits
 

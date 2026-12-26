@@ -29,6 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Underline, strikethrough, `<size:20>`, and `<back:yellow>` in PlantUML labels, messages, notes, class members, and titles, and the text of a link is underlined. They were drawn only in headers, footers, captions, and legends.
 - `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
+- File > New Diagram opens a small example of the Mermaid, PlantUML, or DOT type chosen, and Save As offers a new document's name with its language's extension (`diagram.puml`, `diagram.dot`); it was always `diagram.mmd`.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
 
 ### Changed

@@ -8,7 +8,7 @@ The menus are the menu bar on macOS and a bar at the top of each window elsewher
 | Menu | Items |
 |---|---|
 | sirene | About, [Settings](settings.md) (secondary-,), Quit |
-| File | New, Open, Open Recent, Save, Reload, export |
+| File | New, New Diagram, Open, Open Recent, Save, Reload, export |
 | Edit | undo and redo, the clipboard, find and replace, selection |
 | View | which panes are shown, zoom, light or dark, full screen |
 | Diagram | what changes the drawing: add, rename, delete, edges, direction and layout; and the file's other diagrams |
@@ -140,6 +140,8 @@ writes one `linkStyle N ...` per edge, replacing any other `linkStyle` that name
 
 ## Files
 
+- Secondary-n opens a new flowchart. File > New Diagram opens a small example of the type you
+  choose: Mermaid, PlantUML, or DOT.
 - Secondary-s saves, secondary-shift-s saves as. A save replaces the file through a temporary
   file, keeping its permissions and owner, and a symlink stays a symlink.
 - The window title says `(edited)` while there are unsaved changes, and closing or quitting asks

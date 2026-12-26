@@ -27,6 +27,7 @@ mod refusal;
 mod sequence;
 mod settings;
 mod shape_bar;
+mod starters;
 mod styles;
 mod viewer;
 
@@ -353,6 +354,13 @@ pub(crate) struct OpenRecent {
     pub path: PathBuf,
 }
 
+/// Open a window with a new document that starts as `source`, from File > New Diagram.
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = sirene, no_json)]
+pub(crate) struct NewDiagram {
+    pub source: &'static str,
+}
+
 /// Move the drawing by `x` and `y` screen pixels (the arrow keys show more of the side they
 /// point to, so the drawing moves the other way).
 #[derive(Clone, Copy, PartialEq, Debug, gpui::Action)]
@@ -492,6 +500,10 @@ pub(crate) fn init(cx: &mut App) {
     // The active window can be read only once its key or menu is dealt with.
     cx.on_action(|_: &New, cx| {
         cx.defer(|cx| open_or_report(Document::untitled(), cx).detach());
+    });
+    cx.on_action(|a: &NewDiagram, cx| {
+        let source = a.source;
+        cx.defer(move |cx| open_or_report(Document::starting(source), cx).detach());
     });
     cx.on_action(|_: &OpenSettings, cx| cx.defer(preferences::open));
     preferences::close_with_last_viewer(cx);

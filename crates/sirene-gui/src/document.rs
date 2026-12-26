@@ -221,6 +221,20 @@ impl Document {
         Self::from_source(None, STARTER.to_owned())
     }
 
+    /// A new Untitled document with the text `starter` (File > New Diagram).
+    pub fn starting(starter: &str) -> Self {
+        Self::from_source(None, starter.to_owned())
+    }
+
+    /// The file name offered for a document without one, with its language's extension.
+    pub fn suggested_name(&self) -> &'static str {
+        match Kind::of(&self.source).lang() {
+            Lang::Dot => "diagram.dot",
+            Lang::PlantUml => "diagram.puml",
+            _ => "diagram.mmd",
+        }
+    }
+
     /// A document showing `source`, which counts as saved. For a Markdown `path`, `source` is the
     /// file's text and the document shows its first diagram block.
     pub fn from_source(path: Option<PathBuf>, source: String) -> Self {
