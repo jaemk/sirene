@@ -3,7 +3,8 @@
 //!
 //! Text is placed by the center of its line (`dominant-baseline: central`), so a formula, which
 //! is placed by its baseline, needs the baseline's distance below that center. `TextMetrics`
-//! has no ascent, so the distance is the constant [`BASELINE`].
+//! has no ascent, so the distance is the constant [`BASELINE`]. Text of its own size
+//! (PlantUML's `<size:20>`) is set on the same baseline.
 //!
 //! A formula is typeset for its width, its height, and its paths, and a diagram asks for each
 //! many times, so a render keeps a [`Formulas`] cache of what it has typeset.
@@ -12,6 +13,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::decor::{hline, rect};
+use super::git::ink;
 use super::{Color, Element, Owner, Primitive, Pt, TextMetrics, TextStyle, Theme};
 use crate::flowchart::{Delim, Label, Span, trim_lines};
 
@@ -50,8 +53,8 @@ impl Formulas {
     }
 }
 
-/// The width of a span at font size `size`: a formula that typesets is its own width, anything
-/// else is text.
+/// The width of a span in text of `size`: a formula that typesets is its own width, anything
+/// else is text, of its own size if it has one.
 pub(super) fn span_width(
     metrics: &(impl TextMetrics + ?Sized),
     formulas: &Formulas,
@@ -60,8 +63,112 @@ pub(super) fn span_width(
 ) -> f32 {
     match formulas.inline(s) {
         Some(f) => f.width * size,
-        None => metrics.styled_width(&s.text, size, style_of(s)),
+        None => metrics.styled_width(&s.text, own_size(s, size), style_of(s)),
     }
+}
+
+/// The size of a span's text in text of `size`.
+fn own_size(s: &Span, size: f32) -> f32 {
+    s.size.map_or(size, |n| n as f32)
+}
+
+/// The width of a row of runs in text of `size`.
+pub(super) fn line_width(
+    metrics: &(impl TextMetrics + ?Sized),
+    formulas: &Formulas,
+    size: f32,
+    line: &[Span],
+) -> f32 {
+    line.iter()
+        .map(|s| span_width(metrics, formulas, size, s))
+        .sum()
+}
+
+/// Whether some line of `lines` may not be a line height tall ([`Span::tall`]).
+pub(super) fn tall(lines: &[Vec<Span>]) -> bool {
+    lines.iter().flatten().any(Span::tall)
+}
+
+/// Appends `text` in the style of `like` to `line`, merging it into the last span when the style
+/// matches.
+fn push_span(line: &mut Vec<Span>, text: &str, like: &Span) {
+    match line.last_mut() {
+        Some(s) if s.same_style(like) => s.text.push_str(text),
+        // The style alone: cloning `like` would copy its text, the whole line when wrapping.
+        _ => line.push(like.like(text)),
+    }
+}
+
+/// `lines` with each line wider than `max` broken at spaces; a word wider than `max` keeps
+/// a line of its own.
+pub(super) fn wrap(
+    metrics: &(impl TextMetrics + ?Sized),
+    formulas: &Formulas,
+    size: f32,
+    lines: &[Vec<Span>],
+    max: f32,
+) -> Vec<Vec<Span>> {
+    let width = |line: &[Span]| line_width(metrics, formulas, size, line);
+    let mut out = Vec::new();
+    for line in lines {
+        if width(line) <= max {
+            out.push(line.clone());
+            continue;
+        }
+        // Words, each a run of spans without spaces.
+        let mut words: Vec<Vec<Span>> = vec![Vec::new()];
+        for span in line {
+            // A formula is one unbreakable piece of the word it touches.
+            if span.math {
+                let last = words.len() - 1;
+                words[last].push(span.clone());
+                continue;
+            }
+            for (k, part) in span.text.split(' ').enumerate() {
+                if k > 0 && !words.last().is_some_and(Vec::is_empty) {
+                    words.push(Vec::new());
+                }
+                if !part.is_empty() {
+                    let last = words.len() - 1;
+                    push_span(&mut words[last], part, span);
+                }
+            }
+        }
+        let plain = Span::plain(" ");
+        let space = width(std::slice::from_ref(&plain));
+        let mut cur: Vec<Span> = Vec::new();
+        let mut cur_w = 0.0;
+        for word in words.into_iter().filter(|w| !w.is_empty()) {
+            let ww = width(&word);
+            // The space between two words of a style that shows on it is in that style.
+            let (gap, gap_w) = match cur.last() {
+                Some(s) if s.marked() && s.same_style(&word[0]) => {
+                    let gap = s.like(" ");
+                    let w = width(std::slice::from_ref(&gap));
+                    (gap, w)
+                }
+                _ => (plain.clone(), space),
+            };
+            if !cur.is_empty() && cur_w + gap_w + ww > max {
+                out.push(std::mem::take(&mut cur));
+                cur_w = 0.0;
+            }
+            if !cur.is_empty() {
+                push_span(&mut cur, " ", &gap);
+                cur_w += gap_w;
+            }
+            for s in &word {
+                if s.math {
+                    cur.push(s.clone());
+                } else {
+                    push_span(&mut cur, &s.text, s);
+                }
+            }
+            cur_w += ww;
+        }
+        out.push(cur);
+    }
+    out
 }
 
 /// The runs of `lines` when some line holds a formula or PlantUML markup, else `None` (the lines
@@ -176,11 +283,7 @@ pub(super) fn block_size(
     theme: &Theme,
     lines: &[Vec<Span>],
 ) -> (f32, f32) {
-    let width = |l: &Vec<Span>| -> f32 {
-        l.iter()
-            .map(|s| span_width(metrics, formulas, theme.font_size, s))
-            .sum()
-    };
+    let width = |l: &Vec<Span>| line_width(metrics, formulas, theme.font_size, l);
     let w = lines.iter().map(width).fold(0.0, f32::max);
     let h = lines
         .iter()
@@ -258,22 +361,30 @@ impl Inline {
 }
 
 /// The height of `line` above and below its baseline, or `None` when it has no formula that
-/// typesets (the line is then plain text, one line height tall and centered).
+/// typesets and no text of its own size (the line is then plain text, one line height tall and
+/// centered).
 ///
-/// Each side is the larger of the text's (half a line height, shifted by [`BASELINE`]) and the
-/// formulas' (plus [`PAD`]), so the line is at least a line height tall and holds every formula.
+/// Each side is the largest of its texts' (half a line height for the size of the text, shifted
+/// by [`BASELINE`]) and its formulas' (plus [`PAD`]), so a line with a formula is at least a line
+/// height tall and holds every formula.
 pub(super) fn line_box(formulas: &Formulas, theme: &Theme, line: &[Span]) -> Option<(f32, f32)> {
-    if !line.iter().any(|s| s.math) {
+    if !line.iter().any(Span::tall) {
         return None;
     }
     let size = theme.font_size;
-    let mut above = theme.line_height / 2.0 + BASELINE * size;
-    let mut below = theme.line_height / 2.0 - BASELINE * size;
+    let (mut above, mut below) = (0.0_f32, 0.0_f32);
     let mut any = false;
-    for f in line.iter().filter_map(|s| formulas.inline(s)) {
-        any = true;
-        above = above.max(f.ascent * size + PAD);
-        below = below.max(f.descent * size + PAD);
+    for s in line {
+        let own = own_size(s, size);
+        let half = theme.line_height / 2.0 * (own / size);
+        above = above.max(half + BASELINE * own);
+        below = below.max(half - BASELINE * own);
+        any |= s.size.is_some();
+        if let Some(f) = formulas.inline(s) {
+            any = true;
+            above = above.max(f.ascent * size + PAD);
+            below = below.max(f.descent * size + PAD);
+        }
     }
     any.then_some((above, below))
 }
@@ -312,51 +423,77 @@ pub(super) fn draw_lines(
     center: Pt,
     color: Color,
 ) -> Vec<Primitive> {
-    let (lh, size) = (theme.line_height, theme.font_size);
-    let width = |text: &str, style| metrics.styled_width(text, size, style);
     let boxes: Vec<Option<(f32, f32)>> =
         lines.iter().map(|l| line_box(formulas, theme, l)).collect();
-    let height = |b: &Option<(f32, f32)>| b.map_or(lh, |(above, below)| above + below);
+    let height = |b: &Option<(f32, f32)>| b.map_or(theme.line_height, |(a, d)| a + d);
     let mut top = center.y - boxes.iter().map(height).sum::<f32>() / 2.0;
     let mut out = Vec::new();
-    for (line, b) in lines.iter().zip(&boxes) {
-        let (baseline, mid) = match *b {
-            Some((above, _)) => (top + above, top + above - BASELINE * size),
-            None => (top + lh / 2.0, top + lh / 2.0),
-        };
-        let items: Vec<(&Span, Option<Rc<Inline>>)> =
-            line.iter().map(|s| (s, formulas.inline(s))).collect();
-        let total: f32 = items
-            .iter()
-            .map(|(s, f)| match f {
-                Some(f) => f.width * size,
-                None => width(&s.text, style_of(s)),
-            })
-            .sum();
-        let mut x = center.x - total / 2.0;
-        for (span, formula) in &items {
-            if let Some(f) = formula {
-                out.extend(f.place(Pt::new(x, baseline), size, color));
-                x += f.width * size;
-                continue;
-            }
-            let style = style_of(span);
-            let trimmed = span.text.trim();
-            if !trimmed.is_empty() {
-                let lead = &span.text[..span.text.len() - span.text.trim_start().len()];
-                let left = x + width(lead, style);
-                let at = Pt::new(left + width(trimmed, style) / 2.0, mid);
-                out.push(Primitive::Text {
-                    text: trimmed.to_owned(),
-                    center: at,
-                    size,
-                    color: span.color.unwrap_or(color),
-                    style,
-                });
-            }
-            x += width(&span.text, style);
+    for (line, sides) in lines.iter().zip(&boxes) {
+        let x = center.x - line_width(metrics, formulas, theme.font_size, line) / 2.0;
+        let at = (x, top);
+        out.extend(draw_line(
+            metrics, formulas, theme, line, *sides, at, color, None,
+        ));
+        top += height(sides);
+    }
+    out
+}
+
+/// The primitives of `line`, a row of runs from `x` with its top at `top`, as tall as `sides`, its
+/// [`line_box`], says. Text without a color of its own is drawn in `color`, or, on a color of its
+/// own or on `behind`, in black or white, whichever reads on it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_line(
+    metrics: &(impl TextMetrics + ?Sized),
+    formulas: &Formulas,
+    theme: &Theme,
+    line: &[Span],
+    sides: Option<(f32, f32)>,
+    (mut x, top): (f32, f32),
+    color: Color,
+    behind: Option<Color>,
+) -> Vec<Primitive> {
+    let mut out = Vec::new();
+    let baseline = top + sides.map_or(theme.line_height / 2.0, |(above, _)| above);
+    for span in line {
+        let color = (span.color).unwrap_or_else(|| span.back.or(behind).map_or(color, ink));
+        if let Some(f) = formulas.inline(span) {
+            let size = theme.font_size;
+            out.extend(f.place(Pt::new(x, baseline), size, color));
+            x += f.width * size;
+            continue;
         }
-        top += height(b);
+        let (size, style) = (own_size(span, theme.font_size), style_of(span));
+        // A line of plain text is centered on its middle.
+        let mid = match sides {
+            Some(_) => baseline - BASELINE * size,
+            None => baseline,
+        };
+        let width = |text: &str| metrics.styled_width(text, size, style);
+        let w = width(&span.text);
+        if let Some(fill) = span.back {
+            let half = theme.line_height / 2.0 * (size / theme.font_size);
+            out.push(rect(x, mid - half, w, 2.0 * half, Some(fill), None));
+        }
+        let trimmed = span.text.trim();
+        if !trimmed.is_empty() {
+            let lead = &span.text[..span.text.len() - span.text.trim_start().len()];
+            let left = x + width(lead);
+            out.push(Primitive::Text {
+                text: trimmed.to_owned(),
+                center: Pt::new(left + width(trimmed) / 2.0, mid),
+                size,
+                color,
+                style,
+            });
+            if span.underline {
+                out.push(hline(x, x + w, mid + size * 0.55, 1.0, color, None));
+            }
+            if span.strike {
+                out.push(hline(x, x + w, mid, 1.0, color, None));
+            }
+        }
+        x += w;
     }
     out
 }

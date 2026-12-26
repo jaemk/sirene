@@ -7,7 +7,7 @@
 
 use super::mathtext::run_rows;
 use super::{Charset, MAX_ALIGNMENT_PADDING, Options, padding, width};
-use crate::decor::{self, Decorated, HAlign, Run, VAlign};
+use crate::decor::{self, Decorated, HAlign, VAlign};
 use crate::flowchart::Span;
 
 /// Rows of text, set against the side `align` says of a drawing.
@@ -88,9 +88,9 @@ pub fn decorated(d: &Decorated, options: &Options) -> crate::Result<String> {
 }
 
 /// The rows of `runs`, formulas typeset to rows, trailing space cut.
-fn text_rows(runs: &[Run], prefix: String, charset: Charset) -> Vec<String> {
+fn text_rows(runs: &[Span], prefix: String, charset: Charset) -> Vec<String> {
     let mut spans = vec![Span::plain(prefix)];
-    spans.extend(runs.iter().map(|r| r.span.clone()));
+    spans.extend_from_slice(runs);
     run_rows(&[spans], charset)
         .into_iter()
         .map(|r| r.trim_end().to_owned())

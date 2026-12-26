@@ -10,7 +10,7 @@ use sirene_core::ascii::{self, Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lang, Lowered};
 use sirene_core::flowchart::{Arrow, Flowchart, Shape, Stroke, Style};
 use sirene_core::plantuml;
-use sirene_core::scene::{Approx, Color, Primitive, Theme};
+use sirene_core::scene::{Approx, Color, Primitive, Pt, Scene, Segment, Theme};
 use sirene_core::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
@@ -1236,6 +1236,142 @@ fn creole_in_every_label() {
     };
     assert_eq!(find("b"), Some((Color::rgb(0xff0000), false)));
     assert_eq!(find("c"), Some((Theme::LIGHT.text, true)));
+}
+
+/// The center, size, and color of the run of text `t`.
+fn run(scene: &Scene, t: &str) -> (Pt, f32, Color) {
+    (scene.elements.iter())
+        .find_map(|e| match &e.primitive {
+            Primitive::Text {
+                text,
+                center,
+                size,
+                color,
+                ..
+            } if text == t => Some((*center, *size, *color)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no text `{t}`"))
+}
+
+/// The left, right, and y of each level line in `color`, one pixel wide.
+fn level_lines(scene: &Scene, ink: Color) -> Vec<(f32, f32, f32)> {
+    (scene.elements.iter())
+        .filter_map(|e| match &e.primitive {
+            Primitive::Path {
+                segments,
+                fill: None,
+                stroke: Some(s),
+                ..
+            } if s.width == 1.0 && s.color == ink => match segments[..] {
+                [Segment::Move(a), Segment::Line(b)] if a.y == b.y => Some((a.x, b.x, a.y)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// PCREO-4: an underline, a strike, a size, and a background are drawn in the labels of every
+/// kind.
+#[test]
+fn creole_marks_in_every_label() {
+    let marks = "__under__ --gone-- <size:28>Big</size> <back:yellow>lit</back>";
+    let yellow = Color::rgb(0xffff00);
+    for src in [
+        format!("rectangle \"{marks}\" as A"),
+        format!("rectangle A\nrectangle B\nA --> B : {marks}"),
+        format!("rectangle A\nnote right of A\n{marks}\nend note"),
+        format!("component B\npackage \"{marks}\" {{\ncomponent A\n}}"),
+        format!("class \"{marks}\" as A {{\nint x\n}}"),
+        format!("class A {{\n+x {marks}\n}}"),
+        format!("state \"{marks}\" as A\n[*] --> A"),
+        format!("start\n:{marks};\nstop"),
+        format!("title {marks}\nrectangle A"),
+        format!("A -> B : {marks}"),
+        format!("participant \"{marks}\" as A\nA -> B : x"),
+        format!("A -> B : x\nnote right : {marks}"),
+        format!("title {marks}\nA -> B : x"),
+    ] {
+        let lowered = diagram::lower(&format!("@startuml\n{src}\n@enduml\n"));
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        let theme = Theme::LIGHT;
+        let scene = lowered.scene(&Approx, &theme).unwrap();
+        let (under, size, ink) = run(&scene, "under");
+        let (gone, ..) = run(&scene, "gone");
+        let (big, big_size, _) = run(&scene, "Big");
+        let (lit, _, on) = run(&scene, "lit");
+        assert_eq!(big_size, 28.0, "{src}");
+        // Text of several sizes is on one baseline.
+        assert!(big.y < under.y, "{src}");
+        let lines = level_lines(&scene, ink);
+        let through = |c: Pt, y: f32| {
+            (lines.iter()).any(|(a, b, at)| (*at - y).abs() < 0.1 && *a < c.x && c.x < *b)
+        };
+        assert!(through(under, under.y + size * 0.55), "{src}\n{lines:?}");
+        assert!(through(gone, gone.y), "{src}\n{lines:?}");
+        assert!(!through(lit, lit.y + size * 0.55), "{src}\n{lines:?}");
+        // The background is behind its text, which is black on it.
+        assert_eq!(on, Color::rgb(0x222222), "{src}");
+        let behind = scene.elements.iter().any(|e| match &e.primitive {
+            Primitive::Path {
+                segments,
+                fill: Some(f),
+                ..
+            } if *f == yellow => match segments[..] {
+                [
+                    Segment::Move(a),
+                    Segment::Line(_),
+                    Segment::Line(c),
+                    Segment::Line(_),
+                    Segment::Close,
+                ] => a.x < lit.x && lit.x < c.x && a.y < lit.y && lit.y < c.y,
+                _ => false,
+            },
+            _ => false,
+        });
+        assert!(behind, "{src}");
+        // The text output has the words alone.
+        let text = lowered.ascii(&Options::ASCII).unwrap();
+        for word in ["under", "gone", "Big", "lit"] {
+            assert!(text.contains(word), "{src}\n{text}");
+        }
+        for mark in ["__", "<size", "<back"] {
+            assert!(!text.contains(mark), "{src}\n{text}");
+        }
+    }
+}
+
+/// PCREO-4: a label with text of its own size is as tall as the text, and an underline runs on
+/// under the spaces of a wrapped line.
+#[test]
+fn creole_marks_measure_and_wrap() {
+    let height = |label: &str| {
+        let src = format!("@startuml\nrectangle \"{label}\" as A\n@enduml\n");
+        let lowered = diagram::lower(&src);
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        lowered.scene(&Approx, &Theme::LIGHT).unwrap().height
+    };
+    let plain = height("text");
+    assert_eq!(height("__text__ --text-- <back:red>text</back>"), plain);
+    let (large, small) = (
+        height("<size:40>text</size>"),
+        height("<size:8>text</size>"),
+    );
+    assert!(large > plain && plain > small, "{large} {plain} {small}");
+
+    let words = "several words that go on for long enough to take more than one line of a box";
+    let src = format!("@startuml\nrectangle \"__{words}__\" as A\n@enduml\n");
+    let scene = diagram::lower(&src).scene(&Approx, &Theme::LIGHT).unwrap();
+    let lines: Vec<String> = (scene.elements.iter())
+        .filter_map(|e| match &e.primitive {
+            Primitive::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(lines.len() > 1);
+    assert_eq!(lines.join(" "), words);
+    assert_eq!(level_lines(&scene, Theme::LIGHT.text).len(), lines.len());
 }
 
 /// PCREO-4: icons and sprites are left out with one warning; a code point is its character.

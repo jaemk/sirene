@@ -11,7 +11,7 @@ use super::{
 };
 use crate::flowchart::record::{Area, Fields, Rule};
 use crate::flowchart::{
-    Align, Arrow, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
+    Align, Arrow, Delim, Edge, Flowchart, Label, Measure, Node, Origin, Record, Row, Shape, Span,
     Stroke as Line, Subgraph, formula,
 };
 use crate::layout::{self, Config, Layout, Rect, Size, Spacing};
@@ -93,42 +93,13 @@ const WRAP: f32 = 200.0;
 /// One-line labels of diamond-like shapes wider than this wrap to keep the shape compact.
 const SQUARE_WRAP: f32 = 120.0;
 
-/// Appends `text` in the style of `like` to `line`, merging it into the last span when the style
-/// matches.
-fn push_span(line: &mut Vec<Span>, text: &str, like: &Span) {
-    match line.last_mut() {
-        Some(s)
-            if !s.math && (s.bold, s.italic, s.color) == (like.bold, like.italic, like.color) =>
-        {
-            s.text.push_str(text);
-        }
-        // The style alone: cloning `like` would copy its text, the whole line when wrapping.
-        _ => line.push(Span {
-            text: text.to_owned(),
-            bold: like.bold,
-            italic: like.italic,
-            math: like.math,
-            raw: like.raw,
-            color: like.color,
-        }),
-    }
-}
-
 impl<M: TextMetrics> Px<'_, M> {
-    fn width(&self, text: &str, style: TextStyle) -> f32 {
-        self.metrics.styled_width(text, self.theme.font_size, style)
-    }
-
-    /// The width of a span: a formula that typesets is its own width, anything else is text.
-    fn span_width(&self, s: &Span) -> f32 {
-        mathtext::span_width(self.metrics, &self.formulas, self.theme.font_size, s)
-    }
-
     fn line_width(&self, line: &[Span]) -> f32 {
-        line.iter().map(|s| self.span_width(s)).sum()
+        mathtext::line_width(self.metrics, &self.formulas, self.theme.font_size, line)
     }
 
-    /// The height of a line: a line height, or more for a line with a tall formula.
+    /// The height of a line: a line height, or its own for a line with a tall formula or text of
+    /// its own size.
     fn line_height(&self, line: &[Span]) -> f32 {
         mathtext::line_box(&self.formulas, self.theme, line)
             .map_or(self.theme.line_height, |(a, d)| a + d)
@@ -136,7 +107,7 @@ impl<M: TextMetrics> Px<'_, M> {
 
     pub(super) fn text_size(&self, lines: &[Vec<Span>]) -> (f32, f32) {
         let w = lines.iter().map(|l| self.line_width(l)).fold(0.0, f32::max);
-        if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+        if mathtext::tall(lines) {
             let h = lines.iter().map(|l| self.line_height(l)).sum();
             return (w, h);
         }
@@ -146,56 +117,13 @@ impl<M: TextMetrics> Px<'_, M> {
     /// `lines` with each line wider than `max` broken at spaces; a word wider than `max` keeps
     /// a line of its own.
     pub(super) fn wrap(&self, lines: &[Vec<Span>], max: f32) -> Vec<Vec<Span>> {
-        let mut out = Vec::new();
-        for line in lines {
-            if self.line_width(line) <= max {
-                out.push(line.clone());
-                continue;
-            }
-            // Words, each a run of spans without spaces.
-            let mut words: Vec<Vec<Span>> = vec![Vec::new()];
-            for span in line {
-                // A formula is one unbreakable piece of the word it touches.
-                if span.math {
-                    let last = words.len() - 1;
-                    words[last].push(span.clone());
-                    continue;
-                }
-                for (k, part) in span.text.split(' ').enumerate() {
-                    if k > 0 && !words.last().is_some_and(Vec::is_empty) {
-                        words.push(Vec::new());
-                    }
-                    if !part.is_empty() {
-                        let last = words.len() - 1;
-                        push_span(&mut words[last], part, span);
-                    }
-                }
-            }
-            let space = self.width(" ", TextStyle::default());
-            let mut cur: Vec<Span> = Vec::new();
-            let mut cur_w = 0.0;
-            for word in words.into_iter().filter(|w| !w.is_empty()) {
-                let ww = self.line_width(&word);
-                if !cur.is_empty() && cur_w + space + ww > max {
-                    out.push(std::mem::take(&mut cur));
-                    cur_w = 0.0;
-                }
-                if !cur.is_empty() {
-                    push_span(&mut cur, " ", &Span::default());
-                    cur_w += space;
-                }
-                for s in &word {
-                    if s.math {
-                        cur.push(s.clone());
-                    } else {
-                        push_span(&mut cur, &s.text, s);
-                    }
-                }
-                cur_w += ww;
-            }
-            out.push(cur);
-        }
-        out
+        mathtext::wrap(
+            self.metrics,
+            &self.formulas,
+            self.theme.font_size,
+            lines,
+            max,
+        )
     }
 
     /// A label's lines as drawn: wrapped at `WRAP`, and for a diamond-like `shape` at the width
@@ -348,7 +276,7 @@ impl<M: TextMetrics> Px<'_, M> {
             } else {
                 Vec::new()
             };
-            if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+            if mathtext::tall(&lines) {
                 // Lines with formulas are taller: the row's middle is its line box's.
                 let heights: Vec<f32> = lines.iter().map(|l| self.line_height(l)).collect();
                 let all = heights.iter().sum::<f32>();
@@ -367,14 +295,8 @@ impl<M: TextMetrics> Px<'_, M> {
             }
         }
         let mut y = Compartments::title(node, self.theme, &self.formulas);
-        let delim = node.label.delim;
-        if node
-            .sections
-            .iter()
-            .flatten()
-            .any(|r| r.cells.iter().any(|c| formula::has(c, delim)))
-        {
-            // Rows with formulas are taller: the row's middle is its box's.
+        if tall_rows(node) {
+            // Rows with formulas or large text are taller: the row's middle is its box's.
             let c = Compartments::of(node, self.metrics, self.theme, &self.formulas);
             // One height per row of each section.
             for heights in &c.rows {
@@ -435,6 +357,15 @@ fn row_style(r: &Row) -> TextStyle {
     }
 }
 
+/// Whether some row of `node` may be taller than a line: it holds a formula, or text of its own
+/// size.
+fn tall_rows(node: &Node) -> bool {
+    let delim = node.label.delim;
+    let sized = |cell: &str| delim == Delim::Latex && crate::plantuml::creole::sized(cell);
+    (node.sections.iter().flatten().flat_map(|r| &r.cells))
+        .any(|c| formula::has(c, delim) || sized(c))
+}
+
 /// The runs of a compartment cell with a formula or PlantUML markup, text in the row's style;
 /// `None` for a cell that is text.
 fn cell_runs(node: &Node, row: &Row, cell: &str) -> Option<Vec<Span>> {
@@ -482,11 +413,7 @@ impl Compartments {
         let lh = theme.line_height;
         let title_w = plantuml_runs(&node.label)
             .iter()
-            .map(|l| {
-                l.iter()
-                    .map(|s| mathtext::span_width(metrics, formulas, size, s))
-                    .sum::<f32>()
-            })
+            .map(|l| mathtext::line_width(metrics, formulas, size, l))
             .fold(0.0, f32::max);
         let title = Self::title(node, theme, formulas);
         let mut width = title_w;
@@ -505,9 +432,7 @@ impl Compartments {
                                 mathtext::line_box(formulas, theme, &line)
                                     .map_or(lh, |(a, d)| a + d),
                             );
-                            line.iter()
-                                .map(|s| mathtext::span_width(metrics, formulas, size, s))
-                                .sum()
+                            mathtext::line_width(metrics, formulas, size, &line)
                         }
                         None => metrics.styled_width(cell, size, row_style(row)),
                     };
@@ -540,7 +465,7 @@ impl Compartments {
             return 0.0;
         }
         let lines = plantuml_runs(&node.label);
-        let text = if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+        let text = if mathtext::tall(&lines) {
             lines
                 .iter()
                 .map(|l| {
@@ -562,7 +487,7 @@ fn end_label_size(
     lines: &[Vec<Span>],
 ) -> (f32, f32) {
     let (w, h) = mathtext::block_size(metrics, formulas, theme, lines);
-    if lines.iter().any(|l| l.iter().any(|s| s.math)) {
+    if mathtext::tall(lines) {
         (w, h)
     } else {
         (w, lines.len() as f32 * theme.line_height)
@@ -1125,8 +1050,8 @@ impl Painter<'_> {
 
     /// Lines of styled spans centered as a block on `center`, one text run per span.
     pub(super) fn lines(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
-        if lines.iter().any(|l| l.iter().any(|s| s.math)) {
-            return self.math_lines(owner, lines, center, color);
+        if lines.iter().flatten().any(Span::marked) {
+            return self.rich_lines(owner, lines, center, color);
         }
         let (lh, size) = (self.theme.line_height, self.theme.font_size);
         let width = |text: &str, style| self.metrics.styled_width(text, size, style);
@@ -1163,10 +1088,10 @@ impl Painter<'_> {
         }
     }
 
-    /// `lines` with formulas: each line is a row of text and formula runs on one baseline, as
-    /// tall as `mathtext::line_box` says, and the block is centered on `center`. A line with no
-    /// formula that typesets is a line height tall with its text on the line's center.
-    fn math_lines(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
+    /// `lines` with formulas or marked text: each line is a row of runs on one baseline, as tall
+    /// as `mathtext::line_box` says, and the block is centered on `center`. A line of plain text
+    /// is a line height tall with its text on the line's center.
+    fn rich_lines(&mut self, owner: Owner, lines: &[Vec<Span>], center: Pt, color: Color) {
         let out = mathtext::draw_lines(
             self.metrics,
             &self.formulas,
@@ -1348,17 +1273,16 @@ impl Painter<'_> {
                 for (k, cell) in row.cells.iter().enumerate() {
                     let runs = cell_runs(node, row, cell);
                     let w = match &runs {
-                        Some(line) => line
-                            .iter()
-                            .map(|s| mathtext::span_width(self.metrics, &self.formulas, size, s))
-                            .sum(),
+                        Some(line) => {
+                            mathtext::line_width(self.metrics, &self.formulas, size, line)
+                        }
                         None => self.metrics.styled_width(cell, size, style),
                     };
                     if !cell.is_empty() {
                         match runs {
-                            // A formula cell: its runs on one baseline, centered on the row.
+                            // Runs on one baseline, centered on the row.
                             Some(line) => {
-                                self.math_lines(owner, &[line], Pt::new(x + w / 2.0, mid), color)
+                                self.rich_lines(owner, &[line], Pt::new(x + w / 2.0, mid), color)
                             }
                             None => self.text(
                                 owner,

@@ -336,10 +336,9 @@ ellipse, `{s}` cylinder. `scale=N` follows `@startditaa`.
 colors the row.
 
 The text of the other diagrams (labels, messages, class members, notes, titles) reads the same
-markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents. Bold,
-italic, `<color:red>`, headings, lists, and table rows are drawn; underline, strike,
-monospace, size, and background are read and dropped. A `~` before a marker makes it text
-(`~**two stars~**`). `[[url text]]` shows its text (see [Links](#links)). `<U+2713>` and
+markup, except in Salt, wire, board, file tree, DOT, EBNF, and regular expression documents.
+`""monospace""` is drawn in the normal font, and text output has none of the styles. A `~` before a
+marker makes it text (`~**two stars~**`). `[[url text]]` shows its text (see [Links](#links)). `<U+2713>` and
 `<:1f600:>` are characters.
 Icons (`<&key>`), sprites (`<$name>`), named emoji, and `<img:...>` are left out with a warning.
 

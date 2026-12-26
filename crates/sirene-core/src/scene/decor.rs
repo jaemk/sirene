@@ -7,12 +7,11 @@
 //! size (a title at 1.2 times it) on lines one line height tall, or as tall as the formulas in
 //! them (LEMB-4).
 
-use super::git::ink;
 use super::mathtext::{self, Formulas};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, Theme, parse_color,
 };
-use crate::decor::{self, Cell, Decorated, HAlign, Rule, Run, VAlign};
+use crate::decor::{self, Cell, Decorated, HAlign, Rule, VAlign};
 use crate::flowchart::Span;
 
 /// Space above and below each decoration, in pixels.
@@ -152,11 +151,6 @@ fn boxed(part: Part, theme: &Theme) -> Part {
     }
 }
 
-/// The color a `<color:...>` names, or the theme's text color.
-fn color_of(name: Option<&str>, theme: &Theme) -> Color {
-    name.and_then(named).unwrap_or(theme.text)
-}
-
 /// Height of a rule line, in pixels.
 const RULE: f32 = 8.0;
 /// Space between a table cell's text and its border, across and down, in pixels.
@@ -165,7 +159,7 @@ const CELL_Y: f32 = 2.0;
 
 /// A line of a block: text, a rule, or the rows of a table.
 enum Item {
-    Text(Vec<Run>),
+    Text(Vec<Span>),
     Rule(Rule),
     Table(Vec<Vec<Cell>>),
 }
@@ -186,24 +180,12 @@ fn items(lines: &[String]) -> Vec<Item> {
             let mut runs = line.runs;
             let mut prefix = line.marker.prefix("\u{2022}");
             // The marker is the start of the line's first run, when that is text in no style.
-            let plain = |r: &Run| {
-                let span = Span::plain(r.span.text.clone());
-                *r == Run {
-                    span,
-                    ..Run::default()
-                }
-            };
-            if let Some(first) = runs.first_mut().filter(|r| plain(r)) {
-                first.span.text.insert_str(0, &std::mem::take(&mut prefix));
+            let plain = Span::default();
+            if let Some(first) = runs.first_mut().filter(|r| r.same_style(&plain)) {
+                first.text.insert_str(0, &std::mem::take(&mut prefix));
             }
             if !prefix.is_empty() {
-                runs.insert(
-                    0,
-                    Run {
-                        span: Span::plain(prefix),
-                        ..Run::default()
-                    },
-                );
+                runs.insert(0, Span::plain(prefix));
             }
             out.push(Item::Text(runs));
         }
@@ -211,13 +193,12 @@ fn items(lines: &[String]) -> Vec<Item> {
     out
 }
 
-/// A row of runs measured: its width, its height, and the height above its baseline when it
-/// holds a formula.
+/// A row of runs measured: its width, its height, and its [`mathtext::line_box`].
 #[derive(Clone, Copy)]
 struct Geo {
     w: f32,
     h: f32,
-    above: Option<f32>,
+    sides: Option<(f32, f32)>,
 }
 
 /// A table measured: its column widths and row heights, and the geometry of each cell.
@@ -245,33 +226,12 @@ struct Ctx<'a, M: TextMetrics + ?Sized> {
 }
 
 impl<M: TextMetrics + ?Sized> Ctx<'_, M> {
-    fn size(&self, run: &Run) -> f32 {
-        run.size.map_or(self.theme.font_size, |n| n as f32)
-    }
-
-    fn measure(&self, runs: &[Run]) -> Geo {
-        let w = runs
-            .iter()
-            .map(|r| mathtext::span_width(self.metrics, self.formulas, self.size(r), &r.span))
-            .sum();
-        let spans: Vec<Span> = runs.iter().map(|r| r.span.clone()).collect();
-        match mathtext::line_box(self.formulas, self.theme, &spans) {
-            Some((above, below)) => Geo {
-                w,
-                h: above + below,
-                above: Some(above),
-            },
-            None => {
-                let big = runs
-                    .iter()
-                    .map(|r| self.size(r))
-                    .fold(self.theme.font_size, f32::max);
-                Geo {
-                    w,
-                    h: self.theme.line_height * big / self.theme.font_size,
-                    above: None,
-                }
-            }
+    fn measure(&self, runs: &[Span]) -> Geo {
+        let sides = mathtext::line_box(self.formulas, self.theme, runs);
+        Geo {
+            w: mathtext::line_width(self.metrics, self.formulas, self.theme.font_size, runs),
+            h: sides.map_or(self.theme.line_height, |(above, below)| above + below),
+            sides,
         }
     }
 
@@ -294,71 +254,20 @@ impl<M: TextMetrics + ?Sized> Ctx<'_, M> {
         Grid { cols, rows, cells }
     }
 
-    /// Draws `runs`, measured as `g`, on a row from `(x, top)`, over `fill` when they are in a
-    /// cell with a color. Text with a color behind it and none of its own is drawn to be read
-    /// on it, whatever the theme.
+    /// Draws `runs`, measured as `g`, on a row from `at`, over `fill` when they are in a cell with
+    /// a color.
     fn draw(
         &self,
-        runs: &[Run],
+        runs: &[Span],
         g: Geo,
-        (x, top): (f32, f32),
+        at: (f32, f32),
         fill: Option<Color>,
         out: &mut Vec<Primitive>,
     ) {
-        let theme = self.theme;
-        let baseline = top + g.above.unwrap_or(g.h / 2.0);
-        let mut x = x;
-        for run in runs {
-            let size = self.size(run);
-            let back = run.back.as_deref().and_then(named);
-            let color = match (&run.color, back.or(fill)) {
-                (None, Some(behind)) => ink(behind),
-                _ => color_of(run.color.as_deref(), theme),
-            };
-            if let Some(f) = self.formulas.inline(&run.span) {
-                out.extend(f.place(Pt::new(x, baseline), size, color));
-                x += f.width * size;
-                continue;
-            }
-            let mid = match g.above {
-                Some(_) => baseline - mathtext::BASELINE * size,
-                None => baseline,
-            };
-            let style = mathtext::style_of(&run.span);
-            let width = |t: &str| self.metrics.styled_width(t, size, style);
-            let text = &run.span.text;
-            if let Some(fill) = back {
-                let half = theme.line_height * size / theme.font_size / 2.0;
-                out.push(rect(
-                    x,
-                    mid - half,
-                    width(text),
-                    2.0 * half,
-                    Some(fill),
-                    None,
-                ));
-            }
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                let lead = &text[..text.len() - text.trim_start().len()];
-                let left = x + width(lead);
-                let w = width(trimmed);
-                out.push(Primitive::Text {
-                    text: trimmed.to_owned(),
-                    center: Pt::new(left + w / 2.0, mid),
-                    size,
-                    color,
-                    style,
-                });
-                if run.underline {
-                    out.push(hline(left, left + w, mid + size * 0.55, 1.0, color, None));
-                }
-                if run.strike {
-                    out.push(hline(left, left + w, mid, 1.0, color, None));
-                }
-            }
-            x += width(text);
-        }
+        let (m, f, theme) = (self.metrics, self.formulas, self.theme);
+        out.extend(mathtext::draw_line(
+            m, f, theme, runs, g.sides, at, theme.text, fill,
+        ));
     }
 }
 
@@ -368,7 +277,7 @@ fn named(name: &str) -> Option<Color> {
 }
 
 /// A horizontal line from `x0` to `x1` at `y`.
-fn hline(
+pub(super) fn hline(
     x0: f32,
     x1: f32,
     y: f32,
@@ -385,7 +294,14 @@ fn hline(
 }
 
 /// A rectangle, filled and stroked as given.
-fn rect(x: f32, y: f32, w: f32, h: f32, fill: Option<Color>, stroke: Option<Stroke>) -> Primitive {
+pub(super) fn rect(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    fill: Option<Color>,
+    stroke: Option<Stroke>,
+) -> Primitive {
     Primitive::Path {
         segments: vec![
             Segment::Move(Pt::new(x, y)),

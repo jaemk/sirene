@@ -92,19 +92,6 @@ impl Marker {
     }
 }
 
-/// A run of a line: a span and the Creole style it is read in. The color and background are as
-/// written (`<color:red>`, `<back:#ff0>`), the size is `<size:N>`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Run {
-    pub span: Span,
-    pub color: Option<String>,
-    pub underline: bool,
-    pub strike: bool,
-    pub mono: bool,
-    pub size: Option<u32>,
-    pub back: Option<String>,
-}
-
 /// A horizontal rule line: `----`, `====`, `____`, or `....` (four or more of one character).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
@@ -129,7 +116,7 @@ impl Rule {
 /// A cell of a table row.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Cell {
-    pub runs: Vec<Run>,
+    pub runs: Vec<Span>,
     /// The background as written, the cell's own (`|<#pink> a |`) or its row's (`<#pink>|a|b|`).
     pub back: Option<String>,
 }
@@ -138,7 +125,7 @@ pub struct Cell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub marker: Marker,
-    pub runs: Vec<Run>,
+    pub runs: Vec<Span>,
     pub rule: Option<Rule>,
     /// The cells of a table row `|a|b|`; a `|=` cell is a bold heading. Empty for other lines.
     pub cells: Vec<Cell>,
@@ -291,6 +278,7 @@ pub(crate) fn heading(line: &str) -> (&str, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Color;
 
     #[test]
     fn headings() {
@@ -302,19 +290,11 @@ mod tests {
         }
     }
 
-    fn one(src: &str) -> Vec<(String, bool, bool, Option<String>, bool)> {
+    fn one(src: &str) -> Vec<(String, bool, bool, Option<Color>, bool)> {
         lines(&[src.to_owned()])[0]
             .runs
             .iter()
-            .map(|r| {
-                (
-                    r.span.text.clone(),
-                    r.span.bold,
-                    r.span.italic,
-                    r.color.clone(),
-                    r.span.math,
-                )
-            })
+            .map(|r| (r.text.clone(), r.bold, r.italic, r.color, r.math))
             .collect()
     }
 
@@ -344,7 +324,7 @@ mod tests {
             [
                 ("x".into(), true, false, None, false),
                 ("y".into(), false, true, None, false),
-                ("z".into(), false, false, Some("red".into()), false),
+                ("z".into(), false, false, Some(Color::rgb(0xff0000)), false),
                 ("w".into(), false, false, None, false),
             ]
         );
@@ -398,38 +378,39 @@ mod tests {
     fn bold_text_is_not_a_list() {
         let l = lines(&["**bold** text".into()]);
         assert_eq!(l[0].marker, Marker::None);
-        assert!(l[0].runs[0].span.bold);
+        assert!(l[0].runs[0].bold);
     }
 
     #[test]
     fn a_heading_is_bold() {
         let l = lines(&["== Title ==".into()]);
         assert_eq!(l[0].runs.len(), 1);
-        assert_eq!(l[0].runs[0].span.text, "Title");
-        assert!(l[0].runs[0].span.bold);
+        assert_eq!(l[0].runs[0].text, "Title");
+        assert!(l[0].runs[0].bold);
     }
 
-    fn runs_of(src: &str) -> Vec<Run> {
+    fn runs_of(src: &str) -> Vec<Span> {
         lines(&[src.to_owned()]).remove(0).runs
     }
 
     #[test]
-    fn underline_strike_and_monospace_markers_style_their_text() {
+    fn underline_and_strike_markers_style_their_text() {
         let r = runs_of("a __b__ --c-- \"\"d\"\" e");
-        let styled: Vec<(&str, bool, bool, bool)> = r
+        let styled: Vec<(&str, bool, bool)> = r
             .iter()
-            .map(|r| (r.span.text.as_str(), r.underline, r.strike, r.mono))
+            .map(|r| (r.text.as_str(), r.underline, r.strike))
             .collect();
+        // Monospace is text in the normal font.
         assert_eq!(
             styled,
             [
-                ("a ", false, false, false),
-                ("b", true, false, false),
-                (" ", false, false, false),
-                ("c", false, true, false),
-                (" ", false, false, false),
-                ("d", false, false, true),
-                (" e", false, false, false),
+                ("a ", false, false),
+                ("b", true, false),
+                (" ", false, false),
+                ("c", false, true),
+                (" ", false, false),
+                ("d", false, false),
+                (" e", false, false),
             ]
         );
     }
@@ -440,8 +421,8 @@ mod tests {
         assert!(r[0].underline && !r[1].underline);
         assert!(r[1].strike && !r[2].strike);
         assert_eq!(r[2].size, Some(20));
-        assert_eq!(r[3].back.as_deref(), Some("ff0"));
-        assert_eq!((r[4].size, r[4].back.clone()), (None, None));
+        assert_eq!(r[3].back, Some(Color::rgb(0xffff00)));
+        assert_eq!((r[4].size, r[4].back), (None, None));
     }
 
     #[test]
@@ -455,12 +436,9 @@ mod tests {
             "\"\" x",
         ] {
             let r = runs_of(src);
-            let text: String = r.iter().map(|r| r.span.text.as_str()).collect();
+            let text: String = r.iter().map(|r| r.text.as_str()).collect();
             assert_eq!(text, src, "{src}");
-            assert!(
-                r.iter().all(|r| !r.underline && !r.strike && !r.mono),
-                "{src}"
-            );
+            assert!(r.iter().all(|r| !r.underline && !r.strike), "{src}");
         }
         // A bad size is text, not a style.
         assert_eq!(runs_of("<size:big>x")[0].size, None);
@@ -497,12 +475,12 @@ mod tests {
             "| a | <latex>|x|</latex> |".into(),
         ]);
         assert_eq!(l[0].cells.len(), 2);
-        assert!(l[0].cells[0].runs[0].span.bold);
-        assert_eq!(l[0].cells[1].runs[0].span.text, "Qty");
+        assert!(l[0].cells[0].runs[0].bold);
+        assert_eq!(l[0].cells[1].runs[0].text, "Qty");
         assert_eq!(l[1].cells.len(), 2);
-        assert_eq!(l[1].cells[0].runs[0].span.text, "a");
+        assert_eq!(l[1].cells[0].runs[0].text, "a");
         // The bars of the formula are not cell breaks.
-        assert!(l[1].cells[1].runs[0].span.text.contains("|x|"));
+        assert!(l[1].cells[1].runs[0].text.contains("|x|"));
         assert!(l[0].runs.is_empty());
     }
 
@@ -510,7 +488,7 @@ mod tests {
     fn cells_and_rows_have_colors() {
         let row = |line: &str| -> Vec<(String, Option<String>)> {
             (table_row(line).unwrap_or_default().into_iter())
-                .map(|c| (c.runs.iter().map(|r| &*r.span.text).collect(), c.back))
+                .map(|c| (c.runs.iter().map(|r| &*r.text).collect(), c.back))
                 .collect()
         };
         let cell = |text: &str, back: Option<&str>| (text.to_owned(), back.map(str::to_owned));
@@ -544,7 +522,7 @@ mod tests {
         let row = table_row("|<math>|a|</math>| b |<latex>|c|</latex>|d|").unwrap_or_default();
         let texts: Vec<String> = row
             .iter()
-            .map(|c| c.runs.iter().map(|r| r.span.text.as_str()).collect())
+            .map(|c| c.runs.iter().map(|r| r.text.as_str()).collect())
             .collect();
         assert_eq!(texts.len(), 4);
         assert!(texts[0].contains("|a|") && texts[2].contains("|c|"));

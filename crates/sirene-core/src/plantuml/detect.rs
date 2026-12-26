@@ -242,10 +242,22 @@ fn first_end(line: &str, word: &str) -> bool {
     super::link::link(line).is_some_and(|l| (if l.turned { l.to } else { l.from }) == word)
 }
 
+/// Whether `word`, then `rest`, is text every kind has (`title A -- B`), which says nothing about
+/// the kind.
+fn decoration(word: &str, rest: &str) -> bool {
+    let is = |word: &str, any: &[&str]| any.iter().any(|w| w.eq_ignore_ascii_case(word));
+    is(word, &["title", "caption", "header", "footer", "legend"])
+        || is(word, &["left", "right", "center"])
+            && is(&rest[..word_len(rest)], &["header", "footer"])
+}
+
 /// What one statement line says about the kind: a kind it alone belongs to, or one it hints at.
 fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
     let word = &line[..word_len(line)];
     let rest = line[word.len()..].trim_start();
+    if decoration(word, rest) {
+        return (None, None);
+    }
     let strong = |k| (Some(k), None);
     if line.starts_with("[*]") {
         return strong(Kind::State);
@@ -526,6 +538,23 @@ mod tests {
         assert_eq!(k("A <|-- B"), Kind::Class);
         assert_eq!(k("A ..> B"), Kind::Class);
         assert_eq!(k("A -- B"), Kind::Class);
+        // The text of a title says nothing.
+        for text in [
+            "title A -- B",
+            "Title: use [a] -> (b)",
+            "caption A <|-- B",
+            "left header A -- B",
+            "footer (a) --> (b)",
+            "legend left : A -- B",
+        ] {
+            assert_eq!(k(&format!("{text}\nA -> B")), Kind::Sequence, "{text}");
+            assert_eq!(
+                k(&format!("{text}\nrectangle A")),
+                Kind::Description,
+                "{text}"
+            );
+        }
+        assert_eq!(k("note left : a -- b\nrectangle A"), Kind::Description);
         assert_eq!(k("A --> B\nA ->x B\nA o-> B"), Kind::Sequence);
         assert_eq!(k("[*] --> A"), Kind::State);
         assert_eq!(k("state A"), Kind::State);

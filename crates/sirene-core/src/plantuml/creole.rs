@@ -11,10 +11,13 @@ use std::ops::Range;
 
 use rowan::TextRange;
 
-use crate::decor::{self, Marker, Run};
+use crate::decor::{self, Marker};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Delim, Flowchart, Label, Span};
+use crate::scene::Color;
 use crate::syntax::SyntaxNode;
+
+use super::lines::color_of;
 
 /// The formula tags: the opening tag and its closing tag, lowercase. `<latex>` holds TeX and
 /// `<math>` AsciiMath.
@@ -137,13 +140,14 @@ pub(crate) fn runs(line: &str) -> Vec<Span> {
 }
 
 /// `line` as styled runs: the text and formula runs of [`runs`], each with the Creole style in
-/// force where it starts (PCREO-3). Read: `**bold**`, `//italic//`, `__underline__`,
-/// `--strike--`, `""monospace""`, `<b>`, `<i>`, `<u>`, `<s>`, `<color:c>`, `<font color=c>`,
-/// `<size:N>`, and `<back:c>`, with their closing tags, and the text of a link (`[[url text]]`), underlined. A
-/// style carries across a formula. `bold_all` makes the whole line bold (a heading). A marker with
-/// no closing marker later in the line, or followed by a space, is text, so `A --> B` and `a__b`
-/// are not styled, and so is one after a `~`, which is left out.
-pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Run> {
+/// force where it starts (PCREO-4). Read: `**bold**`, `//italic//`, `__underline__`,
+/// `--strike--`, `<b>`, `<i>`, `<u>`, `<s>`, `<color:c>`, `<font color=c>`, `<size:N>`, and
+/// `<back:c>`, with their closing tags, and the text of a link (`[[url text]]`), underlined.
+/// `""monospace""` is read and drawn in the normal font. A style carries across a formula.
+/// `bold_all` makes the whole line bold (a heading). A marker with no closing marker later in the
+/// line, or followed by a space, is text, so `A --> B` and `a__b` are not styled, and so is one
+/// after a `~`, which is left out.
+pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Span> {
     let mut state = State {
         bold: bold_all,
         ..State::default()
@@ -154,10 +158,9 @@ pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Run> {
         let len = piece.text.len();
         if piece.math {
             state.icon = None;
-            out.push(Run {
-                span: piece,
-                color: state.color.clone(),
-                ..Run::default()
+            out.push(Span {
+                color: state.color,
+                ..piece
             });
         } else {
             state.read(&line[at..], len, bold_all, &mut out);
@@ -166,7 +169,7 @@ pub(crate) fn styled(line: &str, bold_all: bool) -> Vec<Run> {
     }
     // A line with nothing but an icon shows the icon's name.
     if let Some(name) = state.icon.take()
-        && out.iter().all(|r| r.span.text.trim().is_empty())
+        && out.iter().all(|r| r.text.trim().is_empty())
     {
         state.push(&mut name.to_owned(), &mut out);
     }
@@ -297,22 +300,13 @@ pub(crate) fn first_icon(text: &str) -> Option<Range<usize>> {
     None
 }
 
-/// `line` of a PlantUML label as spans: [`styled`] with the bold, italic, and color kept, which
-/// are what a label's spans carry. Underline, strike, monospace, size, and background are read
-/// and dropped, so their markers do not show in the text. A line with no marker is one plain
-/// span.
+/// `line` of a PlantUML label as spans ([`styled`]). A line with no marker is one plain span.
 pub(crate) fn label_spans(line: &str) -> Vec<Span> {
     spans(line, false)
 }
 
 fn spans(line: &str, bold_all: bool) -> Vec<Span> {
-    let spans: Vec<Span> = styled(line, bold_all)
-        .into_iter()
-        .map(|r| Span {
-            color: r.color.and_then(|c| super::lines::color_of(&c)),
-            ..r.span
-        })
-        .collect();
+    let spans = styled(line, bold_all);
     if spans.is_empty() {
         vec![Span::plain(line)]
     } else {
@@ -323,6 +317,12 @@ fn spans(line: &str, bold_all: bool) -> Vec<Span> {
 /// Whether [`label_spans`] reads `line` as more than its text.
 pub(crate) fn styles(line: &str) -> bool {
     !matches!(label_spans(line).as_slice(), [s] if *s == Span::plain(line))
+}
+
+/// Whether `line` may have text of its own size, in a `<size:N>` tag.
+pub(crate) fn sized(line: &str) -> bool {
+    let tag = |i| (line.get(i..i + 5)).is_some_and(|t: &str| t.eq_ignore_ascii_case("<size"));
+    line.match_indices('<').any(|(i, _)| tag(i))
 }
 
 /// Whether `line` is a list item: `* text` or `# text`.
@@ -369,7 +369,7 @@ fn table(row: &str) -> Vec<Span> {
         if i > 0 {
             out.push(Span::plain(" | "));
         }
-        out.extend(cell.runs.into_iter().map(|r| r.span));
+        out.extend(cell.runs);
     }
     out
 }
@@ -382,9 +382,9 @@ struct State {
     underline: bool,
     strike: bool,
     mono: bool,
-    color: Option<String>,
+    color: Option<Color>,
     size: Option<u32>,
-    back: Option<String>,
+    back: Option<Color>,
     /// The name of the last icon left out.
     icon: Option<String>,
 }
@@ -404,7 +404,7 @@ const PAIRS: [&str; 3] = ["__", "--", "\"\""];
 impl State {
     /// Reads the first `len` bytes of `tail` (the rest of the line from here), adding its runs
     /// to `out` and changing the state at each marker.
-    fn read(&mut self, tail: &str, len: usize, bold_all: bool, out: &mut Vec<Run>) {
+    fn read(&mut self, tail: &str, len: usize, bold_all: bool, out: &mut Vec<Span>) {
         let text = &tail[..len];
         let mut buf = String::new();
         let mut i = 0;
@@ -552,7 +552,7 @@ impl State {
                 .and_then(|i| inner[i + 6..].split_whitespace().next())
                 .map(|c| c.trim_matches(['"', '\'']).trim_start_matches('#'))
                 .filter(|c| !c.is_empty());
-            let change = color.map_or(Change::Nothing, |c| Change::Color(Some(c.to_owned())));
+            let change = color.map_or(Change::Nothing, |c| Change::Color(color_of(c)));
             return Some((close + 1, change));
         }
         // `<color:red>`, `<size:14>`, `<back:#ff0>`: the tag, a colon or a space, the value, a
@@ -569,13 +569,13 @@ impl State {
                 .find_map(|(i, c)| (c == '>').then_some(i))?;
             let value = rest[open.len()..close].trim().trim_start_matches('#');
             let change = match name {
-                "color" => Change::Color(Some(value.to_owned())),
+                "color" => Change::Color(color_of(value)),
                 // At most the largest theme `fontSize`, so one tag cannot make the drawing
                 // billions of pixels wide.
                 "size" => Change::Size(Some(
                     value.parse::<u32>().ok().filter(|n| *n > 0)?.min(MAX_SIZE),
                 )),
-                _ => Change::Back(Some(value.to_owned())),
+                _ => Change::Back(color_of(value)),
             };
             return Some((close + 1, change));
         }
@@ -596,23 +596,20 @@ impl State {
         }
     }
 
-    fn push(&self, buf: &mut String, out: &mut Vec<Run>) {
+    fn push(&self, buf: &mut String, out: &mut Vec<Span>) {
         if buf.is_empty() {
             return;
         }
-        out.push(Run {
-            span: Span {
-                text: std::mem::take(buf),
-                bold: self.bold,
-                italic: self.italic,
-                ..Span::default()
-            },
-            color: self.color.clone(),
+        out.push(Span {
+            text: std::mem::take(buf),
+            bold: self.bold,
+            italic: self.italic,
+            color: self.color,
             underline: self.underline,
             strike: self.strike,
-            mono: self.mono,
             size: self.size,
-            back: self.back.clone(),
+            back: self.back,
+            ..Span::default()
         });
     }
 }
@@ -623,9 +620,9 @@ enum Change {
     Underline(bool),
     Strike(bool),
     Mono(bool),
-    Color(Option<String>),
+    Color(Option<Color>),
     Size(Option<u32>),
-    Back(Option<String>),
+    Back(Option<Color>),
     Nothing,
 }
 
@@ -789,7 +786,7 @@ mod tests {
     fn links_show_their_text() {
         let shown = |line: &str| -> Vec<(String, bool)> {
             (styled(line, false).into_iter())
-                .map(|r| (r.span.text, r.underline))
+                .map(|r| (r.text, r.underline))
                 .collect()
         };
         for (line, text) in [
@@ -973,9 +970,10 @@ mod tests {
 
     #[test]
     fn font_tags() {
-        let shown = |line: &str| -> Vec<(String, Option<String>)> {
+        let red = Some(Color::rgb(0xff0000));
+        let shown = |line: &str| -> Vec<(String, Option<Color>)> {
             (styled(line, false).into_iter())
-                .map(|r| (r.span.text, r.color))
+                .map(|r| (r.text, r.color))
                 .collect()
         };
         for tag in [
@@ -985,10 +983,7 @@ mod tests {
         ] {
             assert_eq!(
                 shown(&format!("{tag}a</font> b")),
-                [
-                    ("a".to_owned(), Some("red".to_owned())),
-                    (" b".to_owned(), None)
-                ]
+                [("a".to_owned(), red), (" b".to_owned(), None)]
             );
         }
         assert_eq!(shown("<font:courier>a</font>"), [("a".to_owned(), None)]);
@@ -1000,13 +995,13 @@ mod tests {
         let text = |line: &str| -> String {
             styled(line, false)
                 .iter()
-                .map(|r| r.span.text.as_str())
+                .map(|r| r.text.as_str())
                 .collect()
         };
         let r = styled("<color:red>a</color>", false);
         assert_eq!(
-            (r[0].span.text.as_str(), r[0].color.as_deref()),
-            ("a", Some("red"))
+            (r[0].text.as_str(), r[0].color),
+            ("a", Some(Color::rgb(0xff0000)))
         );
         // A tag with no `>` near it is text, so a line of them is read once.
         let long = format!("<color:{}>a", "x".repeat(MAX_TAG));
@@ -1022,13 +1017,13 @@ mod tests {
         let text = |line: &str| -> String {
             styled(line, false)
                 .iter()
-                .map(|r| r.span.text.as_str())
+                .map(|r| r.text.as_str())
                 .collect()
         };
         // Byte 8 of the rest falls inside a multi-byte character after each tag.
         let r = styled("<b>日本語</b> and <i>ok</i>", false);
         assert_eq!(text("<b>日本語</b> and <i>ok</i>"), "日本語 and ok");
-        assert!(r[0].span.bold && r[0].span.text == "日本語");
+        assert!(r[0].bold && r[0].text == "日本語");
         assert_eq!(text("<u>é😀x</u>"), "é😀x");
         assert_eq!(text("x</b>é😀"), "xé😀");
     }

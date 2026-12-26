@@ -3,14 +3,14 @@ source: crates/sirene-core/tests/plantuml_decor.rs
 expression: "@startuml\nheader __Draft__ --old-- <size:16>big</size> <back:#ffee88>note</back> \"\"code\"\"\nfooter <u>Page</u> 1\ncaption Figure 1\nlegend top left\n== Key ==\n* __underlined__ item\n----\n|= Name |= Qty |\n| apple | 3 |\n| pear | 12 |\n====\nthe last line\nend legend\nclass A\nclass B\nA --> B\n@enduml\n"
 ---
 228.8 x 435.9
-text "Draft" (37.0, 19.4) #333333
-path 2 points (16.0, 27.1)-(58.0, 27.1) stroke
-text "old" (79.0, 19.4) #333333
-path 2 points (66.4, 19.4)-(91.6, 19.4) stroke
+text "Draft" (37.0, 20.1) #333333
+path 2 points (16.0, 27.8)-(58.0, 27.8) stroke
+text "old" (79.0, 20.1) #333333
+path 2 points (66.4, 20.1)-(91.6, 20.1) stroke
 text "big" (114.4, 19.4) #333333
-path 4 points (137.2, 9.4)-(170.8, 29.4) fill
-text "note" (154.0, 19.4) #222222
-text "code" (196.0, 19.4) #333333
+path 4 points (137.2, 10.1)-(170.8, 30.1) fill
+text "note" (154.0, 20.1) #222222
+text "code" (196.0, 20.1) #333333
 path 4 points (16.0, 46.9)-(174.8, 210.9) fill stroke
 text "Key" (36.6, 64.9) bold #333333
 text "•" (28.2, 84.9) #333333
