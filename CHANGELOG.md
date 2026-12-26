@@ -6,12 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
 ### Added
 
 - A Settings window (sirene > Settings..., secondary-,) that edits the settings file: the appearance, fonts, and text sizes, and the new settings below. It shows the file's path and the lines it cannot use, and opens the file in a text editor.
 - Settings for the source pane (`line_numbers`, `wrap`, `tab_size`, `completion`), for scrolling to zoom (`scroll`), and for the colors of exports and copied images (`export_theme`) and the quality of exported PNGs (`png_quality`).
 - The settings file can have comments, and an edit to it is applied to open windows.
 - A Diagram menu with the items that change the drawing, which were in Edit, and the diagram's direction, which only the right-click menu had.
+- File > New Diagram opens a small example of the Mermaid, PlantUML, or DOT type chosen, and Save As offers a new document's name with its language's extension (`diagram.puml`, `diagram.dot`); it was always `diagram.mmd`.
 - Find (secondary-f) and Find and Replace (ctrl-h, cmd-shift-f on macOS) in the Edit menu. They worked only in the source pane, and nothing named them.
 - Full screen (View > Full Screen, f11, ctrl-cmd-f on macOS), and a Window menu on macOS.
 - Files dropped on a window open.
@@ -28,12 +31,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML's `!theme NAME`, with the colors of 42 of the themes it comes with, such as `cerulean`, `plain`, and `vibrant`. It was a warning. Completion lists the names.
 - In PlantUML sequence diagrams, `skinparam` colors for notes and for each kind of participant (`noteBackgroundColor`, `databaseBorderColor`). They were a warning.
 - `~` before a style marker in PlantUML text makes it text, as in `~**not bold**`; it was drawn.
-- Underline, strikethrough, `<size:20>`, and `<back:yellow>` in PlantUML labels, messages, notes, class members, and titles, and the text of a link is underlined. They were drawn only in headers, footers, captions, and legends.
+- Underline (`__a__`, `~~a~~`), strikethrough, `<size:20>`, and `<back:yellow>` in PlantUML labels, messages, notes, class members, and titles, and the text of a link is underlined. They were drawn only in headers, footers, captions, and legends.
 - DOT: `<B>`, `<I>`, `<U>`, `<S>`, and `<FONT>` (`COLOR`, `POINT-SIZE`) in HTML labels and table cells, `peripheries` of 2 and more around every shape (with `doubleoctagon` and `tripleoctagon`), and a node's `xlabel`. Each was a warning.
 - `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
-- `sirene-core`: `border` and `text_color` on `sequence::Participant` and `sequence::Note`.
+- `sirene-core`: `border` and `text_color` on `sequence::Participant` and `sequence::Note`, and `flowchart::Node::peripheries` and `flowchart::Note::bare`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
-- File > New Diagram opens a small example of the Mermaid, PlantUML, or DOT type chosen, and Save As offers a new document's name with its language's extension (`diagram.puml`, `diagram.dot`); it was always `diagram.mmd`.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
 
 ### Changed
