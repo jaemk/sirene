@@ -156,7 +156,7 @@ messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-
 
 - `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<b>`, `<i>`, `<u>`, `<s>`,
   `<color:c>` (also `<color c>`), `<size:N>`, and `<back:c>` are drawn: a `flowchart::Span`
-  carries them. `""monospace""` is read and drawn in the normal font, so its markers do not show.
+  carries them. `~~wave~~` is drawn as a straight underline. `""monospace""` is read and drawn in the normal font, so its markers do not show.
   A marker with no closer later in the line is text (`2 ** 3`), as is `//` after a `:`. A `~`
   before one of `_-"#[]*./<` is left out and makes it text (`~**not bold**`). Styles end with the
   line.

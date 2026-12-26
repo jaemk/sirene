@@ -10,7 +10,7 @@ use sirene_core::ascii::{self, Charset, Options};
 use sirene_core::diagram::{self, Diagram, Kind, Lang, Lowered};
 use sirene_core::flowchart::{Arrow, Flowchart, Shape, Stroke, Style};
 use sirene_core::plantuml;
-use sirene_core::scene::{Approx, Color, Primitive, Pt, Scene, Segment, Theme};
+use sirene_core::scene::{Approx, Color, Element, Owner, Primitive, Pt, Scene, Segment, Theme};
 use sirene_core::sequence::{BlockKind, Event, Head, LineStyle, ParticipantKind, Sequence};
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
@@ -362,7 +362,6 @@ fn errors() {
             "`!include` reads a file, and this diagram is in no directory to read it from",
             "`!include_many` reads a file, and this diagram is in no directory to read it from",
             "`!include_once` reads a file, and this diagram is in no directory to read it from",
-            "`!theme` is not supported; ignoring the line",
             "`a` is not drawn; ignoring it",
             "unknown color `#nope`; drawing the default",
             "the arrow style `wavy` is not drawn; ignoring it",
@@ -1580,6 +1579,108 @@ fn settings_without_effect_are_quiet() {
     assert_eq!(g.nodes.len(), 2);
 }
 
+/// The fill, border, and text color of the box or figure with the label `label`.
+fn colors_of(src: &str, label: &str) -> [Color; 3] {
+    let lowered = diagram::lower(src);
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+    let is = |e: &&Element| matches!(&e.primitive, Primitive::Text { text, .. } if text == label);
+    let named = scene.elements.iter().find(is).unwrap();
+    let Primitive::Text { color, .. } = &named.primitive else {
+        unreachable!()
+    };
+    let shape = scene.elements.iter().find_map(|e| match &e.primitive {
+        Primitive::Path {
+            fill: Some(fill),
+            stroke: Some(stroke),
+            ..
+        } if e.owner == named.owner => Some((*fill, stroke.color)),
+        _ => None,
+    });
+    let (fill, stroke) = shape.unwrap();
+    [fill, stroke, *color]
+}
+
+/// PSKIN-2: a theme's colors, under those of the settings and of the elements.
+#[test]
+fn themes() {
+    let rgb = Color::rgb;
+    let sequence = "@startuml\n!theme vibrant\nactor Ann\ndatabase Db\nparticipant Web\n\
+                    participant Own #navy\nAnn -> Web : hi\n@enduml\n";
+    let ink = rgb(0x454645);
+    assert_eq!(colors_of(sequence, "Db"), [rgb(0x00ffff), ink, ink]);
+    assert_eq!(
+        colors_of(sequence, "Web"),
+        [rgb(0xff6347), ink, rgb(0x333333)]
+    );
+    // The name of an actor is on the page.
+    assert_eq!(colors_of(sequence, "Ann"), [ink; 3]);
+    let own = colors_of(sequence, "Own");
+    assert_eq!((own[0], own[1]), (rgb(0x000080), ink));
+    assert_eq!(own[2], Theme::DARK.text);
+
+    let united = "@startuml\n!theme united\n";
+    let boxed = [rgb(0xe95420), rgb(0xd24c1d), rgb(0xffffff)];
+    for (body, label) in [
+        ("class A", "A"),
+        ("interface A", "A"),
+        ("state A", "A"),
+        ("start\n:A;", "A"),
+        ("component A", "A"),
+        ("A -> B", "A"),
+    ] {
+        let src = format!("{united}{body}\n@enduml\n");
+        assert_eq!(colors_of(&src, label), boxed, "{body}");
+    }
+    let src = format!("{united}storage S\nnode N {{\ncard C\n}}\ncard D #white\n@enduml\n");
+    let s = [rgb(0xefb73e), rgb(0xd7a538), rgb(0x333333)];
+    assert_eq!(colors_of(&src, "S"), s);
+    assert_eq!(colors_of(&src, "N")[..2], [rgb(0xaea79f), rgb(0xe9ecef)]);
+    // The text of a theme goes with its fill.
+    assert_eq!(colors_of(&src, "D")[0], rgb(0xffffff));
+    assert_eq!(colors_of(&src, "D")[2], rgb(0x333333));
+
+    // The ring of an end circle is on the page's color.
+    let src = format!("{united}[*] --> [*]\n@enduml\n");
+    let scene = diagram::lower(&src).scene(&Approx, &Theme::LIGHT).unwrap();
+    let fills: Vec<Color> = (scene.elements.iter())
+        .filter_map(|e| match &e.primitive {
+            Primitive::Path { fill, .. } if e.owner == Owner::Node(1) => *fill,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fills, [rgb(0xffffff), boxed[0]]);
+
+    let src = format!("{united}skinparam classBackgroundColor white\nenum E\n@enduml\n");
+    let e = colors_of(&src, "E");
+    assert_eq!((e[0], e[2]), (rgb(0xffffff), rgb(0x333333)));
+}
+
+/// PSKIN-1: the settings of a participant are for its kind, and leave the messages alone.
+#[test]
+fn sequence_settings() {
+    let src = "@startuml\nskinparam participant {\n BackgroundColor navy\n FontColor white\n\
+               BorderColor red\n}\nskinparam noteBackgroundColor black\n\
+               participant A\ndatabase B\nA -> B : hi\nnote right : n\n@enduml\n";
+    let rgb = Color::rgb;
+    let white = rgb(0xffffff);
+    assert_eq!(colors_of(src, "A"), [rgb(0x000080), rgb(0xff0000), white]);
+    let light = Theme::LIGHT;
+    assert_eq!(
+        colors_of(src, "B"),
+        [light.node_fill, light.node_stroke, light.text]
+    );
+    let scene = diagram::lower(src).scene(&Approx, &light).unwrap();
+    let text = |label: &str| {
+        scene.elements.iter().find_map(|e| match &e.primitive {
+            Primitive::Text { text, color, .. } if text == label => Some(*color),
+            _ => None,
+        })
+    };
+    assert_eq!(text("hi"), Some(light.text));
+    assert_eq!(text("n"), Some(Theme::DARK.text));
+}
+
 /// The kinds whose body another reader reads leave the settings out of it (PUML-4).
 #[test]
 fn settings_in_every_body() {
@@ -1610,10 +1711,12 @@ fn settings_in_every_body() {
         let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
         assert_eq!(scene.background, Color::rgb(0x102030), "{kind}");
 
-        let src = document("!theme plain\nscale 1.5\n");
+        let src = document("!theme amiga\nscale 1.5\n");
+        let lowered = diagram::lower(&src);
+        assert!(lowered.diagnostics.is_empty(), "{src}");
         assert_eq!(text(&src), plain, "{src}");
-        let theme = "`!theme` is not supported; ignoring the line".to_owned();
-        assert_eq!(diags(&src), [(Severity::Warning, theme)], "{src}");
+        let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+        assert_eq!(scene.background, Color::rgb(0x0b58a8), "{kind}");
     }
     for kind in ["json", "yaml"] {
         let document = |settings: &str| format!("@start{kind}\n{settings}[1, 2]\n@end{kind}\n");

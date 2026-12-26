@@ -602,12 +602,14 @@ pub(crate) enum Common {
     Direction(Direction),
 }
 
-/// Whether `!name` changes nothing that is drawn: PlantUML's own engine settings, a message to
-/// its log, and the parts of a file that others can include.
+/// Whether `!name` is no statement of the diagram: PlantUML's own engine settings, a message to
+/// its log, the parts of a file that others can include, and a theme, which `skin` reads.
 pub(crate) fn silent(name: &str) -> bool {
-    ["pragma", "option", "log", "startsub", "endsub"]
-        .iter()
-        .any(|n| name.eq_ignore_ascii_case(n))
+    [
+        "pragma", "option", "log", "startsub", "endsub", "theme", "assume",
+    ]
+    .iter()
+    .any(|n| name.eq_ignore_ascii_case(n))
 }
 
 /// Whether the setting `line` asks for what is drawn without it, or for another look or size of the
@@ -632,7 +634,7 @@ pub(crate) fn is_setting(line: &Line) -> bool {
     let t = line.text.as_str();
     if let Some(directive) = t.strip_prefix('!') {
         let name = word(directive).to_ascii_lowercase();
-        return silent(&name) || ["theme", "assume"].contains(&name.as_str()) || is_include(&name);
+        return silent(&name) || is_include(&name);
     }
     if is_style(t) {
         return true;
@@ -853,6 +855,7 @@ mod tests {
         };
         for s in [
             "!theme plain",
+            "!assume transparent dark",
             "!pragma layout smetana",
             "!option useDescriptiveNames true",
             "!include x.puml",

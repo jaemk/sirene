@@ -70,10 +70,10 @@ by PSEQ.
 `!include`, `!includesub`, `!include_many`, and `!include_once` read the PlantUML files beside the
 document (PPRE-6); a URL, a library other than C4 (PPRE-5), and `!import` are errors. `!define`,
 `!function`, variables, and conditionals are evaluated (PPRE-1). `!pragma`, `!option`, `!log`,
-`!startsub`, and `!endsub` change nothing that is drawn and are skipped; another directive is
-skipped with a warning naming it (`` `!foo` is not supported; ignoring the line ``). `skinparam`
-and `<style>` settings are read as `plantuml-skinparam.md` says (PSKIN-1); the others, and
-`!theme`, are a warning. `allowmixing`, `set separator none`, `set namespaceSeparator none`, and
+`!assume`, `!startsub`, and `!endsub` change nothing that is drawn and are skipped; another directive is
+skipped with a warning naming it (`` `!foo` is not supported; ignoring the line ``). `skinparam`,
+`<style>`, and `!theme` settings are read as `plantuml-skinparam.md` says (PSKIN-1, PSKIN-2);
+the others are a warning. `allowmixing`, `set separator none`, `set namespaceSeparator none`, and
 `hide footbox` outside sequence diagrams ask for what is drawn anyway and are not reported.
 
 The body of a JSON, YAML, EBNF, regex, Salt, board, or wire document is read by another reader,
@@ -174,7 +174,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Item | Spec | Status | Cost | Notes |
 |---|---|---|---|---|
 | Preprocessor | `plantuml-preprocessor.md` | done | medium | The standard library is not bundled, C4 aside. |
-| Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
+| Skinparam | `plantuml-skinparam.md` | partial | medium | Colors, themes, borders, and corners are read; fonts and `shadowing` are not. |
 | Salt | `plantuml-salt.md` | partial | large | Widgets, grids, group boxes, tabs, menu bars, trees, and scroll bars are drawn; menu drop-downs and tree line styles are not. |
 | Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; labels draw its styles and lists (PCREO-4). |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |

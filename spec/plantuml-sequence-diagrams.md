@@ -126,9 +126,8 @@ a `ref` tab. Done: tests `plantuml_events` in `crates/sirene-core/tests/sequence
 
 `title text`, and `title` ... `end title`, is the diagram's title, with the line breaks written
 in it. `header`, `footer`, `caption`,
-and `legend` ... `endlegend` are drawn around the diagram (PCOM-1). These are warnings and
-ignored: `skinparam` and `!theme` (PUML-4);
-`newpage` (everything is on one page). Text is Creole (PCREO-4). Preprocessor
+and `legend` ... `endlegend` are drawn around the diagram (PCOM-1). `skinparam` and `!theme` are
+read as PSKIN-1 and PSKIN-2 say. `newpage` is a warning and ignored (everything is on one page). Text is Creole (PCREO-4). Preprocessor
 lines are evaluated (PUML-4, PPRE-1).
 Unknown lines are errors, as in Mermaid (LANGS-6).
 

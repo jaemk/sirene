@@ -343,6 +343,12 @@ fn plantuml(doc: &Doc, mut items: Items, before: &str) -> Vec<Completion> {
         }
         return items.out;
     }
+    if before.trim().eq_ignore_ascii_case("!theme") {
+        for name in crate::plantuml::themes() {
+            items.add(name, CompletionKind::Attribute, None);
+        }
+        return items.out;
+    }
     if doc.inside(Class::String, items.replace.end) || in_label(before) {
         return Vec::new();
     }

@@ -193,6 +193,12 @@ fn skinparams_are_read() {
 }
 
 #[test]
+fn plantuml_themes() {
+    let got = labels("@startuml\n!theme ceru|\n@enduml", None);
+    assert_eq!(got, ["cerulean", "cerulean-outline"]);
+}
+
+#[test]
 fn tex_commands_in_formulas() {
     let got = labels("\\dfra|", Some(Lang::Latex));
     assert_eq!(got, ["\\dfrac"]);

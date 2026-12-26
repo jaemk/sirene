@@ -30,6 +30,7 @@ mod preprocess;
 mod regex;
 mod skin;
 mod state;
+mod themes;
 mod timing;
 mod wire;
 
@@ -94,6 +95,11 @@ pub(crate) fn start_words() -> Vec<&'static str> {
 /// The `skinparam` settings that have an effect in some kind, in PlantUML's CamelCase (LSP-2).
 pub(crate) fn skinparams() -> Vec<String> {
     skin::settings()
+}
+
+/// The names of the themes `!theme` reads (LSP-2).
+pub(crate) fn themes() -> impl Iterator<Item = &'static str> {
+    themes::names()
 }
 
 /// Records a `@startcreole` document's text (PCREO-1) as a left-aligned header over an empty
@@ -341,7 +347,7 @@ impl Parse {
                 root.to_string()
             };
             let params = skin::read(&settings);
-            let skin = skin::resolve(&params, self.kind);
+            let mut skin = skin::resolve(&params, self.kind);
             skin.apply(&mut diagram, self.kind);
             lowering.extend(skin.diagnostics);
             theme.variables = skin.theme;
@@ -590,9 +596,13 @@ mod tests {
             "@startuml\nskinparam ParticipantBackgroundColor #ddd\nskinparam sequenceArrowColor blue\nA -> B\n@enduml\n",
         )
         .lower_themed();
-        assert!(matches!(d, Diagram::Sequence(_)));
+        let Diagram::Sequence(d) = d else {
+            panic!("expected a sequence diagram");
+        };
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(theme.variables.len(), 2);
+        assert!(d.participants.iter().all(|p| p.color.is_some()));
+        let set: Vec<&str> = theme.variables.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(set, ["lineColor"]);
         let (_, _, none) = parse("@startuml\nA -> B\n@enduml\n").lower_themed();
         assert!(none.variables.is_empty());
     }
@@ -622,7 +632,8 @@ mod tests {
             "@startuml\nskinparam classBackgroundColor red\nskinparam interfaceBackgroundColor blue\nclass C\ninterface I\nenum E\n@enduml\n",
         );
         let count = |id: &str| class.iter().find(|(n, _)| n == id).unwrap().1;
-        assert_eq!((count("C"), count("I"), count("E")), (1, 1, 0));
+        // Those of `class` are for every keyword, under its own.
+        assert_eq!((count("C"), count("I"), count("E")), (1, 2, 1));
         let state = styled(
             "@startuml\nskinparam stateBackgroundColor red\n[*] --> S\nS --> [*]\n@enduml\n",
         );

@@ -61,6 +61,10 @@ pub struct Participant {
     pub group: Option<usize>,
     /// The fill of its header, else the theme's (PSEQ-2).
     pub color: Option<Color>,
+    /// The lines of its header, else the theme's.
+    pub border: Option<Color>,
+    /// Its label, else one that reads on the fill.
+    pub text_color: Option<Color>,
     /// The link of its headers (DISPLA-14).
     pub click: Option<Click>,
     pub tooltip: Option<String>,
@@ -75,6 +79,8 @@ impl Participant {
             kind,
             group: None,
             color: None,
+            border: None,
+            text_color: None,
             click: None,
             tooltip: None,
         }
@@ -292,6 +298,10 @@ pub struct Note {
     pub text: Text,
     /// Its fill, else the theme's (PSEQ-4).
     pub color: Option<Color>,
+    /// Its border, else the theme's.
+    pub border: Option<Color>,
+    /// Its text, else one that reads on the fill.
+    pub text_color: Option<Color>,
     /// Whether it shares the row of the message or note before it.
     pub parallel: bool,
 }
@@ -303,6 +313,8 @@ impl Note {
             participants,
             text,
             color: None,
+            border: None,
+            text_color: None,
             parallel: false,
         }
     }

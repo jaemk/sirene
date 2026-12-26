@@ -13,8 +13,10 @@ Read: the background, border, and font colors per element kind (`rectangleBackgr
 (`sequenceArrowColor` and the like set the same). In
 the use case, component, deployment, class, state, and activity diagrams an element setting
 becomes a `Style` (`fill`, `stroke`, `color`) ahead of the element's own `#color`, on the nodes
-and containers of that kind; in sequence diagrams the `participant` and `actor` settings set the
-theme's node colors; the global settings are theme variables (`background`, `nodeBorder`,
+and containers of that kind, and those of `class` on everything a class diagram draws as one, under
+those of its own keyword; in sequence diagrams the settings of `participant`, `actor`, `database`, and
+the other kinds, and of `note`, set the `color` (the fill), `border`, and `text_color` of those that
+have none of their own; the global settings are theme variables (`background`, `nodeBorder`,
 `nodeTextColor`, `fontSize`, `lineColor`) in `Parse::lower_themed`. An element's `BorderThickness` (`LineThickness` in a
 `<style>` block; a number from 0 to 32) and `LineStyle` (`dashed` is `5 5`, `dotted` `2 3`,
 `solid` none, or `dash-gap` separated by `-`, `;`, `,` or a space) become the `stroke-width` and
@@ -41,8 +43,26 @@ documents read the settings for the theme and leave their lines out of the body 
 `skinparam x {` ... `}` (nested too) and `skinparam x y` set the same values. A `<style>` block's
 selectors for element names are read for the same subset, with `LineColor` as the border color
 and `root`, `document`, and `...Diagram` selecting no element. A selector may sit on the line
-before its `{`, `/* */` comments are skipped, and `</style>` may end a line. `!theme NAME` is a
-warning, as are selectors such as `:hover`. Local and remote themes are not read (PUML-4).
+before its `{`, `/* */` comments are skipped, and `</style>` may end a line. Selectors such as
+`:hover` are a warning.
+
+`!theme NAME` takes the colors of one of the themes PlantUML comes with, from `plantuml/themes.txt`:
+for the page (its background, lines, and text), a box, a note, a package, and the elements a theme
+colors in their own way (`database`, `interface`, `storage`, ...) in sequence, use case, component,
+and deployment diagrams, a fill, a border, and a text color. Page, box, and package are theme
+variables, and the rest are styles as in PSKIN-1, under every setting of the document and the
+element's own color, wherever the line is. The text color of an element is dropped where another
+fill is set. The other kinds take the colors of the page and the box: a mindmap's branches and a
+Gantt chart's bars keep theirs, and where a kind has one color for its text that does not read on
+the box's fill, the fill is a quarter of it over the page's color. The ring of an end circle is
+filled with the page's color. Only the colors are read: not the fonts, corners, or procedures a theme defines, and not
+the colors of `legend`, `title`, or the parts of a class. The file is made from PlantUML's theme files
+with these changes: a transparent page is white, or `#1e1e1e` in themes made for a dark one; a text
+color with less than a 3:1 contrast to its fill is replaced by one that reads on it; and lines that
+do not show on the page are darker or lighter. `sunlust` is left out, as its license is the GPL, and
+is a warning with any other unknown name. `!theme NAME from PATH` is a warning. Tests: `themes` in
+`tests/plantuml.rs`, `themes_read` in `plantuml/themes.rs`, and `themes_are_under_the_settings` in
+`plantuml/skin.rs`.
 
 ## PSKIN-5 Settings that are ignored
 

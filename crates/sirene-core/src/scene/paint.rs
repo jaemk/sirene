@@ -1021,7 +1021,7 @@ pub(super) fn text_on(fill: Color, theme: &Theme) -> Color {
 }
 
 /// The WCAG contrast ratio of two opaque colors, from 1 to 21.
-pub(super) fn contrast(a: Color, b: Color) -> f32 {
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
@@ -1235,7 +1235,13 @@ impl Painter<'_> {
             self.compartments(owner, node, lines, s, b);
         } else if shapes::has_label(node.shape) {
             let center = shapes::text_box(node.shape, b).center();
-            let color = text_color(s, theme);
+            let color = match node.shape {
+                // The label is under the figure, on the page.
+                Shape::Actor | Shape::AwesomeActor | Shape::HollowActor => {
+                    s.color.unwrap_or(theme.text)
+                }
+                _ => text_color(s, theme),
+            };
             if node.label.listed()
                 || (node.shape == Shape::Note && node.label.delim == crate::flowchart::Delim::Latex)
             {
