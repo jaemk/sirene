@@ -47,6 +47,9 @@ pub struct Label {
     /// the label is drawn (DISPLA-6).
     pub(crate) bold: bool,
     pub(crate) italic: bool,
+    /// The lines of `text` as styled runs, from a source whose styles `text` cannot hold (a DOT
+    /// HTML label); empty without styles.
+    pub(crate) rich: Vec<Vec<Span>>,
 }
 
 /// Shows `delim` only when it is not Mermaid's, so the debug text of Mermaid labels is as it was.
@@ -57,6 +60,9 @@ impl std::fmt::Debug for Label {
             .field("markdown", &self.markdown);
         if self.delim != Delim::Dollar {
             s.field("delim", &self.delim);
+        }
+        if !self.rich.is_empty() {
+            s.field("rich", &self.rich);
         }
         s.finish()
     }
@@ -220,6 +226,9 @@ impl Label {
 
     /// [`Label::runs`] without the item's font.
     fn plain_runs(&self) -> Vec<Vec<Span>> {
+        if !self.rich.is_empty() {
+            return self.rich.clone();
+        }
         if !self.has_formula() {
             return self.spans();
         }
@@ -237,6 +246,7 @@ impl Label {
     pub(crate) fn styled(&self) -> bool {
         self.bold
             || self.italic
+            || !self.rich.is_empty()
             || (self.text.split('\n')).any(|line| self.delim.styled(&clean(line)))
     }
 
@@ -555,6 +565,9 @@ pub struct Row {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// Each cell as styled runs, from a source whose styles the text cannot hold (a DOT HTML
+    /// table); empty for a cell without styles, and for a row of them.
+    pub(crate) rich: Vec<Vec<Span>>,
 }
 
 impl Row {
@@ -572,6 +585,9 @@ pub struct Node {
     pub id: String,
     pub label: Label,
     pub shape: Shape,
+    /// How many outlines the shape has, one around the other: more than 1 only for DOT's
+    /// `peripheries` (DOT-3).
+    pub peripheries: u8,
     /// Compartments under the label, each a list of rows, separated by rules (LANGS-3); empty
     /// for an ordinary node.
     pub sections: Vec<Vec<Row>>,
@@ -667,6 +683,7 @@ impl Node {
             id: id.into(),
             label,
             shape,
+            peripheries: 1,
             sections: Vec::new(),
             record: None,
             classes: Vec::new(),
@@ -782,6 +799,8 @@ pub struct Note {
     pub label: Label,
     /// `fill`, `stroke`, and `color`, where the source gives the note its own.
     pub styles: Vec<Style>,
+    /// Whether the note is its text alone, with no box and no line to its target (DOT's `xlabel`).
+    pub bare: bool,
     pub range: TextRange,
 }
 

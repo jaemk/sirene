@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Notes on the packages of PlantUML class diagrams (`note top of Billing : text`), which were left out with a warning.
 - `~` before a style marker in PlantUML text makes it text, as in `~**not bold**`; it was drawn.
 - Underline, strikethrough, `<size:20>`, and `<back:yellow>` in PlantUML labels, messages, notes, class members, and titles, and the text of a link is underlined. They were drawn only in headers, footers, captions, and legends.
+- DOT: `<B>`, `<I>`, `<U>`, `<S>`, and `<FONT>` (`COLOR`, `POINT-SIZE`) in HTML labels and table cells, `peripheries` of 2 and more around every shape (with `doubleoctagon` and `tripleoctagon`), and a node's `xlabel`. Each was a warning.
 - `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
 - File > New Diagram opens a small example of the Mermaid, PlantUML, or DOT type chosen, and Save As offers a new document's name with its language's extension (`diagram.puml`, `diagram.dot`); it was always `diagram.mmd`.
@@ -46,6 +47,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `header` and `footer` with text that starts with a word such as `top` are one line of text in PlantUML, not the start of a block.
 - A PlantUML title, header, footer, or caption with a `--` or an arrow in its text no longer decides the kind of the diagram: `title Plan -- draft` over component elements was read as a class diagram.
 - `sirene-core` builds on Rust 1.92 again, the minimum it names; 0.13.0 needs a newer one.
+- Text output draws the whole label of an edge's end (`headlabel`, `A "1..*" --> B`) where it is the rightmost text; it was cut off.
 - A new document opened with secondary-n is placed below and right of the window it was opened from; it could be over another window, or centered.
 - Several running sirenes keep each other's recent files; the last one to save replaced the others'.
 - Undo and Redo step through typed changes and changes made on the drawing in the order they were made, from either pane. On the drawing, Undo did nothing after typing in the source, and in the source it brought back a change undone on the drawing.

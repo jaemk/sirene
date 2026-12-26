@@ -530,6 +530,7 @@ impl Lower {
             self.node(&target, &scope, Shape::Rounded, Label::plain(&target));
         }
         self.chart.notes.push(Note {
+            bare: false,
             target,
             side,
             label: Label::plain(text),

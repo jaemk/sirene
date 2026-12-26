@@ -5,7 +5,7 @@ expression: "@startuml\nclass Order\nclass Item\nOrder \"<latex>\\alpha</latex>\
 +-------+
 | Order |
 +---+---+
-    |alph
+    |alpha
   lines
     vn^2
 +------+

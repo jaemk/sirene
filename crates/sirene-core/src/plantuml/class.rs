@@ -831,6 +831,7 @@ impl Lower {
             self.class(&target, line.range);
         }
         self.chart.notes.push(Note {
+            bare: false,
             target,
             side,
             label: Label::plain(text),

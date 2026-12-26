@@ -245,9 +245,8 @@ flowchart lowering). Without the `math` feature each formula gets one warning on
   `scene/timing.rs`, and their `ascii` twins, drawn from `tag_runs` and `tag_rows`). Left, for
   PlantUML: the timing axis ticks and the chronology's date labels, which are moments, not
   authored text, so they are decided not read (2026-12-07). DOT
-  (`@startdot` too) reads `$$` as a sirene extension, in node, edge, end, cluster, and graph
-  labels (LEMB-1, DOT-3); its labels are not Creole, so no tags (PCREO-3), and a node's `xlabel`
-  is not drawn.
+  (`@startdot` too) reads `$$` as a sirene extension, in node (`xlabel` too), edge, end,
+  cluster, and graph labels (LEMB-1, DOT-3); its labels are not Creole, so no tags (PCREO-3).
   Done, for Mermaid (LEMB-1): flowchart subgraph titles; state names, descriptions, notes,
   composite titles, and transition labels; class names, members, notes, namespace titles,
   relation labels, and cardinalities; ER entity names, attributes, and relationship labels;

@@ -223,7 +223,11 @@ impl Flowchart {
                 .placed_notes()
                 .map(|(target, n)| NoteSpec {
                     target,
-                    size: measure.note(&n.label),
+                    size: if n.bare {
+                        measure.edge_label(&n.label).unwrap_or_default()
+                    } else {
+                        measure.note(&n.label)
+                    },
                     after: n.side == NoteSide::After,
                 })
                 .collect(),

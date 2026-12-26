@@ -83,8 +83,12 @@ the two nodes `a` and `-1`, as in Graphviz.)
   (as a node's; `rounded` is a corner radius of 16 pixels).
 - Node: `shape`, `style` (`filled`, `rounded`, `dashed`, `dotted`, `bold`, `invis`, `solid`),
   `color` (border, and fill when filled without `fillcolor`), `fillcolor` (with `filled`; light
-  gray by default), `fontcolor`, `penwidth`, `peripheries` (0 is no border, of a cluster too, and
-  2 and more a double circle for a circle or ellipse; around another shape it is a warning).
+  gray by default), `fontcolor`, `penwidth`, `xlabel` (text beside the node in its `fontcolor`,
+  placed as a note is but without a box or a line; none for an `invis` node), and `peripheries`:
+  how many outlines, 0 for no border, of a cluster too, and at most 8 drawn, 5 pixels apart with
+  the innermost filled, as in Graphviz (a circle with 2 is filled to its outline). `doublecircle` and `doubleoctagon` have 2 and
+  `tripleoctagon` 3 of their own; more than one makes a `point` a dot in a circle, and one or more
+  puts a box around `plaintext`. In text a box with several has a double border.
   Shapes are drawn as the nearest sirene shape: `box`,
   `rect`, `rectangle`, `square`, `Msquare` a box; `ellipse`, `oval`, `egg` an ellipse (the
   default); `circle`, `Mcircle`, `doublecircle`; `point` a dot without a label; `diamond`,
@@ -118,14 +122,21 @@ the two nodes `a` and `-1`, as in Graphviz.)
 - Colors: X11 names, `#rrggbb`, `#rrggbbaa`, `H,S,V` fractions, the `/x11/` and `/svg/` schemes,
   and the first color of a list such as `red:blue`. An unknown color is a warning, once for the
   attribute however many nodes or edges it applies to.
-- HTML labels are drawn as their text: tags are dropped, `<br/>` and each table row start a
+- HTML labels: `<B>`, `<I>`, `<U>`, `<S>`, and `<FONT>` with `COLOR` and `POINT-SIZE` (14 is the
+  drawing's text size, and sizes are 1 to 200) are drawn, on the runs of text PlantUML's Creole
+  uses (PCREO-4); a closing tag closes the style tag opened last. Other tags are dropped, `<br/>`
+  and each table row start a
   line, a row's cells are a space apart, and entities are decoded as in other labels (DOT-2).
+  `<SUB>`, `<SUP>`, `<O>`, and `FACE` are drawn as plain text without a warning; an `<IMG>` is a
+  warning, and so is a table that is not all of a node's `label`. A label with a formula is drawn
+  without its styles, and so is the graph's `label`.
   `&nbsp;` padding is kept; source indentation is not. A node label that is one table, with
   only tags around it, is compartments instead (LANGS-3), without a warning: the first row is
   the title (its cells a space apart; a row without text is not a title), each other `<TR>` a row whose `<TD>`s are columns, and
   `<HR/>` between rows starts a section. A cell's content is drawn as text, a nested table
   too, and its `PORT` is a record port (DOT-2). A `plaintext`, `plain`, `none`, or `underline`
-  node with a table is a box. Table, cell, and font attributes other than `PORT` are ignored.
+  node with a table is a box. Table and cell attributes other than `PORT` are ignored.
+  Tests: `html_label_styles`, `html_labels`, and `html_tables` in `tests/dot.rs`.
 
 - Formulas (sirene extension, not Graphviz behavior; LEMB-1): `$$...$$` in a node `label` (and
   a record's fields), an edge's `label`, `headlabel`, and `taillabel`, a cluster's `label`, and
@@ -137,23 +148,23 @@ the two nodes `a` and `-1`, as in Graphviz.)
   are not read (a DOT label is not Creole, PCREO-3).
 
 Any other attribute is a warning, once per name and kind per file (LANGS-6): a name Graphviz does
-not have, and one whose loss changes what the drawing says (`image`, a node's `xlabel`, `layer`,
+not have, and one whose loss changes what the drawing says (`image`, `layer`,
 `clusterrank`, `rotate`, `labelfontcolor`, ...). Attributes a drawing without them has the same
 content as are ignored without one, since other tools write them into every file: names and the
 links of an edge's ends (`id`, `class`, `comment`, `headURL`, ...), output pages and scale
 (`size`, `ratio`, `page`, `dpi`, `margin`, ...), the results of a layout run (`pos`, `bb`, `lp`,
 `rects`, `_draw_`, ...), fonts and sizes (`fontname`, `fontsize`, `width`, `height`, `arrowsize`,
 ...), and what tunes Graphviz's layout (`splines`, `overlap`, `nodesep`, `weight`, `labelloc`, ...).
-Tests: `layout_attributes_are_quiet`, `peripheries`, `edge_xlabels`, and `clusters_by_attribute` in
-`tests/dot.rs`. Also a warning is an unknown shape (drawn as an ellipse), arrow (drawn as `normal`), or style
+Tests: `layout_attributes_are_quiet`, `peripheries`, `outlines`, `node_xlabels`, `edge_xlabels`,
+and `clusters_by_attribute` in `tests/dot.rs`. Also a warning is an unknown shape (drawn as an ellipse), arrow (drawn as `normal`), or style
 word.
 
 ## DOT-4 Not drawn
 
 These are parsed and warned about, then ignored: table ports in top-down graphs (the edge
-joins the node, since sirene draws a table's rows as compartments), HTML labels
-other than node tables (drawn as their text), HTML table and font styles, and images (`image`,
-`<IMG>`), since the core reads no files.
+joins the node, since sirene draws a table's rows as compartments), HTML tables
+other than a whole node label (drawn as their text), and images (`image`, `<IMG>`), since the core
+reads no files. The colors, borders, and alignment of HTML tables are ignored without a warning.
 
 ## DOT-5 Choosing the language
 
@@ -177,7 +188,7 @@ remain available.
 
 Node, cluster, and graph labels have their own 64 MiB budget, charged before a label is built
 with an upper bound of its size once `\N` and `\G` are put in (an HTML label at its source
-length; a record's fields and a table's cells as parts of the label). The graph's label is
+length and, with styles, the size of a run for each tag; a record's fields and a table's cells as parts of the label). The graph's label is
 charged first, then nodes in order, then clusters; once one does not fit, it and every later
 label are drawn empty and one warning is reported. `node`, `edge`, and graph attribute defaults
 keep one shared value per attribute that is drawn, so a default copied to many nodes, edges, or

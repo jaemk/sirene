@@ -48,6 +48,11 @@ pub const CONFIG: Config = Config {
 /// space on its far side.
 const END_ROOM: Pt = Pt::new(16.0, 12.0);
 
+/// Between two outlines of a node (`Node::peripheries`), as in a double circle.
+const RING: f32 = 5.0;
+/// How much nearer to its node text with no box is than a note, which has room for a line.
+const ASIDE: f32 = 16.0;
+
 /// Space around the drawing.
 const MARGIN: f32 = 16.0;
 /// Length of a pointed arrowhead.
@@ -156,8 +161,14 @@ impl<M: TextMetrics> Px<'_, M> {
     }
 }
 
-impl<M: TextMetrics> Measure for Px<'_, M> {
-    fn node(&self, node: &Node) -> Size {
+/// How far inside a node's box its innermost outline is.
+fn rings(node: &Node) -> f32 {
+    f32::from(node.peripheries.saturating_sub(1)) * RING
+}
+
+impl<M: TextMetrics> Px<'_, M> {
+    /// The size of a node's innermost outline.
+    fn inner(&self, node: &Node) -> Size {
         if let Some(record) = &node.record {
             let (w, h) = record_fields(record, self.metrics, self.theme, &self.formulas)
                 .0
@@ -184,6 +195,13 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         };
         let (w, h) = shapes::size(node.shape, tw, th);
         Size::new(cells(w), cells(h))
+    }
+}
+
+impl<M: TextMetrics> Measure for Px<'_, M> {
+    fn node(&self, node: &Node) -> Size {
+        let (size, around) = (self.inner(node), (2.0 * rings(node)) as i32);
+        Size::new(size.w + around, size.h + around)
     }
 
     fn edge_label(&self, label: &Label) -> Option<Size> {
@@ -240,8 +258,8 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         let fields = record_fields(record, self.metrics, self.theme, &self.formulas).0;
         let (w, h) = fields.size();
         let area = Area {
-            x: 0.0,
-            y: 0.0,
+            x: rings(node),
+            y: rings(node),
             w,
             h,
         };
@@ -258,6 +276,13 @@ impl<M: TextMetrics> Px<'_, M> {
     /// are centered in the node, or in the title area of a compartment node; each section's
     /// rows follow its padding.
     fn row_middles(&self, node: &Node) -> Vec<i32> {
+        let around = rings(node) as i32;
+        let inner = self.inner_middles(node);
+        inner.into_iter().map(|y| y + around).collect()
+    }
+
+    /// [`row_middles`](Self::row_middles) from the top of the innermost outline.
+    fn inner_middles(&self, node: &Node) -> Vec<i32> {
         let lh = self.theme.line_height;
         let title = if node.untitled() {
             0
@@ -267,7 +292,7 @@ impl<M: TextMetrics> Px<'_, M> {
         let mut out = Vec::new();
         if title > 0 {
             let height = if node.sections.is_empty() {
-                (self.node(node).h - 1) as f32
+                (self.inner(node).h - 1) as f32
             } else {
                 Compartments::title(node, self.theme, &self.formulas)
             };
@@ -362,18 +387,23 @@ fn row_style(r: &Row) -> TextStyle {
 fn tall_rows(node: &Node) -> bool {
     let delim = node.label.delim;
     let sized = |cell: &str| delim == Delim::Latex && crate::plantuml::creole::sized(cell);
-    (node.sections.iter().flatten().flat_map(|r| &r.cells))
-        .any(|c| formula::has(c, delim) || sized(c))
+    (node.sections.iter().flatten()).any(|r| {
+        (r.cells.iter()).any(|c| formula::has(c, delim) || sized(c))
+            || r.rich.iter().flatten().any(Span::tall)
+    })
 }
 
-/// The runs of a compartment cell with a formula or PlantUML markup, text in the row's style;
-/// `None` for a cell that is text.
-fn cell_runs(node: &Node, row: &Row, cell: &str) -> Option<Vec<Span>> {
+/// The runs of cell `k` of a compartment's row, text in the row's style, when it has styles of its
+/// own, a formula, or PlantUML markup; `None` for a cell that is text.
+fn cell_runs(node: &Node, row: &Row, k: usize) -> Option<Vec<Span>> {
     let delim = node.label.delim;
-    if !delim.styled(cell) {
-        return None;
-    }
-    let mut line = delim.runs(cell);
+    let mut line = match row.rich.get(k).filter(|runs| !runs.is_empty()) {
+        Some(runs) => runs.clone(),
+        None => {
+            let cell = row.cells.get(k).filter(|c| delim.styled(c))?;
+            delim.runs(cell)
+        }
+    };
     for s in line.iter_mut().filter(|s| !s.math) {
         s.bold |= row.bold;
         s.italic |= row.italic;
@@ -426,7 +456,7 @@ impl Compartments {
             for row in section {
                 let mut h = lh;
                 for (k, cell) in row.cells.iter().enumerate() {
-                    let w = match cell_runs(node, row, cell) {
+                    let w = match cell_runs(node, row, k) {
                         Some(line) => {
                             h = h.max(
                                 mathtext::line_box(formulas, theme, &line)
@@ -757,17 +787,33 @@ pub(super) fn draw_with(
         } else {
             px.fit_lines(plantuml_runs(&n.label), Some(n.shape))
         };
-        let mut o = o;
-        if let (Some(radius), Shape::Rect | Shape::Rounded) = (s.radius, n.shape) {
-            o.body = corners(at(r), radius);
+        // The outer outlines are lines alone, and what the node is drawn in is inside them.
+        let (whole, b) = (at(r), shapes::inset(at(r), rings(n)));
+        let round = (s.radius).filter(|_| matches!(n.shape, Shape::Rect | Shape::Rounded));
+        for k in 0..n.peripheries.saturating_sub(1) {
+            let ring = shapes::inset(whole, f32::from(k) * RING);
+            let path = match round {
+                Some(radius) => corners(ring, radius),
+                None => shapes::ring(n.shape, ring),
+            };
+            let line = stroke(&s, theme.node_stroke, 1.0, None);
+            p.path(Owner::Node(i), path, None, Some(line));
+        }
+        let mut o = if n.peripheries > 1 {
+            shapes::outline(n.shape, b)
+        } else {
+            o
+        };
+        if let Some(radius) = round {
+            o.body = corners(b, radius);
         }
         if chart.agentflow && n.shape == Shape::Collapsed {
             // An agentflow collapsed flow is drawn like an open one: unfilled, rx 10, thin
             // (MAGF-2).
-            o.body = shapes::rounded(at(r), 10.0);
+            o.body = shapes::rounded(b, 10.0);
             o.hollow = true;
         }
-        p.node(i, n, &lines, &s, at(r), o);
+        p.node(i, n, &lines, &s, b, o);
     }
 
     for (note, &r) in chart.placed_notes().zip(&layout.notes) {
@@ -777,6 +823,22 @@ pub(super) fn draw_with(
             layout::Item::Cluster(c) => (at(layout.clusters[c]), Owner::Cluster(c)),
         };
         let b = at(r);
+        if note.bare {
+            let s = style::resolve(&[], &[], &note.styles, &defs);
+            let mut center = b.center();
+            if b.x > nb.right() {
+                center.x -= ASIDE;
+            } else if b.right() < nb.x {
+                center.x += ASIDE;
+            } else if b.y > nb.bottom() {
+                center.y -= ASIDE;
+            } else {
+                center.y += ASIDE;
+            }
+            let lines = px.label_lines(&note.label, None);
+            p.lines(owner, &lines, center, s.color.unwrap_or(theme.text));
+            continue;
+        }
         // A dashed line from the node's side to the note's, through the node's center.
         let c = nb.center();
         let (a, z) = if b.x > nb.right() {
@@ -1271,7 +1333,7 @@ impl Painter<'_> {
                 let mid = y + row_h / 2.0;
                 let mut x = b.x + shapes::PAD_X;
                 for (k, cell) in row.cells.iter().enumerate() {
-                    let runs = cell_runs(node, row, cell);
+                    let runs = cell_runs(node, row, k);
                     let w = match &runs {
                         Some(line) => {
                             mathtext::line_width(self.metrics, &self.formulas, size, line)

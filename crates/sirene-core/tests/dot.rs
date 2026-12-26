@@ -10,7 +10,7 @@ use sirene_core::diagram::{self, Kind, Lowered};
 use sirene_core::flowchart::{
     Align, Arrow, Compass, Direction, EdgeOrder, Flowchart, RankEnd, Row, Shape, Stroke,
 };
-use sirene_core::scene::{Approx, Color, Owner, Primitive, Segment, Theme};
+use sirene_core::scene::{Approx, Color, Owner, Primitive, Scene, Segment, Theme};
 use sirene_core::{Severity, dot};
 
 fn fixtures(dir: &str) -> Vec<(String, String)> {
@@ -316,19 +316,66 @@ fn names_in_labels() {
     assert_eq!(c.title.as_deref(), Some("G\nH"));
 }
 
+/// Every text of a scene, with its size, color, and whether it is bold.
+fn texts(scene: &Scene) -> Vec<(String, f32, Color, bool)> {
+    (scene.elements.iter())
+        .filter_map(|e| match &e.primitive {
+            Primitive::Text {
+                text,
+                size,
+                color,
+                style,
+                ..
+            } => Some((text.clone(), *size, *color, style.bold)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// DOT-3: the styles in an HTML label are drawn, in the label of a node, an edge, and a cluster,
+/// and in a table's cells.
+#[test]
+fn html_label_styles() {
+    let html = "<<b>Bold</b> <font color=\"red\" point-size=\"24\">big</font><br/><u>under</u>>";
+    let red = Color::rgb(0xff0000);
+    for src in [
+        format!("digraph {{ a [label={html}] }}"),
+        format!("digraph {{ a [xlabel={html}] }}"),
+        format!("digraph {{ a -> b [label={html}] }}"),
+        format!("digraph {{ a -> b [headlabel={html}] }}"),
+        format!("digraph {{ subgraph cluster_c {{ label={html}; a }} }}"),
+        format!("digraph {{ a [label=<<table><tr><td>{}</td></tr></table>>] }}", &html[1..html.len() - 1]),
+        "digraph { a [label=<<table><tr><td>t</td></tr><tr><td><b>Bold</b></td><td><u>under</u> <font point-size=\"24\" color=\"red\">big</font></td></tr></table>>] }".to_owned(),
+    ] {
+        let lowered = diagram::lower(&src);
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        let scene = lowered.scene(&Approx, &Theme::LIGHT).unwrap();
+        let texts = texts(&scene);
+        let find = |t: &str| texts.iter().find(|r| r.0 == t).unwrap_or_else(|| panic!("{src}\n{texts:?}"));
+        assert!(find("Bold").3, "{src}");
+        assert_eq!((find("big").1, find("big").2), (24.0, red), "{src}");
+        assert!(!find("under").3, "{src}");
+        let text = lowered.ascii(&Options::ASCII).unwrap();
+        for word in ["Bold", "big", "under"] {
+            assert!(text.contains(word), "{src}\n{text}");
+        }
+    }
+    // A larger text makes the node taller.
+    let height = |label: &str| {
+        let lowered = diagram::lower(&format!("digraph {{ a [shape=box, label=<{label}>] }}"));
+        lowered.scene(&Approx, &Theme::LIGHT).unwrap().height
+    };
+    assert!(height("<font point-size=\"40\">x</font>") > height("x"));
+    assert_eq!(height("<b>x</b>"), height("x"));
+}
+
 /// DOT-3: an HTML label is drawn as its text, a line per `<br/>` and per table row.
 #[test]
 fn html_labels() {
     let (c, d) = lowered(
         "digraph {\n  a [label=<<table>\n    <tr><td>x</td><td>y &amp; z</td></tr>\n    <tr><td>w</td></tr>\n  </table>>]\n  b [label=<one<br/>two>]\n  a -> b [label=<<i>e</i>>]\n}\n",
     );
-    assert_eq!(
-        d,
-        [(
-            Severity::Warning,
-            "HTML labels are drawn as their text".to_owned()
-        )]
-    );
+    assert_eq!(d, []);
     // A table is compartments: the first row the title, the others rows of cells.
     assert_eq!(c.nodes[0].label.text, "x y & z");
     assert_eq!(c.nodes[0].sections, [vec![Row::plain("w")]]);
@@ -378,7 +425,15 @@ fn html_tables() {
         (c.nodes[0].label.text.as_str(), c.nodes[0].sections.len()),
         ("xy", 0)
     );
-    assert_eq!(d.len(), 1);
+    let table = "a table is drawn as its text, unless it is all of a node's `label`";
+    assert_eq!(d, [(Severity::Warning, table.to_owned())]);
+    // An image is lost wherever it is.
+    let (c, d) = lowered(
+        "digraph { a [label=<<TABLE><TR><TD><IMG SRC=\"x.png\"/></TD><TD>y</TD></TR></TABLE>>] }",
+    );
+    assert_eq!(c.nodes[0].label.text, "y");
+    let image = "the images in HTML labels are not drawn";
+    assert_eq!(d, [(Severity::Warning, image.to_owned())]);
 }
 
 /// DOT-3: a blank graph label is no title; `minlen` is a whole number of ranks from 1 to 10.
@@ -983,7 +1038,7 @@ fn records() {
 #[test]
 fn warnings() {
     let (c, d) = lowered(
-        "digraph {\n  rotate=90; rotate=0\n  { rank=same; a; b }\n  a:p -> b:s\n  a [label=<<i>x</i>>, shape=star2]\n  b [image=x, color=nope]\n  a -> b [arrowhead=zzz, layer=2]\n}\ndigraph two {}\n",
+        "digraph {\n  rotate=90; rotate=0\n  { rank=same; a; b }\n  a:p -> b:s\n  a [label=<<img/>x>, shape=star2]\n  b [image=x, color=nope]\n  a -> b [arrowhead=zzz, layer=2]\n}\ndigraph two {}\n",
     );
     let w = |s: &str| (Severity::Warning, s.to_owned());
     assert_eq!(
@@ -991,7 +1046,7 @@ fn warnings() {
         [
             w("the graph attribute `rotate` is not supported; ignored"),
             w("`a` has no record port `p`; the edge joins the node"),
-            w("HTML labels are drawn as their text"),
+            w("the images in HTML labels are not drawn"),
             w("the shape `star2` is not supported; drawn as an ellipse"),
             w("the node attribute `image` is not supported; ignored"),
             w("unknown color `nope`; ignored"),
@@ -1020,7 +1075,7 @@ fn layout_attributes_are_quiet() {
     assert_eq!(c.nodes.len(), 2);
 }
 
-/// DOT-3: `peripheries` is the double outline of a circle, and 0 no outline.
+/// DOT-3: `peripheries` is how many outlines a node has, and 0 no outline.
 #[test]
 fn peripheries() {
     let (c, d) = lowered(
@@ -1037,8 +1092,168 @@ fn peripheries() {
     assert_eq!(style(&c.nodes[2].styles, "stroke"), Some("none"));
     assert_eq!(style(&c.nodes[2].styles, "fill"), Some("#ff0000"));
     assert_eq!(style(&c.subgraphs[0].styles, "stroke"), Some("none"));
-    let (_, d) = lowered("digraph { a [shape=box, peripheries=2] }");
-    assert_eq!(d.len(), 1, "{d:?}");
+
+    let c = chart(
+        r#"digraph {
+          a [shape=box, peripheries=2]
+          b [peripheries=3]
+          c [shape=doubleoctagon]
+          d [shape=tripleoctagon]
+          e [shape=doubleoctagon, peripheries=1]
+          f [shape=doublecircle]
+          g [shape=doublecircle, peripheries=3]
+          h [shape=point, peripheries=2]
+          i [shape=plaintext, peripheries=1]
+          j [shape=plaintext, peripheries=0]
+          k [shape=box, peripheries=900]
+          l [shape=record, label="x|y", peripheries=2]
+        }"#,
+    );
+    let drawn: Vec<_> = c.nodes.iter().map(|n| (n.shape, n.peripheries)).collect();
+    assert_eq!(
+        drawn,
+        [
+            (Shape::Rect, 2),
+            (Shape::Ellipse, 3),
+            (Shape::Hexagon, 2),
+            (Shape::Hexagon, 3),
+            (Shape::Hexagon, 1),
+            (Shape::DoubleCircle, 1),
+            (Shape::Circle, 3),
+            (Shape::FramedCircle, 1),
+            (Shape::Rect, 1),
+            (Shape::Text, 1),
+            (Shape::Rect, 8),
+            (Shape::Rect, 2),
+        ]
+    );
+}
+
+/// DOT-3: the outlines are 5 pixels apart around the node, which is that much larger, only the
+/// innermost is filled, and an edge ends at the outermost.
+#[test]
+fn outlines() {
+    /// The boxes of node 0's paths, with whether each is filled.
+    fn boxes(scene: &Scene) -> Vec<([f32; 4], bool)> {
+        (scene.elements.iter())
+            .filter(|e| e.owner == Owner::Node(0))
+            .filter_map(|e| match &e.primitive {
+                Primitive::Path { segments, fill, .. } => {
+                    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                    let mut from = f32::NAN;
+                    for s in segments {
+                        let (p, bulge) = match s {
+                            Segment::Move(p) | Segment::Line(p) => (p, 0.0),
+                            // Half an ellipse from side to side.
+                            Segment::Arc { to, radii, .. }
+                                if (from - to.x).abs() > radii.x * 1.9 =>
+                            {
+                                (to, radii.y)
+                            }
+                            Segment::Arc { to, .. } | Segment::Cubic { to, .. } => (to, 0.0),
+                            Segment::Close => continue,
+                        };
+                        from = p.x;
+                        b = [
+                            b[0].min(p.x),
+                            b[1].min(p.y - bulge),
+                            b[2].max(p.x),
+                            b[3].max(p.y + bulge),
+                        ];
+                    }
+                    Some((b, fill.is_some()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    let scene = |src: &str| {
+        let lowered = diagram::lower(src);
+        assert_eq!(lowered.diagnostics, [], "{src}");
+        lowered.scene(&Approx, &Theme::LIGHT).unwrap()
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+    let shapes = [
+        "box",
+        "ellipse",
+        "circle",
+        "diamond",
+        "hexagon",
+        "triangle",
+        "trapezium",
+        "parallelogram",
+        "cylinder",
+        "note",
+        "folder",
+        "component",
+        "box3d",
+        "cds",
+        "star",
+        "record",
+    ];
+    for shape in shapes {
+        for style in ["", "style=rounded, "] {
+            let of = |n: u8| {
+                scene(&format!(
+                    "digraph {{ a [shape={shape}, {style}peripheries={n}, label=\"a|b\"]; b; a -> b }}"
+                ))
+            };
+            let (one, three) = (of(1), of(3));
+            let (plain, rings) = (boxes(&one), boxes(&three));
+            assert_eq!(rings.len(), plain.len() + 2, "{shape}");
+            assert!(!rings[0].1 && !rings[1].1, "{shape}");
+            let size = |b: [f32; 4]| (b[2] - b[0], b[3] - b[1]);
+            let (outer, next) = (size(rings[0].0), size(rings[1].0));
+            assert!(
+                near(outer.0, next.0 + 10.0) && near(outer.1, next.1 + 10.0),
+                "{shape}"
+            );
+            // The node inside them is the one drawn without them.
+            for (a, b) in plain.iter().zip(&rings[2..]) {
+                let (a_size, b_size) = (size(a.0), size(b.0));
+                assert!(
+                    near(a_size.0, b_size.0) && near(a_size.1, b_size.1),
+                    "{shape}"
+                );
+                assert_eq!(a.1, b.1, "{shape}");
+            }
+            assert!(near(three.height, one.height + 20.0), "{shape}");
+        }
+    }
+    // Text has a double border for any number of them.
+    let text = |src: &str| diagram::lower(src).ascii(&Options::UNICODE).unwrap();
+    assert!(text("digraph { a [shape=box, peripheries=2] }").contains('\u{2554}'));
+    assert!(!text("digraph { a [shape=box] }").contains('\u{2554}'));
+}
+
+/// DOT-3: a node's `xlabel` is text beside it, in its `fontcolor`, without a box or a line.
+#[test]
+fn node_xlabels() {
+    let src = "digraph { a [shape=box, xlabel=\"\\N one\\ntwo\", fontcolor=red]; a -> b }";
+    let c = chart(src);
+    assert_eq!(c.notes.len(), 1);
+    assert_eq!((c.notes[0].target.as_str(), c.notes[0].bare), ("a", true));
+    assert_eq!(c.notes[0].label.text, "a one\ntwo");
+    let with = diagram::lower(src).scene(&Approx, &Theme::LIGHT).unwrap();
+    let without = diagram::lower("digraph { a [shape=box, fontcolor=red]; a -> b }")
+        .scene(&Approx, &Theme::LIGHT)
+        .unwrap();
+    // The two lines of text are all there is more.
+    assert_eq!(with.elements.len(), without.elements.len() + 2);
+    let texts = texts(&with);
+    let find = |t: &str| texts.iter().find(|r| r.0 == t).unwrap();
+    assert_eq!(find("a one").2, Color::rgb(0xff0000));
+    assert_eq!(find("two").2, Color::rgb(0xff0000));
+    let out = ascii::render(&c, &Options::UNICODE).unwrap();
+    assert!(out.contains("a one") && out.contains("two"), "{out}");
+    // Not for one without text, or of a node that is not drawn.
+    for src in [
+        "digraph { a [xlabel=\"\"] }",
+        "digraph { a [xlabel=\" \"] }",
+        "digraph { a [xlabel=x, style=invis] }",
+    ] {
+        assert!(chart(src).notes.is_empty(), "{src}");
+    }
 }
 
 /// DOT-3: an edge without a `label` has its `xlabel`, which Graphviz's orthogonal edges need.
