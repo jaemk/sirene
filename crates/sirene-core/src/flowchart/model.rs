@@ -270,6 +270,14 @@ pub struct Span {
     pub raw: bool,
     /// The text's own color (PlantUML's `<color:red>`); `None` for the label's.
     pub color: Option<crate::scene::Color>,
+    /// Whether a line is drawn under the text (PlantUML's `__text__`, and the text of a link).
+    pub underline: bool,
+    /// Whether a line is drawn through the text (PlantUML's `--text--`).
+    pub strike: bool,
+    /// The text's own size in pixels (PlantUML's `<size:20>`); `None` for the label's.
+    pub size: Option<u32>,
+    /// The color behind the text (PlantUML's `<back:yellow>`).
+    pub back: Option<crate::scene::Color>,
 }
 
 impl Span {
@@ -278,6 +286,30 @@ impl Span {
             text: text.into(),
             ..Self::default()
         }
+    }
+
+    /// `text` in the style of this span.
+    pub(crate) fn like(&self, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..*self
+        }
+    }
+
+    /// Whether two runs of text are in one style, so they are one run when side by side.
+    pub(crate) fn same_style(&self, other: &Span) -> bool {
+        !self.math && !other.math && self.like("") == other.like("")
+    }
+
+    /// Whether the line the span is in may not be a line height tall: it is a formula, or text
+    /// of its own size.
+    pub(crate) fn tall(&self) -> bool {
+        self.math || self.size.is_some()
+    }
+
+    /// Whether the span is more than text in a weight and a color.
+    pub(crate) fn marked(&self) -> bool {
+        self.tall() || self.underline || self.strike || self.back.is_some()
     }
 
     /// The TeX source of a formula span, without its delimiters and, for Mermaid's `$$`, with

@@ -176,7 +176,7 @@ What is not drawn or read yet, by value and cost. Each has its own spec and feat
 | Preprocessor | `plantuml-preprocessor.md` | done | medium | The standard library is not bundled, C4 aside. |
 | Skinparam | `plantuml-skinparam.md` | partial | medium | Colors are read; fonts, shapes, `roundCorner`, `shadowing`, and `!theme` are not. |
 | Salt | `plantuml-salt.md` | partial | large | Widgets, grids, group boxes, tabs, menu bars, trees, and scroll bars are drawn; menu drop-downs and tree line styles are not. |
-| Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; labels draw bold, italic, colors, and lists (PCREO-4). |
+| Creole | `plantuml-creole-and-math.md` | partial | medium | `@startcreole` documents are drawn; labels draw its styles and lists (PCREO-4). |
 | Math, LaTeX | `plantuml-creole-and-math.md`, `latex-math.md` | partial | large | `@startlatex`, `@startmath` (AsciiMath), and inline `<latex>` and `<math>` tags are drawn (PCREO-2, PCREO-3). |
 | Ditaa | `plantuml-ditaa.md` | partial | medium | Rectangles, lines, arrowheads, text, and color tags are drawn; `{x}` shapes draw as rectangles. |
 | Wire, board | `plantuml-wire-and-board.md` | done | small | Beta in PlantUML, grammar only in its sources; both are drawn. |

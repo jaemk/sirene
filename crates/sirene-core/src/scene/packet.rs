@@ -61,10 +61,8 @@ pub(super) fn wrap_words<M: TextMetrics>(
                 cur_w += w;
                 continue;
             }
-            let style = TextStyle {
-                bold: span.bold,
-                italic: span.italic,
-            };
+            let size = span.size.map_or(size, |n| n as f32);
+            let style = super::mathtext::style_of(span);
             for ch in span.text.chars() {
                 let advance = px
                     .metrics
@@ -74,12 +72,8 @@ pub(super) fn wrap_words<M: TextMetrics>(
                     cur_w = 0.0;
                 }
                 match cur.last_mut() {
-                    Some(last)
-                        if !last.math && (last.bold, last.italic) == (span.bold, span.italic) =>
-                    {
-                        last.text.push(ch);
-                    }
-                    _ => cur.push(char_span(span, ch)),
+                    Some(last) if last.same_style(span) => last.text.push(ch),
+                    _ => cur.push(span.like(ch)),
                 }
                 cur_w += advance;
             }
@@ -89,18 +83,6 @@ pub(super) fn wrap_words<M: TextMetrics>(
         }
     }
     out
-}
-
-/// A span of `ch` styled as `like`.
-fn char_span(like: &Span, ch: char) -> Span {
-    Span {
-        text: ch.to_string(),
-        bold: like.bold,
-        italic: like.italic,
-        math: false,
-        raw: like.raw,
-        color: like.color,
-    }
 }
 
 /// Pushes the line `part`. Shaping can make a run wider than the sum of its glyphs: then each
@@ -114,7 +96,7 @@ fn push_part<M: TextMetrics>(px: &Px<'_, M>, part: Vec<Span>, max: f32, out: &mu
         if span.math {
             out.push(vec![span]);
         } else {
-            out.extend(span.text.chars().map(|ch| vec![char_span(&span, ch)]));
+            out.extend(span.text.chars().map(|ch| vec![span.like(ch)]));
         }
     }
 }

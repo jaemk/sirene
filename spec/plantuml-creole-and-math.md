@@ -57,7 +57,8 @@ Tests: `latex_*` in `crates/sirene-core/tests/plantuml.rs` and `tests/fixtures/p
 AsciiMath (PCREO-2) shares this path through the translated TeX.
 
 Inline `<latex>...</latex>`: a formula in label text, in any case (`<LaTeX>`), set in text style
-at the theme font size in the label's text color, on a common baseline with the text around it
+at the theme font size in the color of the text it is in, on a common baseline with the text
+around it
 (LEMB-4). Several tags per line are allowed. The body is opaque up to the first closing tag
 (no nesting) and is read verbatim: no unescaping, so `\neq` and `\nu` are TeX commands and a
 literal `\n` inside a closed tag is not a line break. An unclosed tag and a tag with an empty or
@@ -153,33 +154,39 @@ The text of every kind but Salt, wire, board, files, regexes, and the embedded l
 node, edge, and note labels, compartment titles and rows, subgraph titles, sequence participants,
 messages, notes, and frames, mindmap nodes, titles, and the plain strings PCREO-3 lists.
 
-- `**bold**`, `//italic//`, `<b>`, `<i>`, and `<color:c>` (also `<color c>`) are drawn: a
-  `flowchart::Span` carries bold, italic, and a color. Underline, strike, monospace, `<size>`, and
-  `<back>` are read and dropped, so their markers do not show. A marker with no closer later in
-  the line is text (`2 ** 3`), as is `//` after a `:`. A `~` before one of `_-"#[]*./<` is left
-  out and makes it text (`~**not bold**`). Styles end with the line.
+- `**bold**`, `//italic//`, `__underline__`, `--strike--`, `<b>`, `<i>`, `<u>`, `<s>`,
+  `<color:c>` (also `<color c>`), `<size:N>`, and `<back:c>` are drawn: a `flowchart::Span`
+  carries them. `""monospace""` is read and drawn in the normal font, so its markers do not show.
+  A marker with no closer later in the line is text (`2 ** 3`), as is `//` after a `:`. A `~`
+  before one of `_-"#[]*./<` is left out and makes it text (`~**not bold**`). Styles end with the
+  line.
+- Runs of different sizes, and formulas, are on one baseline, and a line is as tall as its
+  tallest (`line_box` in `scene/mathtext.rs`), so a compartment row, a note, or a message with
+  large text makes room for it. Text over a `<back:c>`, with no color of its own, is black or
+  white, whichever reads on it (PCOM-1). Lines wrap at the same width as without the styles, and
+  an underline, a strike, or a background covers the spaces between its words. The text output
+  has none of the styles.
 - In a label or a note (`creole::block`), a line `* text` or `# text` is a list item, drawn with a
   bullet (`*` in ASCII) or its number; `= text` is a bold heading; and the cells of `|a|b|` are
   set apart by bars, `|=` cells bold. A `----` rule is drawn as written. The lines of a note, and
   of a label with a list item, are aligned at their left; others are centered. In a compartment
   row these are text, since `# id` is a protected member.
 - A link (`[[url text]]`, `[[url{tooltip} text]]`, `[[url]]`) shows its text, or its URL when it
-  has none, underlined where underline is drawn. PUML-7 says what it links.
+  has none, underlined. PUML-7 says what it links.
 - `<U+2713>` and `<:1f600:>` are characters. `<&icon>`, `<$sprite>`, `<:smile:>`, and
   `<img:...>` are left out, and a line with nothing else shows the name in the tag. A document
   with one has one warning, on the first. `sprite` definitions, on one line or several, are
   skipped with one warning on the first (`preprocess.rs` `without_sprites`), so such a document
   has an expansion and its drawing is not editable (PPRE-4).
 
-Tests: `creole_in_every_label`, `icons_and_sprites_are_left_out`, and
-`creole_styles_in_graph_labels` in `crates/sirene-core/tests/plantuml.rs`, and the
+Tests: `creole_in_every_label`, `creole_marks_in_every_label`, `creole_marks_measure_and_wrap`,
+`icons_and_sprites_are_left_out`, and `creole_styles_in_graph_labels` in
+`crates/sirene-core/tests/plantuml.rs`, and the
 `creole_labels` and `creole_sequence` fixtures, and `links_show_their_text` and `escapes` in
 `plantuml/creole.rs`.
 
 ## PCREO-5 Open questions
 
-- Open: underline, strike, monospace, size, and background in labels. A header, footer, caption,
-  and legend draw them (PCOM-1), but a `Span` has no field for them.
 - Title formulas are set at one size (1.2 times the text). DOT labels read `$$`, not tags (DOT-3).
   The scene text primitive has no font family (monospace is drawn in the normal font), and the
   text renderer draws none of the styles.

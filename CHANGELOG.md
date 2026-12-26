@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - PlantUML class, use case, component, and deployment diagrams read `hide`, `show`, `remove`, and `restore` with a name, a `*` pattern, a `$tag`, a `<<stereotype>>`, or `@unlinked`, and class diagrams hide the members of one class, keyword, stereotype, or visibility (`hide interface fields`, `hide private members`). Each was a warning.
 - Notes on the packages of PlantUML class diagrams (`note top of Billing : text`), which were left out with a warning.
 - `~` before a style marker in PlantUML text makes it text, as in `~**not bold**`; it was drawn.
+- Underline, strikethrough, `<size:20>`, and `<back:yellow>` in PlantUML labels, messages, notes, class members, and titles, and the text of a link is underlined. They were drawn only in headers, footers, captions, and legends.
 - `sirene-core`: `click` and `tooltip` on `flowchart::Edge`, `flowchart::Subgraph`, `sequence::Participant`, and `sequence::Message`, and `scene::Link::first_run`.
 - `sirene-core`: `scene::Theme::page` and `Theme::with_page`, a page color that may be translucent.
 - Redo with ctrl-y on the drawing and ctrl-shift-z in the source pane, on Linux and Windows. Each had only the other one.
@@ -42,6 +43,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - PlantUML settings that only change the look (fonts, padding, `shadowing`, `linetype`, `nodesep`, `dpi`, `handwritten`, `scale`, `skin rose`, and the like) are ignored without a warning, as DOT's are.
 - `header` and `footer` with text that starts with a word such as `top` are one line of text in PlantUML, not the start of a block.
+- A PlantUML title, header, footer, or caption with a `--` or an arrow in its text no longer decides the kind of the diagram: `title Plan -- draft` over component elements was read as a class diagram.
 - `sirene-core` builds on Rust 1.92 again, the minimum it names; 0.13.0 needs a newer one.
 - A new document opened with secondary-n is placed below and right of the window it was opened from; it could be over another window, or centered.
 - Several running sirenes keep each other's recent files; the last one to save replaced the others'.

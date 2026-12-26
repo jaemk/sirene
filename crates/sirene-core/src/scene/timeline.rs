@@ -1,7 +1,7 @@
 //! Timeline to scene (TIMELI-3).
 
 use super::git::{ink, scale_color};
-use super::mathtext::{Formulas, Title, block_size, draw_lines, span_width, tag_runs};
+use super::mathtext::{Formulas, Title, block_size, draw_lines, tag_runs, wrap};
 use super::shapes::{self, BoxF};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
@@ -26,8 +26,8 @@ const HEAD: f32 = 10.0;
 /// Wrapped text and the size of the box around it.
 struct Block {
     lines: Vec<String>,
-    /// The wrapped lines as runs of text and formulas, when the text holds a formula (PlantUML
-    /// `<latex>` and `<math>` tags); `lines` is then empty.
+    /// The wrapped lines as runs of text and formulas, when the text holds a formula or markup
+    /// (PlantUML); `lines` is then empty.
     runs: Option<Vec<Vec<Span>>>,
     w: f32,
     h: f32,
@@ -44,39 +44,6 @@ struct Painter<'a, M> {
     tags: bool,
     /// The formulas of this render, typeset once each.
     formulas: Formulas,
-}
-
-/// `line` as words, each a run of spans: a formula is part of the word it touches and never
-/// breaks.
-fn words(line: &[Span]) -> Vec<Vec<Span>> {
-    let mut out: Vec<Vec<Span>> = Vec::new();
-    let mut cur: Vec<Span> = Vec::new();
-    for s in line {
-        if s.math {
-            cur.push(s.clone());
-            continue;
-        }
-        let mut buf = String::new();
-        for ch in s.text.chars() {
-            if ch.is_whitespace() {
-                if !buf.is_empty() {
-                    cur.push(Span::plain(std::mem::take(&mut buf)));
-                }
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            } else {
-                buf.push(ch);
-            }
-        }
-        if !buf.is_empty() {
-            cur.push(Span::plain(buf));
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 impl<M: TextMetrics> Painter<'_, M> {
@@ -107,47 +74,17 @@ impl<M: TextMetrics> Painter<'_, M> {
         out
     }
 
-    /// The runs of `text`, one list per line, when some line holds a formula.
+    /// The runs of `text`, one list per line, when some line holds a formula or markup.
     fn runs(&self, text: &Text) -> Option<Vec<Vec<Span>>> {
         let joined = text.join("\n");
         tag_runs(&joined, self.tags)
     }
 
-    /// `runs` broken at spaces to fit `max`, as `wrap` does text; a formula is one piece.
-    fn wrap_runs(&self, runs: &[Vec<Span>], max: f32) -> Vec<Vec<Span>> {
-        let size = self.theme.font_size;
-        let width = |ws: &[Span]| -> f32 {
-            ws.iter()
-                .map(|s| span_width(self.metrics, &self.formulas, size, s))
-                .sum()
-        };
-        let space = self.metrics.styled_width(" ", size, TextStyle::default());
-        let mut out = Vec::new();
-        for line in runs {
-            let mut cur: Vec<Span> = Vec::new();
-            let mut cur_w = 0.0;
-            for word in words(line) {
-                let w = width(&word);
-                if !cur.is_empty() && cur_w + space + w > max {
-                    out.push(std::mem::take(&mut cur));
-                    cur_w = 0.0;
-                }
-                if !cur.is_empty() {
-                    cur.push(Span::plain(" "));
-                    cur_w += space;
-                }
-                cur.extend(word);
-                cur_w += w;
-            }
-            out.push(cur);
-        }
-        out
-    }
-
     /// `text` wrapped into a box at least `min` wide.
     fn block(&self, text: &Text, min: f32) -> Block {
         if let Some(runs) = self.runs(text) {
-            let lines = self.wrap_runs(&runs, MAX_W - 2.0 * PAD);
+            let size = self.theme.font_size;
+            let lines = wrap(self.metrics, &self.formulas, size, &runs, MAX_W - 2.0 * PAD);
             let (w, h) = block_size(self.metrics, &self.formulas, self.theme, &lines);
             return Block {
                 lines: Vec::new(),
