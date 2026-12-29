@@ -61,7 +61,16 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Sequence, Vec<Diagnostic>) {
 /// A `box` (with its group) or frame waiting for its `end`.
 enum Open {
     Box(TextRange, usize),
-    Block(BlockKind, TextRange),
+    /// A frame, by the keyword that opened it.
+    Block(String, TextRange),
+}
+
+/// A `note top` or `note bottom`, which goes above or below the row of a message.
+struct Apart {
+    /// The message's event.
+    message: usize,
+    above: bool,
+    note: Note,
 }
 
 /// Which side of the diagram an edge message (`[->`, `->]`) comes from or goes to.
@@ -106,6 +115,10 @@ struct Lower {
     /// The `note left`/`note right` events without `of` and the message each goes beside,
     /// resolved once `order` has placed the participants.
     beside: Vec<(usize, usize)>,
+    /// The `note top`/`note bottom` notes, which are not among the events until every row is known.
+    apart: Vec<Apart>,
+    /// Whether `ignore newpage` was read.
+    ignore_newpage: bool,
     told_style: bool,
     /// Whether `autoactivate on` makes each message activate its target.
     autoactivate: bool,
@@ -450,11 +463,12 @@ fn group(s: &str) -> (Group, bool) {
     (g, bad_color)
 }
 
-/// `text` without its leading `#color` words, and those words.
-fn split_colors(text: &str) -> (String, Vec<&str>) {
+/// `text` without the `#color` words it starts with, up to `most`, and those words.
+fn split_colors(text: &str, most: usize) -> (String, Vec<&str>) {
     let mut rest = text.trim_start();
     let mut colors: Vec<&str> = Vec::new();
-    while let Some(word) = rest.split_whitespace().next()
+    while colors.len() < most
+        && let Some(word) = rest.split_whitespace().next()
         && word.len() > 1
         && word.starts_with('#')
         && word[1..].chars().all(|c| c.is_ascii_alphanumeric())
@@ -566,11 +580,34 @@ impl Lower {
         found
     }
 
-    /// The fill of a statement's `#color`: the first of `#fill;line:color` and the like.
+    /// The fill of the bar that a statement's `#color` is for.
     fn fill(&mut self, stmt: &SyntaxNode) -> Option<Color> {
         let t = token(stmt, STYLE_TEXT)?;
-        let word = t.text().split(';').next().unwrap_or_default();
-        self.color(word, t.text_range())
+        self.color(t.text(), t.text_range())
+    }
+
+    /// The fill, border, and text color of a participant's or note's inline style (PSKIN-4).
+    fn look(&mut self, stmt: &SyntaxNode) -> [Option<Color>; 3] {
+        let mut look = [None; 3];
+        let Some(t) = token(stmt, STYLE_TEXT) else {
+            return look;
+        };
+        let at = t.text_range();
+        for s in super::inline::element(t.text(), at, &mut self.diagnostics) {
+            let part = match s.property.as_str() {
+                "fill" => 0,
+                "stroke" => 1,
+                "color" => 2,
+                _ => {
+                    let message = "a dashed, dotted, or bold border is not drawn in a sequence \
+                                   diagram; ignoring it";
+                    self.warning(at, message);
+                    continue;
+                }
+            };
+            look[part] = parse_color(&s.value).or(look[part]);
+        }
+        look
     }
 
     /// The link of the last `[[url]]` in `stmt` (PUML-7).
@@ -597,7 +634,7 @@ impl Lower {
         let Some((id, label)) = named(&names) else {
             return;
         };
-        let color = self.fill(stmt);
+        let [color, border, text_color] = self.look(stmt);
         let existing = self.find(&id);
         if create && existing.is_some_and(|i| self.mentioned[i]) {
             self.error(
@@ -645,6 +682,8 @@ impl Lower {
         }
         p.label = text;
         p.color = color.or(p.color);
+        p.border = border.or(p.border);
+        p.text_color = text_color.or(p.text_color);
         if group.is_some() {
             p.group = group;
         }
@@ -856,17 +895,49 @@ impl Lower {
             .into_values()
             .map(|n| self.ensure(&n))
             .collect();
-        let color = self.fill(stmt);
         let text = Self::note_text(stmt);
         for t in tokens(stmt, TEXT) {
             self.check_math(Some(&t), &display(t.text()), stmt.text_range());
         }
         let text = self.fill_number(text);
+        // PlantUML makes the box a link, which is not drawn here.
+        if let Some(t) = token(stmt, LINK_TARGET) {
+            let what = if kw == "ref" { "`ref`" } else { "note" };
+            let message = format!("the link of a {what} is not drawn; ignoring it");
+            self.warning(t.text_range(), message);
+        }
         if kw == "ref" {
+            if let Some(t) = token(stmt, STYLE_TEXT) {
+                let message = "the color of a `ref` is not drawn; ignoring it";
+                self.warning(t.text_range(), message);
+            }
             self.seq.events.push(Event::Ref {
                 participants: names,
                 text,
             });
+            return;
+        }
+        let [color, border, text_color] = self.look(stmt);
+        let note = |side, participants| Note {
+            color,
+            border,
+            text_color,
+            ..Note::new(side, participants, text)
+        };
+        if let above @ ("top" | "bottom") = side.as_str() {
+            let above = above == "top";
+            match self.last_message {
+                Some(message) => self.apart.push(Apart {
+                    message,
+                    above,
+                    note: note(NoteSide::Over, Vec::new()),
+                }),
+                None => {
+                    let place = if above { "above" } else { "below" };
+                    let message = format!("`note {side}` goes {place} the message before it");
+                    self.error(stmt.text_range(), message);
+                }
+            }
             return;
         }
         let (side, participants) = match side.as_str() {
@@ -879,7 +950,7 @@ impl Lower {
                 }
                 (NoteSide::Over, p)
             }
-            "across" => {
+            "across" | "accross" => {
                 self.across.push(self.seq.events.len());
                 (NoteSide::Over, Vec::new())
             }
@@ -909,9 +980,8 @@ impl Lower {
             }
         };
         self.seq.events.push(Event::Note(Note {
-            color,
             parallel: token(stmt, AMP).is_some(),
-            ..Note::new(side, participants, text)
+            ..note(side, participants)
         }));
     }
 
@@ -925,20 +995,22 @@ impl Lower {
             "alt" => Some(BlockKind::Alt),
             "opt" => Some(BlockKind::Opt),
             "loop" => Some(BlockKind::Loop),
-            "par" => Some(BlockKind::Par),
+            "par" | "par2" => Some(BlockKind::Par),
             "break" => Some(BlockKind::Break),
             "critical" => Some(BlockKind::Critical),
-            "group" => Some(BlockKind::Group),
+            // A partition has its name for a heading, as a group has.
+            "group" | "partition" => Some(BlockKind::Group),
             _ => None,
         };
+        let divides = matches!(kw.as_str(), "else" | "also");
         // `alt#Gold #LightBlue text`: a color joined to the keyword is the tab's, and one after a
         // space the body's.
         let (mut tab, mut fill) = (None, None);
-        let label = if kind.is_some() || kw == "else" {
-            let (rest, colors) = split_colors(&label);
+        let label = if kind.is_some() || divides {
+            let joined = token(stmt, TEXT)
+                .is_some_and(|t| kws[0].text_range().end() == t.text_range().start());
+            let (rest, colors) = split_colors(&label, if joined && !divides { 2 } else { 1 });
             if self.skipped == 0 {
-                let joined = token(stmt, TEXT)
-                    .is_some_and(|t| kws[0].text_range().end() == t.text_range().start());
                 let mut colors = colors.into_iter();
                 if joined && let Some(c) = colors.next() {
                     tab = self.color(c, range);
@@ -968,7 +1040,7 @@ impl Lower {
                 self.skipped = 1;
                 return;
             }
-            self.stack.push(Open::Block(kind, range));
+            self.stack.push(Open::Block(kw, range));
             let label = self.label(stmt, &label);
             self.seq.events.push(Event::Start(Block {
                 tab,
@@ -1120,7 +1192,7 @@ impl Lower {
                 self.seq.groups.push(g);
                 self.stack.push(Open::Box(range, self.seq.groups.len() - 1));
             }
-            "else" => match self.stack.last() {
+            "else" | "also" => match self.stack.last() {
                 Some(Open::Block(..)) => {
                     let label = self.label(stmt, &label);
                     self.seq.events.push(Event::Divider(Divider {
@@ -1128,7 +1200,7 @@ impl Lower {
                         ..Divider::new(label)
                     }));
                 }
-                _ => self.error(range, "`else` belongs in a frame such as `alt`"),
+                _ => self.error(range, format!("`{kw}` belongs in a frame such as `alt`")),
             },
             "end" | "endbox" if kws.len() > 1 || kw == "endbox" => match self.stack.last() {
                 Some(Open::Box(..)) => {
@@ -1146,6 +1218,17 @@ impl Lower {
             "hide" | "show" if label.eq_ignore_ascii_case("footbox") => {
                 self.seq.hide_footbox = kw == "hide";
             }
+            "footbox" => match label.to_ascii_lowercase().as_str() {
+                "on" => self.seq.hide_footbox = false,
+                "off" => self.seq.hide_footbox = true,
+                _ => self.error(range, "expected `on` or `off` after `footbox`"),
+            },
+            "ignore" if label.eq_ignore_ascii_case("newpage") => self.ignore_newpage = true,
+            "ignore" => self.error(range, "expected `newpage` after `ignore`"),
+            "newpage" if self.ignore_newpage => {}
+            // It changes nothing in PlantUML either.
+            "autonewpage" if !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()) => {}
+            "autonewpage" => self.error(range, "expected a number after `autonewpage`"),
             "hide" | "show"
                 if (label.strip_prefix('@').unwrap_or(&label)).eq_ignore_ascii_case("unlinked") =>
             {
@@ -1210,7 +1293,13 @@ impl Lower {
     /// ["format"]`, or `autonumber inc [A]`, where `A` is the number's first part.
     fn autonumber(&mut self, args: &str, range: TextRange) {
         let (plain, format) = match args.split_once('"') {
-            Some((plain, rest)) => (plain, Some(rest.split_once('"').map_or(rest, |(f, _)| f))),
+            Some((plain, rest)) => match rest.split_once('"') {
+                Some((format, "")) => (plain, Some(format)),
+                Some((_, after)) => {
+                    return self.error(range, format!("unexpected `{}`", after.trim()));
+                }
+                None => return self.error(range, "unclosed format: expected `\"`"),
+            },
             None => (args, None),
         };
         let format = match format {
@@ -1233,6 +1322,7 @@ impl Lower {
             );
         };
         match words.as_slice() {
+            ["stop" | "inc", ..] if format.is_some() => bad(self),
             ["stop"] => self.numbered = false,
             ["resume", step @ ..] if step.len() <= 1 => {
                 let step = match step.first().map(|s| s.parse()) {
@@ -1284,8 +1374,7 @@ impl Lower {
     fn finish(mut self) -> (Sequence, Vec<Diagnostic>) {
         while let Some(open) = self.stack.pop() {
             match open {
-                Open::Block(kind, range) => {
-                    let kw = kind.keyword();
+                Open::Block(kw, range) => {
                     self.error(range, format!("unclosed `{kw}`: expected `end`"));
                     self.seq.events.push(Event::End);
                 }
@@ -1321,12 +1410,68 @@ impl Lower {
                 };
             }
         }
+        self.place_apart();
         // A note across no participants has nowhere to go.
         self.seq
             .events
             .retain(|e| !matches!(e, Event::Note(n) if n.participants.is_empty()));
         self.part_notes();
         (self.seq, self.diagnostics)
+    }
+
+    /// Puts each `note top` and `note bottom` above or below the row of its message, over the
+    /// message's ends. Of two on the same side, the later one is further from the message.
+    fn place_apart(&mut self) {
+        if self.apart.is_empty() {
+            return;
+        }
+        let events = std::mem::take(&mut self.seq.events);
+        let n = events.len();
+        // Whether each event is in the row of the one before it. A participant created or
+        // destroyed at a message is right before it.
+        let mut joined = vec![false; n];
+        // The ends of the message each event is, or is right before.
+        let mut ends = vec![(0, 0); n];
+        for (i, e) in events.iter().enumerate().rev() {
+            match e {
+                Event::Message(m) => {
+                    joined[i] = m.parallel;
+                    ends[i] = (m.from.min(m.to), m.from.max(m.to));
+                }
+                Event::Note(note) => joined[i] = note.parallel,
+                Event::Activate(..) | Event::Deactivate(_) => joined[i] = true,
+                Event::Create(_) | Event::Destroy(_) if i + 1 < n => {
+                    joined[i] = joined[i + 1];
+                    joined[i + 1] = true;
+                    ends[i] = ends[i + 1];
+                }
+                _ => {}
+            }
+        }
+        let participants = &self.seq.participants;
+        let shown = |p: usize| participants[p].kind != ParticipantKind::Hidden;
+        let mut apart = std::mem::take(&mut self.apart).into_iter().peekable();
+        let mut events = events.into_iter().enumerate().peekable();
+        while events.peek().is_some() {
+            let (mut row, mut above, mut below) = (Vec::new(), Vec::new(), Vec::new());
+            while let Some((i, e)) = events.next_if(|&(i, _)| row.is_empty() || joined[i]) {
+                while let Some(mut a) = apart.next_if(|a| a.message == i) {
+                    let (lo, hi) = ends[i];
+                    a.note.participants = match (shown(lo), shown(hi)) {
+                        (true, false) => vec![lo],
+                        (false, true) => vec![hi],
+                        _ if lo == hi => vec![lo],
+                        _ => vec![lo, hi],
+                    };
+                    let side = if a.above { &mut above } else { &mut below };
+                    side.push(Event::Note(a.note));
+                }
+                row.push(e);
+            }
+            self.seq.events.extend(above.into_iter().rev());
+            self.seq.events.append(&mut row);
+            self.seq.events.append(&mut below);
+        }
     }
 
     /// Gives a `/ note` a row of its own where it would cover a note of the row it shares.
@@ -1522,6 +1667,195 @@ mod tests {
         );
     }
 
+    /// Each event as a word: a message or note by its text, a note with its participants.
+    fn steps(seq: &Sequence) -> Vec<String> {
+        (seq.events.iter())
+            .map(|e| match e {
+                Event::Message(m) => m.text.join("|"),
+                Event::Note(n) => {
+                    let over: Vec<&str> = n.participants.iter().map(|&p| id(seq, p)).collect();
+                    format!("{} over {}", n.text.join("|"), over.join(","))
+                }
+                Event::Start(b) => format!("{} {}", b.kind.keyword(), b.label),
+                Event::Divider(d) => format!("else {}", d.label),
+                Event::End => "end".to_owned(),
+                Event::Create(p) => format!("create {}", id(seq, *p)),
+                Event::Destroy(p) => format!("destroy {}", id(seq, *p)),
+                e => format!("{e:?}"),
+            })
+            .collect()
+    }
+
+    fn uml(body: &str) -> (Sequence, Vec<Diagnostic>) {
+        lowered(&format!("@startuml\n{body}\n@enduml\n"))
+    }
+
+    #[test]
+    fn notes_above_and_below_a_message() {
+        let (seq, d) = uml(
+            "participant A order 2\nparticipant B order 1\ngroup g\nA -> B : m\n\
+                            end\nnote top : t1\nnote bottom #pink\nb1\nend note\nnote top : t2\n\
+                            note bottom : b2\nA -> A : self\nnote top : t3",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            steps(&seq),
+            [
+                "group g",
+                "t2 over B,A",
+                "t1 over B,A",
+                "m",
+                "b1 over B,A",
+                "b2 over B,A",
+                "end",
+                "t3 over A",
+                "self"
+            ]
+        );
+        // An edge of the diagram is not an end to be over.
+        let (seq, d) = uml("[-> A : in\nnote top : t\nA ->] : out\nnote bottom : b");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(steps(&seq), ["t over A", "in", "out", "b over A"]);
+        // The rows of parallel messages stay whole, and a header its message creates stays by it.
+        let (seq, d) = uml("A -> B : one\n& C -> D ** : two\nnote top : t\ndestroy D\n\
+                            note bottom : b\n& note over A : n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            steps(&seq),
+            [
+                "t over C,D",
+                "one",
+                "create D",
+                "destroy D",
+                "two",
+                "n over A",
+                "b over C,D"
+            ]
+        );
+        for (side, place) in [("top", "above"), ("bottom", "below")] {
+            let (_, d) = uml(&format!("participant A\nnote {side} : x"));
+            let message = format!("`note {side}` goes {place} the message before it");
+            assert_eq!(errors(&d), [message]);
+        }
+    }
+
+    #[test]
+    fn many_notes_above_a_row_lower_quickly() {
+        let n = 50_000;
+        let body = format!(
+            "A -> B\n{}{}{}",
+            "& A -> B\n".repeat(n),
+            "note top : t\n".repeat(n),
+            "destroy A\n".repeat(n)
+        );
+        let tree = crate::plantuml::parse(&format!("@startuml\n{body}@enduml\n")).syntax();
+        let t = cpu_time::ThreadTime::now();
+        let (seq, _) = lower(&tree);
+        assert_eq!(notes(&seq).len(), n);
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn notes_have_styles_and_stereotypes() {
+        let (seq, d) = uml(
+            "A -> B\nnote <<s>> right A <<t>> #pink;line:red;text:blue : one : two\n\
+                            hnote accross <<s>>\nlines\nend hnote\nnote left #back:lime : x\n\
+                            participant A #line:red;text:#00f",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let c = |s: &str| parse_color(s);
+        let found: Vec<_> = (seq.events.iter())
+            .filter_map(|e| match e {
+                Event::Note(n) => Some((n.text.join("|"), n.color, n.border, n.text_color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("one : two".to_owned(), c("pink"), c("red"), c("blue")),
+                ("lines".to_owned(), None, None, None),
+                ("x".to_owned(), c("lime"), None, None),
+            ]
+        );
+        assert_eq!(notes(&seq)[0], (NoteSide::Right, vec!["A"]));
+        let a = &seq.participants[0];
+        assert_eq!(
+            (a.color, a.border, a.text_color),
+            (None, c("red"), c("#00f"))
+        );
+        let messages = |body: &str| -> Vec<String> {
+            let (_, d) = uml(body);
+            d.into_iter().map(|d| d.message).collect()
+        };
+        let dashed = "a dashed, dotted, or bold border is not drawn in a sequence diagram; \
+                      ignoring it";
+        assert_eq!(messages("participant A #pink;line.dashed"), [dashed]);
+        assert_eq!(
+            messages("A -> B\nnote left [[http://x]] : t"),
+            ["the link of a note is not drawn; ignoring it"]
+        );
+        assert_eq!(
+            messages("ref#gold over A [[http://x]] #pink : t"),
+            [
+                "the link of a `ref` is not drawn; ignoring it",
+                "the color of a `ref` is not drawn; ignoring it"
+            ]
+        );
+    }
+
+    #[test]
+    fn frames_have_more_keywords() {
+        let (seq, d) = uml(
+            "partition Name\nA -> B : a\nend\npar2#gold #pink one\nA -> B : b\n\
+                            also two\nA -> B : c\nend par\nalt #pink #x y\nend alt",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            steps(&seq),
+            [
+                "group Name",
+                "a",
+                "end",
+                "par one",
+                "b",
+                "else two",
+                "c",
+                "end",
+                "alt #x y",
+                "end"
+            ]
+        );
+        for (body, message) in [
+            ("also x", "`also` belongs in a frame such as `alt`"),
+            (
+                "partition P\nA -> B",
+                "unclosed `partition`: expected `end`",
+            ),
+            ("end loop", "`end` without a frame to close"),
+        ] {
+            let (_, d) = uml(&format!("participant A\n{body}"));
+            assert_eq!(errors(&d), [message], "{body}");
+        }
+    }
+
+    #[test]
+    fn footbox_and_pages() {
+        let (seq, d) = uml("A -> B\nfootbox off\nautonewpage 20\nignore newpage\nnewpage x");
+        assert!(seq.hide_footbox && d.is_empty(), "{d:?}");
+        let (seq, d) = uml("A -> B\nhide footbox\nfootbox on\nnewpage");
+        assert!(!seq.hide_footbox);
+        assert_eq!(d[0].message, "`newpage` is not drawn yet; ignoring it");
+        for (body, message) in [
+            ("footbox", "expected `on` or `off` after `footbox`"),
+            ("ignore x", "expected `newpage` after `ignore`"),
+            ("autonewpage x", "expected a number after `autonewpage`"),
+        ] {
+            let (_, d) = uml(&format!("A -> B\n{body}"));
+            assert_eq!(errors(&d), [message], "{body}");
+        }
+    }
+
     #[test]
     fn autonumber_resume_keeps_numbering() {
         let (seq, d) =
@@ -1618,6 +1952,9 @@ mod tests {
             ("1.", bad),
             ("resume x", bad),
             ("1 2 3", bad),
+            ("stop \"0\"", bad),
+            ("15 5 \"0\" x", "unexpected `x`"),
+            ("\"0", "unclosed format: expected `\"`"),
             ("inc C", "`autonumber inc` needs an `autonumber` before it"),
         ] {
             let (_, d) = lowered(&format!("@startuml\nautonumber {args}\nA -> B\n@enduml\n"));

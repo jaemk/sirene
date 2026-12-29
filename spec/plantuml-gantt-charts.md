@@ -27,9 +27,10 @@ name, or in a section's, breaks its line. A task line is clauses joined by `and`
 - `on {resource}`, `displays on same row as`, and `pauses` are warnings.
 
 `then [Task] ...` starts the task at the end of the task before it. `[A] -> [B]` starts `B` at
-the end of `A`. The links between tasks are not drawn, so the look of one (`-[#red]->`, `starts at
-[A]'s end with blue dotted link`) is read and dropped. `-- Name --` starts a section. `note bottom`
-... `end note` and `Label on first column` are warnings.
+the end of `A`; a `->` in a name (`[A -> B]`) is text. The links between tasks are not drawn, so
+the look of one (`-[#red]->`, `starts at [A]'s end with blue dotted link`) is read and dropped.
+`-- Name --` starts a section. `note bottom` ... `end note` and `Label on first column` are
+warnings.
 
 ## PGANTT-3 Placing
 
@@ -50,7 +51,8 @@ whose references form a cycle, is an error and is not drawn.
 `saturday are closed` (any weekdays, singular or plural), `DATE is closed`, and
 `DATE to DATE are closed` close days, which durations skip and the chart shades; `... is
 open` opens them again. `printscale` (or `projectscale`, `ganttscale`) `daily`, `weekly`,
-`monthly`, `quarterly`, or `yearly` sets the axis ticks. `today is DATE` (or `today is N days
+`monthly`, `quarterly`, or `yearly` sets the axis ticks; `zoom N` and `with ...` after it (`with week
+numbering from 1`) are warnings. `today is DATE` (or `today is N days
 after start`) marks that day; without it no day is marked.
 
 `DATE is colored in C`, `DATE to DATE are colored in C`, `DATE and N days are colored in C` (N
@@ -64,5 +66,6 @@ Lines close, open, and color at most 10,000 days in total. Text output has no co
 
 A line that is not a Gantt statement, a clause that cannot be read, a bad date, a `then N days`
 with no colored days before it, and a task that cannot be placed are errors. A clause's error
-says what it may be (`` expected a length such as `lasts 5 days` ``) or which one it is like. An
-unknown color is a warning.
+says what it may be (`` expected a length such as `lasts 5 days` ``) or which one it is like. Text
+after a color or a scale is an error, and an unknown color is a warning. Test:
+`text_after_a_color_or_scale_is_reported`.

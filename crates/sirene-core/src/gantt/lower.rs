@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use rowan::TextRange;
+use rowan::{TextRange, TextSize};
 
 use super::parser::text_of;
 use super::time::{self, Interval, Time};
@@ -94,6 +94,7 @@ pub(crate) fn lower_statements(
         }
     }
     g.title = title;
+    unknown_days(&g, root, &mut diagnostics);
     let links = links(&clicks, &raws, &mut diagnostics);
     let dated = date_tasks(&g, &raws, &mut diagnostics);
     for ((raw, dates), stmt) in raws.into_iter().zip(dated).zip(task_stmts) {
@@ -276,6 +277,56 @@ fn set_format(target: &mut String, value: &str) -> Result<(), String> {
 fn merge(list: &mut Vec<String>, more: Vec<String>) {
     let mut seen: HashSet<String> = list.iter().cloned().collect();
     list.extend(more.into_iter().filter(|w| seen.insert(w.clone())));
+}
+
+/// Warns about each word of the `excludes` and `includes` lines that names no day. Read after every
+/// setting, as `dateFormat` may be below them.
+fn unknown_days(g: &Gantt, root: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {
+    for stmt in root.children().filter(|n| n.kind() == SETTING_STMT) {
+        let excludes = match text_of(&stmt, SETTING_KW) {
+            Some(kw) if kw.eq_ignore_ascii_case("excludes") => true,
+            Some(kw) if kw.eq_ignore_ascii_case("includes") => false,
+            _ => continue,
+        };
+        let mut tokens = stmt.children_with_tokens().filter_map(|e| e.into_token());
+        let Some(tok) = tokens.find(|t| t.kind() == TEXT) else {
+            continue;
+        };
+        let text = tok.text();
+        let list = text.split_once("%%").map_or(text, |(list, _)| list);
+        let mut at = 0;
+        for word in list.split(|c: char| c.is_whitespace() || c == ',') {
+            let start = at;
+            // Every separator but some spaces is one byte.
+            at += word.len();
+            at += list[at..].chars().next().map_or(0, char::len_utf8);
+            let lower = word.to_lowercase();
+            let weekday = lower == "weekends" || time::weekday_of(&lower).is_some();
+            if word.is_empty()
+                || excludes && weekday
+                || time::parse_dayjs(&lower, "YYYY-MM-DD", g.now).is_some()
+                || time::parse_dayjs_any_case(&lower, &g.date_format, g.now).is_some()
+            {
+                continue;
+            }
+            let expected = if excludes {
+                "`weekends`, a weekday, or a date"
+            } else {
+                "a date"
+            };
+            let range = TextRange::at(
+                tok.text_range().start() + TextSize::of(&list[..start]),
+                TextSize::of(word),
+            );
+            diagnostics.push(Diagnostic::warning(
+                range,
+                format!(
+                    "`{word}` is not a day; expected {expected} in the form `{}`; ignoring it",
+                    g.date_format
+                ),
+            ));
+        }
+    }
 }
 
 fn setting(g: &mut Gantt, stmt: &SyntaxNode, diagnostics: &mut Vec<Diagnostic>) {

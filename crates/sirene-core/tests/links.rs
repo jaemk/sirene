@@ -339,10 +339,13 @@ fn plantuml_links() {
     assert_eq!(
         plain(
             "participant A [[https://a]]\nactor B\nA -> B [[https://ab{tip}]] : hi\nB -> A : no\n\
-             url of B is [[https://b]]\nnote over A [[https://no]] : text"
+             url of B is [[https://b]]\nnote over A : text"
         ),
         ["https://ab: hi", "https://a: A, A", "https://b: B, B"]
     );
+    let (svg, messages) = draw("@startuml\nA -> A\nnote over A [[https://no]] : text\n@enduml\n");
+    assert!(links(&svg).is_empty());
+    assert_eq!(messages, ["the link of a note is not drawn; ignoring it"]);
     // They open in the whole window, and have their tooltip.
     let (svg, _) = draw("@startuml\nclass A [[https://a{the <b>tip} text]]\n@enduml\n");
     let (tag, inside) = links(&svg)[0];
@@ -591,7 +594,7 @@ fn png_ignores_links() {
             .diagram
             .scene(&Approx, &Theme::LIGHT)
             .unwrap();
-        png::write(&scene, png::Options::default().with_scale(1.0)).unwrap()
+        png::write(&scene, &png::Options::default().with_scale(1.0)).unwrap()
     };
     let src = "flowchart LR\n  A --> B\n";
     let linked = format!("{src}  click A \"https://a\" \"tip\"\n");

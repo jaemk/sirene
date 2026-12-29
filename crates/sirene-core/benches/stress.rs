@@ -480,15 +480,15 @@ fn png(lowered: &diagram::Lowered, budget: Duration) -> (Duration, u64) {
     let Ok(scene) = lowered.diagram.scene(&FontMetrics, &Theme::LIGHT) else {
         return (Duration::ZERO, 0);
     };
-    let mut options = png::Options::new(Quality::Normal);
-    options.scale = png::fit(&scene, options.scale);
-    if let Err(e) = png::write(&scene, options) {
+    let options = png::Options::new(Quality::Normal);
+    if let Err(e) = png::write(&scene, &options) {
         eprintln!("png: {e}");
     }
-    let side = |v: f32| (v * options.scale).ceil() as u64;
+    let scale = png::fit(&scene, Quality::Normal.scale());
+    let side = |v: f32| (v * scale).ceil() as u64;
     let pixels = side(scene.width) * side(scene.height);
     let t = time(budget, || {
-        let _ = black_box(png::write(&scene, options));
+        let _ = black_box(png::write(&scene, &options));
     });
     (t, pixels)
 }

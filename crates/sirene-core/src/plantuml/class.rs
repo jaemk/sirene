@@ -7,7 +7,9 @@ use rowan::TextRange;
 
 use super::hide::{Elements, Part, Parts};
 use super::inline;
-use super::lines::{self, Common, Cursor, Line, NoteStmt, id_of, keyword, name, stereotype};
+use super::lines::{
+    self, Common, Cursor, Line, NoteBody, NoteStmt, id_of, keyword, name, stereotype,
+};
 use super::link::{self, Link};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Arrow, Edge, Flowchart, Label, Node, Note, Row, Shape, Stroke, Subgraph};
@@ -91,6 +93,9 @@ struct Lower {
     placed: HashMap<String, usize>,
     /// The edges that start at a map's row, with the row's key.
     row_links: Vec<(usize, String)>,
+    /// The last edge between two nodes, for the edges before `paired`.
+    pairs: HashMap<[String; 2], usize>,
+    paired: usize,
     /// How many `{` deep the skipped text of a block past `MAX_DEPTH` is; 0 outside one.
     skip: usize,
     /// Whether the `MAX_DEPTH` error was reported.
@@ -98,13 +103,11 @@ struct Lower {
 }
 
 /// The depth of a skipped `{` block after one more of its lines: one more for a line whose last
-/// brace is an unclosed `{`, one less for `}`. A note block is read through its `end note`.
+/// brace is an unclosed `{`, one less for `}`. A note block is read through its closer.
 pub(super) fn skipped_depth(depth: usize, line: &Line, cursor: &mut Cursor) -> usize {
     let t = line.text.as_str();
     if line.word() == "note" {
-        if !t.contains(':') && !line.after_word().starts_with('"') {
-            cursor.until(&["end note", "endnote"]);
-        }
+        NoteBody::of(line.after_word()).skip(cursor);
         return depth;
     }
     if t == "}" {
@@ -130,6 +133,8 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         implicit: HashSet::new(),
         placed: HashMap::new(),
         row_links: Vec::new(),
+        pairs: HashMap::new(),
+        paired: 0,
         skip: 0,
         deep: false,
     };
@@ -354,14 +359,8 @@ impl Lower {
             return;
         }
         let link = link::link(t);
-        // `Entity --> X` links a class named like a keyword. The arrow (or a multiplicity)
-        // must follow the word directly: in `class x.y.Z` the `x.` is part of a name.
-        let after = t[lines::word(t).len()..].trim_start();
-        // `-up->` swaps the ends, so the word may be either.
-        let named_like_keyword = link
-            .as_ref()
-            .is_some_and(|l| [l.from, l.to].contains(&lines::word(t)))
-            && after.starts_with(['-', '.', '<', '*', '}', '|', '"', '+', '#']);
+        // `Entity --> X` and `Entity : id` are about a class named like a keyword.
+        let named_like_keyword = lines::named_like_keyword(t, link.as_ref());
         if w == "note" && !named_like_keyword {
             return self.note(line, cursor);
         }
@@ -446,7 +445,7 @@ impl Lower {
             return;
         }
         let body = line.after_word().trim_end_matches('{').trim_end();
-        let Some((id, label, rest)) = name(body) else {
+        let Some((id, label, mut rest)) = name(body) else {
             return self.error(line.range, "expected a package name");
         };
         let i = match self.packages.get(&id) {
@@ -464,26 +463,32 @@ impl Lower {
                 i
             }
         };
-        let (before, rest) = rest.split_at(rest.find("[[").unwrap_or(rest.len()));
-        let (url, after) = link::leading_url(rest);
-        if !url.is_empty() {
+        while !rest.is_empty() {
             let package = &mut self.chart.subgraphs[i];
-            (package.click, package.tooltip) = link::click(url, line.range_of(url), &mut self.d);
-        }
-        for part in before.split("<<").skip(1) {
-            if let Some((name, _)) = part.split_once(">>") {
-                let id = &self.chart.subgraphs[i].id;
-                super::skin::stereotype(&stereotype(name), id, true);
-                self.elements.stereotype(id, &stereotype(name));
-            }
-        }
-        for part in before.split_whitespace().chain(after.split_whitespace()) {
-            if part.starts_with('#') {
-                let (spec, _) = inline::split(part);
-                let styles = inline::element(spec, line.range_of(spec), &mut self.d);
-                self.chart.subgraphs[i].styles.extend(styles);
-            } else if part.starts_with('$') {
-                self.elements.tag(&self.chart.subgraphs[i].id, part);
+            if let Some(r) = rest.strip_prefix("<<") {
+                let Some(end) = r.find(">>") else {
+                    self.error(line.range_of(rest), lines::UNCLOSED_STEREOTYPE);
+                    break;
+                };
+                let s = stereotype(&r[..end]);
+                super::skin::stereotype(&s, &package.id, true);
+                self.elements.stereotype(&package.id, &s);
+                rest = r[end + 2..].trim_start();
+            } else if rest.starts_with("[[") {
+                let (url, after) = link::leading_url(rest);
+                (package.click, package.tooltip) =
+                    link::click(url, line.range_of(url), &mut self.d);
+                rest = after;
+            } else if rest.starts_with('#') {
+                let styles;
+                (styles, rest) = lines::leading_color(line, rest, &mut self.d);
+                package.styles.extend(styles);
+            } else if rest.starts_with('$') {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                self.elements.tag(&package.id, &rest[..end]);
+                rest = rest[end..].trim_start();
+            } else {
+                rest = lines::unknown_word(line, rest, &mut self.d);
             }
         }
         if line.text.ends_with('{') {
@@ -531,7 +536,11 @@ impl Lower {
         let mut body = false;
         while !rest.is_empty() {
             if let Some(r) = rest.strip_prefix("<<") {
-                let Some(end) = r.find(">>") else { break };
+                let Some(end) = r.find(">>") else {
+                    self.error(line.range_of(rest), lines::UNCLOSED_STEREOTYPE);
+                    body = rest.ends_with('{');
+                    break;
+                };
                 let s = stereotype(&r[..end]);
                 if !s.is_empty() {
                     super::skin::stereotype(&s, &id, false);
@@ -593,23 +602,12 @@ impl Lower {
                     }
                 }
                 break;
-            } else {
+            } else if rest.starts_with('$') {
                 let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let word = &rest[..end];
+                self.elements.tag(&id, &rest[..end]);
                 rest = rest[end..].trim_start();
-                if word.starts_with('$') {
-                    self.elements.tag(&id, word);
-                } else if rest.is_empty() && lines::is_arrow(word) {
-                    self.error(
-                        line.range_of(word),
-                        format!("expected a name after `{word}`"),
-                    );
-                } else {
-                    self.warn(
-                        line.range_of(word),
-                        format!("`{word}` is not drawn; ignoring it"),
-                    );
-                }
+            } else {
+                rest = lines::unknown_word(line, rest, &mut self.d);
             }
         }
         if body {
@@ -719,8 +717,13 @@ impl Lower {
         {
             return known.clone();
         }
-        let joins = |e: &Edge| (e.from == a && e.to == b) || (e.from == b && e.to == a);
-        let at = self.chart.edges.iter().rposition(joins).unwrap_or_else(|| {
+        let pair = |a: &str, b: &str| [a.min(b).to_owned(), a.max(b).to_owned()];
+        for (i, e) in self.chart.edges.iter().enumerate().skip(self.paired) {
+            self.pairs.insert(pair(&e.from, &e.to), i);
+        }
+        self.paired = self.chart.edges.len();
+        let known = self.pairs.get(&pair(&a, &b)).copied();
+        let at = known.unwrap_or_else(|| {
             let mut edge = Edge::new(a.clone(), b.clone(), line.range);
             edge.end = None;
             self.chart.edges.push(edge);
@@ -755,12 +758,7 @@ impl Lower {
 
     /// A link between classes (PCLS-4).
     fn link(&mut self, line: &Line, link: &Link) {
-        for item in &link.unknown {
-            self.warn(
-                line.range_of(link.arrow),
-                format!("`{}`: {item} is not drawn; ignoring it", link.arrow),
-            );
-        }
+        link.report(line, &mut self.d);
         let from = self.link_end(line, link.from);
         let to = self.link_end(line, link.to);
         let mut edge = Edge::new(from, to, line.range);
@@ -787,14 +785,15 @@ impl Lower {
             NoteStmt::Free {
                 id,
                 text,
-                styles,
+                decor,
                 range,
             } => {
                 let id = id.unwrap_or_else(|| format!("note:{}", self.chart.nodes.len()));
+                self.elements.note(&id, &decor);
                 let i = self.class(&id, range);
                 self.chart.nodes[i].label = Label::plain(text);
                 self.chart.nodes[i].shape = Shape::Note;
-                self.chart.nodes[i].styles.extend(styles);
+                self.chart.nodes[i].styles.extend(decor.styles);
                 self.classes[i].plain = true;
                 return;
             }
@@ -1152,6 +1151,30 @@ mod tests {
     }
 
     #[test]
+    fn members_and_links_of_keyword_named_classes() {
+        let words = KINDS.iter().map(|&(k, _)| k);
+        for word in words.chain(PACKAGES.iter().copied()).chain([
+            "note",
+            "abstract",
+            "skinparam",
+            "together",
+        ]) {
+            let name = format!("{}{}", word[..1].to_ascii_uppercase(), &word[1..]);
+            let (g, d) = lower_src(&format!(
+                "class Z {{\n f\n}}\n{name} : -id\n{name}: run()\n{name}::id --> Z::f\n\
+                 {name} o-- Z\n{name} \"1\" --> \"2\" Z\n{name} ==> Z"
+            ));
+            assert!(d.is_empty(), "{name}: {d:?}");
+            assert_eq!(g.edges.len(), 4, "{name}");
+            assert!(g.edges.iter().all(|e| e.from == name && e.to == "Z"));
+            assert!(g.notes.is_empty() && g.subgraphs.is_empty(), "{name}");
+            let rows = g.node(&name).unwrap().sections.concat();
+            let rows: Vec<&str> = rows.iter().map(|r| r.cells[0].as_str()).collect();
+            assert_eq!(rows, ["-id", "run()"], "{name}");
+        }
+    }
+
+    #[test]
     fn keyword_named_class_with_multiplicities() {
         let (g, d) = lower_src("class Z\nEntity \"1\" --> \"n\" Map : uses");
         assert!(d.is_empty(), "{d:?}");
@@ -1380,6 +1403,38 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    /// What follows a package's or a class's name is read in any order, and nothing of it is
+    /// dropped without a word.
+    #[test]
+    fn parts_after_a_name() {
+        let (g, d) = lower_src(
+            "package A #pink;line:red <<big one>> [[http://x.y]] $t {\n  class B\n}\nhide $t",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert!(g.subgraphs.is_empty() || g.subgraphs[0].members.is_empty());
+        let (g, d) = lower_src(
+            "package A [[http://x.y]] #pink;line:red <<big one>> zq {\n  class B\n}\n\
+             package C <<x {\n  class D <<y\n  class E <<z {\n    m\n  }\n}",
+        );
+        let unclosed = lines::UNCLOSED_STEREOTYPE;
+        assert_eq!(
+            d,
+            [
+                "`zq` is not drawn; ignoring it",
+                unclosed,
+                unclosed,
+                unclosed
+            ]
+        );
+        let a = &g.subgraphs[0];
+        assert!(a.click.is_some());
+        let styles: Vec<&str> = a.styles.iter().map(|s| s.property.as_str()).collect();
+        assert_eq!(styles, ["fill", "stroke"]);
+        assert_eq!(a.members, ["B"]);
+        assert_eq!(g.subgraphs[1].members, ["D", "E"]);
+        assert_eq!(g.node("E").unwrap().sections[0][0].cells, ["m"]);
     }
 
     #[test]

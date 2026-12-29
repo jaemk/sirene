@@ -7,8 +7,8 @@ major release.
 Covered:
 
 - The commands and options of `sirene`, its exit statuses, the names of the files it writes, the
-  `NAME:LINE:COL: SEVERITY: MESSAGE` form of a diagnostic (`NAME: SEVERITY: MESSAGE` in a Visio
-  drawing, which has no lines), and the fields of `check --json`. A new field is a minor release.
+  `NAME:LINE:COL: SEVERITY: MESSAGE` form of a diagnostic (`NAME: SEVERITY: MESSAGE` for one with no
+  place in the text, as in a Visio drawing), and the fields of `check --json`. A new field is a minor release.
 - The documented API of [`sirene-core`](library.md). Types that grow with new syntax are
   `#[non_exhaustive]`, so a new diagram kind, variant, or field is a minor release. CI checks the
   API against the last release with `cargo semver-checks`.

@@ -71,8 +71,8 @@ fn get_text<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
 }
 
 /// Attributes ignored without a warning (DOT-3), as a drawing without them has the same content:
-/// the links of an edge's ends, names for other tools, output pages and resolution, the positions a layout run
-/// writes into its output, fonts, sizes, and what tunes Graphviz's layouts.
+/// the links of an edge's ends, names for other tools, output pages and resolution, the positions
+/// a layout run writes into its output, fonts, sizes, and what tunes Graphviz's layouts.
 const QUIET_ATTRS: &[&str] = &[
     "Damping",
     "K",
@@ -986,7 +986,7 @@ fn tag_attr(tag: &str, key: &str) -> Option<String> {
 
 /// The outermost table of an HTML label as sections of rows of cells: each `<TR>` a row,
 /// each `<TD>` a cell whose content is drawn as text (a nested table too), and `<HR/>` between
-/// rows a new section (DOT-3). `None` when the label is not one table.
+/// rows a new section (DOT-3). `None` when the label is not one table with all its text in cells.
 fn html_table(s: &str) -> Option<Vec<Vec<Vec<Cell>>>> {
     let mut sections: Vec<Vec<Vec<Cell>>> = vec![Vec::new()];
     let mut outside = String::new();
@@ -996,7 +996,7 @@ fn html_table(s: &str) -> Option<Vec<Vec<Vec<Cell>>>> {
     let mut at = 0;
     while let Some(i) = s[at..].find('<') {
         let start = at + i;
-        if depth == 0 {
+        if cell.is_none() {
             outside.push_str(&s[at..start]);
         }
         let j = s[start..].find('>')?;
@@ -1464,7 +1464,8 @@ impl Lowerer {
                     self.warn_once(
                         "<table>",
                         attr.range,
-                        "a table is drawn as its text, unless it is all of a node's `label`",
+                        "a table is drawn as its text, unless it is all of a node's `label` and has \
+                         its text in cells",
                     );
                 }
             }
@@ -3230,6 +3231,15 @@ mod tests {
         assert_eq!(html_table("<table><tr><td>a</td></tr>"), None);
         assert_eq!(html_table("<table><tr><td>a"), None);
         assert_eq!(html_table("<table></table>"), None);
+        for between in [
+            "<table>x<tr><td>a</td></tr></table>",
+            "<table><tr>x<td>a</td></tr></table>",
+            "<table><tr><td>a</td>x</tr></table>",
+            "<table><tr><td>a</td></tr>x</table>",
+        ] {
+            assert_eq!(html_table(between), None, "{between}");
+            assert!(html_table(&between.replace('x', "\n  ")).is_some());
+        }
         assert_eq!(html_table("</table><table>"), None);
     }
 

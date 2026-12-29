@@ -29,6 +29,6 @@ later networks below it, so hosts on two networks sit between them.
 
 ## PNW-4 Diagnostics
 
-Unknown attributes and shapes, and an `address` outside a network, are warnings. An unclosed
+Unknown attributes, shapes, and colors, and an `address` outside a network, are warnings. An unclosed
 `{` or `[`, a `}` that closes nothing, a block other than `nwdiag`, `network`, or `group`, and
 an unknown statement are errors.

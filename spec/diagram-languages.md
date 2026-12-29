@@ -54,8 +54,7 @@ diagram with a header, footer, caption, or legend, PCOM-1; `Visio`, VISIO-11; Ze
 `Sequence`, MZEN-2). `Diagram::scene` and `Diagram::ascii`
 draw any of them, and the CLI, Markdown rendering, and the editor's drawing and export go through
 them. A graph, sequence diagram, mindmap, timeline, or list of items (WYSIWY-28) is hit-tested
-and edited; the others draw
-read-only (LANGS-5) with every element owned by the diagram.
+and edited; the others draw read-only (LANGS-5). DISPLA-3 says what owns each element.
 
 ## LANGS-3 Graph model additions
 

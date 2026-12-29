@@ -64,12 +64,15 @@ text renderer, in pixels or cells.
 Solid and dashed lines, filled and open arrowheads, crosses, and half heads as the arrow names. A
 top half is above the line and a bottom half below it, whichever way the message runs (Mermaid
 turns them with the arrow). A reversed arrow has its head at the sender's end, and a central
-connection is a small circle on the lifeline. Actors are stick figures, and the typed participants use their shapes; `autonumber` puts a
-numbered badge at each message's start, beside the lifeline when a head or circle is there. In ASCII, lifelines are `│` (`|`) and heavy while active,
-messages `────►` and `┄┄┄►` (`--->`, `...>`), with `>` for an open head, `\` and `/`
-for half heads, `○` (`o`) for a central connection, and `×` (`x`) for a cross; actors are stick figures and the other participants boxes; frames use the box characters,
-`rect` and `box` dotted ones; numbers prefix the label (`1. `). Every element is owned by the
-diagram (LANGS-2).
+connection is a small circle on the lifeline. Actors are stick figures, and the typed participants
+use their shapes; `autonumber` puts a numbered badge at each message's start, beside the lifeline
+when a head, a circle, or the cross of a destroyed sender is there (test
+`a_badge_is_beside_the_cross`). In ASCII, lifelines are `│` (`|`) and heavy while active, messages
+`────►` and `┄┄┄►` (`--->`, `...>`), with `>` for an open head, `\` and `/` for half heads, `○`
+(`o`) for a central connection, and `×` (`x`) for a cross; actors are stick figures and the other
+participants boxes; frames use the box characters, `rect` and `box` dotted ones; numbers prefix the
+label (`1. `). A participant's headers and lifeline are owned by the participant, a message by the
+message, and the rest by the diagram (DISPLA-3).
 
 ## MSEQ-5 Editor
 

@@ -19,8 +19,8 @@ let path = Path::new("login.mmd");
 # std::fs::write(path, "flowchart LR\n  A[Start] --> B{Ok?} -->|yes| C[Done]\n").unwrap();
 // UTF-8 of at most 64 MiB, with errors naming the file.
 let src = &sirene_core::source::read(path)?;
-// The extension picks DOT (`.dot`, `.gv`) or PlantUML (`.puml`, ...); otherwise the source's
-// header picks the diagram type.
+// The extension picks DOT (`.dot`, `.gv`), PlantUML (`.puml`, ...), or one formula (`.tex`);
+// otherwise the source's header picks the diagram type.
 let lowered = diagram::lower_as(src, Lang::of_path(path));
 for d in &lowered.diagnostics {
     let (line, col) = d.line_col(src);
@@ -34,16 +34,15 @@ let svg = lowered.svg(&Theme::LIGHT)?;
 assert!(svg.starts_with("<svg"));
 #[cfg(feature = "png")]
 {
-    use sirene_core::scene::png::Quality;
-    let png = lowered.png(&Theme::LIGHT, Quality::Fine, None)?;
+    use sirene_core::scene::png;
+    let png = lowered.png(&Theme::LIGHT, &png::Options::default())?;
     assert!(png.starts_with(b"\x89PNG"));
 }
 
-// Each diagram block of a Markdown file.
-let md = "# Notes\n\n```dot\ndigraph { a -> b }\n```\n";
-for block in sirene_core::markdown::diagram_blocks(md) {
-    let lowered = diagram::lower_as(&block.code, Some(block.lang));
-    assert!(lowered.svg(&Theme::DARK)?.contains("<svg"));
+// Each diagram block and formula of a Markdown file.
+let md = "# Notes\n\n```dot\ndigraph { a -> b }\n```\n\nand $x^2$\n";
+for part in sirene_core::markdown::parts(md) {
+    assert!(part.lower().svg(&Theme::DARK)?.contains("<svg"));
 }
 # std::fs::remove_dir_all(&dir).unwrap();
 # Ok(())
@@ -52,6 +51,9 @@ for block in sirene_core::markdown::diagram_blocks(md) {
 
 - Reading never fails: problems are `Diagnostic`s with byte ranges (`Diagnostic::line_col` gives
   1-based positions, `diagnostic::LineIndex` many of them). The diagram is still drawn.
+- `diagram::lower_in` also reads the files a PlantUML source includes, from a directory you name,
+  and lists them in `Lowered::files`. `lower` and `lower_as` read no files.
+- A Visio `.vsdx` is bytes: `diagram::lower_bytes` reads one, or any text source.
 - A diagram's own `theme` and `themeVariables` apply over the theme passed in.
 - `Lowered::scene` gives the display list for other renderers, with text measured by any
   `scene::TextMetrics`.
@@ -76,8 +78,8 @@ hidden from these docs (each diagram type's parser and model, layout, math types
 `ascii`'s per-diagram renderers and `scene`'s per-diagram painters, are shared with sirene's
 editor and tests and are not covered by semver. Types that grow with new syntax are
 `#[non_exhaustive]`, so new diagram types, variants, and fields are not breaking changes:
-`Kind`, `Lang`, `Diagram`, `Severity`, `highlight::Class`, the `flowchart` model, the `scene`
-display list and `Theme`, and the `ascii` and `png` options. Match them with a `_` arm or `..`,
+`Kind`, `Lang`, `Diagram`, `Severity`, `highlight::Class`, the `flowchart` model, the `markdown`
+parts, the `scene` display list and `Theme`, and the `ascii` and `png` options. Match them with a `_` arm or `..`,
 and build them with their constructors (`Scene::new`, `Element::new`, `Primitive::path`,
 `Primitive::text`, `Options::new`) or from a value such as `Theme::LIGHT` with fields set.
 

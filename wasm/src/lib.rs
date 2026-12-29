@@ -411,7 +411,8 @@ pub fn draw_styled(
     let mut diagnostics = diagnostics_json(src, &lowered);
     let pages = lowered.page_count();
     let Some(lowered) = lowered.with_page(page) else {
-        let message = format!("page {page} is out of range; the drawing has {pages} pages");
+        let s = if pages == 1 { "" } else { "s" };
+        let message = format!("page {page} is out of range; the drawing has {pages} page{s}");
         return (Err(message), diagnostics, pages);
     };
     let drawn = match format {
@@ -438,7 +439,7 @@ pub fn draw_styled(
                 ));
                 diagnostics = diagnostics_json(src, &lowered);
             }
-            lowered.png(&theme, png::Quality::Draft, None)
+            lowered.png(&theme, &png::Options::new(png::Quality::Draft))
         }
         _ => {
             return (

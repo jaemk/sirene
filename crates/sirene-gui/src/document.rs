@@ -3,12 +3,11 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use sirene_core::diagram::{self, Diagram, Kind, Lang};
+use sirene_core::diagram::{self, Diagram, Included, Kind, Lang};
 use sirene_core::flowchart::Flowchart;
 use sirene_core::items::Items;
 use sirene_core::markdown::{Block, append_block, diagram_blocks, is_markdown};
 use sirene_core::mindmap::Mindmap;
-use sirene_core::plantuml::Included;
 use sirene_core::scene::{Accessible, Scene, TextMetrics, Theme};
 use sirene_core::sequence::Sequence;
 use sirene_core::theme::ThemeConfig;

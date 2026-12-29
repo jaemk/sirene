@@ -41,17 +41,11 @@ struct Embed {
 
 impl Embed {
     fn new(md: &str, md_lines: &[usize], part: Part) -> Embed {
-        let (code, lang) = match &part {
-            Part::Diagram(b) => (b.code.clone(), b.lang),
-            Part::Math(m) => (m.source.clone(), Lang::Latex),
-        };
+        let code = part.code().to_owned();
         let mut lines = Vec::new();
         let mut at = 0;
         for (k, text) in code.split('\n').enumerate() {
-            let (line, col) = match &part {
-                Part::Diagram(b) => b.position(k + 1, 1),
-                Part::Math(m) => m.position(k + 1, 1),
-            };
+            let (line, col) = part.position(k + 1, 1);
             // The Markdown line holds the code line after `col - 1` characters of markers.
             let start = md_lines.get(line - 1).map(|&s| {
                 let rest = &md[s..];
@@ -79,7 +73,7 @@ impl Embed {
         }
         Embed {
             code,
-            lang,
+            lang: part.lang(),
             range: part.range(),
             lines,
             part,
@@ -242,13 +236,10 @@ pub fn diagnostics_in(md: &str, dir: &Path) -> Vec<Diagnostic> {
 fn problems(md: &str, dir: Option<&Path>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for e in embeds(md) {
-        let lowered = match &e.part {
-            Part::Diagram(b) if b.is_include() => continue,
-            Part::Diagram(b) => match dir {
-                Some(dir) => diagram::lower_in(&b.code, Some(b.lang), dir),
-                None => diagram::lower_as(&b.code, Some(b.lang)),
-            },
-            Part::Math(m) => m.lower(),
+        let lowered = match (&e.part, dir) {
+            (Part::Diagram(b), _) if b.is_include() => continue,
+            (Part::Diagram(b), Some(dir)) => diagram::lower_in(&b.code, Some(b.lang), dir),
+            (part, _) => part.lower(),
         };
         for d in lowered.diagnostics {
             let r = e.outer_range(usize::from(d.range.start())..usize::from(d.range.end()));

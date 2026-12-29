@@ -131,7 +131,9 @@ jobs:
         run: |
           mkdir fuzz-render-corpus
           cp fuzz/corpus/render/* fuzz-render-corpus/
-          cargo +nightly-2026-09-01 fuzz run --target x86_64-unknown-linux-gnu render fuzz-render-corpus -- -max_total_time=60 -max_len=2048 -timeout=10 -rss_limit_mb=2048
+          # A PlantUML loop that expands to the 16 MiB limit takes a second to draw, and about 60
+          # with the sanitizer.
+          cargo +nightly-2026-09-01 fuzz run --target x86_64-unknown-linux-gnu render fuzz-render-corpus -- -max_total_time=60 -max_len=2048 -timeout=100 -rss_limit_mb=2048
       - name: fuzz completion, hover, and references
         run: |
           mkdir fuzz-ide-corpus

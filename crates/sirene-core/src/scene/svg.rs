@@ -14,8 +14,9 @@ pub fn write(scene: &Scene) -> String {
 }
 
 /// [`write()`] with text in the font `family`, falling back to the default fonts. An empty
-/// family is [`write()`].
-pub fn write_with_font(scene: &Scene, family: &str) -> String {
+/// family is [`write()`]. With a loaded font, `family` is
+/// [`Font::family`](super::font::Font::family).
+pub fn write_in_family(scene: &Scene, family: &str) -> String {
     document(scene, &scene.links, &families(family), &|text, _| {
         escape(text)
     })
@@ -382,14 +383,14 @@ mod tests {
     #[test]
     fn names_one_quoted_family() {
         let s = scene(vec![]);
-        let svg = write_with_font(&s, "  Fira 'Code'\\\u{0} ");
+        let svg = write_in_family(&s, "  Fira 'Code'\\\u{0} ");
         assert!(
             svg.contains(&format!("font-family=\"'Fira Code', {FONT}\"")),
             "{svg}"
         );
-        assert!(write_with_font(&s, "Say \"<hi>\"").contains("'Say &quot;&lt;hi&gt;&quot;'"));
+        assert!(write_in_family(&s, "Say \"<hi>\"").contains("'Say &quot;&lt;hi&gt;&quot;'"));
         // Nothing left of the name: the default fonts.
-        assert_eq!(write_with_font(&s, " '\u{1} "), write(&s));
+        assert_eq!(write_in_family(&s, " '\u{1} "), write(&s));
     }
 
     #[test]

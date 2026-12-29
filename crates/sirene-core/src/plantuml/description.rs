@@ -36,6 +36,7 @@ pub(crate) const ELEMENTS: &[(&str, Shape)] = &[
     ("card", Shape::Rect),
     ("agent", Shape::Rect),
     ("rectangle", Shape::Rect),
+    ("archimate", Shape::Rect),
     ("process", Shape::Rect),
     ("action", Shape::Rect),
     ("label", Shape::Text),
@@ -292,8 +293,16 @@ impl Lower {
         i
     }
 
-    /// The node or container a link end or note target names, creating a node for a new name.
-    fn end(&mut self, raw: &str, range: TextRange) -> Option<String> {
+    /// The node or container that `raw`, an end of the link on `line`, names, creating a node for
+    /// a new name.
+    fn end(&mut self, raw: &str, line: &Line) -> Option<String> {
+        let (.., rest) = element(raw)?;
+        lines::leftover(line, rest, &mut self.d);
+        self.named(raw, line.range_of(raw))
+    }
+
+    /// The node or container that a link end or note target names, creating a node for a new name.
+    fn named(&mut self, raw: &str, range: TextRange) -> Option<String> {
         let (shape, id, label, _) = element(raw)?;
         if !self.index.contains_key(&id) && self.containers.contains_key(&id) {
             return Some(id);
@@ -350,14 +359,8 @@ impl Lower {
             return;
         }
         let link = link::link(t);
-        // `Card --> X` links an element named like a keyword. The arrow (or a multiplicity)
-        // must follow the word directly: in `node x.y` the `x.` is part of a name.
-        let after = t[lines::word(t).len()..].trim_start();
-        // `-up->` swaps the ends, so the word may be either.
-        let named_like_keyword = link
-            .as_ref()
-            .is_some_and(|l| [l.from, l.to].contains(&lines::word(t)))
-            && after.starts_with(['-', '.', '<', '*', '}', '|', '"', '+', '#']);
+        // `Card --> X` links an element named like a keyword.
+        let named_like_keyword = lines::first_end(t, link.as_ref());
         if w == "note" && !named_like_keyword {
             return self.note(line, cursor);
         }
@@ -459,7 +462,14 @@ impl Lower {
             };
             TextRange::new(source_offset(at), source_offset(at + part.len()))
         };
-        let Some((short, id, label, rest)) = element(rest) else {
+        // `archimate #Technology "Name"`: its color is before the name.
+        let (spec, rest) = match rest.starts_with('#') && kw == "archimate" {
+            true => inline::split(rest),
+            false => ("", rest),
+        };
+        let color = inline::element(spec, range_of(spec), &mut self.d);
+        let rest_is_quoted = rest.trim_start().starts_with('"');
+        let Some((short, id, label, after)) = element(rest) else {
             // An unnamed container: `cloud {` or `node #color {`.
             let tail = rest.trim_start();
             if !kw.is_empty() && (tail.starts_with('{') || tail.starts_with('#')) {
@@ -491,8 +501,25 @@ impl Lower {
             };
             return self.error(line.range, what);
         };
+        // `"Long name" <<s>> as N`: the alias may be after a stereotype.
+        let (mut id, mut label, mut after) = (id, label, after);
+        let mut early = None;
+        if let Some((name, tail)) = after.strip_prefix("<<").and_then(|s| s.split_once(">>"))
+            && let Some(written) = keyword(tail.trim_start(), "as")
+            && let Some((alias, rest)) = alias(written)
+        {
+            early = Some(stereotype(name)).filter(|s| !s.is_empty());
+            if written.starts_with('"') && !rest_is_quoted {
+                label = lines::text(&alias);
+            } else {
+                id = alias;
+            }
+            after = rest;
+        }
         let shape = shape.or(short).unwrap_or(Shape::Rect);
-        let decor = self.decor(line.range, rest, cursor, &range_of);
+        let mut decor = self.decor(line.range, after, cursor, &range_of);
+        decor.stereotypes.splice(0..0, early);
+        decor.styles.splice(0..0, color);
         let mut title = decor.description.unwrap_or(label);
         if decor.open && self.too_deep(line.range) {
             return;
@@ -562,7 +589,11 @@ impl Lower {
         let mut decor = Decor::default();
         while !rest.is_empty() {
             if let Some(r) = rest.strip_prefix("<<") {
-                let Some(end) = r.find(">>") else { break };
+                let Some(end) = r.find(">>") else {
+                    self.error(range_of(rest), lines::UNCLOSED_STEREOTYPE);
+                    decor.open = rest.ends_with('{');
+                    break;
+                };
                 let s = stereotype(&r[..end]);
                 if !s.is_empty() {
                     decor.stereotypes.push(s);
@@ -623,16 +654,8 @@ impl Lower {
 
     /// A link between elements (PDSC-5).
     fn link(&mut self, line: &Line, link: &Link) {
-        for item in &link.unknown {
-            self.warn(
-                line.range_of(link.arrow),
-                format!("`{}`: {item} is not drawn; ignoring it", link.arrow),
-            );
-        }
-        let ends = (
-            self.end(link.from, line.range_of(link.from)),
-            self.end(link.to, line.range_of(link.to)),
-        );
+        link.report(line, &mut self.d);
+        let ends = (self.end(link.from, line), self.end(link.to, line));
         let (Some(from), Some(to)) = ends else {
             return self.error(line.range, STATEMENT);
         };
@@ -663,14 +686,15 @@ impl Lower {
             NoteStmt::Free {
                 id,
                 text,
-                styles,
+                decor,
                 range,
             } => {
                 let id = id.unwrap_or_else(|| format!("note:{}", self.chart.nodes.len()));
+                self.elements.note(&id, &decor);
                 let i = self.node(&id, text.clone(), Shape::Note, range);
                 self.chart.nodes[i].label = Label::plain(text);
                 self.chart.nodes[i].shape = Shape::Note;
-                self.chart.nodes[i].styles.extend(styles);
+                self.chart.nodes[i].styles.extend(decor.styles);
                 self.implicit[i] = false;
                 return;
             }
@@ -689,7 +713,7 @@ impl Lower {
             } => (side, target, text, styles, range),
         };
         let target = match target {
-            Some(t) => self.end(&t, line.range),
+            Some(t) => self.named(&t, line.range),
             None => self.last.clone(),
         };
         let Some(target) = target else {
@@ -901,6 +925,38 @@ mod tests {
         // `[a] as` alone is a statement error, not a panic.
         let (_, d) = lower_src("[a] as");
         assert_eq!(d, [STATEMENT]);
+    }
+
+    /// ArchiMate elements have their color before the name, and layer names as colors.
+    #[test]
+    fn archimate_elements() {
+        let (g, d) = lower_src(
+            "archimate #Technology \"VPN Server\" as V <<technology-device>>\n\
+             archimate \"Plain\"\narchimate #pink P\nV --> P",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(g.nodes.len(), 3);
+        let v = g.node("V").unwrap();
+        assert_eq!(v.shape, Shape::Rect);
+        assert!(v.label.text.ends_with("VPN Server"), "{}", v.label.text);
+        assert_eq!(v.styles[0].value, "#c9ffc9");
+        assert_eq!(g.node("P").unwrap().styles[0].value, "#ffc0cb");
+        assert_eq!(g.edges.len(), 1);
+    }
+
+    #[test]
+    fn alias_after_a_stereotype() {
+        let (g, d) = lower_src(
+            "component \"Long name\" <<s>> as N #pink\nrectangle M <<t>> as \"Other\"\nN --> M",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(g.nodes.len(), 2);
+        assert_eq!(g.node("N").unwrap().label.text, "«s»\nLong name");
+        assert_eq!(g.node("N").unwrap().styles[0].value, "#ffc0cb");
+        assert_eq!(g.node("M").unwrap().label.text, "«t»\nOther");
+        let (g, d) = lower_src("node A <<x\nnode B <<y {\n  [C]\n}");
+        assert_eq!(d, [lines::UNCLOSED_STEREOTYPE; 2]);
+        assert_eq!(g.subgraphs[0].members, ["C"]);
     }
 
     #[test]

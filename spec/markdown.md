@@ -7,7 +7,7 @@ Diagram code blocks and formulas in Markdown files, for `sirene check` (CLI-11),
 ## MARKDO-1 Diagram blocks
 
 `sirene_core::markdown::diagram_blocks` finds the fenced code blocks whose info string names a
-diagram language (`info_lang`, then `Lang::of_info`): `mermaid`, `dot` or `graphviz` (DOT-1),
+diagram language (`Lang::of_info`): `mermaid`, `dot` or `graphviz` (DOT-1),
 or `plantuml` or `puml` (PSEQ-7), in any case. The name is the info string's first word, up to
 any `{` (`mermaid{caption=x}`), or for an info string in braces, its first class or else its
 first bare word (Pandoc's `{.mermaid #fig}`, MyST's `{mermaid}`). They are found as CommonMark
@@ -42,8 +42,7 @@ server's diagnostics (LSP-10) pass over it.
 
 ## MARKDO-2 Other diagram types
 
-`Parse::other_diagram` gives the keyword of the other Mermaid diagram type a flowchart source
-is (FLOWCH-16), e.g. `pie`. Every Mermaid 12.3 type is drawn, so the CLI skips no blocks.
+Every Mermaid 12.3 type is drawn, so no block is skipped for its type.
 
 ## MARKDO-3 Replacing a block's code
 
@@ -73,7 +72,8 @@ ranges (`Part::range`) that are in bounds, on character boundaries, ordered, and
 overlapping. `diagram_blocks` still returns the diagram blocks alone. A `MathBlock` has its
 `kind`, its `source`, the line of its first source line, and `position`, which maps a line and
 column of `source` back to the Markdown, as `Block::position` does. `MathBlock::lower` lowers it
-to an equation (LEMB-3):
+to an equation (LEMB-3). `Part::code`, `lang`, `position`, and `lower` do the same for either kind
+of part, so a program need not match on it (`Part` can gain kinds):
 
 | Kind | Found as | Style |
 |---|---|---|

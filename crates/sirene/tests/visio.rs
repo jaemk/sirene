@@ -252,3 +252,33 @@ fn check_reports_package_errors_without_a_position() {
         .failure()
         .stderr(predicate::str::contains("bad.vsdx: error: "));
 }
+
+/// A warning about a drawing has no line, and says that it is one (CLI-3).
+#[test]
+fn check_reports_warnings_without_a_position() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a.vsdx");
+    let gradient = shape(
+        1,
+        "",
+        &format!(
+            "{}{}{}",
+            xform(1.0, 1.0, 2.0, 1.0),
+            cell("FillGradientEnabled", 1),
+            rect_geometry(2.0, 1.0)
+        ),
+    );
+    std::fs::write(&file, Builder::new().page(6.0, 4.0, &gradient).build()).unwrap();
+    let warning = format!(
+        "{}: warning: fill patterns and gradients are drawn as a solid color\n",
+        file.display()
+    );
+    for command in ["check", "svg"] {
+        sirene()
+            .arg(command)
+            .arg(&file)
+            .assert()
+            .success()
+            .stderr(warning.clone());
+    }
+}

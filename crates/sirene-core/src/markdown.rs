@@ -6,7 +6,7 @@ mod math;
 pub use math::{MathBlock, MathKind, Part, parts};
 
 /// A fenced code block whose info string names a diagram language (`mermaid`, `dot`,
-/// `graphviz`, `plantuml`, or `puml`; see [`info_lang`]), at the top level or inside
+/// `graphviz`, `plantuml`, or `puml`; see [`Lang::of_info`]), at the top level or inside
 /// blockquotes and list items.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct Block {
     /// The characters taken off each code line, in order: its blockquote markers and `indent`
     /// columns of spaces and tabs (a tab that only partly fits in them stays in the code), or
     /// less for a line indented less than the fence.
-    pub strips: Vec<usize>,
+    pub(crate) strips: Vec<usize>,
     /// The byte offset just after the closing fence's line (where the block's container ends,
     /// or the end of the text, when the block is not closed).
     pub end: usize,
@@ -296,18 +296,11 @@ fn opening(line: &str) -> Option<Opening> {
     if c == '`' && info.contains('`') {
         return None;
     }
-    Some((indent, c, len, info_lang(info)))
+    Some((indent, c, len, Lang::of_info(info)))
 }
 
-/// The diagram language an info string names: its first word (GitHub, `mermaid title`), up to
-/// any `{` (`mermaid{...}`), or the first class or bare word in braces (Pandoc's `{.mermaid}`,
-/// MyST's `{mermaid}`); in any case.
-pub fn info_lang(info: &str) -> Option<Lang> {
-    Lang::of_info(&info_word(info)?)
-}
-
-/// The first word of an info string, as [`info_lang`] reads it, in lowercase.
-fn info_word(info: &str) -> Option<String> {
+/// The word of an info string that names its language ([`Lang::of_info`]), in lowercase.
+pub(crate) fn info_word(info: &str) -> Option<String> {
     let word = match info.strip_prefix('{') {
         Some(attrs) => {
             let attrs = attrs.split('}').next().unwrap_or("");
@@ -625,19 +618,6 @@ mod tests {
     }
 
     #[test]
-    fn other_diagrams() {
-        use crate::flowchart::parse;
-        assert_eq!(
-            parse("%% c\nsequenceDiagram\n  A->>B: hi\n")
-                .other_diagram()
-                .as_deref(),
-            Some("sequenceDiagram")
-        );
-        assert_eq!(parse("flowchart TD\n  pie\n").other_diagram(), None);
-        assert_eq!(parse("nonsense here\n").other_diagram(), None);
-    }
-
-    #[test]
     fn blocks_in_blockquotes() {
         let src =
             "> text\n>\n> ```mermaid\n> graph TD\n>   A\n>\n> ```\n\n> > ~~~dot\n> > digraph {}\n";
@@ -773,17 +753,18 @@ mod tests {
 
     #[test]
     fn info_strings() {
-        assert_eq!(info_lang("mermaid"), Some(Lang::Mermaid));
-        assert_eq!(info_lang("Mermaid title=x"), Some(Lang::Mermaid));
-        assert_eq!(info_lang("{.mermaid}"), Some(Lang::Mermaid));
-        assert_eq!(info_lang("{#fig .mermaid width=3}"), Some(Lang::Mermaid));
-        assert_eq!(info_lang("{mermaid}"), Some(Lang::Mermaid));
-        assert_eq!(info_lang("{ .dot }"), Some(Lang::Dot));
-        assert_eq!(info_lang("mermaid{caption=x}"), Some(Lang::Mermaid));
-        assert_eq!(info_lang("PlantUML"), Some(Lang::PlantUml));
-        assert_eq!(info_lang("{#fig}"), None);
-        assert_eq!(info_lang("{.python}"), None);
-        assert_eq!(info_lang(""), None);
+        let lang = Lang::of_info;
+        assert_eq!(lang("mermaid"), Some(Lang::Mermaid));
+        assert_eq!(lang("Mermaid title=x"), Some(Lang::Mermaid));
+        assert_eq!(lang("{.mermaid}"), Some(Lang::Mermaid));
+        assert_eq!(lang("{#fig .mermaid width=3}"), Some(Lang::Mermaid));
+        assert_eq!(lang("{mermaid}"), Some(Lang::Mermaid));
+        assert_eq!(lang("{ .dot }"), Some(Lang::Dot));
+        assert_eq!(lang("mermaid{caption=x}"), Some(Lang::Mermaid));
+        assert_eq!(lang("PlantUML"), Some(Lang::PlantUml));
+        assert_eq!(lang("{#fig}"), None);
+        assert_eq!(lang("{.python}"), None);
+        assert_eq!(lang(""), None);
         let blocks = diagram_blocks("```{.mermaid}\npie\n```\n~~~ {mermaid}\npie\n~~~\n");
         assert_eq!(blocks.len(), 2);
     }

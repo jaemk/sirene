@@ -76,5 +76,5 @@ The layout is sirene's, not Graphviz's, and so is the font. Attributes that tune
 (`splines`, `nodesep`, `weight`), sizes (`width`, `fontsize`), fonts, page setup,
 the positions a layout run writes (`pos`, `bb`), and the colors and borders of HTML tables are
 ignored without a warning. Images and table ports in top-down graphs (the edge joins the node) are
-warned about and ignored. An HTML table that is not a whole node label is drawn as its text, also
-with a warning.
+warned about and ignored. An HTML table that is not a whole node label, or has text outside its cells,
+is drawn as its text, also with a warning.

@@ -128,7 +128,8 @@ the two nodes `a` and `-1`, as in Graphviz.)
   and each table row start a
   line, a row's cells are a space apart, and entities are decoded as in other labels (DOT-2).
   `<SUB>`, `<SUP>`, `<O>`, and `FACE` are drawn as plain text without a warning; an `<IMG>` is a
-  warning, and so is a table that is not all of a node's `label`. A label with a formula is drawn
+  warning, and so is a table that is not all of a node's `label` or has text outside its cells, which
+  is drawn as its text. A label with a formula is drawn
   without its styles, and so is the graph's `label`.
   `&nbsp;` padding is kept; source indentation is not. A node label that is one table, with
   only tags around it, is compartments instead (LANGS-3), without a warning: the first row is

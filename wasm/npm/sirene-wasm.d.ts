@@ -55,7 +55,7 @@ declare namespace SireneWasm {
   type Theme = "light" | "dark";
 
   interface LangOptions {
-    /** Default `detect`, from the source's first line. */
+    /** Default `detect`, from the source's header. */
     lang?: Lang;
   }
 
@@ -84,8 +84,8 @@ declare namespace SireneWasm {
     output: Output;
     error: null;
     diagnostics: Diagnostic[];
-    /** The page count of a Visio drawing. */
-    pages?: number;
+    /** The page count of a Visio drawing; 1 for any other source. */
+    pages: number;
   }
 
   interface NotDrawn {
@@ -93,7 +93,8 @@ declare namespace SireneWasm {
     output: null;
     error: string;
     diagnostics: Diagnostic[];
-    pages?: number;
+    /** 0 for a source that could not be read. */
+    pages: number;
   }
 
   interface Diagnostic {

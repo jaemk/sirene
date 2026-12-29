@@ -632,7 +632,7 @@ fn background() {
 fn output_matches_the_library() {
     use sirene_core::ascii::Options;
     use sirene_core::diagram::{self, Lang};
-    use sirene_core::scene::{Theme, png::Quality};
+    use sirene_core::scene::{Theme, png};
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     for name in [
         "architecture.mmd",
@@ -668,7 +668,9 @@ fn output_matches_the_library() {
         );
         assert_eq!(
             out(&["png", "--quality", "draft", file, "-o", "-"]),
-            lowered.png(&Theme::LIGHT, Quality::Draft, None).unwrap(),
+            lowered
+                .png(&Theme::LIGHT, &png::Options::new(png::Quality::Draft))
+                .unwrap(),
             "{name}"
         );
         assert!(
@@ -1516,7 +1518,7 @@ fn check() {
         .arg(&md)
         .assert()
         .success()
-        .stderr(predicate::str::contains("doc.md: no diagram blocks"));
+        .stderr(format!("{}: warning: no diagram blocks\n", md.display()));
     // `check` needs a file.
     sirene().arg("check").assert().failure();
 }
@@ -1533,7 +1535,7 @@ fn check_markdown_in_directories() {
     let check = |args: &[&str]| sirene().arg("check").args(args).arg(&docs).assert();
     write("plain.md", "# Plain\n");
     // No diagrams at all is most likely the wrong directory.
-    let none = format!("{}: no diagram blocks\n", docs.display());
+    let none = format!("{}: warning: no diagram blocks\n", docs.display());
     check(&[]).success().stdout("").stderr(none);
     check(&["--json"])
         .success()
@@ -1863,7 +1865,7 @@ fn markdown_ascii() {
         .assert()
         .success()
         .stdout("")
-        .stderr(predicates::str::contains("no diagram blocks"));
+        .stderr(format!("{}: warning: no diagram blocks\n", md.display()));
 }
 
 /// `svg` and `png` on a Markdown file write one image per diagram block and never change the
@@ -1947,7 +1949,7 @@ fn markdown_images() {
         .arg(&md)
         .assert()
         .success()
-        .stderr(predicate::str::contains("no diagram blocks"));
+        .stderr(format!("{}: warning: no diagram blocks\n", md.display()));
     // A directory named like a Markdown file is a directory.
     let named = dir.join("site.md");
     std::fs::create_dir(&named).unwrap();

@@ -878,7 +878,9 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
                     p.circle(far, color);
                 }
                 if let Some(n) = m.number {
-                    let beside = at_start || m.circles[0];
+                    // The cross of a sender destroyed here is where the badge would be.
+                    let ends = l.destroyed[m.from] && l.life_end[m.from] == y;
+                    let beside = at_start || m.circles[0] || ends;
                     p.badge(n, Pt::new(x0, y), dir, beside, color);
                 }
             }

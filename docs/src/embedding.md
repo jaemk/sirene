@@ -133,7 +133,7 @@ A `.vsdx` is binary, so pass its bytes. This draws the file a user picks, one pa
       var out = document.getElementById("out");
       out.textContent = "";
       var first = sirene.render(bytes, { lang: "visio", theme: "light" });
-      for (var page = 0; page < (first.pages || 0); page++) {
+      for (var page = 0; page < first.pages; page++) {
         var r = page === 0 ? first : sirene.render(bytes, { lang: "visio", page: page, theme: "light" });
         if (r.ok) out.insertAdjacentHTML("beforeend", r.output);
       }
@@ -216,8 +216,9 @@ bytes.
 | `font` | A font family to name in the SVG's text, e.g. `"Fira Code"`; the browser draws it from installed fonts (default: sirene's) |
 | `fontSize` | The SVG's text size in pixels, 4 to 200 (default: the theme's) |
 
-An unknown value for `format`, `lang`, or `theme`, or a `fontSize` out of range, throws.
-A `background` that is not a color gives `ok: false`.
+An unknown value for `format`, `lang`, or `theme`, a `fontSize` out of range, or a `page` that is
+not a whole number from 0 throws. A `background` that sirene cannot read as a color, or a `page`
+past the drawing's last, gives `ok: false`.
 
 | Result | |
 | --- | --- |
@@ -225,7 +226,7 @@ A `background` that is not a color gives `ok: false`.
 | `output` | the SVG document, or the text for `ascii` and `text`; `null` when `ok` is false |
 | `error` | why nothing was drawn; `null` when `ok` |
 | `diagnostics` | `[{ severity, line, column, message }]`, `severity` `"error"` or `"warning"`, `line` and `column` from 1 (both 1 for a Visio drawing); `column` counts UTF-16 code units from the line start, as `highlight` does, not counting a leading byte order mark |
-| `pages` | the page count of a Visio drawing |
+| `pages` | the page count of a Visio drawing; 1 for any other source, and 0 for one that could not be read |
 
 `highlight(source, { lang })` returns the spans to color in a source, `[{ start, end, class }]`, in
 order. `start` and `end` index the string (UTF-16 code units); `class` is `keyword`, `comment`,

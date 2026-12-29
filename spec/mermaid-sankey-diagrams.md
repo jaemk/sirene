@@ -10,7 +10,7 @@ the corpus under `crates/sirene-core/tests/fixtures/sankey/` (LANGS-6).
 - Header: `sankey-beta` or `sankey`.
 - A row per line, `source,target,value`, as CSV: a name field is plain text (trimmed) or
   double-quoted, where `""` is a literal `"` and a quoted field may hold `,`; the value is a
-  number, with an optional exponent (`1e3`), and the rest of the line.
+  number, with an optional exponent (`1e3`), quoted or not, and the rest of the line.
 - Blank lines, comments, directives, frontmatter `title` and `config.sankey`.
 
 The parser shares `crate::lines` with the other Mermaid parsers and is lossless. A row with a

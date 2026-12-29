@@ -66,8 +66,9 @@ other are an error each. Dating visits each task once, whatever the order of the
 
 `excludes` holds `weekends`, weekday names, and dates in `dateFormat` or as `YYYY-MM-DD`,
 separated by commas or spaces, matched in any case; `includes` holds dates that are never
-excluded. Repeated `excludes` or `includes` lines add to one list. The lists are read once per
-chart, so checking a day costs the same whatever their length. `weekend` sets which
+excluded. A word of either that names no day (`Weekend`) is a warning at the word (test
+`unknown_excluded_days_warn`). Repeated `excludes` or `includes` lines add to one list. The lists are
+read once per chart, so checking a day costs the same whatever their length. `weekend` sets which
 two days are the weekend (`saturday`: Saturday and Sunday, the default; `friday`: Friday and
 Saturday). Errors, each skipping the task or setting: an unknown `after` or `until` id, a task
 with no START and no task before it, an id used twice, an END that is neither a date, a duration,

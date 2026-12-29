@@ -37,12 +37,14 @@ pub struct ThemeConfig {
     /// `themeVariables` entries, in source order; later ones win.
     pub variables: Vec<(String, String)>,
     /// The byte ranges of `init` directives that could not be read, malformed or nested too
-    /// deep (LANGS-8); their settings are ignored.
+    /// deep (LANGS-8); their settings are ignored. [`ThemeConfig::diagnostics`] reports them; public
+    /// for the tests.
+    #[doc(hidden)]
     pub unread: Vec<Range<usize>>,
     /// The byte ranges of frontmatter `config:` and `themeVariables:` values that could not be
     /// read: a flow mapping that does not close or parse, or a value that is not a mapping. Their
     /// settings are ignored.
-    pub unread_frontmatter: Vec<Range<usize>>,
+    pub(crate) unread_frontmatter: Vec<Range<usize>>,
 }
 
 impl ThemeConfig {

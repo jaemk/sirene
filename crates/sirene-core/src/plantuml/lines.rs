@@ -15,9 +15,12 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    /// The range of `part` when it points into this line, or the full line otherwise.
+    /// The range of `part` when it points into this line, or the full line otherwise, as when the
+    /// text was put together from several lines and has not the spaces around them.
     pub fn range_of(&self, part: &str) -> TextRange {
-        subslice_offset(&self.text, part).map_or(self.range, |at| {
+        let whole = self.text.len() == usize::from(self.range.len());
+        let at = subslice_offset(&self.text, part).filter(|_| whole);
+        at.map_or(self.range, |at| {
             let start = self.range.start() + TextSize::new(at as u32);
             TextRange::at(start, TextSize::new(part.len() as u32))
         })
@@ -68,6 +71,30 @@ pub(crate) fn keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
         .then(|| s[w.len()..].trim_start())
 }
 
+/// Whether the first word of the statement `t`, whose link is `link`, is an end of that link, so a
+/// name even when it is spelled like a keyword: `Entity --> X`, `Entity o-- X`,
+/// `Entity "1" --> X`. The arrow (or a multiplicity) must follow the word directly: in
+/// `class x.y.Z` the `x.` is part of a name.
+pub(super) fn first_end(t: &str, link: Option<&super::link::Link>) -> bool {
+    let w = word(t);
+    let after = t[w.len()..].trim_start();
+    link.is_some_and(|l| {
+        // `-up->` swaps the ends, so the word may be either.
+        [l.from, l.to].contains(&w)
+            && (after.starts_with('"')
+                || after.strip_prefix(l.arrow).is_some_and(|rest| {
+                    !after.starts_with(char::is_alphanumeric)
+                        || rest.starts_with(|c: char| c.is_whitespace() || c == '"')
+                }))
+    })
+}
+
+/// Whether the statement `t`, whose link is `link`, starts with a name spelled like a keyword in
+/// the kinds with `NAME : text` lines: [`first_end`], `Entity : text`, or `Entity::id --> X`.
+pub(super) fn named_like_keyword(t: &str, link: Option<&super::link::Link>) -> bool {
+    t[word(t).len()..].trim_start().starts_with(':') || first_end(t, link)
+}
+
 /// The name and the `[[url]]` in `url of NAME is [[url]]` (or with `for`, or without `is`), which
 /// gives an element a link (PUML-7).
 pub(crate) fn url_of(line: &str) -> Option<(&str, &str)> {
@@ -111,18 +138,26 @@ pub(crate) fn keyword_split<'a>(s: &'a str, kw: &str) -> Option<(&'a str, &'a st
     None
 }
 
-/// `s` split at a caption's `:` (one not followed by a letter, digit, or `_`, so `:name`
-/// anchors and `1:15` times stay): the text before it, and the caption.
+/// `s` split at a caption's `:` (one outside quotes, and not followed by a letter, digit, or `_`,
+/// so `:name` anchors and `1:15` times stay): the text before it, and the caption.
 pub(crate) fn caption(s: &str) -> (&str, Option<String>) {
     let b = s.as_bytes();
     // A `:` written in a formula is not a caption's.
     let formulas = super::creole::latex_tags(s);
-    for (i, c) in s.char_indices() {
-        if c == ':'
-            && !formulas.iter().any(|r| r.contains(&i))
-            && !b
-                .get(i + 1)
-                .is_some_and(|n| n.is_ascii_alphanumeric() || *n == b'_')
+    let mut formula = 0;
+    // Where the last quoted text ends. A `"` that nothing closes is text.
+    let mut quoted = 0;
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'"'
+            && i >= quoted
+            && let Some(n) = s[i + 1..].find('"')
+        {
+            quoted = i + n + 2;
+        }
+        if c == b':'
+            && i >= quoted
+            && super::creole::formula_at(&formulas, &mut formula, i).is_none()
+            && !(b.get(i + 1)).is_some_and(|n| n.is_ascii_alphanumeric() || *n == b'_')
         {
             return (s[..i].trim(), Some(text(s[i + 1..].trim())));
         }
@@ -180,6 +215,20 @@ pub(crate) fn color(s: &str) -> Option<String> {
     crate::scene::parse_color(s)
         .or_else(|| crate::dot::lower::color(s))
         .map(crate::dot::lower::hex)
+        .or_else(|| {
+            // The layers of ArchiMate.
+            const LAYERS: [(&str, &str); 7] = [
+                ("application", "#c2f0ff"),
+                ("business", "#ffffcc"),
+                ("implementation", "#ffe0e0"),
+                ("motivation", "#ccccff"),
+                ("physical", "#97ff97"),
+                ("strategy", "#f8e7c0"),
+                ("technology", "#c9ffc9"),
+            ];
+            let (_, hex) = LAYERS.iter().find(|(n, _)| s.eq_ignore_ascii_case(n))?;
+            Some((*hex).to_owned())
+        })
 }
 
 /// [`color`] as a scene's color.
@@ -422,12 +471,12 @@ pub(crate) enum NoteStmt {
     Free {
         id: Option<String>,
         text: String,
-        styles: Vec<Style>,
+        decor: NoteDecor,
         range: TextRange,
     },
     /// `note on link : text`: more label for the last link.
     OnLink { text: String },
-    /// `note left of A : text`, or a block to `end note`; with no `of`, the target is the
+    /// `note left of A : text`, or a block to `end note` or `}`; with no `of`, the target is the
     /// element declared last. `target` is as written, for the kind to resolve.
     Attached {
         side: NoteSide,
@@ -436,6 +485,103 @@ pub(crate) enum NoteStmt {
         styles: Vec<Style>,
         range: TextRange,
     },
+}
+
+/// What a note has after its place or name.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct NoteDecor {
+    pub styles: Vec<Style>,
+    pub stereotypes: Vec<String>,
+    /// The `$tag`s that `hide` and `remove` lines name.
+    pub tags: Vec<String>,
+}
+
+impl NoteDecor {
+    /// Records the stereotypes for the settings of the note `key` (PSKIN-6).
+    pub fn tag(&self, key: &str) {
+        for name in &self.stereotypes {
+            super::skin::stereotype(name, key, false);
+        }
+    }
+}
+
+/// Where the text of a note is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoteBody {
+    /// On the line of the statement, after a `:` or in quotes.
+    Inline,
+    /// On the lines up to `end note`.
+    Block,
+    /// On the lines up to `}`.
+    Braces,
+}
+
+impl NoteBody {
+    /// The lines that close the text, as [`squeeze`] writes them.
+    pub fn closers(self) -> &'static [&'static str] {
+        match self {
+            Self::Inline => &[],
+            Self::Block => &["end note", "endnote"],
+            Self::Braces => &["}"],
+        }
+    }
+
+    /// Where the text is of the note statement that has `rest` after its `note`.
+    pub fn of(rest: &str) -> Self {
+        let rest = rest.trim();
+        let side = word(rest);
+        let beside = ["left", "right", "top", "bottom"]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(side));
+        let after = if beside {
+            rest[side.len()..].trim_start()
+        } else {
+            rest
+        };
+        // A target or a color may have a `:` in it.
+        let tail = (keyword(after, "of").and_then(note_target)).map_or(after, |(_, tail)| tail);
+        let tail = if tail.starts_with('#') {
+            super::inline::split(tail).1
+        } else {
+            tail
+        };
+        if rest.starts_with('"') || has_label(tail) {
+            Self::Inline
+        } else if beside && tail.ends_with('{') {
+            Self::Braces
+        } else {
+            Self::Block
+        }
+    }
+
+    /// Reads past the text when it is on lines of its own.
+    pub fn skip(self, cursor: &mut Cursor) {
+        if self != Self::Inline {
+            cursor.until(self.closers());
+        }
+    }
+}
+
+/// Whether `s` has a `:` that starts a text: one outside quotes and `[[...]]`, not part of a `::`.
+pub(crate) fn has_label(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut quoted = false;
+    let mut link = 0usize;
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'"' if link == 0 => quoted = !quoted,
+            b'[' if !quoted && b.get(i + 1) == Some(&b'[') => link += 1,
+            b']' if !quoted && link > 0 && b.get(i + 1) == Some(&b']') => link -= 1,
+            b':' if !quoted && link == 0 => {
+                let double = b.get(i + 1) == Some(&b':') || (i > 0 && b[i - 1] == b':');
+                if !double {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The inline style at the start of `s` (PSKIN-4), and what follows it.
@@ -467,10 +613,14 @@ pub(crate) fn fill(value: &str, at: TextRange, d: &mut Vec<Diagnostic>) -> Optio
     })
 }
 
-/// The end of a note's target at the start of `s`: a bracketed `(x)`, `[x]`, `:x:`, a quoted
-/// name, or a name.
+/// The end of a note's target at the start of `s`: a bracketed `(x)`, `[x]`, `:x:`, an interface
+/// `() x`, a quoted name, or a name.
 fn note_target(s: &str) -> Option<(&str, &str)> {
     let close = match s.as_bytes().first()? {
+        b'(' if s.starts_with("()") => {
+            let (_, _, rest) = name(&s[2..])?;
+            return Some((s[..s.len() - rest.len()].trim_end(), rest));
+        }
         b'(' => ')',
         b'[' => ']',
         b':' => ':',
@@ -498,71 +648,192 @@ pub(crate) fn note(line: &Line, cursor: &mut Cursor, d: &mut Vec<Diagnostic>) ->
     } else {
         r
     };
-    let link_rest = keyword(r, "on").and_then(|x| keyword(x, "link"));
-    let on_link = link_rest.is_some();
+    let link = keyword(r, "on").and_then(|x| keyword(x, "link"));
+    let Some(side) = side.or(link.map(|_| NoteSide::After)) else {
+        return free_note(line, r, cursor, d);
+    };
     let (target, r) = match keyword(r, "of").and_then(note_target) {
-        Some((t, rest)) if side.is_some() => (Some(t.to_owned()), rest),
-        _ => (None, r),
+        Some((t, rest)) => (Some(t.to_owned()), rest),
+        None => (None, r),
     };
-    let r = link_rest.unwrap_or(r);
-    let (mut styles, r) = leading_color(line, r, d);
-    let block = |cursor: &mut Cursor, d: &mut Vec<Diagnostic>| {
-        let (body, end) = cursor.until(&["end note", "endnote"]);
-        let Some(end) = end else {
-            d.push(Diagnostic::new(
+    let (decor, r) = note_decor(line, link.unwrap_or(r), d);
+    let (text, range) = note_text(line, r, link.is_none(), cursor, d)?;
+    if link.is_some() {
+        if !decor.styles.is_empty() {
+            d.push(Diagnostic::warning(
                 line.range,
-                "unclosed `note`: expected `end note`",
+                "a note on a link is part of the link's label; ignoring its color",
             ));
-            return None;
-        };
-        let body: Vec<&str> = body.iter().map(|l| l.text.as_str()).collect();
-        Some((text(&body.join("\n")), line.range.cover(end.range)))
-    };
-    if side.is_none() && !on_link {
-        let (inline, alias) = if let Some(body) = r.strip_prefix('"') {
-            let close = body.find('"').unwrap_or(body.len());
-            let alias = keyword(body.get(close + 1..).unwrap_or("").trim_start(), "as");
-            (Some(text(&body[..close])), alias)
-        } else {
-            (None, keyword(r, "as"))
-        };
-        // `as N #color`
-        let alias = alias.map(|a| match a.find('#') {
-            Some(i) => {
-                styles.extend(leading_color(line, &a[i..], d).0);
-                &a[..i]
-            }
-            None => a,
-        });
-        let (text, range) = match inline {
-            Some(t) => (t, line.range),
-            None => block(cursor, d)?,
-        };
-        let id = alias
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            .map(str::to_owned);
-        return Some(NoteStmt::Free {
-            id,
-            text,
-            styles,
-            range,
-        });
-    }
-    let (text, range) = match r.strip_prefix(':') {
-        Some(t) => (text(t.trim()), line.range),
-        None => block(cursor, d)?,
-    };
-    if on_link {
+        }
         return Some(NoteStmt::OnLink { text });
     }
+    decor.tag(&note_key(range));
     Some(NoteStmt::Attached {
-        side: side.unwrap_or(NoteSide::After),
+        side,
         target,
         text,
-        styles,
+        styles: decor.styles,
         range,
     })
+}
+
+const NOTE: &str = "expected `left`, `right`, `top`, `bottom`, `on link`, `as NAME`, or a quoted \
+     text after `note`";
+
+/// Reads what is after the `note` of a note of its own, `"text" as N` or `as N`, and its block.
+fn free_note(
+    line: &Line,
+    r: &str,
+    cursor: &mut Cursor,
+    d: &mut Vec<Diagnostic>,
+) -> Option<NoteStmt> {
+    let (inline, r) = match r.strip_prefix('"') {
+        Some(body) => {
+            let (quoted, rest) = body.split_once('"').unwrap_or((body, ""));
+            (Some(text(quoted)), rest.trim_start())
+        }
+        None => (None, r),
+    };
+    let (id, rest) = match keyword(r, "as") {
+        Some(name) => {
+            let (id, rest) = name.split_at(name_end(name));
+            (Some(id.to_owned()).filter(|id| !id.is_empty()), rest)
+        }
+        None => (None, r),
+    };
+    let (decor, rest) = note_decor(line, rest, d);
+    if inline.is_none() && id.is_none() && !rest.is_empty() {
+        d.push(Diagnostic::new(line.range, NOTE));
+    } else {
+        leftover(line, rest, d);
+    }
+    let (text, range) = match inline {
+        Some(t) => (t, line.range),
+        None if has_label(rest) => return None,
+        None => note_block(line, NoteBody::Block, cursor, d)?,
+    };
+    decor.tag(id.as_deref().unwrap_or(&note_key(range)));
+    Some(NoteStmt::Free {
+        id,
+        text,
+        decor,
+        range,
+    })
+}
+
+/// The key of the note that starts at `range`, which has no id, among the elements with
+/// stereotypes.
+pub(crate) fn note_key(range: TextRange) -> String {
+    format!("note@{}", u32::from(range.start()))
+}
+
+/// What is after a note's place or name at the start of `s`, a `#color`, `<<stereotype>>`s,
+/// `$tag`s, and a `[[url]]` in any order, and the text after them.
+pub(crate) fn note_decor<'a>(
+    line: &Line,
+    mut s: &'a str,
+    d: &mut Vec<Diagnostic>,
+) -> (NoteDecor, &'a str) {
+    let mut decor = NoteDecor::default();
+    loop {
+        s = s.trim_start();
+        if s.starts_with('#') {
+            let (styles, rest) = leading_color(line, s, d);
+            decor.styles.extend(styles);
+            s = rest;
+        } else if let Some((name, rest)) = leading_stereotype(s) {
+            decor.stereotypes.push(stereotype(name));
+            s = rest;
+        } else if s.starts_with('$') {
+            let end = s[1..].find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')));
+            let (tag, rest) = s.split_at(end.map_or(s.len(), |i| i + 1));
+            decor.tags.push(tag.to_owned());
+            s = rest;
+        } else if s.starts_with("[[") && s.contains("]]") {
+            let (url, rest) = super::link::leading_url(s);
+            d.push(Diagnostic::warning(
+                line.range_of(url),
+                "the link of a note is not drawn; ignoring it",
+            ));
+            s = rest;
+        } else {
+            return (decor, s);
+        }
+    }
+}
+
+/// The name in the `<<stereotype>>` that `s` starts with, and the text after it.
+pub(crate) fn leading_stereotype(s: &str) -> Option<(&str, &str)> {
+    s.strip_prefix("<<")?.split_once(">>")
+}
+
+pub(crate) const UNCLOSED_STEREOTYPE: &str = "unclosed `<<`: expected `>>`";
+
+/// Reads past the word at the start of `rest` in the declaration `line`, which has no meaning
+/// there: a warning, or an error for an arrow at the end.
+pub(crate) fn unknown_word<'a>(line: &Line, rest: &'a str, d: &mut Vec<Diagnostic>) -> &'a str {
+    let (word, after) = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
+    let after = after.trim_start();
+    let at = line.range_of(word);
+    d.push(if after.is_empty() && is_arrow(word) {
+        Diagnostic::new(at, format!("expected a name after `{word}`"))
+    } else {
+        Diagnostic::warning(at, format!("`{word}` is not drawn; ignoring it"))
+    });
+    after
+}
+
+/// Reports `rest`, the text of `line` that no part of its statement takes, if there is any.
+pub(crate) fn leftover(line: &Line, rest: &str, d: &mut Vec<Diagnostic>) {
+    let rest = rest.trim();
+    if !rest.is_empty() {
+        let message = format!("unexpected `{rest}`");
+        d.push(Diagnostic::new(line.range_of(rest), message));
+    }
+}
+
+/// The text of the note statement `line`, which ends with `r` (`: text`, nothing before a block, or
+/// a `{` where `braces` are read), and the range of the whole; `None` after an error.
+pub(crate) fn note_text(
+    line: &Line,
+    r: &str,
+    braces: bool,
+    cursor: &mut Cursor,
+    d: &mut Vec<Diagnostic>,
+) -> Option<(String, TextRange)> {
+    if let Some(t) = r.strip_prefix(':') {
+        return Some((text(t.trim()), line.range));
+    }
+    let open = r.strip_suffix('{').filter(|_| braces);
+    leftover(line, open.unwrap_or(r), d);
+    if has_label(r) {
+        return None;
+    }
+    let body = if open.is_some() {
+        NoteBody::Braces
+    } else {
+        NoteBody::Block
+    };
+    note_block(line, body, cursor, d)
+}
+
+/// The text on the lines after the note statement `line`, and the range of the whole; `None`,
+/// with an error, when nothing closes it.
+fn note_block(
+    line: &Line,
+    body: NoteBody,
+    cursor: &mut Cursor,
+    d: &mut Vec<Diagnostic>,
+) -> Option<(String, TextRange)> {
+    let (lines, end) = cursor.until(body.closers());
+    let Some(end) = end else {
+        let closer = body.closers().first().unwrap_or(&"");
+        let message = format!("unclosed `note`: expected `{closer}`");
+        d.push(Diagnostic::new(line.range, message));
+        return None;
+    };
+    let lines: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    Some((text(&lines.join("\n")), line.range.cover(end.range)))
 }
 
 pub(crate) const LINK_NOTE: &str = "a note on a link needs a link before it; ignoring it";
@@ -1055,6 +1326,117 @@ mod tests {
             assert!(c.next().is_some(), "{s}");
             assert!(d.is_empty());
         }
+    }
+
+    /// A note, the messages, and how many of the lines `x`, `end note`, `}`, and `y` were read.
+    fn read_note(s: &str) -> (Option<NoteStmt>, Vec<String>, usize) {
+        let mut d = Vec::new();
+        let mut c = cursor(&["x", "end note", "}", "y"]);
+        let n = note(&ln(s), &mut c, &mut d);
+        let messages = d.into_iter().map(|d| d.message).collect();
+        (n, messages, c.position())
+    }
+
+    #[test]
+    fn notes_have_decor_in_any_order() {
+        for (s, read) in [
+            ("note left of A <<s>> $t #red : x", 0),
+            ("note left of A $t <<s>> #red: x", 0),
+            ("note left of A #red <<s>> $t:x", 0),
+            ("note top of A<<s>>$t#red", 2),
+            ("note left of A #red $t <<s>> {", 3),
+            ("Note Left Of A #red {", 3),
+        ] {
+            let (n, d, lines) = read_note(s);
+            assert!(d.is_empty(), "{s}: {d:?}");
+            assert_eq!(lines, read, "{s}");
+            let Some(NoteStmt::Attached {
+                side,
+                target,
+                text,
+                styles,
+                ..
+            }) = n
+            else {
+                panic!("{s}: {n:?}");
+            };
+            assert_eq!(side, NoteSide::Before, "{s}");
+            assert_eq!(target.as_deref(), Some("A"), "{s}");
+            let body = if read == 3 { "x\nend note" } else { "x" };
+            assert_eq!(text, body, "{s}");
+            assert_eq!(styles.len(), 1, "{s}");
+            assert_eq!(styles[0].value, "#ff0000", "{s}");
+        }
+        for (s, read) in [
+            ("note \"x\" as N <<s>> $t #red", 0),
+            ("note as N $t <<s>> #red", 2),
+            ("note as N#red<<s>>$t", 2),
+        ] {
+            let (n, d, lines) = read_note(s);
+            assert!(d.is_empty(), "{s}: {d:?}");
+            assert_eq!(lines, read, "{s}");
+            let Some(NoteStmt::Free {
+                id, text, decor, ..
+            }) = n
+            else {
+                panic!("{s}: {n:?}");
+            };
+            assert_eq!((id.as_deref(), text.as_str()), (Some("N"), "x"), "{s}");
+            assert_eq!(decor.stereotypes, ["s"], "{s}");
+            assert_eq!(decor.tags, ["$t"], "{s}");
+            assert_eq!(decor.styles[0].value, "#ff0000", "{s}");
+        }
+    }
+
+    #[test]
+    fn note_targets() {
+        for target in ["A", "A::b", "\"A : b\"", "(a b)", "[a b]", ":a b:", "() a"] {
+            for (tail, read) in [(": x", 0), ("<<s>> : x", 0), ("#red", 2), ("{", 3)] {
+                let s = format!("note right of {target} {tail}");
+                let (n, d, lines) = read_note(&s);
+                assert!(d.is_empty(), "{s}: {d:?}");
+                assert_eq!(lines, read, "{s}");
+                let Some(NoteStmt::Attached { target: t, .. }) = n else {
+                    panic!("{s}: {n:?}");
+                };
+                assert_eq!(t.as_deref(), Some(target), "{s}");
+                let body = NoteBody::of(&s["note".len()..]);
+                assert_eq!(body.closers().is_empty(), read == 0, "{s}");
+                assert_eq!(body == NoteBody::Braces, read == 3, "{s}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_in_a_note_statement_that_is_not_read_is_an_error() {
+        // The lines of the text are still the note's.
+        for (s, message, read) in [
+            ("note left of A nope : x", "unexpected `nope : x`", 0),
+            ("note left of A nope", "unexpected `nope`", 2),
+            ("note left of A nope {", "unexpected `nope`", 3),
+            ("note left nope", "unexpected `nope`", 2),
+            ("note on link nope", "unexpected `nope`", 2),
+            ("note on link {", "unexpected `{`", 2),
+            ("note as N nope", "unexpected `nope`", 2),
+            ("note as N : x", "unexpected `: x`", 0),
+            ("note \"x\" nope", "unexpected `nope`", 0),
+            ("note over A : x", NOTE, 0),
+            ("note over A", NOTE, 2),
+            ("note across : x", NOTE, 0),
+            ("note : x", NOTE, 0),
+        ] {
+            let (_, d, lines) = read_note(s);
+            assert_eq!(d, [message], "{s}");
+            assert_eq!(lines, read, "{s}");
+        }
+        let (_, d, _) = read_note("note left of A [[http://a.b c]] : x");
+        assert_eq!(d, ["the link of a note is not drawn; ignoring it"]);
+        let (n, d, _) = read_note("note on link #red : x");
+        assert_eq!(n, Some(NoteStmt::OnLink { text: "x".into() }));
+        assert_eq!(
+            d,
+            ["a note on a link is part of the link's label; ignoring its color"]
+        );
     }
 
     #[test]

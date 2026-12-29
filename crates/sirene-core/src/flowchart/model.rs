@@ -7,7 +7,7 @@ use super::record::Record;
 pub use super::shape::Shape;
 
 /// Layout direction of a diagram or subgraph (FLOWMO-3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Direction {
     /// Top to bottom (`TB`, `TD`, `v`).
     #[default]
@@ -29,6 +29,16 @@ impl Direction {
             "LR" | ">" => Some(Direction::LeftRight),
             "RL" | "<" => Some(Direction::RightLeft),
             _ => None,
+        }
+    }
+
+    /// The keyword sirene writes for the direction: `TD`, `BT`, `LR`, or `RL`.
+    pub fn text(self) -> &'static str {
+        match self {
+            Direction::TopBottom => "TD",
+            Direction::BottomTop => "BT",
+            Direction::LeftRight => "LR",
+            Direction::RightLeft => "RL",
         }
     }
 }
@@ -605,7 +615,7 @@ pub struct Node {
 
 /// Line style of an edge (FLOWMO-8).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stroke {
     Normal,
     Thick,
@@ -616,7 +626,7 @@ pub enum Stroke {
 /// Arrowhead at one end of an edge (FLOWMO-8), and the markers of class and ER diagrams
 /// (LANGS-3), which flowcharts never use.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Arrow {
     Point,
     Cross,
@@ -886,7 +896,7 @@ impl Compass {
     }
 
     /// The west-east and north-south parts, each -1, 0, or 1.
-    pub fn parts(self) -> (i8, i8) {
+    pub(crate) fn parts(self) -> (i8, i8) {
         match self {
             Self::North => (0, -1),
             Self::NorthEast => (1, -1),

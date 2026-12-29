@@ -63,8 +63,8 @@ use canvas::{Canvas, DOWN, Glyph, LEFT, Line, RIGHT, UP, glyph};
 use mathtext::Rows;
 
 /// Characters to draw with (ASCIIR-2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Charset {
     /// Box-drawing characters. Formulas use only characters that common monospace fonts draw in
     /// one cell (see `math::glyphs`), with `^2` and `_i` scripts and `\/` radicals.
@@ -129,7 +129,9 @@ pub const CONFIG: Config = Config {
     },
 };
 
-/// Renders `chart` as text (ASCIIR-1).
+/// Renders `chart` as text (ASCIIR-1), as [`Diagram::ascii`](crate::diagram::Diagram::ascii)
+/// does; not part of the documented API.
+#[doc(hidden)]
 pub fn render(chart: &Flowchart, options: &Options) -> crate::Result<String> {
     // Collapsed subgraphs (FLOWMO-15) are drawn folded into nodes.
     let folded = chart.collapsed();

@@ -64,7 +64,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
     let lines = lines::read(root);
     let composites = lines
         .iter()
-        .filter(|l| l.word() == "state" && l.text.ends_with('{'))
+        .filter(|l| matches!(l.word().as_str(), "state" | "frame") && opens(l))
         .filter_map(|l| name(l.after_word()).map(|(id, _, _)| id))
         .collect();
     let mut l = Lower {
@@ -107,6 +107,13 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
         }
     }
     l.finish()
+}
+
+/// Whether the declaration `line` opens a composite state, with a `{` or `begin` at its end.
+fn opens(line: &Line) -> bool {
+    let words = line.squeezed();
+    let begin = words.ends_with(" begin") && !words.ends_with(" as begin");
+    line.text.ends_with('{') || begin && !lines::has_label(&line.text)
 }
 
 /// The shape and label a `<<stereotype>>` gives a state (PSTA-3), or `None` for one drawn as
@@ -221,9 +228,9 @@ impl Lower {
     fn statement(&mut self, line: &Line, cursor: &mut Cursor) {
         let t = line.text.as_str();
         let w = line.word();
-        if t == "}" {
+        if t == "}" || matches!(line.squeezed().as_str(), "end state" | "endstate") {
             if self.stack.pop().is_none() {
-                self.error(line.range, "`}` without a `{` to close");
+                self.error(line.range, format!("`{t}` without a `{{` to close"));
             }
             return;
         }
@@ -245,14 +252,19 @@ impl Lower {
                 return;
             }
         }
-        if w == "note" {
-            return self.note(line, cursor);
-        }
-        if w == "state" {
-            return self.declare(line);
-        }
-        if lines::json_object(line, cursor, &mut self.d) {
-            return;
+        let link = link::link(t);
+        // `State --> X` and `Note : text` are about a state named like a keyword.
+        if !lines::named_like_keyword(t, link.as_ref()) {
+            if w == "note" {
+                return self.note(line, cursor);
+            }
+            // A frame is a composite state that PlantUML draws as a frame.
+            if w == "state" || w == "frame" && opens(line) {
+                return self.declare(line);
+            }
+            if lines::json_object(line, cursor, &mut self.d) {
+                return;
+            }
         }
         if let Some((name, url)) = lines::url_of(t) {
             let id = id_of(name);
@@ -261,7 +273,7 @@ impl Lower {
             }
             return self.link(&id, url, line.range_of(url));
         }
-        if let Some(link) = link::link(t) {
+        if let Some(link) = link {
             return self.transition(line, &link);
         }
         if let Some((target, text)) = t.split_once(':')
@@ -329,7 +341,7 @@ impl Lower {
         };
         let scope = self.scope();
         self.last = Some(id.clone());
-        let composite = line.text.ends_with('{');
+        let composite = opens(line);
         if composite {
             // A composite state opened again adds to it, keeping its place; a new one nests
             // in the current scope, whose real depth counts re-opened ancestors too.
@@ -369,7 +381,10 @@ impl Lower {
         }
         while !rest.is_empty() {
             if let Some(r) = rest.strip_prefix("<<") {
-                let Some(end) = r.find(">>") else { break };
+                let Some(end) = r.find(">>") else {
+                    self.error(line.range_of(rest), lines::UNCLOSED_STEREOTYPE);
+                    break;
+                };
                 let s = lines::stereotype(&r[..end]);
                 let at = line.range_of(&rest[..end + 4]);
                 match (stereotype_shape(&s, &label), inline::stereotype(&s)) {
@@ -401,23 +416,10 @@ impl Lower {
             } else if let Some(text) = rest.strip_prefix(':') {
                 self.describe(&id, text);
                 break;
-            } else if rest == "{" {
+            } else if rest == "{" || composite && rest.eq_ignore_ascii_case("begin") {
                 break;
             } else {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                let word = &rest[..end];
-                rest = rest[end..].trim_start();
-                if rest.is_empty() && lines::is_arrow(word) {
-                    self.error(
-                        line.range_of(word),
-                        format!("expected a name after `{word}`"),
-                    );
-                } else {
-                    self.warn(
-                        line.range_of(word),
-                        format!("`{word}` is not drawn; ignoring it"),
-                    );
-                }
+                rest = lines::unknown_word(line, rest, &mut self.d);
             }
         }
     }
@@ -458,12 +460,7 @@ impl Lower {
 
     /// A transition (PSTA-2).
     fn transition(&mut self, line: &Line, link: &Link) {
-        for item in &link.unknown {
-            self.warn(
-                line.range_of(link.arrow),
-                format!("`{}`: {item} is not drawn; ignoring it", link.arrow),
-            );
-        }
+        link.report(line, &mut self.d);
         // A turned link lists the ends in drawing order, so the written source is the `to` end.
         let from = self.end(link.from, link.turned, line.range_of(link.from));
         let to = self.end(link.to, !link.turned, line.range_of(link.to));
@@ -489,7 +486,7 @@ impl Lower {
             NoteStmt::Free {
                 id,
                 text,
-                styles,
+                decor,
                 range,
             } => {
                 let id = id.unwrap_or_else(|| format!("note:{}", self.chart.nodes.len()));
@@ -497,7 +494,7 @@ impl Lower {
                 let i = self.node(&id, &scope, Shape::Note, Label::default());
                 self.chart.nodes[i].label = Label::plain(text);
                 self.chart.nodes[i].shape = Shape::Note;
-                self.chart.nodes[i].styles.extend(styles);
+                self.chart.nodes[i].styles.extend(decor.styles);
                 self.chart.nodes[i].mentions.push(range);
                 return;
             }
@@ -673,6 +670,33 @@ mod tests {
     }
 
     #[test]
+    fn states_named_like_keywords() {
+        for name in ["State", "Note", "Json"] {
+            let (g, d) = lower_src(&format!(
+                "state Zed\n{name} --> Zed\nZed --> {name} : back\n{name} : one\n{name}: two\n\
+                 {name} -up-> Zed"
+            ));
+            assert!(d.is_empty(), "{name}: {d:?}");
+            assert_eq!(
+                edges(&g),
+                [
+                    format!("{name}>Zed"),
+                    format!("Zed>{name}:back"),
+                    format!("Zed>{name}")
+                ]
+            );
+            assert_eq!(g.nodes.len(), 2, "{name}");
+            let rows = g.node(name).unwrap().sections.concat();
+            let rows: Vec<&str> = rows.iter().map(|r| r.cells[0].as_str()).collect();
+            assert_eq!(rows, ["one", "two"], "{name}");
+        }
+        // The keywords are still read.
+        let (g, d) = lower_src("state \"a --> b\" as A\nstate x-y : t\nnote right of A : a --> b");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!((g.nodes.len(), g.notes.len(), g.edges.len()), (2, 1, 0));
+    }
+
+    #[test]
     fn turned_transitions_keep_start_and_end() {
         let (g, d) = lower_src("[*] -up-> A\nA -left-> [*]");
         assert!(d.is_empty(), "{d:?}");
@@ -702,6 +726,30 @@ mod tests {
             [
                 "transitions between concurrent regions are not supported; ignoring `Z --> X`",
                 "`--` separates regions only inside a composite state",
+            ]
+        );
+    }
+
+    #[test]
+    fn composites_in_other_words() {
+        let (g, d) = lower_src(
+            "state A begin\n  state B\nend state\nstate \"Long\" as C #pink Begin\n  state D\n\
+             endstate\nframe E {\n  F --> G\n}\nA --> E",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let subs: Vec<_> = (g.subgraphs.iter())
+            .map(|s| (s.title.text.as_str(), s.members.concat()))
+            .collect();
+        let expected = [("A", "B"), ("Long", "D"), ("E", "FG")];
+        assert_eq!(subs, expected.map(|(t, m)| (t, m.to_owned())));
+        assert_eq!(g.subgraphs[1].styles[0].value, "#ffc0cb");
+        let (_, d) = lower_src("state A\nend state\nstate B <<x\nstate C begin");
+        assert_eq!(
+            d,
+            [
+                "`end state` without a `{` to close",
+                lines::UNCLOSED_STEREOTYPE,
+                "unclosed state `C`: expected `}`",
             ]
         );
     }

@@ -386,6 +386,17 @@ fn c4_er_requirement_lookups() {
     );
 }
 
+/// The link an association class joins is looked up near linearly.
+#[test]
+fn plantuml_association_classes() {
+    let mut s = String::from("@startuml\n");
+    for i in 0..60_000 {
+        let _ = writeln!(s, "(a{i}, b{i}) .. c");
+    }
+    s.push_str("@enduml\n");
+    assert!(diagram::lower(&s).diagnostics.is_empty());
+}
+
 /// Branch lookups stay near linear.
 #[test]
 fn git_checkouts() {

@@ -443,13 +443,10 @@ impl Library {
         }
     }
 
-    /// The lines that the call `name(args)` draws; `name` is a macro ([`is_macro`]), and `rest` is
-    /// what follows the call on its line.
-    pub fn call(&mut self, name: &str, args: &Args, rest: &str) -> Drawn {
-        let rest = rest.trim();
-        let open = if rest.starts_with('{') { rest } else { "" };
+    /// The lines that the call `name(args)` draws; `name` is a macro ([`is_macro`]).
+    pub fn call(&mut self, name: &str, args: &Args) -> Drawn {
         if let Some((kind, shape, external)) = element(name) {
-            return self.element(name, kind, shape, external, args, open);
+            return self.element(name, kind, shape, external, args);
         }
         if let Some(word) = boundary(name) {
             let own = name == "Boundary";
@@ -461,21 +458,13 @@ impl Library {
             };
             let look = self.look(args.get(tags, "tags"), &[name, "boundary"], &look);
             let url = link(args.get(url, "link"));
-            return container(
-                name,
-                args,
-                detail,
-                args.get(about, "descr"),
-                &look,
-                &url,
-                open,
-            );
+            return container(name, args, detail, args.get(about, "descr"), &look, &url);
         }
         if is_node(name) {
             let look = self.look(args.get(5, "tags"), &["node"], &Look::default());
             let (detail, about) = (args.get(2, "type"), args.get(3, "descr"));
             let url = link(args.get(6, "link"));
-            return container(name, args, detail, about, &look, &url, open);
+            return container(name, args, detail, about, &look, &url);
         }
         if let Some(r) = relation(name) {
             return self.relation(name, &r, args);
@@ -588,7 +577,6 @@ impl Library {
         shape: &str,
         external: bool,
         args: &Args,
-        open: &str,
     ) -> Drawn {
         let (alias, label) = (args.get(0, "alias"), args.get(1, "label"));
         if alias.is_empty() || label.is_empty() {
@@ -639,7 +627,7 @@ impl Library {
             String::new()
         };
         let line = format!(
-            "{shape} \"{}\" as {alias} {stereotype}{}{}{open}",
+            "{shape} \"{}\" as {alias} {stereotype}{}{}",
             text(label, detail, about),
             style.spec(),
             link(url)
@@ -749,21 +737,13 @@ fn look_of(args: &Args, i: usize) -> Look {
 }
 
 /// A boundary or deployment node, which holds the elements of the braces after it.
-fn container(
-    name: &str,
-    args: &Args,
-    detail: &str,
-    about: &str,
-    look: &Look,
-    url: &str,
-    open: &str,
-) -> Drawn {
+fn container(name: &str, args: &Args, detail: &str, about: &str, look: &Look, url: &str) -> Drawn {
     let (alias, label) = (args.get(0, "alias"), args.get(1, "label"));
     if alias.is_empty() || label.is_empty() {
         return missing(name, "an alias and a label");
     }
     let line = format!(
-        "rectangle \"{}\" as {alias} {}{url}{open}",
+        "rectangle \"{}\" as {alias} {}{url}",
         text(label, detail, about),
         look.spec()
     );
@@ -882,6 +862,28 @@ mod tests {
                 "rectangle \"**Web**\\n//[Ubuntu]//\" as n {",
                 "}",
                 "rectangle \"**M**\" as m",
+            ]
+        );
+    }
+
+    /// As after a procedure's call, the text after a macro belongs to the last line it draws.
+    #[test]
+    fn text_after_a_macro() {
+        assert_eq!(
+            lines("Node(m, \"M\") #pink\nNode(n, \"N\") $t {\n}\nRel(m, n, \"\") : go"),
+            [
+                "rectangle \"**M**\" as m #pink",
+                "rectangle \"**N**\" as n $t {",
+                "}",
+                "m --> n : go",
+            ]
+        );
+        let start = "@startuml\n!include <C4/C4_Container>\n";
+        assert_eq!(
+            messages(&format!("{start}SHOW_LEGEND() zq\nPerson(a) zq\n@enduml\n")),
+            [
+                "unexpected `zq` after `SHOW_LEGEND(...)`",
+                "`Person` needs an alias and a label",
             ]
         );
     }

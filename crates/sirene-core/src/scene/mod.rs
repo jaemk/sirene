@@ -312,14 +312,22 @@ impl TextStyle {
     };
 }
 
-/// The diagram element a primitive belongs to (DISPLA-3).
+/// The diagram item a primitive belongs to, by its place in the diagram (DISPLA-3).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Owner {
     /// The diagram itself, e.g. its title.
     Diagram,
+    /// A graph's node, by its index in [`Flowchart::nodes`](crate::flowchart::Flowchart::nodes); a
+    /// sequence diagram's participant; a mindmap's node; a timeline's period; or a chart's item,
+    /// such as a pie's slice or a Gantt chart's task, counted from the first.
     Node(usize),
+    /// A graph's edge, by its index in [`Flowchart::edges`](crate::flowchart::Flowchart::edges); a
+    /// sequence diagram's message; or a timeline's event, counted from the first.
     Edge(usize),
+    /// A graph's subgraph, by its index in
+    /// [`Flowchart::subgraphs`](crate::flowchart::Flowchart::subgraphs), or a group of an
+    /// architecture diagram.
     Cluster(usize),
 }
 
@@ -413,7 +421,9 @@ pub trait TextMetrics {
 
     /// Whether widths of successively longer character prefixes of `text`, each followed
     /// by `suffix`, never decrease at this size and style. Enables binary search when
-    /// shortening labels. The default supports arbitrary shaping backends.
+    /// shortening labels. The default supports arbitrary shaping backends. For the metrics here;
+    /// not part of the documented API.
+    #[doc(hidden)]
     fn monotonic_prefixes(&self, text: &str, suffix: &str, size: f32, style: TextStyle) -> bool {
         let _ = (text, suffix, size, style);
         false

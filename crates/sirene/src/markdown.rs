@@ -25,8 +25,8 @@ impl Out {
         }
     }
 
-    /// One diagnostic: `FILE:LINE:COL: SEVERITY: MESSAGE` with a position, `SEVERITY: MESSAGE`
-    /// without one.
+    /// One diagnostic: `FILE:LINE:COL: SEVERITY: MESSAGE`, `FILE: SEVERITY: MESSAGE` without a
+    /// position, or `SEVERITY: MESSAGE` when the message names the file itself.
     fn diagnostic(
         &mut self,
         file: Option<&str>,
@@ -39,11 +39,7 @@ impl Out {
                 (Some(file), Some((line, col))) => {
                     diagnostic!("{file}:{line}:{col}: {severity}: {message}")
                 }
-                // A warning without a position keeps its bare form; an error names itself.
-                (Some(file), None) if severity == "error" => {
-                    diagnostic!("{file}: error: {message}")
-                }
-                (Some(file), None) => diagnostic!("{file}: {message}"),
+                (Some(file), None) => diagnostic!("{file}: {severity}: {message}"),
                 _ => diagnostic!("{severity}: {message}"),
             }
             return;
@@ -198,7 +194,18 @@ impl Plan {
             format!("math support is off in this build; {n} formula{s} not drawn")
         })
     }
+
+    /// Prints a warning when Markdown file `name` has nothing to draw, and the one for formulas.
+    fn report(&self, name: &str) {
+        let none = (self.total == 0).then(|| NO_BLOCKS.to_owned());
+        for warning in none.into_iter().chain(self.warning()) {
+            Out::text().diagnostic(Some(name), None, "warning", &warning);
+        }
+    }
 }
+
+/// The warning for a Markdown file, or a directory, without diagrams.
+const NO_BLOCKS: &str = "no diagram blocks";
 
 /// `part` of Markdown file `md` lowered, in its language.
 fn lower(part: &Part, md: &Path) -> Lowered {
@@ -207,23 +214,7 @@ fn lower(part: &Part, md: &Path) -> Lowered {
             let lang = crate::lang(Some(block.lang));
             diagram::lower_in(&block.code, lang, crate::directory(Some(md)))
         }
-        Part::Math(math) => math.lower(),
-    }
-}
-
-/// The text `part` is lowered from.
-fn code(part: &Part) -> &str {
-    match part {
-        Part::Diagram(block) => &block.code,
-        Part::Math(math) => &math.source,
-    }
-}
-
-/// Where a line and column of `code(part)` is in the Markdown.
-fn position(part: &Part, line: usize, col: usize) -> (usize, usize) {
-    match part {
-        Part::Diagram(block) => block.position(line, col),
-        Part::Math(math) => math.position(line, col),
+        _ => part.lower(),
     }
 }
 
@@ -251,7 +242,7 @@ fn no_blocks(out: &mut Out, path: &Path) {
         true => "<stdin>".to_owned(),
         false => path.display().to_string(),
     };
-    out.diagnostic(Some(&name), None, "warning", "no diagram blocks");
+    out.diagnostic(Some(&name), None, "warning", NO_BLOCKS);
 }
 
 /// Checks every diagram and Markdown file under `dir`. A Markdown file without diagrams is not
@@ -310,8 +301,8 @@ fn check_markdown(out: &mut Out, path: &Path) -> (bool, usize) {
             continue;
         }
         let lowered = lower(part, path);
-        ok &= !report_to(out, &name, code(part), &lowered, |l, c| {
-            position(part, l, c)
+        ok &= !report_to(out, &name, part.code(), &lowered, |l, c| {
+            part.position(l, c)
         });
     }
     (ok, plan.total)
@@ -510,18 +501,13 @@ pub fn print_ascii(md: &Path, charset: Charset, width: Option<usize>) -> crate::
         }
     };
     let plan = Plan::new(&src, sirene_core::equation::MATH);
-    if plan.total == 0 {
-        diagnostic!("{name}: no diagram blocks");
-    }
-    if let Some(warning) = plan.warning() {
-        diagnostic!("{name}: {warning}");
-    }
+    plan.report(&name);
     let mut ok = true;
     let mut written = true;
     let mut out = String::new();
     for (i, (n, part)) in plan.parts.iter().enumerate() {
         let lowered = lower(part, md);
-        ok &= !report(&name, code(part), &lowered, |l, c| position(part, l, c));
+        ok &= !report(&name, part.code(), &lowered, |l, c| part.position(l, c));
         if i > 0 {
             out.push('\n');
         }
@@ -598,12 +584,7 @@ pub fn render(
         }
     }
     let plan = Plan::new(&src, sirene_core::equation::MATH);
-    if plan.total == 0 {
-        diagnostic!("{name}: no diagram blocks");
-    }
-    if let Some(warning) = plan.warning() {
-        diagnostic!("{name}: {warning}");
-    }
+    plan.report(&name);
     let mut ok = true;
     let mut completed = true;
     let mut included = Vec::new();
@@ -611,7 +592,7 @@ pub fn render(
     for (n, part) in plan.parts {
         let mut lowered = lower(&part, md);
         included.append(&mut lowered.files);
-        ok &= !report(&name, code(&part), &lowered, |l, c| position(&part, l, c));
+        ok &= !report(&name, part.code(), &lowered, |l, c| part.position(l, c));
         let image = image_path(md, out, n, ext);
         let written = render(&lowered).and_then(|bytes| {
             crate::write_file(&image, &bytes, false)

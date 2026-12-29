@@ -7,8 +7,7 @@
 use libfuzzer_sys::fuzz_target;
 use sirene_core::ascii::Options;
 use sirene_core::diagram::{self, Lang};
-use sirene_core::scene::png::Quality;
-use sirene_core::scene::{self, Approx, Theme};
+use sirene_core::scene::{self, Approx, Theme, png};
 
 fuzz_target!(|data: &[u8]| {
     if data.is_empty() || data.len() > 2048 {
@@ -29,6 +28,7 @@ fuzz_target!(|data: &[u8]| {
     } else {
         Theme::LIGHT
     };
+    let mut size = 0;
     if let Ok(scene) = lowered.scene(&Approx, &theme) {
         assert!(
             scene.width.is_finite() && scene.height.is_finite(),
@@ -38,13 +38,19 @@ fuzz_target!(|data: &[u8]| {
         );
         let svg = scene::svg::write(&scene);
         assert!(svg.starts_with("<svg") && svg.ends_with("</svg>\n"), "{src:?}");
+        size = svg.len();
     }
     let _ = lowered.ascii(&Options::UNICODE);
+    // A PlantUML loop can make megabytes of text, which resvg and krilla take seconds per megabyte
+    // to draw. That is no hang.
+    if size > 128 * 1024 {
+        return;
+    }
     // As `sirene png` does: PNG font metrics lay out differently, then resvg rasterizes. Draft
     // quality, on a quarter of the inputs, keeps runs fast.
     match data[0] & 0x60 {
         0x60 => {
-            if let Ok(png) = lowered.png(&theme, Quality::Draft, None) {
+            if let Ok(png) = lowered.png(&theme, &png::Options::new(png::Quality::Draft)) {
                 assert!(png.starts_with(b"\x89PNG"), "{src:?}");
             }
         }

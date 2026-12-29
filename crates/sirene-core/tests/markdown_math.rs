@@ -7,6 +7,7 @@ use std::path::Path;
 
 use proptest::prelude::*;
 use sirene_core::diagnostic::LineIndex;
+use sirene_core::diagram::Lang;
 use sirene_core::markdown::{self, MathKind, Part};
 
 fn fixture(name: &str) -> String {
@@ -22,7 +23,7 @@ fn math(src: &str) -> Vec<(MathKind, String)> {
         .into_iter()
         .filter_map(|p| match p {
             Part::Math(m) => Some((m.kind, m.source)),
-            Part::Diagram(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -46,6 +47,7 @@ fn assert_well_formed(src: &str) {
         end = r.end;
         if let Part::Math(m) = p {
             assert!(m.line >= 1, "{src:?}");
+            assert_eq!((m.range(), m.source.as_str()), (r, p.code()), "{src:?}");
             // Lowering and positioning do not panic.
             let lowered = m.lower();
             let index = LineIndex::new(&m.source);
@@ -320,6 +322,7 @@ fn diagrams_and_formulas_are_in_source_order() {
         .map(|p| match p {
             Part::Diagram(b) => format!("diagram {:?}", b.lang),
             Part::Math(m) => format!("{:?}", m.kind),
+            _ => String::new(),
         })
         .collect();
     assert_eq!(
@@ -344,10 +347,33 @@ fn diagrams_and_formulas_are_in_source_order() {
         .iter()
         .filter_map(|p| match p {
             Part::Diagram(b) => Some(b.clone()),
-            Part::Math(_) => None,
+            _ => None,
         })
         .collect();
     assert_eq!(diagrams, markdown::diagram_blocks(&src));
+}
+
+#[test]
+fn a_part_reads_like_its_block() {
+    let src = "> ```dot\n> graph { a -> b }\n> ```\n\nsee $x^1^2$\n";
+    let parts = markdown::parts(src);
+    let [diagram, formula] = parts.as_slice() else {
+        panic!("{parts:?}");
+    };
+    assert_eq!(diagram.code(), "graph { a -> b }\n");
+    assert_eq!(diagram.lang(), Lang::Dot);
+    assert_eq!(formula.code(), "x^1^2");
+    assert_eq!(formula.lang(), Lang::Latex);
+    // Each is lowered in its language, and its problems are placed in the Markdown.
+    for (part, at, bad) in [(diagram, (2, 13), '-'), (formula, (5, 9), '^')] {
+        let lowered = part.lower();
+        let [problem] = lowered.diagnostics.as_slice() else {
+            panic!("{:?}", lowered.diagnostics);
+        };
+        let (line, col) = LineIndex::new(part.code()).line_col(problem);
+        assert_eq!(part.position(line, col), at);
+        assert_eq!(char_at(src, at.0, at.1), Some(bad));
+    }
 }
 
 #[test]
@@ -359,6 +385,7 @@ fn snapshot_of_the_fixture() {
         let what = match p {
             Part::Diagram(b) => format!("diagram {:?} line {}", b.lang, b.line),
             Part::Math(m) => format!("{:?} line {} source {:?}", m.kind, m.line, m.source),
+            _ => String::new(),
         };
         out.push_str(&format!(
             "{}: {what}\n   range {r:?} {:?}\n",
@@ -406,7 +433,7 @@ fn inline_formulas_are_in_text_style_and_display_ones_are_not() {
                     .expect("scene");
                 scene.height
             }
-            Part::Diagram(_) => 0.0,
+            _ => 0.0,
         })
         .collect();
     // Display style sets the limits above and below the sum, so it is taller.
@@ -420,7 +447,7 @@ fn a_block_has_its_line() {
         .iter()
         .filter_map(|p| match p {
             Part::Math(m) => Some(m.line),
-            Part::Diagram(_) => None,
+            _ => None,
         })
         .collect();
     assert_eq!(lines, [3, 7]);

@@ -12,11 +12,11 @@ use super::font::Font;
 use super::{Approx, Scene, TextMetrics, TextStyle};
 
 /// Noto Sans Regular, the font of unstyled PNG text.
-pub const FONT: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf");
+const FONT: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf");
 /// Noto Sans Bold, Italic, and Bold Italic, for markdown emphasis.
-pub const BOLD: &[u8] = include_bytes!("../../fonts/NotoSans-Bold.ttf");
-pub const ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-Italic.ttf");
-pub const BOLD_ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-BoldItalic.ttf");
+const BOLD: &[u8] = include_bytes!("../../fonts/NotoSans-Bold.ttf");
+const ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-Italic.ttf");
+const BOLD_ITALIC: &[u8] = include_bytes!("../../fonts/NotoSans-BoldItalic.ttf");
 pub(super) const FAMILY: &str = "Noto Sans";
 /// The largest image side, in pixels.
 pub const MAX_SIDE: u32 = 16384;
@@ -120,7 +120,7 @@ impl TextMetrics for FontMetrics {
 
 /// How finely an image is drawn.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Quality {
     /// 1 pixel per unit, without anti-aliasing.
     Draft,
@@ -159,26 +159,32 @@ impl Quality {
     }
 }
 
-/// How `write` draws: pixels per scene unit, and anti-aliasing from the quality.
+/// How [`write()`] draws.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
-    pub scale: f32,
     pub quality: Quality,
+    /// The pixels per scene unit, or the quality's own ([`Quality::scale`]), shrunk for a scene
+    /// that would not [`fit`] at it.
+    pub scale: Option<f32>,
 }
 
 impl Options {
-    /// `quality` at its own scale (`Quality::scale`).
+    /// `quality` at its own scale, shrunk to fit.
     pub fn new(quality: Quality) -> Options {
         Options {
-            scale: quality.scale(),
             quality,
+            scale: None,
         }
     }
 
-    /// These options at `scale` pixels per scene unit.
+    /// These options at exactly `scale` pixels per scene unit. A scene more than [`MAX_SIDE`]
+    /// pixels a side at it is an error.
     pub fn with_scale(self, scale: f32) -> Options {
-        Options { scale, ..self }
+        Options {
+            scale: Some(scale),
+            ..self
+        }
     }
 }
 
@@ -200,22 +206,22 @@ pub fn fit(scene: &Scene, scale: f32) -> f32 {
     fitted
 }
 
-/// Draws `scene` as a PNG with `options.scale` pixels per scene unit. A character the embedded
-/// font lacks is drawn with an installed font that has it; [`missing_glyphs`] lists those that
-/// none has.
-pub fn write(scene: &Scene, options: Options) -> crate::Result<Vec<u8>> {
+/// Draws `scene` as a PNG. A character the embedded font lacks is drawn with an installed font
+/// that has it; [`missing_glyphs`] lists those that none has.
+pub fn write(scene: &Scene, options: &Options) -> crate::Result<Vec<u8>> {
     draw(scene, options, None)
 }
 
 /// [`write()`] with text in `font`. The scene should have been laid out with `font` as its
 /// [`TextMetrics`].
-pub fn write_with_font(scene: &Scene, options: Options, font: &Font) -> crate::Result<Vec<u8>> {
+pub fn write_with_font(scene: &Scene, options: &Options, font: &Font) -> crate::Result<Vec<u8>> {
     draw(scene, options, Some(font))
 }
 
-fn draw(scene: &Scene, options: Options, font: Option<&Font>) -> crate::Result<Vec<u8>> {
+fn draw(scene: &Scene, options: &Options, font: Option<&Font>) -> crate::Result<Vec<u8>> {
     let _phase = crate::profile::Phase::start("png");
-    let Options { scale, quality } = options;
+    let quality = options.quality;
+    let scale = options.scale.unwrap_or_else(|| fit(scene, quality.scale()));
     if !(scale.is_finite() && scale > 0.0) {
         return Err(crate::Error::new(format!(
             "scale must be a positive number, not {scale}"
@@ -315,14 +321,14 @@ mod tests {
     }
 
     fn render(scene: &Scene) -> Pixmap {
-        let bytes = write(scene, Options::default()).unwrap();
+        let bytes = write(scene, &Options::default()).unwrap();
         Pixmap::decode_png(&bytes).unwrap()
     }
 
     #[test]
     fn clipped_path_draws_only_inside_the_clip() {
         let pixmap = render(&square(Some(Rect::new(5.0, 5.0, 10.0, 10.0))));
-        let scale = Options::default().scale;
+        let scale = Quality::default().scale();
         let at = |v: f32| (v * scale) as u32;
         assert!(dark(&pixmap, at(10.0), at(10.0)));
         assert!(dark(&pixmap, at(6.0), at(14.0)));
@@ -335,7 +341,7 @@ mod tests {
     #[test]
     fn unclipped_path_fills_everywhere() {
         let pixmap = render(&square(None));
-        let scale = Options::default().scale;
+        let scale = Quality::default().scale();
         let at = |v: f32| (v * scale) as u32;
         assert!(dark(&pixmap, at(2.0), at(2.0)));
         assert!(dark(&pixmap, at(18.0), at(18.0)));

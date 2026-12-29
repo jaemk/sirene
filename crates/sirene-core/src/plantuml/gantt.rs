@@ -349,7 +349,8 @@ impl Lower {
             return;
         }
         if t.starts_with('[') {
-            if t.contains("->") {
+            // A `->` in a task's name or a link's address is text.
+            if bracket(t).is_some_and(|(_, rest)| rest.starts_with('-')) {
                 return self.arrows(line);
             }
             return self.task_line(line, t, None);
@@ -404,7 +405,18 @@ impl Lower {
                 _ => None,
             };
             match unit {
-                Some((unit, step)) => self.g.tick_interval = Some(Interval { unit, step }),
+                Some((unit, step)) => {
+                    self.g.tick_interval = Some(Interval { unit, step });
+                    let rest = scale[lines::word(scale).len()..].trim_start();
+                    match ["zoom", "with"].iter().find(|w| keyword(rest, w).is_some()) {
+                        // `zoom 2`, `with week numbering from 1`, `with calendar date`.
+                        Some(_) => self.warn(
+                            line.range_of(rest),
+                            format!("`{rest}` is not drawn; ignoring it"),
+                        ),
+                        None => lines::leftover(line, rest, &mut self.d),
+                    }
+                }
                 None => self.error(
                     line.range,
                     "expected `daily`, `weekly`, `monthly`, `quarterly`, or `yearly`",
@@ -496,9 +508,11 @@ impl Lower {
         self.weekdays = weekdays;
     }
 
-    /// The color `s` starts with; a warning when it names none.
+    /// The color that `s` is; a warning when it names none, and an error for text after it.
     fn color(&mut self, line: &Line, s: &str) -> Option<String> {
-        let spec = s.split_whitespace().next().unwrap_or(s);
+        let s = s.trim();
+        let (spec, rest) = s.split_at(s.find(char::is_whitespace).unwrap_or(s.len()));
+        lines::leftover(line, rest, &mut self.d);
         let color = lines::color(spec);
         if color.is_none() {
             self.warn(
@@ -521,12 +535,20 @@ impl Lower {
         let Some((head, _, tail)) = split else {
             return self.error(line.range, STATEMENT);
         };
-        if lines::squeeze(tail).contains(" named ") {
-            self.warn(
-                line.range,
-                "named days are not drawn yet; ignoring the name",
-            );
-        }
+        let named = |s: &str| {
+            let r = keyword(s, "is").or_else(|| keyword(s, "are"));
+            r.is_some_and(|r| keyword(r, "named").is_some())
+        };
+        let tail = match lines::keyword_split(tail, "and") {
+            Some((color, name)) if named(name) => {
+                self.warn(
+                    line.range,
+                    "named days are not drawn yet; ignoring the name",
+                );
+                color
+            }
+            _ => tail,
+        };
         let Some(color) = self.color(line, tail) else {
             return;
         };
@@ -584,10 +606,18 @@ impl Lower {
     /// drawn, nor the color or line of one (`-[#red,dashed]->`).
     fn arrows(&mut self, line: &Line) {
         let mut previous: Option<usize> = None;
-        for part in line.text.split("->") {
-            let (name, shaft) = bracket(part).unwrap_or_default();
-            let shaft = shaft.trim().trim_matches('-');
-            let look = shaft.is_empty() || shaft.starts_with('[') && shaft.ends_with(']');
+        let mut next = Some(line.text.as_str());
+        while let Some(s) = next {
+            let (name, rest) = bracket(s).unwrap_or_default();
+            let look;
+            (look, next) = match rest.split_once("->") {
+                Some((shaft, after)) => {
+                    let shaft = shaft.trim().trim_matches('-');
+                    let look = shaft.is_empty() || shaft.starts_with('[') && shaft.ends_with(']');
+                    (look, Some(after))
+                }
+                None => (rest.is_empty(), None),
+            };
             let Some(name) = Some(name).filter(|n| look && !n.is_empty()) else {
                 return self.error(line.range, "expected `[Task] -> [Task]`");
             };
@@ -1274,6 +1304,25 @@ mod tests {
     }
 
     #[test]
+    fn an_arrow_in_brackets_is_text() {
+        let (g, d) = lower_src(
+            "Project starts 2026-01-05\n[A -> B] lasts 3 days\n[C] lasts 1 day\n\
+             [A -> B] -[#red]-> [C]\n[C] links to [[https://example.com/a->b]]",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let s = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        assert_eq!(
+            spans(&g),
+            [
+                s("A -> B", "2026-01-05", "2026-01-07"),
+                s("C", "2026-01-08", "2026-01-08"),
+            ]
+        );
+        let (_, d) = lower_src("[A] lasts 1 day\n[A] ->\n[A] - [A]\n[A] -[#red]\n[A] -> [A] --");
+        assert_eq!(d, ["expected `[Task] -> [Task]`"; 4]);
+    }
+
+    #[test]
     fn a_date_is_a_whole_day() {
         for s in [
             "2026",
@@ -1493,6 +1542,31 @@ mod tests {
             ]
         );
         assert_eq!(g.day_colors.len(), MAX_MARKED_DAYS);
+    }
+
+    #[test]
+    fn text_after_a_color_or_scale_is_reported() {
+        let (g, d) = lower_src(
+            "Project starts 2026-01-05\nprintscale weekly zoom 2\nprintscale daily zq\n\
+             projectscale monthly with calendar date\n[A] lasts 2 days\n\
+             [A] is colored in red zq\n[A] is colored in red/blue zq\n\
+             2026-01-05 is colored in red zq\n2026-01-06 is colored in red and are zq\n\
+             today is 2026-01-07 and is colored in red zq",
+        );
+        assert_eq!(
+            d,
+            [
+                "`zoom 2` is not drawn; ignoring it",
+                "unexpected `zq`",
+                "`with calendar date` is not drawn; ignoring it",
+                "unexpected `zq`",
+                "unexpected `zq`",
+                "unexpected `zq`",
+                "unexpected `and are zq`",
+                "unexpected `zq`",
+            ]
+        );
+        assert!(g.tasks().next().unwrap().colors.is_some());
     }
 
     #[test]

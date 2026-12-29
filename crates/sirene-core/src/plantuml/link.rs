@@ -29,8 +29,10 @@ pub(crate) struct Link<'a> {
     pub styles: Vec<Style>,
     /// The inline style after the far end, as written (PSKIN-4); empty with none.
     pub style: &'a str,
-    /// The `[[url]]` after the far end and its style, as written; empty with none.
+    /// The `[[url]]` after the far end, as written; empty with none.
     pub url: &'a str,
+    /// Text after those and before the label that is not read; empty with none.
+    pub rest: &'a str,
     /// Heads and bracket options that are not drawn, for warnings.
     pub unknown: Vec<String>,
     /// The arrow as written, from its first head to its last.
@@ -180,21 +182,29 @@ fn label_colon(s: &str) -> Option<usize> {
     None
 }
 
-/// Where the inline style after a link's far end starts in `s`: a `#` after a space, outside
-/// quotes and brackets.
-fn style_start(s: &str) -> Option<usize> {
-    let b = s.as_bytes();
+/// Where the name of a link's far end stops in `s`, outside quotes and brackets: at a `#` after a
+/// space, a `<<` or `[[` that is closed, or the label's `:`.
+fn tail_start(s: &str) -> usize {
+    let colon = label_colon(s).unwrap_or(s.len());
+    let b = &s.as_bytes()[..colon];
+    let (last_url, last_stereotype) = (s.rfind("]]"), s.rfind(">>"));
     let (mut depth, mut quoted) = (0usize, false);
-    (0..b.len()).find(|&i| {
+    let end = (0..b.len()).find(|&i| {
+        // The end is not empty.
+        let named = i > 0 && !quoted && depth == 0;
+        let twice = b.get(i + 1) == Some(&b[i]);
         match b[i] {
+            b'#' if named && b[i - 1].is_ascii_whitespace() => return true,
+            b'<' if named && twice && last_stereotype > Some(i) => return true,
+            b'[' if named && twice && last_url > Some(i) => return true,
             b'"' => quoted = !quoted,
             b'(' | b'[' if !quoted => depth += 1,
             b')' | b']' if !quoted => depth = depth.saturating_sub(1),
-            b'#' => return !quoted && depth == 0 && i > 0 && b[i - 1].is_ascii_whitespace(),
             _ => {}
         }
         false
-    })
+    });
+    end.unwrap_or(colon)
 }
 
 /// `s` split at the `[[url]]` it ends with, which is empty with none.
@@ -275,39 +285,41 @@ struct FarEnd<'a> {
     end: &'a str,
     style: &'a str,
     url: &'a str,
+    /// What is before the `:` and is none of these.
+    rest: &'a str,
     /// The text after a `:`.
     label: Option<&'a str>,
 }
 
+/// Reads `END #style <<stereotype>> [[url]] : label`, with the parts between the end and the label
+/// in any order. A stereotype is only for the settings, which are not by stereotype for links.
 fn far_end(s: &str) -> FarEnd<'_> {
-    let colon = label_colon(s);
-    let end = &s[..colon.unwrap_or(s.len())];
-    let Some(at) = style_start(end) else {
-        let (before, url) = split_url(end);
-        // `[[x]]` alone is the end itself.
-        let (end, url) = if before.trim().is_empty() {
-            (end, "")
+    let at = tail_start(s);
+    let (end, mut tail) = s.split_at(at);
+    let (mut style, mut url) = ("", "");
+    loop {
+        tail = tail.trim_start();
+        if tail.starts_with('#') {
+            (style, tail) = inline::split(tail);
+        } else if let Some((_, after)) = lines::leading_stereotype(tail) {
+            tail = after;
+        } else if tail.starts_with("[[") && tail.contains("]]") {
+            (url, tail) = leading_url(tail);
         } else {
-            (before, url)
-        };
-        return FarEnd {
-            end,
-            style: "",
-            url,
-            label: colon.map(|i| &s[i + 1..]),
-        };
-    };
-    let (style, rest) = inline::split(&s[at..]);
-    let colon = if rest.trim_start().starts_with(':') {
-        rest.find(':')
+            break;
+        }
+    }
+    let colon = if tail.starts_with(':') {
+        Some(0)
     } else {
-        label_colon(rest)
+        label_colon(tail)
     };
     FarEnd {
-        end: &s[..at],
+        end,
         style,
-        url: split_url(&rest[..colon.unwrap_or(rest.len())]).1,
-        label: colon.map(|i| &rest[i + 1..]),
+        url,
+        rest: tail[..colon.unwrap_or(tail.len())].trim(),
+        label: colon.map(|i| &tail[i + 1..]),
     }
 }
 
@@ -477,6 +489,7 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
         styles: Vec::new(),
         style,
         url: far.url,
+        rest: far.rest,
         unknown,
         arrow: &s[left..right],
         turned: false,
@@ -526,6 +539,17 @@ pub(crate) fn link(s: &str) -> Option<Link<'_>> {
 }
 
 impl Link<'_> {
+    /// Reports the parts of the link on `line` that are not drawn, and those that are not read.
+    pub fn report(&self, line: &lines::Line, d: &mut Vec<Diagnostic>) {
+        for item in &self.unknown {
+            d.push(Diagnostic::warning(
+                line.range_of(self.arrow),
+                format!("`{}`: {item} is not drawn; ignoring it", self.arrow),
+            ));
+        }
+        lines::leftover(line, self.rest, d);
+    }
+
     /// Swaps the ends, keeping what is drawn.
     fn turn(&mut self) {
         std::mem::swap(&mut self.from, &mut self.to);
@@ -642,6 +666,60 @@ mod tests {
             parts("A --> B : [[u x]]"),
             ("B", "", "", Some("[[u x]]".to_owned()))
         );
+    }
+
+    #[test]
+    fn stereotypes_are_not_part_of_an_end() {
+        let url = "[[https://a.b/c#d the page]]";
+        for s in [
+            format!("A --> B <<s>> #red {url} : x"),
+            format!("A --> B #red <<s t>> {url}: x"),
+            format!("A --> B<<s>>{url}#red:x"),
+            format!("A --> \"1\" B {url} <<a:b>> #red : x"),
+            format!("B <-up- A <<s>> #red {url} : x"),
+        ] {
+            let l = link(&s).unwrap();
+            assert_eq!([l.from, l.to], ["A", "B"], "{s}");
+            assert_eq!((l.style, l.url, l.rest), ("#red", url, ""), "{s}");
+            assert_eq!(l.label.as_deref(), Some("x"), "{s}");
+        }
+        // Text between them, and parts that nothing closes.
+        for (s, to, rest) in [
+            ("A --> B <<s>> nope : x", "B", "nope"),
+            ("A --> B #red nope : x", "B", "nope"),
+            ("A --> B [[u]] <<s : x", "B", "<<s"),
+            ("A --> [B] #red [[u : x", "[B]", "[[u : x"),
+            ("A --> List<Set<T>> : x", "List<Set<T>>", ""),
+            ("A --> \"a <<b>> #c\" : x", "\"a <<b>> #c\"", ""),
+        ] {
+            let l = link(s).unwrap();
+            assert_eq!((l.to, l.rest), (to, rest), "{s}");
+        }
+    }
+
+    #[test]
+    fn text_after_an_end_is_an_error() {
+        let messages = |body: &str| -> Vec<String> {
+            let src = format!("@startuml\n{body}\n@enduml\n");
+            let (_, d) = super::super::parse(&src).lower();
+            d.into_iter().map(|d| d.message).collect()
+        };
+        for (first, link) in [
+            ("class A", "A --> B"),
+            ("state A", "A --> B"),
+            ("node A", "A --> B"),
+            ("node A", "[A b] --> (B)"),
+        ] {
+            let none: [&str; 0] = [];
+            assert_eq!(messages(&format!("{first}\n{link} <<s>> : x")), none);
+            assert_eq!(
+                messages(&format!("{first}\n{link} <<s>> nope : x")),
+                ["unexpected `nope`"]
+            );
+        }
+        // The names of components are one word, or have brackets.
+        assert_eq!(messages("node A\nA --> B nope : x"), ["unexpected `nope`"]);
+        assert_eq!(messages("node A\nA nope --> B"), ["unexpected `nope`"]);
     }
 
     #[test]

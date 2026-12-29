@@ -33,9 +33,10 @@ like a timing diagram (PTIM).
   `participant L as "Long name"` give an id and a label. `\n` in a label breaks the line.
 - `order N` sorts participants by `N` (stable; unordered ones keep their place after the
   ordered ones before them, as PlantUML does). A `#color` fills the header, with its label in a
-  color that reads on it; a `<<stereotype>>` is a line `«stereotype»` above the label, without
-  its `(S,#color)` spot. `participant A [` starts the lines of `A`'s label, up to a `]` line,
-  in which `= text` is bold.
+  color that reads on it, and `line:` and `text:` parts (PSKIN-4) color its border and label; a
+  `<<stereotype>>` is a line `«stereotype»` above the label, without its `(S,#color)` spot. The
+  alias, `order`, and the color are each read once: a second one is an error. `participant A [`
+  starts the lines of `A`'s label, up to a `]` line, in which `= text` is bold.
 - `hide unlinked` leaves out the participants no message, note, frame reference, or activation
   names; `show unlinked` draws them again.
 - `box "Title" #color` ... `end box` (or `endbox`) groups participants (MSEQ-1's `box`); `\n`
@@ -44,7 +45,8 @@ like a timing diagram (PTIM).
   Tests: `boxes_nest`, `a_group_is_inside_its_parent`, and the fixture `nested_boxes`.
 - `create A` before a message, or `**` after its target, draws `A`'s header at that message
   (MSEQ-2 creations); `destroy A`, or `!!` after the target, ends its lifeline there.
-- `hide footbox` drops the headers at the bottom.
+- `hide footbox`, or `footbox off`, drops the headers at the bottom; `show footbox` and `footbox on`
+  bring them back. Test: `footbox_and_pages`.
 
 ## PSEQ-3 Messages
 
@@ -64,9 +66,10 @@ like a timing diagram (PTIM).
 - `[->`, `[o->`, and `[x->` come in from the left edge of the diagram, and `->]` (and `->o]`,
   `->x]`) go out to the right edge; the edges are hidden participants (MSEQ-2's hidden kind)
   at the start and end. `?->` and `->?` are the same, short.
-- Read and not drawn: a slant beside the arrow (`->(10)`, `(10)<-`), an anchor before the message
-  (`{start} A -> B`), and a `[[url]]` link after the names of a note or `ref`. One after a
-  participant or a message's target, and `url of A is [[url]]`, are links (PUML-7). A duration between two anchors (`{start} <-> {end} : text`) is a warning.
+- Read and not drawn: a slant beside the arrow (`->(10)`, `(10)<-`) and an anchor before the message
+  (`{start} A -> B`). A `[[url]]` after a participant or a message's target, and `url of A is
+  [[url]]`, are links (PUML-7); one after the names of a note or `ref` is a warning, as is a duration
+  between two anchors (`{start} <-> {end} : text`).
 - After the target, `++` activates it, `--` deactivates the source, `**` creates the target,
   `!!` destroys it, and `++` with a `--` (`++--`, in either order) does both. A `#color` after
   them fills the bar `++` opens.
@@ -85,20 +88,30 @@ like a timing diagram (PTIM).
   but letters and spaces between them) is bold text and counts its last part; `autonumber inc A`
   adds one to the first part (`B` the second, ...; none, the one before the last) and starts the
   parts after it at 1. `%autonumber%` in a message or note is the latest number. A start over 64
-  bytes is an error and a format over 256 a warning.
+  bytes, a format without its closing quote, and text after the format are errors, and a format over
+  256 bytes is a warning.
 
 ## PSEQ-4 Notes and frames
 
 - `note left`, `note right` (of the previous message's source or target, as PlantUML places
-  them), `note left of A`, `note right of A`, `note over A[, B]`, and `note across` (over every
-  participant), each with `: text` on one line or the following lines up to `end note`
-  (`end hnote` and `end rnote` for those keywords). `/ note` draws it beside the note before it,
-  as `& note` does, or under it where the two would overlap (`note across : a`, then
-  `/ note over A : b`). `hnote` and `rnote` are notes. A `#color` fills the note.
-- `alt`, `else`, `opt`, `loop`, `par`, `break`, `critical`, and `group` open frames, each
-  closed by `end` (MSEQ-2 blocks); `group A [B]` is labeled `A`, with `B` after it. `\n` breaks
-  the line of a label, as it does in an `else`, a separator, and a delay. `else` is
-  the only divider, in any frame, as PlantUML allows. In `alt#Gold #LightBlue text` the color
+  them), `note left of A`, `note right of A` (the `of` may be left out), `note over A[, B]`, and
+  `note across` or `accross` (over every participant), each with `: text` on one line or the
+  following lines up to `end note` (`end hnote` and `end rnote` for those keywords). `/ note` draws it
+  beside the note before it, as `& note` does, or under it where the two would overlap (`note across :
+  a`, then `/ note over A : b`). `hnote` and `rnote` are notes.
+- `note top` and `note bottom` go above and below the row of the message before them, over its ends;
+  of two on a side the later one is further from it, and one with no message before it is an error.
+  Test: `notes_above_and_below_a_message`.
+- After the side or the names of a note are, in any order, an inline style (PSKIN-4: the fill,
+  `line:`, and `text:`; a dashed, dotted, or bold border is a warning), `<<stereotype>>`s, which are
+  read and not drawn (also right after `note`), and a `[[url]]`, a warning. Test:
+  `notes_have_styles_and_stereotypes`.
+- `alt`, `opt`, `loop`, `par`, `break`, `critical`, and `group` open frames, each closed by `end`
+  (MSEQ-2 blocks), or `end` and one of these words, whichever it is; `group A [B]` is labeled `A`,
+  with `B` after it. `partition Name` is drawn as a `group`, and `par2`, whose branches PlantUML draws
+  side by side, as a `par`. `\n` breaks the line of a label, as it does in an `else`, a separator, and
+  a delay. `else`, or `also`, is the only divider, in any frame, as PlantUML allows. Test:
+  `frames_have_more_keywords`. In `alt#Gold #LightBlue text` the color
   joined to the keyword fills the frame's tab and the one after a space its body, up to the
   first `else`; `else #Pink text` fills the part below it. A body color the theme's text does
   not read on is thinned (in the scene; text output has no colors).
@@ -108,7 +121,8 @@ like a timing diagram (PTIM).
 - `...` is a delay: a gap with dotted lifelines; `... text ...` labels it.
 - `|||` is a blank row; `||N||` is `N` pixels of space, at least one row in ASCII.
 - `ref over A[, B] : text` (or the lines up to `end ref`) is a frame tagged `ref` over the
-  participants, holding the text.
+  participants, holding the text. Its colors (`ref#gold over A #pink`) and its `[[url]]` are
+  warnings.
 
 ## PSEQ-5 Model additions
 
@@ -127,7 +141,9 @@ a `ref` tab. Done: tests `plantuml_events` in `crates/sirene-core/tests/sequence
 `title text`, and `title` ... `end title`, is the diagram's title, with the line breaks written
 in it. `header`, `footer`, `caption`,
 and `legend` ... `endlegend` are drawn around the diagram (PCOM-1). `skinparam` and `!theme` are
-read as PSKIN-1 and PSKIN-2 say. `newpage` is a warning and ignored (everything is on one page). Text is Creole (PCREO-4). Preprocessor
+read as PSKIN-1 and PSKIN-2 say. `newpage` is a warning and ignored (everything is on one page), or
+ignored without one after `ignore newpage`; `autonewpage N` changes nothing, as in PlantUML. Text is
+Creole (PCREO-4). Preprocessor
 lines are evaluated (PUML-4, PPRE-1).
 Unknown lines are errors, as in Mermaid (LANGS-6).
 

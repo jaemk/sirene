@@ -1,6 +1,6 @@
 use sirene_core::diagram::lower;
 use sirene_core::scene::font::{self, Font};
-use sirene_core::scene::png::{FontMetrics, Quality};
+use sirene_core::scene::png::{FontMetrics, Options, Quality};
 use sirene_core::scene::{TextMetrics, TextStyle, Theme};
 
 /// A monospace face, so that its widths differ from the default font's.
@@ -48,12 +48,11 @@ fn lays_out_and_names_the_chosen_font() {
 fn draws_png_text_in_the_chosen_font() {
     let font = mono();
     let lowered = lower(SRC);
+    let options = Options::new(Quality::Normal).with_scale(1.0);
     let chosen = lowered
-        .png_with_font(&Theme::LIGHT, Quality::Normal, Some(1.0), &font)
+        .png_with_font(&Theme::LIGHT, &options, &font)
         .unwrap();
-    let default = lowered
-        .png(&Theme::LIGHT, Quality::Normal, Some(1.0))
-        .unwrap();
+    let default = lowered.png(&Theme::LIGHT, &options).unwrap();
     assert_ne!(chosen, default);
 }
 

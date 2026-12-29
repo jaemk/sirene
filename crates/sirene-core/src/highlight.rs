@@ -10,7 +10,7 @@ use crate::syntax::SyntaxKind::{self, *};
 
 /// What a span of source is, for coloring it.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Class {
     Keyword,
     Comment,
@@ -112,6 +112,7 @@ fn class(kind: SyntaxKind) -> Option<Class> {
 /// Words that start or join PlantUML statements, in lower case.
 pub(crate) const PLANTUML: &[&str] = &[
     "abstract",
+    "across",
     "activate",
     "actor",
     "again",
@@ -120,8 +121,10 @@ pub(crate) const PLANTUML: &[&str] = &[
     "also",
     "alt",
     "annotation",
+    "archimate",
     "artifact",
     "as",
+    "autoactivate",
     "autonumber",
     "backward",
     "bottom",
@@ -149,6 +152,7 @@ pub(crate) const PLANTUML: &[&str] = &[
     "else",
     "elseif",
     "end",
+    "endbox",
     "endfork",
     "endgroup",
     "endhnote",
@@ -161,9 +165,11 @@ pub(crate) const PLANTUML: &[&str] = &[
     "endwhile",
     "entity",
     "enum",
+    "equals",
     "extends",
     "file",
     "folder",
+    "footbox",
     "footer",
     "fork",
     "frame",
@@ -183,9 +189,11 @@ pub(crate) const PLANTUML: &[&str] = &[
     "legend",
     "loop",
     "map",
+    "merge",
     "namespace",
     "newpage",
     "node",
+    "not",
     "note",
     "object",
     "of",
@@ -193,6 +201,7 @@ pub(crate) const PLANTUML: &[&str] = &[
     "over",
     "package",
     "par",
+    "par2",
     "participant",
     "partition",
     "person",

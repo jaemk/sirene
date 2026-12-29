@@ -59,7 +59,8 @@ expression: "@startuml\ntitle Order\nstart\n:Receive order;\nif (In stock?) then
            │   ▲   │
          ┌─┘   │   └──────┐
          │     │          │
-        yes    │        ship
+        yes    │         no
+         │     │        ship
          ▼     │          ▼
       ╭────────┴──╮   ╭──────╮  ┌─────────╮
       │ Label box │   │ Ship │┄┄│ tracked │

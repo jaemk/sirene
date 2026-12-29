@@ -45,7 +45,8 @@ of bumps, a bang of spikes, and a hexagon. Labels wrap at 200 pixels, with markd
 italic. The root uses the theme's node stroke color; each section the next of the branch colors,
 with text in black or white for contrast. Edges are curves in their section's color from the
 parent's facing side to the child's, thinner with depth, drawn behind the nodes. The title is
-centered above. Every element is owned by the diagram. Tests: `drawing`, `shapes`.
+centered above. A node's box and label are owned by the node (WYSIWY-26), the rest by the diagram.
+Tests: `drawing`, `shapes`.
 
 ## MMIND-4 ASCII
 

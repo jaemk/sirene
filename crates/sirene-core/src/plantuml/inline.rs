@@ -126,8 +126,9 @@ fn read(spec: &str, main: &str) -> Inline {
     out
 }
 
-/// The inline style that the `<<name>>` after an activity or a state stands for: `#pink;line:red`, `##[dashed]blue` for the
-/// border, `###red` for the text, or properties (`FontColor:red;BackGroundColor:blue`).
+/// The inline style that the `<<name>>` after an activity or a state stands for: `#pink;line:red`,
+/// `##[dashed]blue` for the border, `###red` for the text, or properties
+/// (`FontColor:red;BackGroundColor:blue`).
 pub(crate) fn stereotype(name: &str) -> Option<String> {
     if let Some(text) = name.strip_prefix("###") {
         return Some(format!("#text:{text}"));

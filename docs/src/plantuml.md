@@ -55,7 +55,10 @@ class, activity, and timing diagram. See
 
 Colors are read on participants (`participant A #gold`), arrows (`A -[#red,bold]> B`), activation
 bars (`A -> B ++ #pink`, `activate A #pink`), notes (`note left #yellow : text`), and frames
-(`alt#gold #aqua text`, `else #pink`). `& C -> D` draws a message in the row of the one before it.
+(`alt#gold #aqua text`, `else #pink`); on participants and notes `line:color` and `text:color` may
+follow (`#gold;line:red;text:navy`). `& C -> D` draws a message in the row of the one before it, and
+`note top` and `note bottom` go above and below the message before them. `partition Name` ... `end`
+is a frame like `group`, and `also` divides one like `else`.
 `autoactivate on` activates the target of each message until `autoactivate off`.
 
 `autonumber` numbers the messages, `autonumber 10 5` from 10 by fives, and `autonumber 1.1` by parts
@@ -160,6 +163,7 @@ Running --> [*] : done
 `:Name:` or `actor` is an actor, `(Name)` a use case, `[Name]` a component, and `() Name` an
 interface; `node`, `cloud`, `database`, `queue`, `folder`, `artifact`, and the like draw their
 shape, or a frame around the elements in `{ ... }`. `as Id` names an element for its links.
+`archimate #Technology "Server" as srv` is a rectangle in the color of one of ArchiMate's layers.
 
 ```plantuml
 @startuml
@@ -200,8 +204,8 @@ restore $v2
 In all four, `-->` puts its target on the next rank and `->` to the right of its source;
 `-left->`, `-right->`, `-up->`, and `-down->` pick a side, and `-[#red,dashed]->` sets the color and
 line. `A -[hidden]right- B` places B without drawing a line.
-`note left of X : text` (or `right`, `top`, `bottom`) adds a note, and `left to right direction`
-turns the diagram.
+`note left of X : text` (or `right`, `top`, `bottom`) adds a note, whose text may also be on lines up
+to `end note`, or in `{` and `}`. `left to right direction` turns the diagram.
 
 ```plantuml
 @startuml
@@ -571,8 +575,9 @@ such as `monochrome true`.
 
 ## Errors
 
-Syntax a kind does not read is an error on its line; a construct that is read but not drawn
-(`newpage`, an unknown attribute, `manual time-axis`) is a warning.
+Syntax a kind does not read is an error on its line, as is text after a statement that is no part of
+it (`A --> B nope : x`); a construct that is read but not drawn (`newpage`, an unknown attribute,
+`manual time-axis`, the link of a note) is a warning.
 An `!include` of a file that cannot be read, of a URL, or of a library other than
 [C4](#c4-diagrams) is an error, and so are `!import` and the `%` builtins that read the environment
 (`%getenv`, `%load_json`, ...); other `!` lines are warnings and skipped, and

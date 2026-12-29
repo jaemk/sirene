@@ -118,6 +118,15 @@ impl Signal {
     }
 }
 
+/// Whether the binary value `s` is high; `None` for a word that is neither high nor low.
+pub(crate) fn binary(s: &str) -> Option<bool> {
+    match s.to_ascii_lowercase().as_str() {
+        "high" | "1" | "true" | "on" => Some(true),
+        "low" | "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 /// A signal's levels and state labels, indexed (TIMING-2).
 #[derive(Debug, Clone)]
 pub struct Levels<'a> {
@@ -140,11 +149,7 @@ impl<'a> Levels<'a> {
     /// The level of `state`, 0 at the top. A binary value other than a true word is low.
     pub fn level(&self, state: &str) -> Option<usize> {
         if self.binary {
-            let high = matches!(
-                state.to_ascii_lowercase().as_str(),
-                "high" | "1" | "true" | "on"
-            );
-            return Some(usize::from(!high));
+            return Some(usize::from(binary(state) != Some(true)));
         }
         self.index.get(state).copied()
     }
@@ -214,6 +219,8 @@ pub struct Highlight {
     pub from: f64,
     pub to: f64,
     pub color: Option<String>,
+    /// The color of the lines at its two moments, which has none otherwise.
+    pub stroke: Option<String>,
     pub label: String,
 }
 

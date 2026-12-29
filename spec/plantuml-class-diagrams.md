@@ -30,8 +30,9 @@ PACT-1.
 - After the name: `<<stereotype>>` (any number, a `(S,#color)` spot dropped), `#color` fill (PSKIN-4),
   `extends A` and `implements B, C` (solid and dotted inheritance links; a comma inside
   `<...>` is part of a generic parent, `extends Map<K, V>`), and `{` to open a body. Anything
-  else is a warning, but an arrow with nothing after it (`class A -->`) is an error, as it is
-  after a state or description element.
+  else is a warning, but an arrow with nothing after it (`class A -->`) and a `<<` without its
+  `>>` are errors, as they are after a package, a state, or a description element. Test:
+  `parts_after_a_name`.
 - A class declared twice is one class; a later declaration adds to it.
 - `[[url]]` after a name and `url of A is [[url]]` (or `for`) are the element's link (PUML-7), as in
   state, use case, component, and deployment diagrams.
@@ -59,8 +60,9 @@ and each further dash adds a rank. `-up->`, `-down->`, `-left->`, and `-right->`
 `l`, `r`) set the direction: the target of a link in a rank is right of the source, or left of it
 with `-left->` (LAYOUT-5). `-[#color,dashed]->` sets the color and stroke (`dashed`, `dotted`,
 `bold`, `hidden`, `thickness=N`), and `norank` stops the link from ranking its ends. Quoted labels
-beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. A
-`[[url]]` after the second end and its color is the link of the connection (PUML-7). A name
+beside each end (`A "1" *-- "many" B`) are multiplicities, and `: text` labels the edge. After the
+second end, in any order, are an inline style (PSKIN-4), the `[[url]]` of the connection (PUML-7),
+and `<<stereotype>>`s, which are read and not drawn; other text there is an error. A name
 not declared yet is a new class, but `A::member` where `A` is a class and `A::member` is not
 one joins `A`, at the row of that member in a left-right diagram. An
 association class (`(A, B) .. C`, or `C .. (A, B)`) joins a point on the last link between `A` and
@@ -77,8 +79,9 @@ a row with a link to `Target`, and `M::key` in a link names the row (PCLS-4).
 
 `package`, `namespace`, and the package styles `rectangle`, `folder`, `frame`, `cloud`, `node`,
 `database`, and `card` with a `{` body draw a titled cluster around the classes declared in it;
-packages nest, and a `#color` (PSKIN-4) fills them. A link may name a package. `together {` groups
-classes with no cluster.
+packages nest. After the name, in any order, are a `#color` that fills it (PSKIN-4),
+`<<stereotype>>`s for the settings (PSKIN-6), a `[[url]]`, and `$tag`s (PCLS-10); any other word is a
+warning. A link may name a package. `together {` groups classes with no cluster.
 
 ## PCLS-7 Hiding
 
@@ -96,12 +99,18 @@ or `hide methods` alone changes nothing. Tests: `hides_parts_of_classes` in
 
 ## PCLS-8 Notes
 
-`note left|right|top|bottom of A : text`, or a block to `end note`, attaches a note to `A`,
-a class (`A::member` too) or a package; without `of`, it attaches to the last class declared.
-`note "text" as N` (or `note as N` and a block) is a note of its own that links can name.
-`note on link` adds its text to the last link's label. A `#color` before the `:`, or after
-`as N`, fills the note (`Note::styles`), over `skinparam noteBackgroundColor`. Test:
-`notes_on_packages`.
+`note left|right|top|bottom of A : text`, or a block to `end note`, or in `{` and `}`, attaches a
+note to `A`, a class (`A::member` too) or a package; without `of`, it attaches to the last class
+declared. `note "text" as N` (or `note as N` and a block) is a note of its own that links can name.
+`note on link` adds its text to the last link's label; its color is a warning.
+
+Before the `:` or the block, in any order, are a `#color` (PSKIN-4) that fills the note
+(`Note::styles`), over `skinparam noteBackgroundColor`; `<<stereotype>>`s, for the settings by
+stereotype (PSKIN-6); `$tag`s; and a `[[url]]`, a warning. `hide` and `remove` lines (PCLS-10) name a
+note of its own by its tags and stereotypes. Other text there is an error, and the lines of the block
+are still the note's. Tests: `notes_on_packages`; `notes_have_decor_in_any_order`, `note_targets`, and
+`text_in_a_note_statement_that_is_not_read_is_an_error` in `lines.rs`;
+`stereotypes_of_notes_have_settings` in `skin.rs`.
 
 ## PCLS-9 Diagnostics
 
@@ -115,7 +124,8 @@ diagram, with their links and notes; `show WHAT` undoes a `hide`, and `restore W
 WHAT is:
 
 - a name, with `*` for any text (`hide Foo`, `remove test.*`), or `*` alone for all;
-- a tag, `$tag`, which declarations take after the name (`class Foo $draft`, `[API] $v2`);
+- a tag, `$tag`, which declarations and notes take after the name (`class Foo $draft`, `[API] $v2`,
+  `note as N $draft`);
 - a stereotype, `<<Entity>>`, in any case;
 - `@unlinked`, the elements that no visible link or note joins to one that another line does not
   leave out.

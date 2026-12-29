@@ -58,17 +58,16 @@ impl Format {
         let bytes = match self {
             Format::Svg => {
                 let svg = match font {
-                    Some(font) => svg::write_with_font(&scene, font.family()),
+                    Some(font) => svg::write_in_family(&scene, font.family()),
                     None => svg::write(&scene),
                 };
                 return Ok((svg.into_bytes(), Vec::new()));
             }
             Format::Png => {
-                let options =
-                    png::Options::new(quality).with_scale(png::fit(&scene, quality.scale()));
+                let options = png::Options::new(quality);
                 match font {
-                    Some(font) => png::write_with_font(&scene, options, font)?,
-                    None => png::write(&scene, options)?,
+                    Some(font) => png::write_with_font(&scene, &options, font)?,
+                    None => png::write(&scene, &options)?,
                 }
             }
             Format::Pdf => match font {

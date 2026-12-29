@@ -583,22 +583,12 @@ pub fn keep_together(src: &str, a: &str, b: &str) -> TextEdit {
     Doc::new(src).append(&format!("{a} ~~~ {b}"))
 }
 
-/// The keyword sirene writes for `d`.
-pub fn direction_text(d: Direction) -> &'static str {
-    match d {
-        Direction::TopBottom => "TD",
-        Direction::BottomTop => "BT",
-        Direction::LeftRight => "LR",
-        Direction::RightLeft => "RL",
-    }
-}
-
 /// Sets the direction of the diagram (`subgraph` `None`: the header's) or of a subgraph (its
 /// last `direction` statement, or a new one after its header). `None` when it already reads
 /// `dir` or there is no such subgraph.
 pub fn set_direction(src: &str, subgraph: Option<&str>, dir: Direction) -> Option<TextEdit> {
     let doc = Doc::new(src);
-    let text = direction_text(dir);
+    let text = dir.text();
     let same = |t: &SyntaxToken| Direction::from_text(t.text()) == Some(dir);
     let edit = match subgraph {
         None => {

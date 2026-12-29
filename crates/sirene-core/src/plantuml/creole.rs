@@ -109,7 +109,11 @@ pub(crate) fn find_outside(s: &str, pat: &str) -> Option<usize> {
 
 /// The formula of `tags` (in order) that holds offset `at`. `next` is the first formula that may
 /// still hold it; offsets only move forward, so a walk over a line reads each formula once.
-fn formula_at(tags: &[Range<usize>], next: &mut usize, at: usize) -> Option<Range<usize>> {
+pub(super) fn formula_at(
+    tags: &[Range<usize>],
+    next: &mut usize,
+    at: usize,
+) -> Option<Range<usize>> {
     while tags.get(*next).is_some_and(|r| r.end <= at) {
         *next += 1;
     }
@@ -401,6 +405,9 @@ const MAX_TAG: usize = 64;
 /// A style marker that is a pair of characters. `~~` is a wavy underline, drawn straight.
 const PAIRS: [&str; 4] = ["__", "~~", "--", "\"\""];
 
+/// The characters a marker, an icon, a link, or an escape starts with.
+const STARTS: [char; 8] = ['~', '<', '[', '*', '/', '_', '-', '"'];
+
 impl State {
     /// Reads the first `len` bytes of `tail` (the rest of the line from here), adding its runs
     /// to `out` and changing the state at each marker.
@@ -409,6 +416,13 @@ impl State {
         let mut buf = String::new();
         let mut i = 0;
         while i < text.len() {
+            // Text up to the next character that can start a marker, an icon, or a link.
+            let plain = text[i..].find(STARTS).unwrap_or(text.len() - i);
+            if plain > 0 {
+                buf.push_str(&text[i..i + plain]);
+                i += plain;
+                continue;
+            }
             let rest = &tail[i..];
             // PlantUML's own set.
             if let Some(c) = rest.strip_prefix('~').and_then(|r| r.chars().next())
@@ -467,13 +481,6 @@ impl State {
 
     /// The marker `rest` starts with, its length and what it changes.
     fn marker(&self, rest: &str, before: Option<char>, bold_all: bool) -> Option<(usize, Change)> {
-        // The longest tag is 8 bytes; cut at a char boundary so text after it may be any script.
-        let mut n = rest.len().min(8);
-        while !rest.is_char_boundary(n) {
-            n -= 1;
-        }
-        let lower = rest.get(..n).unwrap_or_default().to_ascii_lowercase();
-        let tag = |t: &str| lower.starts_with(t).then_some(t.len());
         // An opener has a closer later.
         let closes = |pair: &str| rest[2..].contains(pair);
         if rest.starts_with("**") && (self.bold || closes("**")) {
@@ -508,6 +515,14 @@ impl State {
             };
             return Some((2, change));
         }
+        if !rest.starts_with('<') {
+            return None;
+        }
+        // Tags are matched in any case.
+        let tag = |t: &str| {
+            let start = rest.get(..t.len())?;
+            start.eq_ignore_ascii_case(t).then_some(t.len())
+        };
         if let Some(n) = tag("<b>") {
             return Some((n, Change::Bold(true)));
         }
@@ -542,7 +557,7 @@ impl State {
             return Some((n, Change::Back(None)));
         }
         // `<font color=red>`: its color, and a tag with none (`<font:courier>`) dropped.
-        if lower.starts_with("<font") && rest[5..].starts_with([' ', ':', '>']) {
+        if tag("<font").is_some_and(|n| rest[n..].starts_with([' ', ':', '>'])) {
             let close = rest
                 .char_indices()
                 .take(MAX_TAG)
@@ -558,21 +573,20 @@ impl State {
         // `<color:red>`, `<size:14>`, `<back:#ff0>`: the tag, a colon or a space, the value, a
         // `>`. The value is short, so only so far is searched, and a line of unclosed tags stays
         // linear.
-        for name in ["color", "size", "back"] {
-            let open = format!("<{name}:");
-            if lower.replacen(' ', ":", 1).get(..open.len()) != Some(open.as_str()) {
+        for open in ["<color", "<size", "<back"] {
+            let Some(n) = tag(open).filter(|&n| rest[n..].starts_with([' ', ':'])) else {
                 continue;
-            }
+            };
             let close = rest
                 .char_indices()
                 .take(MAX_TAG)
                 .find_map(|(i, c)| (c == '>').then_some(i))?;
-            let value = rest[open.len()..close].trim().trim_start_matches('#');
-            let change = match name {
-                "color" => Change::Color(color_of(value)),
+            let value = rest[n + 1..close].trim().trim_start_matches('#');
+            let change = match open {
+                "<color" => Change::Color(color_of(value)),
                 // At most the largest theme `fontSize`, so one tag cannot make the drawing
                 // billions of pixels wide.
-                "size" => Change::Size(Some(
+                "<size" => Change::Size(Some(
                     value.parse::<u32>().ok().filter(|n| *n > 0)?.min(MAX_SIZE),
                 )),
                 _ => Change::Back(color_of(value)),
@@ -1020,6 +1034,47 @@ mod tests {
         assert_eq!(r[0].size, Some(MAX_SIZE));
         let many = "<size:".repeat(50_000);
         assert_eq!(text(&many), many);
+    }
+
+    #[test]
+    fn markers_are_read_in_the_middle_of_text() {
+        let runs = |line: &str| -> Vec<String> {
+            (styled(line, false).into_iter()).map(|r| r.text).collect()
+        };
+        for marked in [
+            "**b**",
+            "//b//",
+            "__b__",
+            "~~b~~",
+            "--b--",
+            "\"\"b\"\"",
+            "<B>b</B>",
+            "<Color red>b</COLOR>",
+            "<size:9>b</size>",
+            "<back:red>b</back>",
+            "[[b]]",
+        ] {
+            assert_eq!(runs(&format!("é a{marked}c é")), ["é a", "b", "c é"]);
+        }
+        for (line, text) in [
+            ("a<U+2713>b", "a\u{2713}b"),
+            ("a <&key> b", "a b"),
+            ("a~*b", "a*b"),
+            ("a*b/c_d-e\"f<g[h", "a*b/c_d-e\"f<g[h"),
+        ] {
+            assert_eq!(runs(line), [text]);
+        }
+    }
+
+    /// Text with no marker is copied, not tried against each marker at each character.
+    #[test]
+    fn long_plain_text_is_read_fast() {
+        let long = "plain text, 1 2 3. ".repeat(200_000);
+        let start = cpu_time::ThreadTime::now();
+        assert_eq!(label_spans(&long), [Span::plain(&long)]);
+        let many = "a<b-c*d/e ".repeat(100_000);
+        assert_eq!(label_spans(&many), [Span::plain(&many)]);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]
