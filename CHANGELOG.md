@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-29
+
 ### Added
 
 - `sirene-core`: `markdown::Part::code`, `lang`, `position`, and `lower`, for a program that treats a Markdown file's diagrams and formulas alike.
