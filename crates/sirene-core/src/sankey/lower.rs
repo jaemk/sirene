@@ -55,7 +55,8 @@ fn lower_with_budget(root: &SyntaxNode, mut budget: usize) -> (Sankey, Vec<Diagn
         let [source, target] = &names[..] else {
             continue;
         };
-        let v: f64 = value.text().parse().unwrap_or(0.0);
+        let number = value.text().trim_matches('"').trim();
+        let v: f64 = number.parse().unwrap_or(0.0);
         if v < 0.0 {
             diagnostics.push(Diagnostic::new(
                 value.text_range(),

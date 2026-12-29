@@ -467,6 +467,29 @@ mod tests {
         assert_eq!(off, [false, true, true, false, false, false, false]);
     }
 
+    /// A word that names no day does nothing, so it is a warning at the word.
+    #[test]
+    fn unknown_excluded_days_warn() {
+        let src = "gantt\n  excludes weekends,\u{2003}Weekend monday 2026-01-05 05/01/2026 2026-02-30\n  \
+                   includes 2026-01-06, monday %% c\n  dateFormat DD/MM/YYYY\n  a : 05/01/2026, 1d\n";
+        let (_, d) = parse(src).lower_at(0);
+        let found: Vec<(&str, &str)> = (d.iter())
+            .map(|d| (&src[d.range], d.message.split(';').next().unwrap()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Weekend", "`Weekend` is not a day"),
+                ("2026-02-30", "`2026-02-30` is not a day"),
+                ("monday", "`monday` is not a day"),
+            ]
+        );
+        assert_eq!(
+            d[2].message,
+            "`monday` is not a day; expected a date in the form `DD/MM/YYYY`; ignoring it"
+        );
+    }
+
     #[test]
     fn a_long_excludes_list_lowers_quickly() {
         // 1000 dates, none in a task of a million days: once over 100 s in a debug build.

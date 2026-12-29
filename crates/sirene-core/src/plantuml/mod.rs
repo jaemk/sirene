@@ -20,7 +20,7 @@ mod hide;
 mod include;
 mod inline;
 mod latex;
-mod lines;
+pub(crate) mod lines;
 mod link;
 mod lower;
 mod mindmap;

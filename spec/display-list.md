@@ -28,7 +28,12 @@ it to the line count (1 to 4) that makes the smallest shape.
 ## DISPLA-3 Owners
 
 Every element names the diagram item it belongs to: the diagram (its title), a node, an edge, or
-a cluster, by index into the flowchart's lists.
+a cluster, by its index in the diagram's model. In a flowchart, and in the other diagrams drawn
+as graphs, those are its nodes, edges, and subgraphs. In a sequence diagram a node is a
+participant and an edge a message, by its place among the messages; in a timeline they are a
+period and an event, by its place among every period's events; in a mindmap, an architecture
+diagram, and the lists of items of WYSIWY-28 a node is one of the diagram's nodes, services, or
+items. The other diagrams own every element.
 
 ## DISPLA-4 Text metrics
 
@@ -138,10 +143,11 @@ with no area is an error. Tests: `crates/sirene-core/tests/png.rs`,
 
 `png::Options` holds the scale and a `png::Quality`: `Draft` draws at 1 pixel per unit without
 anti-aliasing, `Normal` at 2 anti-aliased, and `Fine` (the default) at 4 anti-aliased with text
-drawn from its exact outlines. `Options::new(quality)` uses the quality's own scale.
-`png::fit(scene, scale)` returns `scale`, or the largest smaller scale at which the scene fits in
-16384 pixels a side. Tests: `qualities` and `fit_to_the_largest_image` in
-`crates/sirene-core/tests/png.rs`.
+drawn from its exact outlines. `Options::new(quality)` uses the quality's own scale, shrunk for a
+scene that would not fit at it; `with_scale(scale)` is exact, and an image too large at it is an
+error. `png::fit(scene, scale)` returns `scale`, or the largest smaller scale at which the scene
+fits in 16384 pixels a side. Tests: `qualities`, `only_the_qualitys_own_scale_is_shrunk`, and
+`fit_to_the_largest_image` in `crates/sirene-core/tests/png.rs`.
 
 ## DISPLA-13 Chosen fonts
 
@@ -150,7 +156,7 @@ With the `png` feature, `scene::font::Font` draws text in place of the default f
 installed family named `spec`, in any case; an unreadable file, a file that is not a font, and an
 unknown family are errors. `font::families()` lists the installed families. A `Font` is a
 `TextMetrics`: it measures each character with the family's face nearest the style, using `Approx`
-for characters the family lacks. `svg::write_with_font` puts the quoted family before the default
+for characters the family lacks. `svg::write_in_family` puts the quoted family before the default
 fonts in the root `font-family`; the file does not embed it. `png::write_with_font` draws with the
 family's faces, and with the fonts of DISPLA-11 for characters it lacks. `Theme::with_font_size` sets
 the text size and scales the line height with it. Tests: `crates/sirene-core/tests/font.rs`.

@@ -48,24 +48,43 @@ const KEYWORDS: &[&str] = &[
     "autonumber",
     "alt",
     "else",
+    "also",
     "opt",
     "loop",
     "par",
+    "par2",
     "break",
     "critical",
     "group",
+    "partition",
     "end",
     "endbox",
     "box",
     "hide",
     "show",
+    "footbox",
     "newpage",
+    "autonewpage",
+    "ignore",
     "autoactivate",
     "caption",
     "mainframe",
     "scale",
     "skin",
     "set",
+];
+
+/// The keywords that open a frame (PSEQ-4).
+const FRAMES: &[&str] = &[
+    "alt",
+    "opt",
+    "loop",
+    "par",
+    "par2",
+    "break",
+    "critical",
+    "group",
+    "partition",
 ];
 
 struct Parser<'a> {
@@ -101,6 +120,21 @@ fn keyword_in(s: &str, words: &[&'static str]) -> Option<&'static str> {
     words.iter().find(|k| k.eq_ignore_ascii_case(word)).copied()
 }
 
+/// Whether `word` starts a statement of [`KEYWORDS`].
+pub(super) fn is_keyword(word: &str) -> bool {
+    KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(word))
+}
+
+/// The keyword of the note `s` starts with: `Note -> B` is a message, not a note.
+fn note_keyword(s: &str) -> Option<&'static str> {
+    let kw = keyword_in(s, &["note", "hnote", "rnote"])?;
+    let line = &s[..crate::lines::line_len(s)];
+    let after = kw.len() + crate::lines::ws_len(&line[kw.len()..]);
+    find_arrow(line)
+        .is_none_or(|(at, _)| at != after)
+        .then_some(kw)
+}
+
 /// `left header`, `right footer`, and the like at the start of `s`, as written: a position and
 /// `header` or `footer`, in any case.
 fn aligned_setting(s: &str) -> Option<&str> {
@@ -127,6 +161,11 @@ pub(crate) fn name_len(s: &str) -> usize {
     }
     s.find(|c: char| c.is_whitespace() || "-<>:[]?+*!\"#\\/&,=".contains(c))
         .unwrap_or(s.len())
+}
+
+/// The length of a `#color` at the start of `s`, or 0.
+fn color_len(s: &str) -> usize {
+    s.strip_prefix('#').map_or(0, |name| 1 + word_len(name))
 }
 
 /// The length of a `{name}` anchor at the start of `s` with the space after it, or 0.
@@ -578,7 +617,7 @@ impl Parser<'_> {
         if r.starts_with('&') {
             let r = &r[self.amp_len()..];
             let line = &r[..crate::lines::line_len(r)];
-            if let Some(kw) = keyword_in(r, &["note", "hnote", "rnote"]) {
+            if let Some(kw) = note_keyword(r) {
                 self.note(kw.len());
             } else if let Some(kw) = keyword_in(r, KEYWORDS)
                 && find_arrow(line).is_none()
@@ -605,10 +644,11 @@ impl Parser<'_> {
             && find_arrow(line).is_none()
         {
             self.participant();
-        } else if let Some(kw) = keyword_in(r, &["note", "hnote", "rnote"]) {
+        } else if let Some(kw) = note_keyword(r) {
             self.note(kw.len());
         } else if keyword_in(r, &["ref"]).is_some()
-            && keyword_in(r[3..].trim_start(), &["over"]).is_some()
+            && let after = &r[3..]
+            && keyword_in(after[color_len(after)..].trim_start(), &["over"]).is_some()
         {
             self.reference();
         } else if keyword_in(r, &["title"]).is_some() {
@@ -743,7 +783,7 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `[create] KIND NAME [as NAME] [<<stereotype>>] [#color] [order N] [[[url]]]`, or `create
+    /// `[create] KIND NAME [as NAME] [<<stereotype>>] [#style] [order N] [[[url]]]`, or `create
     /// NAME`. A `[` at the end of the line starts the lines of its label, up to `]`.
     fn participant(&mut self) {
         self.start(PARTICIPANT_STMT);
@@ -760,13 +800,16 @@ impl Parser<'_> {
             self.finish();
             return;
         }
+        // Each of these is read once: a second one is not a part of the statement.
+        let (mut alias, mut style, mut order) = (false, false, false);
+        let once = |seen: &mut bool| !std::mem::replace(seen, true);
         loop {
             self.ws();
             let r = self.rest();
             if r.is_empty() || crate::lines::newline_len(r) > 0 {
                 break;
             }
-            if keyword_in(r, &["as"]).is_some() {
+            if keyword_in(r, &["as"]).is_some() && once(&mut alias) {
                 self.token(AS_KW, 2);
                 self.ws();
                 if !self.name_token() {
@@ -781,10 +824,9 @@ impl Parser<'_> {
                         break;
                     }
                 }
-            } else if r.starts_with('#') {
-                let n = r.find(char::is_whitespace).unwrap_or(r.len());
-                self.token(STYLE_TEXT, n);
-            } else if keyword_in(r, &["order"]).is_some() {
+            } else if r.starts_with('#') && once(&mut style) {
+                self.inline_style();
+            } else if keyword_in(r, &["order"]).is_some() && once(&mut order) {
                 self.token(SEQ_KW, 5);
                 self.ws();
                 let n = crate::lines::number_len(self.rest());
@@ -808,8 +850,8 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// The names after `over`, or after `left of`: comma-separated.
-    fn names(&mut self) -> bool {
+    /// The names after `over`, comma-separated, or the one name after `left of`.
+    fn names(&mut self, many: bool) -> bool {
         self.start(ID_LIST);
         let mut any = false;
         loop {
@@ -818,18 +860,60 @@ impl Parser<'_> {
             }
             any = true;
             self.ws();
-            if !self.rest().starts_with(',') {
+            if !many || !self.rest().starts_with(',') {
                 break;
             }
             self.token(COMMA, 1);
             self.ws();
+            any = false;
         }
         self.finish();
         any
     }
 
-    /// `note left|right [of A]`, `note over A[, B]`, or `note across`, with an optional
-    /// `#color`, then `: text` or lines up to `end note`.
+    /// The `<<stereotypes>>` here, with the space after each; `false` at one that is not closed.
+    fn stereotypes(&mut self) -> bool {
+        while self.rest().starts_with("<<") {
+            let r = self.rest();
+            let Some(end) = r[..crate::lines::line_len(r)].find(">>") else {
+                self.fail("unclosed `<<`: expected `>>`");
+                return false;
+            };
+            self.token(STEREOTYPE, end + 2);
+            self.ws();
+        }
+        true
+    }
+
+    /// The inline style here (PSKIN-4), which starts with `#`.
+    fn inline_style(&mut self) {
+        let r = self.rest();
+        let line = &r[..crate::lines::line_len(r)];
+        self.token(STYLE_TEXT, super::inline::split(line).0.len());
+    }
+
+    /// What a note or `ref` has before its text: `<<stereotypes>>`, `[[urls]]`, and an inline
+    /// style, in any order.
+    fn note_decor(&mut self) -> bool {
+        let mut colored = false;
+        loop {
+            self.ws();
+            let before = self.pos;
+            if !self.stereotypes() {
+                return false;
+            }
+            self.links();
+            if self.rest().starts_with('#') && !std::mem::replace(&mut colored, true) {
+                self.inline_style();
+            }
+            if self.pos == before {
+                return true;
+            }
+        }
+    }
+
+    /// `note left|right [[of] A]`, `note over A[, B]`, `note across`, or `note top|bottom`, with
+    /// what [`Self::note_decor`] reads, then `: text` or lines up to `end note`.
     fn note(&mut self, kw: usize) {
         self.start(NOTE_STMT);
         // `/ note` goes beside the note before it, as `& note` does.
@@ -840,43 +924,40 @@ impl Parser<'_> {
         self.amp();
         self.token(NOTE_KW, kw);
         self.ws();
-        let side = keyword_in(self.rest(), &["left", "right", "over", "across"]);
-        let Some(side) = side else {
-            self.fail("expected `left`, `right`, `over`, or `across`");
+        if !self.stereotypes() {
+            self.finish();
+            return;
+        }
+        // PlantUML takes `accross` too.
+        let sides = [
+            "left", "right", "over", "across", "accross", "top", "bottom",
+        ];
+        let Some(side) = keyword_in(self.rest(), &sides) else {
+            self.fail("expected `left`, `right`, `over`, `across`, `top`, or `bottom`");
             self.finish();
             return;
         };
         self.token(SIDE, side.len());
         self.ws();
-        match side {
+        let named = match side {
             "left" | "right" => {
-                if keyword_in(self.rest(), &["of"]).is_some() {
+                let of = keyword_in(self.rest(), &["of"]).is_some();
+                if of {
                     self.token(OF_KW, 2);
                     self.ws();
-                    if !self.names() {
-                        self.fail("expected a participant name");
-                        self.finish();
-                        return;
-                    }
                 }
+                of || name_len(self.rest()) > 0
             }
-            "over" if !self.names() => {
-                self.fail("expected a participant name");
-                self.finish();
-                return;
-            }
-            _ => {}
+            _ => side == "over",
+        };
+        if named && !self.names(side == "over") {
+            self.fail("expected a participant name");
+            self.finish();
+            return;
         }
-        self.ws();
-        self.links();
-        let r = self.rest();
-        if r.starts_with('#') {
-            let n = r
-                .find(|c: char| c.is_whitespace() || c == ':')
-                .unwrap_or(r.len());
-            self.token(STYLE_TEXT, n);
-            self.ws();
-            self.links();
+        if !self.note_decor() {
+            self.finish();
+            return;
         }
         self.text_or_body(
             &[
@@ -892,20 +973,24 @@ impl Parser<'_> {
         self.finish();
     }
 
-    /// `ref over A[, B] : text`, or lines up to `end ref`.
+    /// `ref[#color] over A[, B] : text`, or lines up to `end ref`.
     fn reference(&mut self) {
         self.start(NOTE_STMT);
         self.token(NOTE_KW, 3);
+        let color = color_len(self.rest());
+        self.token(STYLE_TEXT, color);
         self.ws();
         self.token(SIDE, 4);
         self.ws();
-        if !self.names() {
+        if !self.names(true) {
             self.fail("expected a participant name");
             self.finish();
             return;
         }
-        self.ws();
-        self.links();
+        if !self.note_decor() {
+            self.finish();
+            return;
+        }
         self.text_or_body(&["end ref", "endref"], "ref");
         self.finish();
     }
@@ -1052,6 +1137,9 @@ impl Parser<'_> {
             "end" => {
                 if let Some(what) = keyword_in(self.rest(), &["box"]) {
                     self.token(SEQ_KW, what.len());
+                } else if let Some(frame) = keyword_in(self.rest(), FRAMES) {
+                    // `end loop`: what it closes is the frame open last, as in PlantUML.
+                    self.token(TEXT, frame.len());
                 }
                 self.eol();
             }
@@ -1370,9 +1458,27 @@ mod tests {
         assert_eq!(e("participant A B"), ["expected the end of the line"]);
         assert_eq!(
             e("note above A"),
-            ["expected `left`, `right`, `over`, or `across`"]
+            ["expected `left`, `right`, `over`, `across`, `top`, or `bottom`"]
         );
-        assert_eq!(e("note over : x"), ["expected a participant name"]);
+        let name = ["expected a participant name"];
+        assert_eq!(e("note over : x"), name);
+        assert_eq!(e("note over A, : x"), name);
+        assert_eq!(e("note left of : x"), name);
+        assert_eq!(e("note <<x left : x"), ["unclosed `<<`: expected `>>`"]);
+        assert_eq!(e("ref over A <<x : x"), ["unclosed `<<`: expected `>>`"]);
+        for note in [
+            "note left of A, B : x",
+            "note top of A : x",
+            "note left #red #blue : x",
+        ] {
+            let text = ["expected `:` and the text, or the end of the line"];
+            assert_eq!(e(note), text, "{note}");
+        }
+        for twice in ["as B as C", "#red #blue", "order 1 order 2"] {
+            let end = ["expected the end of the line"];
+            assert_eq!(e(&format!("participant A {twice}")), end, "{twice}");
+        }
+        assert_eq!(e("alt\nend zqz"), ["expected the end of the line"]);
         assert_eq!(
             e("note left of A x"),
             ["expected `:` and the text, or the end of the line"]

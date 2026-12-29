@@ -505,6 +505,21 @@ fn drawing() {
     assert!(center(&wide, "Bob").x - center(&wide, "Alice").x > bob.x - alice.x);
 }
 
+/// MSEQ-4: the number of a message that destroys its sender is beside the cross, not under it.
+#[test]
+fn a_badge_is_beside_the_cross() {
+    let s = diagram::lower(
+        "sequenceDiagram\n  autonumber 41\n  A->>B: one\n  destroy B\n  B-->>A: two\n",
+    )
+    .diagram
+    .scene(&Approx, &Theme::LIGHT)
+    .unwrap();
+    let lifeline = |name: &str| center(&s, name).x;
+    assert!((center(&s, "41").x - lifeline("A")).abs() < 0.1);
+    // The message runs left, so its number is right of the lifeline, past the cross's arms.
+    assert!(center(&s, "42").x > lifeline("B") + 12.0);
+}
+
 /// A Mermaid sequence with the PlantUML-only events (PSEQ-5) added after its first message.
 fn with_plantuml_events() -> Sequence {
     let mut s = sequence("sequenceDiagram\n  A->>B: hi\n  B->>C: on\n");

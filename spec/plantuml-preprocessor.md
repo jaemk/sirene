@@ -22,6 +22,10 @@ or not the document has a directive line. An `!if` with no `!endif` is an error 
 `!includedef ID` and `!include !ID` of a `@startdef ... @enddef` block in the same file is
 evaluated. A `@startdef` document draws nothing and has no diagnostics of its own.
 
+A call of a procedure may be anywhere in a line. The text before it joins the first line it outputs,
+and the text after it the last one, as in PlantUML: `$box("A") {` opens what `$box` declares. Test:
+`text_around_a_procedure_call`.
+
 ## PPRE-2 Positions
 
 The parser reads the expanded text. Every diagnostic's range is in the source the user wrote: a
@@ -78,7 +82,8 @@ that name or by the URL or path of the file (the last part of it, in any case, w
 (<https://github.com/plantuml-stdlib/C4-PlantUML>) are built in (`plantuml/c4lib.rs`), all of
 them whichever file is named. A call at the start of a line becomes the lines of a component
 diagram, so notes, links, `together`, and the layout work as in one, and a problem in them is
-reported at the call (PPRE-2).
+reported at the call (PPRE-2). Text after a call, such as `{` or `#pink`, joins the last of the lines;
+after a macro that draws nothing it is an error. Test: `text_after_a_macro`.
 
 - `Person`, `System`, `Container`, and `Component`, with `Db`, `Queue`, and `_Ext`: a person,
   rectangle, database, or queue in the library's colors, with its label in bold, `[technology]`

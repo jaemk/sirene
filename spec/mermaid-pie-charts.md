@@ -32,7 +32,8 @@ thin to hold it is outside the circle, beside the slice, and further out when it
 one with no room in four places is left out. As in Mermaid, a slice under 1% is not drawn and the
 others fill the circle. A legend to the right lists every slice in the same order with its color, and with `showData` its
 value in brackets (`Dogs [386]`). The title is centered above. When every value is zero the circle
-is drawn empty. Every element is owned by the diagram. Tests: `drawing`, and
+is drawn empty. A slice's wedge, percentage, and legend row are owned by the slice (WYSIWY-28), the
+rest by the diagram. Tests: `drawing`, and
 `percentages_do_not_overlap` in `scene/pie.rs`.
 
 ## MPIE-4 ASCII

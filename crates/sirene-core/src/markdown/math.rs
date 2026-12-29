@@ -8,7 +8,8 @@ use super::{list_item, quotes, spaces};
 use crate::diagram::{self, Lang, Lowered};
 
 /// How a formula is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MathKind {
     /// A fenced block named `math`, `latex`, or `tex`: a TeX source, in display style.
     Fenced,
@@ -19,18 +20,17 @@ pub enum MathKind {
 }
 
 /// One formula of a Markdown file.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathBlock {
-    /// The formula as the typesetter reads it: for a fenced block the TeX source (with its
-    /// wrappers, see [`crate::equation::Equation::tex`]), otherwise the text between the
-    /// delimiters, with its lines joined by `\n` and the blockquote markers and list indentation
-    /// of each taken off.
+    /// The formula as the typesetter reads it: for a fenced block the TeX source (with any
+    /// `$$`, `\[`, or document around it), otherwise the text between the delimiters, with its
+    /// lines joined by `\n` and the blockquote markers and list indentation of each taken off.
     pub source: String,
     pub kind: MathKind,
     /// The Markdown line of the first line of `source`, from 1.
     pub line: usize,
-    /// The block's byte range in the Markdown: the fences, or the delimiters, included.
-    pub range: Range<usize>,
+    range: Range<usize>,
     /// The columns before each line of `source` in its Markdown line, in characters.
     strips: Vec<usize>,
     /// The columns of a line `strips` has no entry for.
@@ -38,6 +38,11 @@ pub struct MathBlock {
 }
 
 impl MathBlock {
+    /// The formula's byte range in the Markdown: its fences, or its delimiters, included.
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+
     /// Where a position in [`MathBlock::source`] (line and column from 1) is in the Markdown.
     pub fn position(&self, line: usize, col: usize) -> (usize, usize) {
         let at = line.saturating_sub(1);
@@ -57,6 +62,7 @@ impl MathBlock {
 }
 
 /// A diagram or a formula of a Markdown file.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     Diagram(Block),
@@ -68,7 +74,40 @@ impl Part {
     pub fn range(&self) -> Range<usize> {
         match self {
             Part::Diagram(b) => b.range(),
-            Part::Math(m) => m.range.clone(),
+            Part::Math(m) => m.range(),
+        }
+    }
+
+    /// The text the part is read from: [`Block::code`] or [`MathBlock::source`].
+    pub fn code(&self) -> &str {
+        match self {
+            Part::Diagram(b) => &b.code,
+            Part::Math(m) => &m.source,
+        }
+    }
+
+    /// The language [`Part::code`] is in: [`Lang::Latex`] for a formula.
+    pub fn lang(&self) -> Lang {
+        match self {
+            Part::Diagram(b) => b.lang,
+            Part::Math(_) => Lang::Latex,
+        }
+    }
+
+    /// Where a position in [`Part::code`] (line and column from 1) is in the Markdown.
+    pub fn position(&self, line: usize, col: usize) -> (usize, usize) {
+        match self {
+            Part::Diagram(b) => b.position(line, col),
+            Part::Math(m) => m.position(line, col),
+        }
+    }
+
+    /// The part lowered in its language, with positions in [`Part::code`]. A PlantUML block's
+    /// `!include`s are not read; use [`lower_in`](crate::diagram::lower_in) for those.
+    pub fn lower(&self) -> Lowered {
+        match self {
+            Part::Diagram(b) => diagram::lower_as(&b.code, Some(b.lang)),
+            Part::Math(m) => m.lower(),
         }
     }
 }

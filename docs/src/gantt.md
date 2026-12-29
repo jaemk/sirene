@@ -71,7 +71,8 @@ gantt
 An unknown `after` or `until` id, tasks that wait on each other, an id used twice, an unreadable
 date or duration, a task with no start and no task before it, and an unknown `weekday`, `weekend`,
 or `tickInterval` are errors; the task or setting is skipped and the rest is drawn. A `click` with a
-callback (`call fn()`) or an unknown id is a warning.
+callback (`call fn()`) or an unknown id is a warning, as is a word of `excludes` or `includes` that is
+not a day.
 
 ## Not drawn
 

@@ -24,6 +24,39 @@ fn reports_errors_and_displays_them() {
     assert_eq!(Kind::Sequence.to_string(), "sequence diagram");
 }
 
+/// The types that the root functions give are named from outside the crate.
+#[test]
+fn names_every_type_a_drawing_gives() {
+    use sirene_core::diagram::Included;
+    use sirene_core::lower_in;
+    use sirene_core::markdown::{Part, parts};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("b.puml"), "A -> B\n").unwrap();
+    let src = "@startuml\n!include b.puml\n@enduml\n";
+    let l = lower_in(src, Some(Lang::PlantUml), dir.path());
+    assert!(!l.has_errors(), "{:?}", l.diagnostics);
+    let files: &[Included] = &l.files;
+    assert_eq!(files[0].path(), dir.path().join("b.puml"));
+    assert!(!files[0].changed());
+    let page: Vec<Part> = parts("```dot\ndigraph { a -> b }\n```\n\n$x^2$\n");
+    let kinds: Vec<Kind> = page.iter().map(|p| p.lower().kind).collect();
+    assert_eq!(kinds, [Kind::Dot, Kind::Latex]);
+}
+
+#[cfg(feature = "png")]
+#[test]
+fn writes_a_png_from_outside() {
+    use sirene_core::scene::png::{Options, Quality};
+    let l = lower("graph TD; A-->B");
+    let width = |options: &Options| {
+        let png = l.png(&Theme::LIGHT, options).unwrap();
+        u32::from_be_bytes(png[16..20].try_into().unwrap())
+    };
+    let one = width(&Options::new(Quality::Draft).with_scale(1.0));
+    let three = width(&Options::new(Quality::Draft).with_scale(3.0));
+    assert!(three.abs_diff(3 * one) <= 3, "{one} {three}");
+}
+
 /// A renderer's own additions to a scene, with the open types built from outside the crate.
 #[test]
 fn builds_a_scene_from_outside() {

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use rowan::TextRange;
 
 use super::inline;
-use super::lines::{self, Common, Cursor, Line, keyword, parens};
+use super::lines::{self, Common, Cursor, Line, NoteBody, keyword, parens};
 use super::link::{self, split_url};
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{
@@ -21,6 +21,10 @@ pub(crate) const STATEMENT: &str = "expected an activity statement such as `:act
 /// The most edges an activity diagram draws; past it the rest are dropped with one error.
 const MAX_EDGES: usize = 100_000;
 
+/// The most bytes of arrows' text gathered on one edge. Past it the last arrow's text replaces the
+/// rest, so arrows with no activity between them are read in linear time.
+const MAX_LABEL: usize = 4096;
+
 /// An open end of the flow: the next node is joined to it, with the label of the branch and
 /// the arrow statement that ended its branch.
 #[derive(Debug, Clone)]
@@ -28,6 +32,9 @@ struct Tail {
     node: String,
     label: Option<String>,
     arrow: Option<Arrow>,
+    /// Whether this is where a branch of an `if` or a `switch` starts: the text of an arrow
+    /// there replaces the branch's label, as in PlantUML.
+    starts: bool,
 }
 
 impl Tail {
@@ -40,6 +47,15 @@ impl Tail {
             node: node.to_owned(),
             label,
             arrow: None,
+            starts: false,
+        }
+    }
+
+    /// The start of a branch of an `if` or a `switch`.
+    fn branch(node: &str, label: Option<String>) -> Self {
+        Self {
+            starts: true,
+            ..Self::labeled(node, label)
         }
     }
 }
@@ -66,12 +82,13 @@ enum Open {
     },
     While {
         decision: String,
+        backward: Option<Backward>,
         breaks: Vec<Tail>,
         range: TextRange,
     },
     Repeat {
         start: String,
-        backward: Option<String>,
+        backward: Option<Backward>,
         breaks: Vec<Tail>,
         range: TextRange,
     },
@@ -117,10 +134,99 @@ impl Open {
     }
 }
 
+/// A statement of fixed words, or one that starts with a pair of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fixed {
+    Start,
+    Stop,
+    End,
+    Kill,
+    Break,
+    Fork,
+    Split,
+    /// `fork again` or `split again`.
+    Again,
+    EndIf,
+    EndSwitch,
+    EndGroup,
+    EndFork,
+    EndMerge,
+    EndSplit,
+    EndWhile,
+    RepeatWhile,
+}
+
+impl Fixed {
+    /// The statement at the start of `t`, and the text after it, which only a pair may have. A
+    /// pair may be written as one word (`endfork`).
+    fn read(t: &str) -> Option<(Self, &str)> {
+        const WORDS: &[(&str, Fixed)] = &[
+            ("start", Fixed::Start),
+            ("stop", Fixed::Stop),
+            ("end", Fixed::End),
+            ("kill", Fixed::Kill),
+            ("detach", Fixed::Kill),
+            ("break", Fixed::Break),
+            ("fork", Fixed::Fork),
+            ("split", Fixed::Split),
+        ];
+        const PAIRS: &[(&str, &str, Fixed)] = &[
+            ("fork", "again", Fixed::Again),
+            ("split", "again", Fixed::Again),
+            ("end", "if", Fixed::EndIf),
+            ("end", "switch", Fixed::EndSwitch),
+            ("end", "group", Fixed::EndGroup),
+            ("group", "end", Fixed::EndGroup),
+            ("end", "fork", Fixed::EndFork),
+            ("fork", "end", Fixed::EndFork),
+            ("end", "merge", Fixed::EndMerge),
+            ("end", "split", Fixed::EndSplit),
+            ("split", "end", Fixed::EndSplit),
+            ("end", "while", Fixed::EndWhile),
+            ("while", "end", Fixed::EndWhile),
+            ("repeat", "while", Fixed::RepeatWhile),
+        ];
+        let w = lines::word(t);
+        let rest = t[w.len()..].trim_start();
+        let pair = PAIRS.iter().find_map(|&(a, b, statement)| {
+            if w.eq_ignore_ascii_case(a) {
+                return keyword(rest, b).map(|rest| (statement, rest));
+            }
+            let (x, y) = w.split_at_checked(a.len())?;
+            (x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b)).then_some((statement, rest))
+        });
+        pair.or_else(|| {
+            let word = WORDS.iter().find(|(s, _)| w.eq_ignore_ascii_case(s));
+            word.filter(|_| rest.is_empty())
+                .map(|&(_, statement)| (statement, rest))
+        })
+    }
+
+    /// Whether it opens (`Some(true)`) or closes (`Some(false)`) a block.
+    fn nesting(self) -> Option<bool> {
+        match self {
+            Fixed::Fork | Fixed::Split => Some(true),
+            Fixed::EndIf
+            | Fixed::EndSwitch
+            | Fixed::EndGroup
+            | Fixed::EndFork
+            | Fixed::EndMerge
+            | Fixed::EndSplit
+            | Fixed::EndWhile
+            | Fixed::RepeatWhile => Some(false),
+            Fixed::Start | Fixed::Stop | Fixed::End | Fixed::Kill | Fixed::Break | Fixed::Again => {
+                None
+            }
+        }
+    }
+}
+
 /// Whether `line` is a statement and not more of the text before it, which may start with a word
 /// such as `if` or `end` too.
 fn starts_statement(line: &Line) -> bool {
-    if (line.text).starts_with([':', '#', '|', '(', '-', '{', '}', '@', '!']) {
+    if (line.text).starts_with([':', '#', '|', '(', '-', '{', '}', '@', '!'])
+        || Fixed::read(&line.text).is_some()
+    {
         return true;
     }
     let rest = line.after_word();
@@ -156,6 +262,60 @@ impl Arrow {
     fn is_empty(&self) -> bool {
         self.label.is_none() && self.stroke.is_none() && self.styles.is_empty()
     }
+
+    /// This arrow and `next`, which goes on from it, as one: both labels, and the style of `next`,
+    /// or this one's where it has none.
+    fn then(self, next: Arrow) -> Arrow {
+        let short = |l: &String| next.label.is_none() || l.len() <= MAX_LABEL;
+        let label = self.label.filter(short);
+        Arrow {
+            label: stacked([label, next.label]),
+            stroke: next.stroke.or(self.stroke),
+            styles: match next.styles.is_empty() {
+                true => self.styles,
+                false => next.styles,
+            },
+        }
+    }
+}
+
+/// The labels of one edge, from its start to its end, one above the other.
+fn stacked<const N: usize>(labels: [Option<String>; N]) -> Option<String> {
+    let labels = labels.into_iter().flatten().filter(|l| !l.is_empty());
+    let label = labels.collect::<Vec<_>>().join("\n");
+    (!label.is_empty()).then_some(label)
+}
+
+/// A `backward` action, on the way back to its loop's start, and the arrows to and from it.
+struct Backward {
+    node: String,
+    before: Arrow,
+    after: Arrow,
+}
+
+/// The parts of `(label) backward :text; (label)`: the text of the arrow to the action, the
+/// action, and the text of the arrow from it. A label left out is empty.
+fn backward_parts(t: &str) -> Option<(&str, &str, &str)> {
+    let (before, rest) = parens(t).unwrap_or(("", t));
+    let action = keyword(rest, "backward")?;
+    let labeled = action.strip_suffix(')').and_then(|body| {
+        let mut depth = 1;
+        let open = body.rfind(|c| {
+            match c {
+                ')' => depth += 1,
+                '(' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        })?;
+        let action = body[..open].trim_end();
+        // The `;` of the action, or the stereotypes after it.
+        action
+            .ends_with([';', '>'])
+            .then_some((action, &body[open + 1..]))
+    });
+    let (action, after) = labeled.unwrap_or((action, ""));
+    Some((before, action, after))
 }
 
 struct Lower {
@@ -184,25 +344,8 @@ fn nesting(line: &Line) -> Option<bool> {
     if line.text == "}" {
         return Some(false);
     }
-    let s = line.squeezed();
-    if matches!(
-        s.as_str(),
-        "endif" | "end if" | "endswitch" | "end switch" | "end group" | "endgroup" | "end split"
-    ) || [
-        "end fork",
-        "end merge",
-        "endwhile",
-        "end while",
-        "repeat while",
-        "repeatwhile",
-    ]
-    .iter()
-    .any(|c| s.starts_with(c))
-    {
-        return Some(false);
-    }
-    if matches!(s.as_str(), "fork" | "split") {
-        return Some(true);
+    if let Some((statement, _)) = Fixed::read(&line.text) {
+        return statement.nesting();
     }
     match line.word().as_str() {
         "if" | "switch" | "while" => parens(line.after_word()).map(|_| true),
@@ -217,8 +360,9 @@ fn nesting(line: &Line) -> Option<bool> {
 fn skip_rest(line: &Line, cursor: &mut Cursor) {
     let t = line.text.as_str();
     let w = line.word();
-    let body = match w.as_str() {
-        "repeat" | "backward" => line.after_word(),
+    let body = match (w.as_str(), backward_parts(t)) {
+        (_, Some((_, action, _))) => action,
+        ("repeat", _) => line.after_word(),
         _ => t,
     };
     let action = body.starts_with(':') || (body.starts_with('#') && body.contains(':'));
@@ -234,8 +378,8 @@ fn skip_rest(line: &Line, cursor: &mut Cursor) {
                 return;
             }
         }
-    } else if matches!(w.as_str(), "note" | "floating") && !t.contains(':') {
-        cursor.until(&["end note", "endnote"]);
+    } else if let Some(note) = keyword(keyword(t, "floating").unwrap_or(t), "note") {
+        NoteBody::of(note).skip(cursor);
     }
 }
 
@@ -306,8 +450,72 @@ fn placed(line: &Line, names: &[&str]) -> Vec<Stereotype> {
         .collect()
 }
 
-/// `line` without the stereotypes after it, when it is a statement they color: a test, a loop,
-/// a bar, or a terminal. Those of an action are read with its text.
+/// How many more `(` than `)` are in `s`, or `None` at a `)` that closes none, when `depth` are
+/// open before it.
+fn open_parens(s: &str, mut depth: usize) -> Option<usize> {
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    Some(depth)
+}
+
+/// `line` with the lines after it, up to the one that closes the text in parentheses it leaves
+/// open: a test and the label of a branch may run over lines. The line alone when a statement or
+/// too many lines come before that.
+fn joined(line: Line, cursor: &mut Cursor) -> Line {
+    /// The most lines a text runs over, so texts that are never closed are read in linear time.
+    const MAX_LINES: usize = 50;
+    let t = line.text.as_str();
+    // `#color:if (...)`.
+    let t = match t.split_once(':') {
+        Some((_, rest)) if t.starts_with('#') => rest.trim_start(),
+        _ => t,
+    };
+    let test = match lines::word(t).to_ascii_lowercase().as_str() {
+        "if" | "else" | "elseif" | "switch" | "case" | "while" | "repeat" | "end" | "endwhile"
+        | "whileend" | "repeatwhile" => {
+            let after = t[lines::word(t).len()..].trim_start();
+            !after.starts_with([':', '#'])
+        }
+        word => word.is_empty() && t.starts_with('('),
+    };
+    let Some(mut open) = open_parens(t, 0).filter(|&open| test && open > 0) else {
+        return line;
+    };
+    if backward_parts(t).is_some() {
+        return line;
+    }
+    let mut n = 0;
+    while let Some(next) = cursor.peek(n).filter(|_| n < MAX_LINES) {
+        // More of the text may start with a parenthesis, a dash, or a color.
+        if starts_statement(next) && !next.text.starts_with(['(', '-', '#']) {
+            break;
+        }
+        n += 1;
+        let Some(depth) = open_parens(&next.text, open) else {
+            break;
+        };
+        open = depth;
+        if open == 0 {
+            let mut whole = line;
+            for next in (0..n).filter_map(|_| cursor.next()) {
+                whole.text.push('\n');
+                whole.text.push_str(&next.text);
+                whole.range = whole.range.cover(next.range);
+            }
+            return whole;
+        }
+    }
+    line
+}
+
+/// `line` without the `;` PlantUML takes after most statements, nor the stereotypes before it when
+/// it is a statement they color: a test, a loop, a bar, or a terminal. Those of an action are read
+/// with its text.
 fn plain(line: Line) -> (Line, Vec<Stereotype>) {
     const STYLED: &[&str] = &[
         "start",
@@ -325,13 +533,20 @@ fn plain(line: Line) -> (Line, Vec<Stereotype>) {
         "fork",
         "split",
     ];
-    let (rest, names) = stereotypes(&line.text);
-    let action = || line.after_word().starts_with([':', '#']);
-    if names.is_empty()
-        || !(rest.starts_with('(') || STYLED.contains(&line.word().as_str()) && !action())
-    {
+    let t = line.text.as_str();
+    let bare = t.strip_suffix(';').unwrap_or(t).trim_end();
+    let word = line.word();
+    let styled = t.starts_with('(') || STYLED.contains(&word.as_str());
+    let statement = styled || word == "case" || Fixed::read(bare).is_some();
+    // The `;` of an action is its end.
+    let action = line.after_word().starts_with([':', '#']) || backward_parts(t).is_some();
+    if action || !statement {
         return (line, Vec::new());
     }
+    let (rest, names) = match styled {
+        true => stereotypes(bare),
+        false => (bare, Vec::new()),
+    };
     let names = placed(&line, &names);
     let bare = Line {
         text: rest.to_owned(),
@@ -357,7 +572,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Flowchart, Vec<Diagnostic>) {
     let mut l = Lower::new();
     let mut cursor = Cursor::new(lines::read(root));
     while let Some(line) = cursor.next() {
-        let (line, color) = uncolored(line);
+        let (line, color) = uncolored(joined(line, &mut cursor));
         let (line, names) = plain(line);
         // A block past `MAX_DEPTH` is not read, through its matching closer.
         if l.skip > 0 {
@@ -457,9 +672,19 @@ fn label_after<'a>(s: &'a str, kw: &str) -> (Option<String>, &'a str) {
     }
 }
 
-/// A bare `(label)`.
-fn label(s: &str) -> Option<String> {
-    parens(s.trim()).map(|(l, _)| lines::text(l.trim()))
+/// The `(label)` of the yes branch after `is` or, as in PlantUML, `equals` or `equal`.
+fn is_label(s: &str) -> (Option<String>, &str) {
+    let mut words = ["is", "equals", "equal"].into_iter();
+    let word = words.find(|w| keyword(s, w).is_some());
+    word.map_or((None, s), |w| label_after(s, w))
+}
+
+/// A bare `(label)`, if there is one, and the text after it.
+fn label(s: &str) -> (Option<String>, &str) {
+    match parens(s) {
+        Some((label, rest)) => (Some(lines::text(label.trim())), rest),
+        None => (None, s),
+    }
 }
 
 impl Lower {
@@ -536,39 +761,35 @@ impl Lower {
         self.push_edge(edge);
     }
 
-    /// Joins every open end to `to`, with the pending arrow's label and style, else the arrow
-    /// that ended the tail's branch.
+    fn styled_edge(&mut self, from: &str, to: &str, arrow: Arrow, range: TextRange) {
+        let mut edge = Edge::new(from, to, range);
+        edge.label = arrow.label.map(Label::plain);
+        edge.stroke = arrow.stroke.unwrap_or(edge.stroke);
+        edge.styles = arrow.styles;
+        self.push_edge(edge);
+    }
+
+    /// Joins every open end to `to`, with the label of its branch and the arrows after it: the one
+    /// that ended the branch, and the pending one.
     fn join(&mut self, to: &str, range: TextRange) {
         let pending = std::mem::take(&mut self.arrow);
         for tail in std::mem::take(&mut self.tails) {
-            let baked = tail.arrow.unwrap_or_default();
-            let mut edge = Edge::new(tail.node, to, range);
-            edge.label = pending
-                .label
-                .clone()
-                .or(baked.label)
-                .or(tail.label)
-                .map(Label::plain);
-            if let Some(stroke) = pending.stroke.or(baked.stroke) {
-                edge.stroke = stroke;
-            }
-            edge.styles = if pending.styles.is_empty() {
-                baked.styles
-            } else {
-                pending.styles.clone()
-            };
-            self.push_edge(edge);
+            let mut arrow = tail.arrow.unwrap_or_default().then(pending.clone());
+            let label = tail.label.filter(|_| !tail.starts || arrow.label.is_none());
+            arrow.label = stacked([label, arrow.label]);
+            self.styled_edge(&tail.node, to, arrow, range);
         }
     }
 
     /// Ends a branch: the pending arrow statement styles only this branch's open ends.
     fn bake(&mut self) {
         let arrow = std::mem::take(&mut self.arrow);
-        if arrow.is_empty() {
-            return;
-        }
         for tail in &mut self.tails {
-            tail.arrow = Some(arrow.clone());
+            tail.starts = false;
+            if !arrow.is_empty() {
+                let before = tail.arrow.take().unwrap_or_default();
+                tail.arrow = Some(before.then(arrow.clone()));
+            }
         }
     }
 
@@ -615,7 +836,6 @@ impl Lower {
 
     fn statement(&mut self, line: &Line, cursor: &mut Cursor) {
         let t = line.text.as_str();
-        let squeezed = line.squeezed();
         let w = line.word();
         if t.starts_with(':') || (t.starts_with('#') && t.contains(':') && !t.starts_with("#:")) {
             self.action(line, cursor, false);
@@ -639,8 +859,11 @@ impl Lower {
         if t == "}" {
             return self.close_group(line, true);
         }
-        if t == "{" && matches!(self.stack.last(), Some(Open::Group { brace: true, .. })) {
+        if t == "{" && matches!(self.stack.last(), Some(Open::Group { .. })) {
             return;
+        }
+        if let Some((before, action, after)) = backward_parts(t) {
+            return self.backward(line, before, action, after, cursor);
         }
         if let Some((name, rest)) = parens(t) {
             if rest.is_empty() {
@@ -657,57 +880,19 @@ impl Lower {
             let after = keyword(rest, "elseif")
                 .or_else(|| keyword(rest, "else").and_then(|r| keyword(r, "if")));
             if let Some(after) = after {
-                let label = Some(lines::text(name.trim()));
                 let made = self.chart.nodes.len();
-                self.else_if(line, after, label);
+                self.else_if(line, after, Some(name));
                 if let Some(c) = color {
                     self.fill(made, c, line.range_of(c));
                 }
                 return;
             }
         }
-        match squeezed.as_str() {
-            "start" => {
-                self.add(Shape::SmallCircle, "", line.range);
-                return;
-            }
-            "stop" | "end" => {
-                let shape = if squeezed == "end" {
-                    Shape::CrossedCircle
-                } else {
-                    Shape::FramedCircle
-                };
-                self.add(shape, "", line.range);
-                self.tails.clear();
-                return;
-            }
-            "kill" | "detach" => {
-                self.tails.clear();
-                return;
-            }
-            "break" => return self.brk(line),
-            "endif" | "end if" => return self.end_if(line),
-            "endswitch" | "end switch" => return self.end_switch(line),
-            "fork" => return self.fork(line, true),
-            "split" => return self.fork(line, false),
-            "fork again" | "split again" => return self.fork_again(line),
-            "end group" | "endgroup" => return self.close_group(line, false),
-            _ => {}
+        if let Some((statement, rest)) = Fixed::read(t) {
+            return self.fixed(statement, line, rest);
         }
-        if squeezed.starts_with("end fork")
-            || squeezed.starts_with("end merge")
-            || squeezed == "end split"
-        {
-            return self.end_fork(line, &squeezed);
-        }
-        if squeezed.starts_with("endwhile") || squeezed.starts_with("end while") {
-            return self.end_while(line);
-        }
-        if squeezed.starts_with("repeat while") || squeezed.starts_with("repeatwhile") {
-            return self.repeat_while(line);
-        }
-        if squeezed.starts_with("else if") {
-            return self.else_if(line, t[4..].trim_start()[2..].trim_start(), None);
+        if let Some(rest) = keyword(t, "else").and_then(|r| keyword(r, "if")) {
+            return self.else_if(line, rest, None);
         }
         match w.as_str() {
             "if" => return self.if_(line),
@@ -717,7 +902,6 @@ impl Lower {
             "case" => return self.case(line),
             "while" => return self.while_(line),
             "repeat" => return self.repeat(line, cursor),
-            "backward" => return self.backward(line, cursor),
             "partition" | "group" | "package" | "rectangle" | "card" | "folder" | "frame" => {
                 return self.group(line);
             }
@@ -730,6 +914,41 @@ impl Lower {
             Common::Title(title) => self.chart.title = Some(title),
             Common::Direction(d) => self.chart.direction = d,
         }
+    }
+
+    /// A statement of fixed words, with the text after it.
+    fn fixed(&mut self, statement: Fixed, line: &Line, rest: &str) {
+        match statement {
+            Fixed::Start => {
+                self.add(Shape::SmallCircle, "", line.range);
+            }
+            Fixed::Stop => {
+                self.add(Shape::FramedCircle, "", line.range);
+                self.tails.clear();
+            }
+            Fixed::End => {
+                self.add(Shape::CrossedCircle, "", line.range);
+                self.tails.clear();
+            }
+            Fixed::Kill => self.tails.clear(),
+            Fixed::Break => self.brk(line),
+            Fixed::Fork => self.fork(line, true),
+            Fixed::Split => self.fork(line, false),
+            Fixed::Again => self.fork_again(line),
+            Fixed::EndIf => self.end_if(line),
+            Fixed::EndSwitch => self.end_switch(line),
+            Fixed::EndGroup => self.close_group(line, false),
+            Fixed::EndFork | Fixed::EndMerge => return self.end_fork(statement, line, rest),
+            Fixed::EndSplit => self.end_split(line),
+            Fixed::EndWhile => return self.end_while(line, rest),
+            Fixed::RepeatWhile => return self.repeat_while(line, rest),
+        }
+        self.leftover(line, rest);
+    }
+
+    /// An error for the text of `line` after a statement, `rest`, if there is any.
+    fn leftover(&mut self, line: &Line, rest: &str) {
+        lines::leftover(line, rest, &mut self.d);
     }
 
     /// `:text;`, over one or more lines, with an optional `#color` before it. A `backward`
@@ -845,7 +1064,39 @@ impl Lower {
         let Some(head) = t.find('>') else {
             return self.error(line.range, "expected `>` in an arrow statement");
         };
-        let shaft = &t[..head];
+        let mut arrow = self.shaft(line, &t[..head]);
+        let mut rest = t[head + 1..].trim().to_owned();
+        if !rest.is_empty() && !rest.ends_with(';') {
+            for more in Self::arrow_lines(cursor) {
+                rest.push('\n');
+                rest.push_str(&more);
+            }
+        }
+        let rest = rest.strip_suffix(';').unwrap_or(&rest).trim();
+        if !rest.is_empty() {
+            arrow.label = Some(lines::text(rest));
+        }
+        self.arrow = arrow;
+    }
+
+    /// The arrow with a label beside it: `label`, `->label`, or `-[#red]->label`.
+    fn side_arrow(&mut self, line: &Line, text: &str) -> Arrow {
+        let text = text.trim();
+        let (mut arrow, label) = match text.split_once('>') {
+            Some((shaft, label)) if shaft == "-" || shaft.starts_with("-[") => {
+                (self.shaft(line, shaft), label)
+            }
+            _ => (Arrow::default(), text),
+        };
+        let label = label.trim();
+        if !label.is_empty() {
+            arrow.label = Some(lines::text(label));
+        }
+        arrow
+    }
+
+    /// The style in an arrow's `shaft`, such as `-[#red,dashed]-`, which is part of `line`.
+    fn shaft(&mut self, line: &Line, shaft: &str) -> Arrow {
         let mut arrow = Arrow::default();
         if let (Some(open), Some(close)) = (shaft.find('['), shaft.rfind(']'))
             && open < close
@@ -874,45 +1125,34 @@ impl Lower {
                 }
             }
         }
-        let mut rest = t[head + 1..].trim().to_owned();
-        if !rest.is_empty() && !rest.ends_with(';') {
-            for more in Self::arrow_lines(cursor) {
-                rest.push('\n');
-                rest.push_str(&more);
-            }
-        }
-        let rest = rest.strip_suffix(';').unwrap_or(&rest).trim();
-        if !rest.is_empty() {
-            arrow.label = Some(lines::text(rest));
-        }
-        self.arrow = arrow;
+        arrow
     }
 
-    /// `|Lane|`, `|#color|Lane|`: the following nodes go in that swimlane (PACT-7).
+    /// `|Lane|`, `|#color|Lane|`, or `|Lane| title`: the following nodes go in that swimlane
+    /// (PACT-7).
     fn lane(&mut self, line: &Line) {
-        let inner = line.text.trim_matches('|');
-        let (color, name) = match inner.rsplit_once('|') {
-            Some((color, name)) => (color.trim(), name.trim()),
-            None => ("", inner.trim()),
-        };
+        let mut parts = line.text[1..].split('|').map(str::trim);
+        let mut name = parts.next().unwrap_or_default();
+        let mut color = None;
+        if name.starts_with('#') {
+            color = Some(name);
+            name = parts.next().unwrap_or_default();
+        } else if name.starts_with("[#")
+            && let Some((c, rest)) = name[1..].split_once(']')
+        {
+            // `|[#color]Lane|`
+            color = Some(c.trim());
+            name = rest.trim();
+        }
         if name.is_empty() {
             return self.error(line.range, "expected a swimlane name such as `|Lane|`");
         }
-        let (color, name) = match name.find(']') {
-            // `|[#color]Lane|`
-            Some(i) if name.starts_with('[') => (name[1..i].trim(), name[i + 1..].trim()),
-            _ => (color, name),
-        };
         self.chart.lanes = true;
         let i = match self.lanes.get(name) {
             Some(&i) => i,
             None => {
                 let first = self.lanes.is_empty();
                 let i = self.subgraph(name, line.range);
-                if color.starts_with('#') {
-                    let fill = lines::fill(color, line.range_of(color), &mut self.d);
-                    self.chart.subgraphs[i].styles.extend(fill);
-                }
                 self.lanes.insert(name.to_owned(), i);
                 if first {
                     self.adopt_earlier(i);
@@ -920,7 +1160,18 @@ impl Lower {
                 i
             }
         };
+        // Any statement of the lane may set its color and title.
+        if let Some(color) = color {
+            let fill = lines::fill(color, line.range_of(color), &mut self.d);
+            self.chart.subgraphs[i].styles = fill.into_iter().collect();
+        }
+        if let Some(title) = parts.next().filter(|t| !t.is_empty()) {
+            self.chart.subgraphs[i].title = Label::plain(lines::text(title));
+        }
         self.lane = Some(i);
+        for rest in parts {
+            self.leftover(line, rest);
+        }
     }
 
     /// Moves the nodes and top-level groups made before the first `|Lane|` into that lane, so
@@ -973,6 +1224,7 @@ impl Lower {
             None => (rest, false),
         };
         // A `#color` is before the name or after it; a `<<stereotype>>` is not drawn.
+        let mut colored = rest.starts_with('#');
         let (mut styles, rest) = lines::leading_color(line, rest, &mut self.d);
         let quoted = rest.strip_prefix('"').and_then(|r| r.find('"'));
         let end = match quoted {
@@ -983,12 +1235,21 @@ impl Lower {
                 .min()
                 .unwrap_or(rest.len()),
         };
-        let (name, rest) = rest.split_at(end);
-        if styles.is_empty()
-            && let Some(c) = rest.split_whitespace().find(|p| p.starts_with('#'))
-        {
-            styles.extend(lines::fill(c, line.range_of(c), &mut self.d));
+        let (name, after) = rest.split_at(end);
+        let mut after = after.trim_start();
+        loop {
+            if let Some(s) = after.strip_prefix("<<")
+                && let Some(close) = s.find(">>")
+            {
+                after = s[close + 2..].trim_start();
+            } else if after.starts_with('#') && !colored {
+                colored = true;
+                (styles, after) = lines::leading_color(line, after, &mut self.d);
+            } else {
+                break;
+            }
         }
+        self.leftover(line, after);
         let i = self.subgraph(lines::unquote(name.trim()), line.range);
         self.chart.subgraphs[i].styles = styles;
         let id = self.chart.subgraphs[i].id.clone();
@@ -1005,15 +1266,13 @@ impl Lower {
         );
     }
 
+    /// `}` or `end group`, which each close any grouping.
     fn close_group(&mut self, line: &Line, brace: bool) {
-        match self.stack.last() {
-            Some(Open::Group { brace: b, .. }) if *b == brace => {
-                self.stack.pop();
-            }
-            _ => {
-                let what = if brace { "`}`" } else { "`end group`" };
-                self.error(line.range, format!("{what} without a group to close"));
-            }
+        if matches!(self.stack.last(), Some(Open::Group { .. })) {
+            self.stack.pop();
+        } else {
+            let what = if brace { "`}`" } else { "`end group`" };
+            self.error(line.range, format!("{what} without a group to close"));
         }
     }
 
@@ -1023,11 +1282,12 @@ impl Lower {
         };
         let text = lines::text(cond.trim());
         // `is (red) then`: the `is` label names the branch when `then` has none.
-        let (is, rest) = label_after(rest, "is");
-        let (yes, _) = label_after(rest, "then");
+        let (is, rest) = is_label(rest);
+        let (yes, rest) = label_after(rest, "then");
         let yes = yes.or(is);
+        self.leftover(line, rest);
         let decision = self.add(Shape::Diamond, &text, line.range);
-        self.tails = vec![Tail::labeled(&decision, yes)];
+        self.tails = vec![Tail::branch(&decision, yes)];
         self.push(
             Open::If {
                 decision,
@@ -1040,7 +1300,8 @@ impl Lower {
     }
 
     /// `elseif (cond) then (yes)`, with `no` from a leading `(no)` on the edge to the new test.
-    fn else_if(&mut self, line: &Line, rest: &str, no: Option<String>) {
+    /// Either label may have an arrow's style in front, as in `backward`.
+    fn else_if(&mut self, line: &Line, rest: &str, no: Option<&str>) {
         match self.stack.last() {
             Some(Open::If {
                 otherwise: false, ..
@@ -1059,16 +1320,29 @@ impl Lower {
         };
         ends.append(&mut self.tails);
         let from = decision.clone();
-        let (is, rest) = label_after(rest, "is");
-        let (yes, _) = label_after(rest, "then");
-        let yes = yes.or(is);
+        let (is, rest) = is_label(rest);
+        let then = keyword(rest, "then");
+        let (yes, rest) = then.and_then(parens).unwrap_or(("", then.unwrap_or(rest)));
+        self.leftover(line, rest);
         let next = self.node(Shape::Diamond, &lines::text(cond.trim()), line.range);
-        self.edge(&from, &next, no, line.range);
+        let no = self.side_arrow(line, no.unwrap_or_default());
+        self.styled_edge(&from, &next, no, line.range);
         if let Some(Open::If { decision, .. }) = self.stack.last_mut() {
             *decision = next.clone();
         }
         self.last = Some(next.clone());
-        self.tails = vec![Tail::labeled(&next, yes)];
+        let mut yes = self.styled_branch(&next, line, yes);
+        yes.label = yes.label.or(is);
+        self.tails = vec![yes];
+    }
+
+    /// The start of a branch at `node` with the label `text`, with an arrow's style in front of it
+    /// if any (`-[#red]->no`).
+    fn styled_branch(&mut self, node: &str, line: &Line, text: &str) -> Tail {
+        let mut arrow = self.side_arrow(line, text);
+        let mut tail = Tail::branch(node, arrow.label.take());
+        tail.arrow = Some(arrow).filter(|a| !a.is_empty());
+        tail
     }
 
     fn else_(&mut self, line: &Line) {
@@ -1097,7 +1371,9 @@ impl Lower {
         *otherwise = true;
         ends.append(&mut self.tails);
         let node = decision.clone();
-        self.tails = vec![Tail::labeled(&node, label(line.after_word()))];
+        let (no, rest) = parens(line.after_word()).unwrap_or(("", line.after_word()));
+        self.leftover(line, rest);
+        self.tails = vec![self.styled_branch(&node, line, no)];
     }
 
     fn end_if(&mut self, line: &Line) {
@@ -1123,9 +1399,10 @@ impl Lower {
     }
 
     fn switch(&mut self, line: &Line) {
-        let Some((cond, _)) = parens(line.after_word()) else {
+        let Some((cond, rest)) = parens(line.after_word()) else {
             return self.error(line.range, "expected `(value)` after `switch`");
         };
+        self.leftover(line, rest);
         let decision = self.add(Shape::Diamond, &lines::text(cond.trim()), line.range);
         self.tails.clear();
         self.push(
@@ -1157,7 +1434,9 @@ impl Lower {
         }
         *cases += 1;
         let node = decision.clone();
-        self.tails = vec![Tail::labeled(&node, label(line.after_word()))];
+        let (value, rest) = label(line.after_word());
+        self.leftover(line, rest);
+        self.tails = vec![Tail::branch(&node, value)];
     }
 
     fn end_switch(&mut self, line: &Line) {
@@ -1186,12 +1465,14 @@ impl Lower {
         let Some((cond, rest)) = parens(line.after_word()) else {
             return self.error(line.range, "expected `(condition)` after `while`");
         };
-        let (yes, _) = label_after(rest, "is");
+        let (yes, rest) = is_label(rest);
+        self.leftover(line, rest);
         let decision = self.add(Shape::Diamond, &lines::text(cond.trim()), line.range);
         self.tails = vec![Tail::labeled(&decision, yes)];
         self.push(
             Open::While {
                 decision,
+                backward: None,
                 breaks: Vec::new(),
                 range: line.range,
             },
@@ -1199,13 +1480,15 @@ impl Lower {
         );
     }
 
-    fn end_while(&mut self, line: &Line) {
+    /// `endwhile (no)`, with the text after the words, `rest`.
+    fn end_while(&mut self, line: &Line, rest: &str) {
         let is = |o: &Open| matches!(o, Open::While { .. });
         if !self.unwind(line, is, "`endwhile` without a `while` to close") {
             return;
         }
         let Some(Open::While {
             decision,
+            backward,
             mut breaks,
             ..
         }) = self.stack.pop()
@@ -1213,21 +1496,24 @@ impl Lower {
             return self.error(line.range, "`endwhile` without a `while` to close");
         };
         // Back to the test.
-        self.join(&decision, line.range);
-        let squeezed = line.squeezed();
-        let rest = if squeezed.starts_with("end while") {
-            line.after_word().trim_start()[5..].trim_start()
-        } else {
-            line.after_word()
-        };
-        let mut tails = vec![Tail::labeled(&decision, label(rest))];
+        match backward {
+            Some(back) => {
+                self.arrow = std::mem::take(&mut self.arrow).then(back.before);
+                self.join(&back.node, line.range);
+                self.styled_edge(&back.node, &decision, back.after, line.range);
+            }
+            None => self.join(&decision, line.range),
+        }
+        let (no, rest) = label(rest);
+        self.leftover(line, rest);
+        let mut tails = vec![Tail::labeled(&decision, no)];
         tails.append(&mut breaks);
         self.tails = tails;
     }
 
     fn repeat(&mut self, line: &Line, cursor: &mut Cursor) {
         let rest = line.after_word();
-        let start = if rest.starts_with(':') || rest.starts_with('#') {
+        let start = if rest.starts_with([':', '#']) && rest.contains(':') {
             let action = Line {
                 text: rest.to_owned(),
                 range: line.range_of(rest),
@@ -1237,6 +1523,7 @@ impl Lower {
                 None => return,
             }
         } else {
+            self.leftover(line, rest);
             self.add(Shape::Diamond, "", line.range)
         };
         self.push(
@@ -1250,24 +1537,48 @@ impl Lower {
         );
     }
 
-    fn backward(&mut self, line: &Line, cursor: &mut Cursor) {
-        if !matches!(self.stack.last(), Some(Open::Repeat { .. })) {
-            return self.error(line.range, "`backward` belongs in a `repeat`");
+    /// `(before) backward :action; (after)`, an action on the way back to the loop's start, with
+    /// the labels of the arrows to and from it.
+    fn backward(
+        &mut self,
+        line: &Line,
+        before: &str,
+        action: &str,
+        after: &str,
+        cursor: &mut Cursor,
+    ) {
+        if !matches!(
+            self.stack.last(),
+            Some(Open::While { .. } | Open::Repeat { .. })
+        ) {
+            return self.error(line.range, "`backward` belongs in a `while` or `repeat`");
         }
-        let rest = line.after_word();
+        if !action.starts_with([':', '#']) {
+            return self.error(line.range, "expected `:text;` after `backward`");
+        }
         let action = Line {
-            text: rest.to_owned(),
-            range: line.range_of(rest),
+            text: action.to_owned(),
+            range: line.range_of(action),
         };
-        let Some(id) = self.action(&action, cursor, true) else {
+        let Some(node) = self.action(&action, cursor, true) else {
             return;
         };
-        if let Some(Open::Repeat { backward, .. }) = self.stack.last_mut() {
-            *backward = Some(id);
+        self.last = Some(node.clone());
+        let back = Backward {
+            node,
+            before: self.side_arrow(line, before),
+            after: self.side_arrow(line, after),
+        };
+        if let Some(Open::While { backward, .. } | Open::Repeat { backward, .. }) =
+            self.stack.last_mut()
+        {
+            *backward = Some(back);
         }
     }
 
-    fn repeat_while(&mut self, line: &Line) {
+    /// `repeat while (cond) is (yes) not (no)`, with the text after the words, `rest`. An arrow
+    /// after them is the one that leaves the loop.
+    fn repeat_while(&mut self, line: &Line, rest: &str) {
         let is = |o: &Open| matches!(o, Open::Repeat { .. });
         if !self.unwind(line, is, "`repeat while` without a `repeat` to close") {
             return;
@@ -1281,19 +1592,20 @@ impl Lower {
         else {
             return self.error(line.range, "`repeat while` without a `repeat` to close");
         };
-        let t = line.text.as_str();
-        let Some(at) = t.to_ascii_lowercase().find("while").map(|at| at + 5) else {
-            return self.error(line.range, "expected `while` after `repeat`");
-        };
-        let rest = t[at..].trim_start();
         let (cond, rest) = parens(rest).unwrap_or(("", rest));
-        let (yes, rest) = label_after(rest, "is");
-        let (no, _) = label_after(rest, "not");
+        let (yes, rest) = is_label(rest);
+        let (no, rest) = label_after(rest, "not");
         let decision = self.add(Shape::Diamond, &lines::text(cond.trim()), line.range);
+        if rest.starts_with("->") || rest.starts_with("-[") {
+            self.arrow = self.side_arrow(line, rest);
+        } else {
+            self.leftover(line, rest);
+        }
         match backward {
-            Some(back) => {
-                self.edge(&decision, &back, yes, line.range);
-                self.edge(&back, &start, None, line.range);
+            Some(mut back) => {
+                back.before.label = stacked([yes, back.before.label]);
+                self.styled_edge(&decision, &back.node, back.before, line.range);
+                self.styled_edge(&back.node, &start, back.after, line.range);
             }
             None => self.edge(&decision, &start, yes, line.range),
         }
@@ -1350,33 +1662,54 @@ impl Lower {
         };
     }
 
-    /// `end fork`, `end merge`, or `end split` (`closer`, squeezed).
-    fn end_fork(&mut self, line: &Line, closer: &str) {
-        let merge = closer.starts_with("end merge");
-        let (used, opener) = if closer.starts_with("end split") {
-            ("end split", "split")
-        } else if merge {
-            ("end merge", "fork")
-        } else {
-            ("end fork", "fork")
-        };
+    /// Closes a `fork` or `split`: `false`, with an error naming `closer` and `opener`, when none
+    /// is open. Otherwise its bar, if it has one, is still to be drawn.
+    fn join_branches(&mut self, line: &Line, closer: &str, opener: &str) -> bool {
         let is = |o: &Open| matches!(o, Open::Fork { .. });
-        if !self.unwind(line, is, &format!("`{used}` without a `{opener}` to close")) {
-            return;
+        let missing = format!("`{closer}` without a `{opener}` to close");
+        if !self.unwind(line, is, &missing) {
+            return false;
         }
         self.bake();
         let Some(Open::Fork { bar, mut ends, .. }) = self.stack.pop() else {
-            return self.error(
-                line.range,
-                format!("`{used}` without a `{opener}` to close"),
-            );
+            self.error(line.range, missing);
+            return false;
         };
         ends.append(&mut self.tails);
         dedupe(&mut ends);
         self.tails = ends;
-        if bar.is_some() {
+        bar.is_some()
+    }
+
+    fn end_split(&mut self, line: &Line) {
+        if self.join_branches(line, "end split", "split") {
+            self.add(Shape::Fork, "", line.range);
+        }
+    }
+
+    /// `end fork` or `end merge`, with the text after the words, `rest`: `{and}` is a label beside
+    /// the bar, drawn with its braces.
+    fn end_fork(&mut self, statement: Fixed, line: &Line, rest: &str) {
+        let merge = statement == Fixed::EndMerge;
+        let closer = if merge { "end merge" } else { "end fork" };
+        let bar = self.join_branches(line, closer, "fork");
+        if bar {
             let shape = if merge { Shape::Diamond } else { Shape::Fork };
             self.add(shape, "", line.range);
+        }
+        let label = rest.len() > 2 && rest.starts_with('{') && rest.ends_with('}');
+        if !label {
+            return self.leftover(line, rest);
+        }
+        if let Some(target) = self.last.clone().filter(|_| bar) {
+            self.chart.notes.push(Note {
+                bare: true,
+                target,
+                side: NoteSide::After,
+                label: Label::plain(lines::text(rest)),
+                styles: Vec::new(),
+                range: line.range_of(rest),
+            });
         }
     }
 
@@ -1396,17 +1729,9 @@ impl Lower {
             "right" => (NoteSide::After, r[5..].trim_start()),
             _ => (NoteSide::After, r),
         };
-        let (styles, r) = lines::leading_color(line, r, &mut self.d);
-        let (text, range) = match r.strip_prefix(':') {
-            Some(text) => (lines::text(text.trim()), line.range),
-            None => {
-                let (body, end) = cursor.until(&["end note", "endnote"]);
-                let Some(end) = end else {
-                    return self.error(line.range, "unclosed `note`: expected `end note`");
-                };
-                let text: Vec<&str> = body.iter().map(|l| l.text.as_str()).collect();
-                (lines::text(&text.join("\n")), line.range.cover(end.range))
-            }
+        let (decor, r) = lines::note_decor(line, r, &mut self.d);
+        let Some((text, range)) = lines::note_text(line, r, true, cursor, &mut self.d) else {
+            return;
         };
         let Some(target) = self.last.clone() else {
             return self.warn(
@@ -1414,12 +1739,13 @@ impl Lower {
                 "a note needs an activity before it; ignoring it",
             );
         };
+        decor.tag(&lines::note_key(range));
         self.chart.notes.push(Note {
             bare: false,
             target,
             side,
             label: Label::plain(text),
-            styles,
+            styles: decor.styles,
             range,
         });
     }
@@ -1473,7 +1799,7 @@ mod tests {
                 body.push_str(&format!("{open}\n{middle}\n"));
             }
             // Closers inside a skipped action or note do not count.
-            body.push_str(":a\nendif\n}\nend group;\nnote left\nendwhile\nend note\n");
+            body.push_str(":a\nendif\nend group\n}\nnote left\nendwhile\nend note\n");
             for _ in 0..n {
                 body.push_str(&format!("{close}\n"));
             }
@@ -1537,6 +1863,62 @@ mod tests {
     }
 
     #[test]
+    fn backward_actions() {
+        let (c, d) = lower_src(
+            "while (more?) is (yes)\n:a;\nbackward :c;\nnote right: n\nendwhile (no)\n:b;",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(edges(&c), ["more?>a:yes", "a>c", "c>more?", "more?>b:no"]);
+        // The note is the backward action's.
+        let back = c.nodes.iter().find(|n| n.label.text == "c").unwrap();
+        assert_eq!(c.notes[0].target, back.id);
+        // The labels of its arrows.
+        for (open, close, expected) in [
+            ("while (x)", "endwhile", ["a>c:in", "c>x:out (2)"]),
+            (
+                "repeat :s;",
+                "repeat while (x) is (y)",
+                ["x>c:y\nin", "c>s:out (2)"],
+            ),
+        ] {
+            for line in [
+                "(in) backward :c; (out (2))",
+                "(->in) backward:c;<<input>>(-[#red,dashed]->out (2))",
+                "(-[#blue]-> in ) Backward #pink:c; ( -> out (2))",
+            ] {
+                let (c, d) = lower_src(&format!("{open}\n:a;\n{line}\n{close}\n:b;"));
+                assert!(d.is_empty(), "{line}: {d:?}");
+                let edges = edges(&c);
+                for e in expected {
+                    assert!(edges.iter().any(|x| x == e), "{line}: {e} in {edges:?}");
+                }
+            }
+        }
+        let (c, _) = lower_src("while (x)\nbackward :c; (-[#red,dashed]->)\nendwhile");
+        let out = &c.edges[1];
+        assert_eq!((out.stroke, out.styles.len()), (Stroke::Dotted, 1));
+        assert!(out.label.is_none());
+        for (body, message) in [
+            (
+                "start\nbackward :c;",
+                "`backward` belongs in a `while` or `repeat`",
+            ),
+            (
+                "while (x)\nbackward c\nendwhile",
+                "expected `:text;` after `backward`",
+            ),
+        ] {
+            assert_eq!(lower_src(body).1, [message]);
+        }
+        // Past the depth limit its text is skipped, with the arrow's label.
+        let deep = "while (x)\n".repeat(MAX_DEPTH + 1);
+        let close = "endwhile\n".repeat(MAX_DEPTH + 1);
+        let (c, d) = lower_src(&format!("{deep}(in) backward :c; (out)\n{close}:after;"));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(c.nodes.iter().any(|n| n.label.text == "after"));
+    }
+
+    #[test]
     fn forks() {
         let (c, d) = lower_src("fork\n:a;\nfork again\n:b;\nend fork\n:c;");
         assert!(d.is_empty(), "{d:?}");
@@ -1546,6 +1928,225 @@ mod tests {
         );
         let (c, _) = lower_src(":s;\nsplit\n:a;\nsplit again\n:b;\nend split\n:c;");
         assert_eq!(edges(&c), ["s>a", "s>b", "a>c", "b>c"]);
+    }
+
+    /// PlantUML takes a `;` after most statements, and its pairs of words as one word or with
+    /// `end` last.
+    #[test]
+    fn statements_have_several_spellings() {
+        let same = |plain: &str, others: &[&str]| {
+            let (c, d) = lower_src(plain);
+            assert!(d.is_empty(), "{plain}: {d:?}");
+            for other in others {
+                let (o, d) = lower_src(other);
+                assert!(d.is_empty(), "{other}: {d:?}");
+                assert_eq!(edges(&o), edges(&c), "{other}");
+                assert_eq!(o.nodes.len(), c.nodes.len(), "{other}");
+            }
+        };
+        same(
+            "start\n:a;\nstop",
+            &["start;\n:a;\nstop;", "START ;\n:a;\nStop"],
+        );
+        same(":a;\nend", &[":a;\nend;"]);
+        same(":a;\nkill", &[":a;\nkill;", ":a;\ndetach;"]);
+        same(":a;\n(A)\n:b;", &[":a;\n(A);\n:b;"]);
+        let forks = ["fork again", "forkagain", "fork again;", "Fork  Again"];
+        let ends = ["end fork", "endfork", "fork end", "forkend;", "End Fork"];
+        for again in forks {
+            for end in ends {
+                same(
+                    "fork\n:a;\nfork again\n:b;\nend fork\n:c;",
+                    &[&format!("fork;\n:a;\n{again}\n:b;\n{end}\n:c;")],
+                );
+            }
+        }
+        same(
+            "fork\n:a;\nfork again\n:b;\nend merge\n:c;",
+            &["fork\n:a;\nforkagain\n:b;\nendmerge;\n:c;"],
+        );
+        same(
+            ":s;\nsplit\n:a;\nsplit again\n:b;\nend split\n:c;",
+            &[
+                ":s;\nsplit;\n:a;\nsplitagain;\n:b;\nendsplit\n:c;",
+                ":s;\nsplit\n:a;\nsplit again;\n:b;\nsplit end;\n:c;",
+            ],
+        );
+        same(
+            "while (x) is (y)\n:a;\nbreak\nendwhile (n)\n:b;",
+            &[
+                "while (x) is (y);\n:a;\nbreak;\nend while (n);\n:b;",
+                "while (x) equals (y)\n:a;\nbreak\nwhile end (n)\n:b;",
+                "while (x) equal (y)\n:a;\nbreak\nwhileend(n)\n:b;",
+            ],
+        );
+        same(
+            "repeat\n:a;\nrepeat while (x) is (y) not (n)\n:b;",
+            &[
+                "repeat;\n:a;\nrepeat while (x) is (y) not (n);\n:b;",
+                "repeat\n:a;\nrepeatwhile (x) equals (y) not (n)\n:b;",
+                // The arrow is the one out of the loop.
+                "repeat\n:a;\nrepeat while (x) is (y) -> n;\n:b;",
+            ],
+        );
+        same(
+            "if (x) then (y)\n:a;\nelse (n)\n:b;\nendif\n:c;",
+            &[
+                "if (x) then (y);\n:a;\nelse (n);\n:b;\nend if;\n:c;",
+                "if (x) is (y) then;\n:a;\nelse (n)\n:b;\nendif;\n:c;",
+                "if (x) equals (y) then\n:a;\nelse (->n)\n:b;\nendif\n:c;",
+                "if(x)equal(y)then\n:a;\nelse(-[#red]->n)\n:b;\nENDIF\n:c;",
+            ],
+        );
+        same(
+            "if (x) then (y)\n:a;\n(n) elseif (z) then (w)\n:b;\nendif\n:c;",
+            &[
+                "if (x) then (y)\n:a;\n(n) else if (z) equals (w) then;\n:b;\nendif\n:c;",
+                "if (x) then (y)\n:a;\n(->n) elseif (z) then (-[dashed]->w);\n:b;\nendif\n:c;",
+            ],
+        );
+        same(
+            "switch (x)\ncase (1)\n:a;\nendswitch\n:b;",
+            &["switch (x);\ncase (1);\n:a;\nend switch;\n:b;"],
+        );
+        same(
+            "group g\n:a;\nend group\n:b;",
+            &[
+                "group g\n:a;\nendgroup;\n:b;",
+                "group g\n:a;\ngroup end\n:b;",
+                "group g\n{\n:a;\n}\n:b;",
+                "partition g\n:a;\ngroupend\n:b;",
+            ],
+        );
+        // The colors before a `;`.
+        let (c, d) = lower_src("start <<#red>>;\nif (a) then (b) <<#red>>;\nendif");
+        assert!(d.is_empty(), "{d:?}");
+        assert!(c.nodes.iter().all(|n| !n.styles.is_empty()));
+    }
+
+    #[test]
+    fn labels_of_branches_have_styles() {
+        let (c, d) = lower_src(
+            "if (x) then (y)\n:a;\n(-[#red]->n) elseif (z) then (-[dashed]->w)\n:b;\n\
+             else (-[#blue,bold]->v)\n:c;\nendif",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(edges(&c), ["x>a:y", "x>z:n", "z>b:w", "z>c:v"]);
+        let styles: Vec<_> = (c.edges.iter())
+            .map(|e| (e.stroke, e.styles.len()))
+            .collect();
+        assert_eq!(
+            styles,
+            [
+                (Stroke::Normal, 0),
+                (Stroke::Normal, 1),
+                (Stroke::Dotted, 0),
+                (Stroke::Thick, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn tests_run_over_lines() {
+        let (c, d) = lower_src(
+            "if (a\n(b) c) then (d\n- e)\n:x;\n(no\nway) elseif (f\n  g) then (h)\n:y;\nelse (i\nj)\n\
+             :z;\nendif\n#red:while (k\nl)\nendwhile (m\nn)\nrepeat\n:r;\nrepeat while (o\np)",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            edges(&c)[..4],
+            [
+                "a\n(b) c>x:d\n- e",
+                "a\n(b) c>f\ng:no\nway",
+                "f\ng>y:h",
+                "f\ng>z:i\nj"
+            ]
+        );
+        assert!(c.nodes.iter().any(|n| n.label.text == "k\nl"));
+        assert!(edges(&c).contains(&"k\nl>Diamond:m\nn".to_owned()));
+        // A test that is never closed takes no statement with it.
+        let (c, d) = lower_src("if (a\n:x (b);\nstop");
+        assert_eq!(d, ["expected `(condition)` after `if`"]);
+        assert_eq!(edges(&c), ["x (b)>FramedCircle"]);
+        // Nor does it read every line after it.
+        let long = format!("{}:x;", "if (a\nb\n".repeat(20_000));
+        assert_eq!(lower_src(&long).1.len(), 40_000);
+    }
+
+    #[test]
+    fn text_after_a_statement_is_an_error() {
+        for (body, message) in [
+            ("if (x) thne (y)\nendif", "unexpected `thne (y)`"),
+            ("if (x) then (y) z\nendif", "unexpected `z`"),
+            ("if (x) then\nelse z\nendif", "unexpected `z`"),
+            (
+                "if (x) then\nelseif (y) than (z)\nendif",
+                "unexpected `than (z)`",
+            ),
+            ("if (x) then\nendif z", "unexpected `z`"),
+            ("switch (x) y\ncase (1)\nendswitch", "unexpected `y`"),
+            ("switch (x)\ncase (1) y\nendswitch", "unexpected `y`"),
+            ("switch (x)\ncase (1)\nendswitch y", "unexpected `y`"),
+            ("while (x) si (y)\nendwhile", "unexpected `si (y)`"),
+            ("while (x)\nendwhile y", "unexpected `y`"),
+            (
+                "repeat\nrepeat while (x) is (y) nto (z)",
+                "unexpected `nto (z)`",
+            ),
+            ("fork\nfork again x\nend fork", "unexpected `x`"),
+            ("fork\nend fork x", "unexpected `x`"),
+            ("fork\nend merge {}", "unexpected `{}`"),
+            ("split\nend split {and}", "unexpected `{and}`"),
+            ("group g\nend group g", "unexpected `g`"),
+            ("|a|b|c|", "unexpected `c`"),
+            ("repeat x\nrepeat while (y)", "unexpected `x`"),
+            ("repeat #red\nrepeat while (y)", "unexpected `#red`"),
+            ("partition \"P\" x {\n}", "unexpected `x`"),
+            ("partition #red P #blue {\n}", "unexpected `#blue`"),
+            ("partition P <<s>> #blue x {\n}", "unexpected `x`"),
+            ("note right of A : x", "unexpected `of A : x`"),
+        ] {
+            let d = lower_src(&format!("start\n{body}")).1;
+            assert_eq!(d, [message], "{body}");
+        }
+    }
+
+    #[test]
+    fn a_join_has_a_label() {
+        for (end, shape) in [
+            ("end fork {and}", Shape::Fork),
+            ("endfork{and};", Shape::Fork),
+            ("end merge {and}", Shape::Diamond),
+        ] {
+            let (c, d) = lower_src(&format!("fork\n:a;\nfork again\n:b;\n{end}\n:c;"));
+            assert!(d.is_empty(), "{end}: {d:?}");
+            let [note] = &c.notes[..] else {
+                panic!("{end}: {:?}", c.notes);
+            };
+            assert!(note.bare);
+            assert_eq!(note.label.text, "{and}");
+            let bar = c.node(&note.target).unwrap();
+            assert_eq!(bar.shape, shape);
+        }
+        // Without a fork there is no bar to put it beside.
+        let (c, d) = lower_src(":a;\nend fork {and}");
+        assert_eq!(d, ["`end fork` without a `fork` to close"]);
+        assert!(c.notes.is_empty());
+    }
+
+    #[test]
+    fn lanes_have_titles_and_colors() {
+        let (c, d) = lower_src(
+            "|a| Label A\n:x;\n|#red|b| Label B\n:y;\n|a|\n:z;\n|#blue|a|\n:w;\n|[#green]c|\n:v;",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let lanes: Vec<_> = (c.subgraphs.iter())
+            .map(|s| (s.title.text.as_str(), s.members.len(), s.styles.len()))
+            .collect();
+        assert_eq!(lanes, [("Label A", 3, 1), ("Label B", 1, 1), ("c", 1, 1)]);
+        let (c, d) = lower_src("|a|\n:x;\n|a| Later\n:y;\n||");
+        assert_eq!(d, ["expected a swimlane name such as `|Lane|`"]);
+        assert_eq!(c.subgraphs[0].title.text, "Later");
     }
 
     #[test]
@@ -1689,6 +2290,52 @@ mod tests {
         // An arrow after the closer still styles every merging edge.
         let (c, _) = lower_src("if (x) then\n:a;\nelse\n:b;\nendif\n-> all;\n:c;");
         assert_eq!(edges(&c), ["x>a", "x>b", "a>c:all", "b>c:all"]);
+    }
+
+    #[test]
+    fn an_edge_has_the_labels_of_all_its_arrows() {
+        // As in PlantUML, an arrow's text replaces the label of the branch it starts.
+        let (c, d) = lower_src("if (x) then (yes)\n-> go;\n:a;\nelse (no)\n-[#red]->\n:b;\nendif");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(edges(&c), ["x>a:go", "x>b:no"]);
+        // After the branch, or on a loop's edges, the texts are one above the other.
+        let (c, d) = lower_src(
+            "if (x) then (yes)\n:a;\n-> one;\nelse (no)\n-> two;\nendif\n-> all;\n:c;\n\
+             while (w) is (more)\n-> in;\n:l;\n-> round;\n(back) backward :k;\nendwhile (done)\n-> out;\n:d;",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            edges(&c),
+            [
+                "x>a:yes",
+                "a>c:one\nall",
+                "x>c:no\ntwo\nall",
+                "c>w",
+                "w>l:more\nin",
+                "l>k:round\nback",
+                "k>w",
+                "w>d:done\nout"
+            ]
+        );
+        // The later arrow's style, or the one before where it has none.
+        for (one, two, stroke) in [
+            ("-[dashed]-> one", "-> two", Stroke::Dotted),
+            ("-[dashed]-> one", "-[bold]-> two", Stroke::Thick),
+        ] {
+            let (c, _) = lower_src(&format!(
+                "if (x) then\n:a;\n{one};\nendif\n{two};\n:b;\nstop"
+            ));
+            let edge = c.edges.iter().find(|e| e.label.is_some()).unwrap();
+            assert_eq!(edge.label.as_ref().unwrap().text, "one\ntwo");
+            assert_eq!(edge.stroke, stroke);
+        }
+        // Text gathered without end is cut off, and one long text is not.
+        let text = "x".repeat(MAX_LABEL + 1);
+        let (c, _) = lower_src(&format!(":a;\n-> {text};\nsplit\nend split\n:b;"));
+        assert_eq!(c.edges[0].label.as_ref().unwrap().text, text);
+        let many = format!("split\n-> {};\nend split\n", "x".repeat(100)).repeat(200);
+        let (c, _) = lower_src(&format!(":a;\n{many}:b;"));
+        assert!(c.edges[0].label.as_ref().unwrap().text.len() < 2 * MAX_LABEL);
     }
 
     #[test]

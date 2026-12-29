@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::is_word;
 use crate::diagram::{Kind, Lang};
+use crate::plantuml::lines::{NoteBody, has_label};
 
 /// Mermaid statements whose rest is text, in every type.
 const MERMAID_TEXT: &[&str] = &["title", "acctitle", "accdescr", "classdef", "linkstyle"];
@@ -25,6 +26,8 @@ const PLANTUML_TEXT: &[&str] = &[
     "skinparam",
     "group",
     "partition",
+    "also",
+    "par2",
 ];
 
 /// PlantUML blocks of text, when they hold no text on their first line.
@@ -102,15 +105,27 @@ fn mermaid(src: &str, kind: Kind) -> Vec<Range<usize>> {
 }
 
 fn plantuml(src: &str) -> Vec<Range<usize>> {
+    // `legend top left` has its text on the lines after it.
+    let position = |w: &str| {
+        ["left", "right", "center", "top", "bottom"]
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(w))
+    };
     let mut out = Vec::new();
-    let mut block: Option<String> = None;
+    // The word a block was opened with, and whether it is in braces.
+    let mut block: Option<(String, bool)> = None;
     for (at, line) in lines(src) {
         let end = at + line.len();
         let (word, rest) = first_word(line);
-        if let Some(open) = &block {
+        if let Some((open, braces)) = &block {
             // `end note` or `endnote`.
             let lower = line.to_ascii_lowercase();
-            if lower.strip_prefix("end").map(str::trim) == Some(open) {
+            let closes = if *braces {
+                line == "}"
+            } else {
+                lower.strip_prefix("end").map(str::trim) == Some(open)
+            };
+            if closes {
                 block = None;
             }
             out.push(at..end);
@@ -119,13 +134,15 @@ fn plantuml(src: &str) -> Vec<Range<usize>> {
         let word = word.as_str();
         // A note's text follows a `:`, or is the string in `note "text" as N`.
         let after = &line[rest..];
-        let opens = match word {
-            "note" | "hnote" | "rnote" | "ref" => !after.contains([':', '"']),
-            "legend" => true,
-            _ => after.is_empty(),
+        let body = match word {
+            "note" | "hnote" | "rnote" => NoteBody::of(after),
+            "ref" if !has_label(after) => NoteBody::Block,
+            "legend" if after.split_whitespace().all(position) => NoteBody::Block,
+            _ if after.is_empty() => NoteBody::Block,
+            _ => NoteBody::Inline,
         };
-        if opens && PLANTUML_BLOCKS.contains(&word) {
-            block = Some(word.to_owned());
+        if body != NoteBody::Inline && PLANTUML_BLOCKS.contains(&word) {
+            block = Some((word.to_owned(), body == NoteBody::Braces));
         }
         if PLANTUML_TEXT.contains(&word)
             || FRAMES.contains(&word)

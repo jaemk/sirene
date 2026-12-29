@@ -18,13 +18,14 @@ includes frontmatter, BOMs, directives, and PlantUML embedded formats. Run it wi
 corpus copy and `cargo +nightly fuzz run document /tmp/sirene-document-smoke -- -runs=1000
 -seed=1 -max_len=4096`; failures are saved under `fuzz/artifacts/document/`.
 
-`render` draws a document as `sirene svg`, `sirene text`, and `sirene png` do: lowering,
-layout, the scene, its SVG, the text drawing, and the PNG. Its first byte picks the language
-(detected, Mermaid, DOT, PlantUML, or LaTeX), with its high bit the dark theme at font size 20,
-and with both of bits 5 and 6 set a draft-quality PNG (PNG font metrics, then resvg). It checks
-that the scene has a finite size and that the SVG and PNG are whole, and rejects inputs over
-2048 bytes. Its corpus has a seed for each docs diagram kind; failures are saved under
-`fuzz/artifacts/render/`.
+`render` draws a document as `sirene svg`, `sirene text`, `sirene png`, and `sirene pdf` do:
+lowering, layout, the scene, its SVG, the text drawing, the PNG, and the PDF. Its first byte
+picks the language (detected, Mermaid, DOT, PlantUML, or LaTeX), with its high bit the dark theme
+at font size 20, with both of bits 5 and 6 set a draft-quality PNG (PNG font metrics, then
+resvg), and with only bit 6 set a PDF. It checks that the scene has a finite size and that the
+SVG, PNG, and PDF are whole, and rejects inputs over 2048 bytes. A drawing whose SVG is over
+128 KiB has no PNG or PDF, which take seconds per megabyte of text. Its corpus has a seed for each
+docs diagram kind; failures are saved under `fuzz/artifacts/render/`.
 
 `math` typesets arbitrary UTF-8 as LaTeX in display and text style and draws the result.
 `asciimath` translates arbitrary UTF-8 from AsciiMath to TeX, then typesets and draws it. Both

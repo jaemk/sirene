@@ -80,10 +80,11 @@ A setting with `<<name>>` after its element (`skinparam rectangle<<ext>> {`) or 
 (`rectangleBackgroundColor<<ext>>`), or under `.name` in a `<style>` block, is for the elements with
 that stereotype, compared without case, spaces, and `_`. With no element it is for every element with
 it. It wins over the setting of the kind of element, and the element's own `#color` over it. It is
-read where PSKIN-1's element settings are, on packages too, and in state diagrams on composite states.
-A state's stereotype that is no shape or color (PSTA-3) and has no setting is a warning. `hide
-stereotype` leaves stereotypes out of class, use case, component, and deployment diagrams. Tests:
-`stereotype_settings` and `hidden_stereotypes` in `tests/plantuml.rs`.
+read where PSKIN-1's element settings are, on packages too, in state diagrams on composite states, and
+on notes (PCLS-8; test `stereotypes_of_notes_have_settings`). A state's stereotype that is no shape
+or color (PSTA-3) and has no setting is a warning. `hide stereotype` leaves stereotypes out of class,
+use case, component, and deployment diagrams. Tests: `stereotype_settings` and `hidden_stereotypes` in
+`tests/plantuml.rs`.
 
 ## PSKIN-4 Inline styles
 
@@ -95,7 +96,9 @@ they are the `fill`, `stroke`, `color`, `stroke-dasharray` (`5 5`, `2 3`), and `
 (2 pixels) styles, after the settings of PSKIN-1; on a link `#color` is the line's, and the
 strokes are those of `-[dashed]->` (PCLS-4). A `:` ends the style unless it follows a part that
 takes a value, so `#pink;line:red : text` has a text. `header:color`, `shadowing:true`, and any
-other part are warnings, as is an unknown color. Tests: `plantuml::inline`.
+other part are warnings, as is an unknown color. In a sequence diagram the styles of participants and
+notes are their `color`, `border`, and `text_color`, and a dashed, dotted, or bold border is a
+warning. Tests: `plantuml::inline`.
 
 ## PSKIN-3 Open questions
 

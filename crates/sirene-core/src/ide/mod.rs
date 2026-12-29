@@ -103,7 +103,8 @@ pub enum SymbolKind {
 }
 
 impl SymbolKind {
-    fn name(self) -> &'static str {
+    /// A lowercase name for the kind, as a hover shows it.
+    pub fn name(self) -> &'static str {
         match self {
             SymbolKind::Node => "node",
             SymbolKind::Cluster => "cluster",

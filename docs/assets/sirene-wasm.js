@@ -43,6 +43,10 @@
     if (size && !(size >= 4 && size <= 200)) {
       throw new Error("sirene: fontSize is 4 to 200, not " + size);
     }
+    var page = options.page || 0;
+    if (!(Number.isInteger(page) && page >= 0 && page < 65536)) {
+      throw new Error("sirene: page is a whole number from 0 to 65535, not " + page);
+    }
     // A Visio .vsdx is binary: pass its bytes (a Uint8Array) with lang "visio", or let the
     // "PK" magic detect it. `page` (from 0) picks one of its pages; `pages` is the count.
     var bytes = typeof source === "string" ? new TextEncoder().encode(source) : new Uint8Array(source);
@@ -52,7 +56,7 @@
     try {
       var at = x.input(bytes.length);
       new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
-      x.set_page(options.page || 0);
+      x.set_page(page);
       var family = new TextEncoder().encode(options.font || "");
       // `font` may grow memory, detaching an earlier `memory.buffer`: call it first.
       var fp = x.font(family.length);
@@ -66,7 +70,7 @@
     } catch (e) {
       // A panic traps and may leave the instance's state half-written: start a new one.
       this.instance = null;
-      return { ok: false, output: null, error: "sirene crashed drawing this source", diagnostics: [] };
+      return { ok: false, output: null, error: "sirene crashed drawing this source", diagnostics: [], pages: 0 };
     }
     // Read after the call: memory may have grown, which detaches earlier views.
     var out = new Uint8Array(x.memory.buffer, x.output_ptr(), x.output_len()).slice();
@@ -148,7 +152,8 @@
 
   // Replaces each diagram block under `scope` (default: the document) with an
   // `<img class="sirene-diagram">` of its SVG, with `options.theme`, `background`, `font`, and
-  // `fontSize` as for `render`. A block sirene cannot draw stays as it is, with the error in its `data-sirene-error` attribute.
+  // `fontSize` as for `render`. A block sirene cannot draw stays as it is, with the error in its
+  // `data-sirene-error` attribute.
   // Returns { drawn, failed: [{ element, error }] }.
   Sirene.prototype.renderAll = function (scope, options) {
     options = options || {};

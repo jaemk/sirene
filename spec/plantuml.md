@@ -24,9 +24,18 @@ is ignored. The kind is detected as PlantUML does
 `@startjson`, `@startyaml`, `@startsalt`, and the like), then the first line only one kind
 accepts (`start` or `:action;` for activity, `class` for class, `[*]` or `state` for state,
 `(x)` or `[x]` links for description diagrams, `@0` for timing), then weaker hints (`package`,
-`rectangle`), and otherwise sequence. A keyword that is a link's whole first end is a name, not
-the keyword: `File --> Server : bytes` and `Node -> B` are sequence messages. A kind that is not
-drawn yet is an error naming it.
+`rectangle`), and otherwise sequence. A name and its text (`A : text`), which no sequence diagram
+has, is a hint at a class diagram, or a state one beside a `[*]`, `Stop : text` included, and
+`actor :A:` one at a description diagram (test `a_name_and_its_text_are_no_message`). `partition`
+with a `{` at its end is an activity diagram's, and without one says nothing, as sequence diagrams
+have it too. A keyword
+that is a link's whole first end is a name, not the keyword: `File --> Server : bytes` and
+`Node -> B` are sequence messages. The kinds read names the same way, `Note -> B` and
+`State --> B` included. In class and state diagrams a word before a `:` or `::` is a name too
+(`Entity : id`, `Entity::id --> B`), and in timing diagrams one before `is`, `has`, `@`, or an
+arrow (`Clock is On`). Tests: `keyword_named_senders` in `crates/sirene-core/tests/plantuml.rs`,
+`members_and_links_of_keyword_named_classes`, `states_named_like_keywords`, and
+`signals_named_like_keywords`. A kind that is not drawn yet is an error naming it.
 
 ## PUML-2 Kinds and models
 
@@ -155,7 +164,8 @@ connection, a transition, a message, a participant, or an activity's action make
 `[[url text]]` in the item's own text is its link, whose text is drawn (PCREO-3). It opens in the whole
 window (`_top`), as PlantUML's do. In a Gantt chart it is `[Task] links to [[url]]`, and in the C4
 library `$link` (PPRE-1). A link in a note or title, of a class's member (`[[[url]]]`), and in
-mindmaps, JSON, and YAML is drawn as its text or left out. Tests: `plantuml_links` and the tests
+mindmaps, JSON, and YAML is drawn as its text or left out. The link of a whole note or `ref`
+(`note right of A [[url]] : text`) is a warning. Tests: `plantuml_links` and the tests
 after it in `tests/links.rs`.
 
 ## PUML-5 Open questions

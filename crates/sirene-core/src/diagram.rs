@@ -22,7 +22,8 @@ use crate::kanban::{self, Kanban};
 use crate::mindmap::{self, Mindmap};
 use crate::packet::{self, Packet};
 use crate::pie::{self, Pie};
-use crate::plantuml::{self, Included};
+use crate::plantuml;
+pub use crate::plantuml::Included;
 use crate::quadrant::{self, QuadrantChart};
 use crate::radar::{self, Radar};
 use crate::railroad::{self, Railroad};
@@ -43,10 +44,10 @@ use crate::xychart::{self, XyChart};
 use crate::{class, dot, er, requirement, state, usecase, zenuml};
 use rowan::TextRange;
 
-/// The type of diagram a source is. Mermaid's header keyword picks it (LANGS-1); a DOT or PlantUML
-/// source is the type its drawing uses.
+/// The type of diagram a source is. Mermaid's header keyword picks it (LANGS-1); every source of
+/// another language is one type, whatever it draws.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Kind {
     #[default]
     Flowchart,
@@ -87,7 +88,7 @@ pub enum Kind {
     Agentflow,
     /// A Graphviz DOT graph (DOT-1), detected by its `graph` or `digraph` header (LANGS-1).
     Dot,
-    /// A PlantUML sequence diagram (PSEQ-1), detected by its `@start` line (LANGS-1).
+    /// A PlantUML diagram of any type (PSEQ-1), detected by its `@start` line (LANGS-1).
     PlantUml,
     /// One TeX formula (LEMB-3), from a `.tex` file or `--lang latex`.
     Latex,
@@ -97,7 +98,7 @@ pub enum Kind {
 
 /// A diagram language (LANGS-1).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
     Mermaid,
     /// Graphviz DOT (DOT-1).
@@ -127,10 +128,12 @@ impl Lang {
         }
     }
 
-    /// The language a Markdown code block's info word names: `mermaid`, `dot` or `graphviz`,
-    /// or `plantuml` or `puml` (MARKDO-1).
-    pub fn of_info(word: &str) -> Option<Lang> {
-        match word {
+    /// The language a Markdown code block's info string names: `mermaid`, `dot` or `graphviz`,
+    /// or `plantuml` or `puml`, in any case (MARKDO-1). It is read from the first word (GitHub,
+    /// `mermaid title`), up to any `{` (`mermaid{...}`), or the first class or bare word in braces
+    /// (Pandoc's `{.mermaid}`, MyST's `{mermaid}`).
+    pub fn of_info(info: &str) -> Option<Lang> {
+        match crate::markdown::info_word(info)?.as_str() {
             "mermaid" => Some(Lang::Mermaid),
             "dot" | "graphviz" => Some(Lang::Dot),
             "plantuml" | "puml" => Some(Lang::PlantUml),
@@ -244,14 +247,15 @@ impl Kind {
         }
     }
 
-    /// The type of the diagram `src` starts with: DOT when it starts with a DOT graph header,
-    /// otherwise the Mermaid type its header names, and a flowchart when it names none.
+    /// The type of the diagram `src` is: DOT when it starts with a DOT graph header, PlantUML when
+    /// it has an `@start` line, otherwise the Mermaid type its header names, and a flowchart when
+    /// it names none.
     pub fn of(src: &str) -> Kind {
         Kind::of_lang(src, None)
     }
 
-    /// The type of the diagram `src` starts with, read as `lang` when given (DOT-5): DOT
-    /// whatever the source looks like, or a Mermaid type even when it starts like a DOT graph.
+    /// The type of the diagram `src` is, read as `lang` when given (DOT-5): DOT whatever the
+    /// source looks like, or a Mermaid type even when it starts like a DOT graph.
     pub fn of_lang(src: &str, lang: Option<Lang>) -> Kind {
         prepare(src, lang).0
     }
@@ -617,25 +621,16 @@ impl Lowered {
         Ok(scene::svg::write(&self.scene(&scene::Approx, theme)?))
     }
 
-    /// A PNG drawn with the embedded font, as `sirene png` writes it. With no `scale`, the
-    /// quality's own scale is used, shrunk so the image fits in the largest side
-    /// [`scene::png::write`] draws; a given `scale` is kept.
+    /// A PNG drawn with the embedded font, as `sirene png` writes it.
     #[cfg(feature = "png")]
-    pub fn png(
-        &self,
-        theme: &Theme,
-        quality: scene::png::Quality,
-        scale: Option<f32>,
-    ) -> crate::Result<Vec<u8>> {
-        let scene = self.scene(&scene::png::FontMetrics, theme)?;
-        let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
-        scene::png::write(&scene, scene::png::Options { scale, quality })
+    pub fn png(&self, theme: &Theme, options: &scene::png::Options) -> crate::Result<Vec<u8>> {
+        scene::png::write(&self.scene(&scene::png::FontMetrics, theme)?, options)
     }
 
     /// [`svg`](Self::svg) with text in the font `family` (named, not embedded), still measured
     /// by [`scene::Approx`].
     pub fn svg_in_family(&self, theme: &Theme, family: &str) -> crate::Result<String> {
-        Ok(scene::svg::write_with_font(
+        Ok(scene::svg::write_in_family(
             &self.scene(&scene::Approx, theme)?,
             family,
         ))
@@ -645,7 +640,7 @@ impl Lowered {
     #[cfg(feature = "png")]
     pub fn svg_with_font(&self, theme: &Theme, font: &scene::font::Font) -> crate::Result<String> {
         let scene = self.scene(font, theme)?;
-        Ok(scene::svg::write_with_font(&scene, font.family()))
+        Ok(scene::svg::write_in_family(&scene, font.family()))
     }
 
     /// [`png`](Self::png), laid out and drawn in `font`.
@@ -653,13 +648,10 @@ impl Lowered {
     pub fn png_with_font(
         &self,
         theme: &Theme,
-        quality: scene::png::Quality,
-        scale: Option<f32>,
+        options: &scene::png::Options,
         font: &scene::font::Font,
     ) -> crate::Result<Vec<u8>> {
-        let scene = self.scene(font, theme)?;
-        let scale = scale.unwrap_or_else(|| scene::png::fit(&scene, quality.scale()));
-        scene::png::write_with_font(&scene, scene::png::Options { scale, quality }, font)
+        scene::png::write_with_font(&self.scene(font, theme)?, options, font)
     }
 
     /// A one-page PDF drawn with the embedded font, as `sirene pdf` writes it.
@@ -812,10 +804,7 @@ pub fn lower_in(src: &str, lang: Option<Lang>, dir: &Path) -> Lowered {
 fn lower_with(src: &str, lang: Option<Lang>, dir: Option<&Path>, limit: usize) -> Lowered {
     let _phase = crate::profile::Phase::start("lower");
     if let Some(diagnostic) = crate::lines::source_limit(src, limit) {
-        return Lowered {
-            diagnostics: vec![diagnostic],
-            ..Default::default()
-        };
+        return unread(diagnostic, lang);
     }
     let (kind, src) = prepare(src, lang);
     let mut lowered = lower_prepared(&src, kind, dir);
@@ -823,6 +812,16 @@ fn lower_with(src: &str, lang: Option<Lang>, dir: Option<&Path>, limit: usize) -
     lowered.diagnostics.sort_by_key(|d| d.range.start());
     cap(&mut lowered.diagnostics);
     lowered
+}
+
+/// A source in `lang` that `error` kept from being read: an empty drawing of the language's type,
+/// or an empty flowchart for a source whose language was to be detected.
+fn unread(error: Diagnostic, lang: Option<Lang>) -> Lowered {
+    Lowered {
+        diagnostics: vec![error],
+        kind: Kind::of_lang("", lang),
+        ..Default::default()
+    }
 }
 
 /// The most diagnostics one diagram reports (LANGS-8).
@@ -958,16 +957,10 @@ pub fn lower_bytes(bytes: &[u8], lang: Option<Lang>) -> Lowered {
     if !visio {
         return match std::str::from_utf8(bytes) {
             Ok(src) => lower_as(src, lang),
-            Err(e) => Lowered {
-                diagnostics: vec![Diagnostic::new(
-                    TextRange::default(),
-                    format!(
-                        "not UTF-8 text (invalid byte at offset {})",
-                        e.valid_up_to()
-                    ),
-                )],
-                ..Default::default()
-            },
+            Err(e) => {
+                let message = crate::source::not_utf8(bytes, e.valid_up_to());
+                unread(Diagnostic::new(TextRange::default(), message), lang)
+            }
         };
     }
     let _phase = crate::profile::Phase::start("lower");
@@ -986,11 +979,10 @@ pub fn lower_bytes(bytes: &[u8], lang: Option<Lang>) -> Lowered {
                 ..Default::default()
             }
         }
-        Err(e) => Lowered {
-            diagnostics: vec![Diagnostic::new(TextRange::default(), e.report())],
-            kind: Kind::Visio,
-            ..Default::default()
-        },
+        Err(e) => unread(
+            Diagnostic::new(TextRange::default(), e.report()),
+            Some(Lang::Visio),
+        ),
     }
 }
 
@@ -998,10 +990,7 @@ pub fn lower_bytes(bytes: &[u8], lang: Option<Lang>) -> Lowered {
 /// `inline`, otherwise display style (LEMB-3). Diagnostics are positioned in `src`.
 pub fn lower_formula(src: &str, inline: bool) -> Lowered {
     if let Some(diagnostic) = crate::lines::source_limit(src, u32::MAX as usize) {
-        return Lowered {
-            diagnostics: vec![diagnostic],
-            ..Default::default()
-        };
+        return unread(diagnostic, Some(Lang::Latex));
     }
     lowered_equation(Equation::formula(src, inline))
 }
@@ -1431,8 +1420,33 @@ mod tests {
         assert_eq!(Kind::PlantUml.lang(), Lang::PlantUml);
         assert_eq!(Kind::Latex.lang(), Lang::Latex);
         assert_eq!(Kind::Gantt.lang(), Lang::Mermaid);
-        // A source over the limit is not read as anything but the default.
+        // A source that is not read is its language's type, and a flowchart without one.
         assert_eq!(lower_with("pie\n", None, None, 1).kind, Kind::Flowchart);
+        for (lang, kind) in [
+            (None, Kind::Flowchart),
+            (Some(Lang::Mermaid), Kind::Flowchart),
+            (Some(Lang::Dot), Kind::Dot),
+            (Some(Lang::PlantUml), Kind::PlantUml),
+            (Some(Lang::Latex), Kind::Latex),
+            (Some(Lang::Visio), Kind::Visio),
+        ] {
+            assert_eq!(lower_with("digraph", lang, None, 1).kind, kind, "{lang:?}");
+            let lowered = lower_bytes(b"\xff", lang);
+            assert_eq!(lowered.kind, kind, "{lang:?}");
+            assert_eq!(lowered.diagnostics.len(), 1, "{lang:?}");
+        }
+        // The messages are `source::text`'s.
+        for (bytes, message) in [
+            (
+                &b"a\xff"[..],
+                "the text is not UTF-8 (an invalid byte at offset 1)",
+            ),
+            (b"\xff\xfea\0", "the text is UTF-16; sirene reads UTF-8"),
+        ] {
+            assert_eq!(lower_bytes(bytes, None).diagnostics[0].message, message);
+            let error = crate::source::text(bytes.to_vec()).unwrap_err();
+            assert_eq!(error.to_string(), message);
+        }
         // Every name is distinct.
         let names: std::collections::HashSet<_> = Kind::ALL.iter().map(|k| k.name()).collect();
         assert_eq!(names.len(), Kind::ALL.len());
@@ -1448,7 +1462,10 @@ mod tests {
         assert_eq!(Lang::of_path(Path::new("-")), None);
         assert_eq!(Lang::of_info("graphviz"), Some(Lang::Dot));
         assert_eq!(Lang::of_info("mermaid"), Some(Lang::Mermaid));
+        assert_eq!(Lang::of_info("Mermaid title"), Some(Lang::Mermaid));
+        assert_eq!(Lang::of_info("{.PlantUML #id}"), Some(Lang::PlantUml));
         assert_eq!(Lang::of_info("dotnet"), None);
+        assert_eq!(Lang::of_info(""), None);
 
         let dot = "digraph { a -> b }\n";
         assert_eq!(Kind::of_lang(dot, None), Kind::Dot);

@@ -10,6 +10,7 @@ use rowan::{TextRange, TextSize};
 
 use super::Kind;
 use super::description::ELEMENTS;
+use super::lines::{self, NoteBody, note_key};
 use super::themes::{self, Colors};
 use crate::diagnostic::Diagnostic;
 use crate::diagram::Diagram;
@@ -339,13 +340,15 @@ struct Blocks {
 }
 
 /// The block kinds, by their closers (spaces removed).
-const KIND_CLOSERS: [&[&str]; 6] = [
+const KIND_CLOSERS: [&[&str]; 7] = [
     &["endnote", "endhnote", "endrnote"],
     &["endref"],
     &["endlegend"],
     &["endheader"],
     &["endfooter"],
     &["endtitle"],
+    // A note with a `{`.
+    &["}"],
 ];
 
 impl Blocks {
@@ -419,15 +422,21 @@ fn block_opener(lower: &str) -> Option<usize> {
     let all: Vec<&str> = words.collect();
     let first = *all.first()?;
     if matches!(first, "note" | "hnote" | "rnote") {
-        let pos = *all.get(1)?;
+        let pos = lines::word(all.get(1)?);
         let placed = matches!(
             pos,
             "left" | "right" | "top" | "bottom" | "over" | "across" | "as" | "on"
         );
-        return (placed && !has_label(lower)).then_some(0);
+        let rest = lower.split_once(first)?.1;
+        return match NoteBody::of(rest) {
+            _ if !placed => None,
+            NoteBody::Inline => None,
+            NoteBody::Block => Some(0),
+            NoteBody::Braces => Some(6),
+        };
     }
     if first == "ref" {
-        return (all.get(1) == Some(&"over") && !has_label(lower)).then_some(1);
+        return (all.get(1) == Some(&"over") && !lines::has_label(lower)).then_some(1);
     }
     let rest: Vec<&str> = all.into_iter().filter(|w| !POSITIONS.contains(w)).collect();
     match rest.as_slice() {
@@ -441,36 +450,15 @@ fn block_opener(lower: &str) -> Option<usize> {
 
 /// Whether a lowercase line starting with `skinparam` names something called `skinparam`
 /// rather than setting one: a message or relation (`skinparam -> B`, `skinparam ..|> B`,
-/// `skinparam -[#red]> B`) or a class field (`skinparam : String`).
+/// `skinparam -[#red]> B`, `skinparam "1" --> B`) or a class field (`skinparam : String`).
 fn is_message(lower: &str) -> bool {
     lower.split_whitespace().nth(1).is_some_and(|w| {
         w == ":"
-            || w.starts_with(['-', '.', '<', '|', '*'])
-            || ["->", "<-", "--", ".."].iter().any(|a| w.contains(a))
+            || w.starts_with(['-', '.', '<', '|', '*', '"'])
+            || ["->", "<-", "--", "..", "==", "~~"]
+                .iter()
+                .any(|a| w.contains(a))
     })
-}
-
-/// Whether a line has a `:` label: a `:` outside quotes and `[[...]]` links that is not part
-/// of `::`.
-fn has_label(line: &str) -> bool {
-    let b = line.as_bytes();
-    let mut quoted = false;
-    let mut link = 0usize;
-    for (i, &c) in b.iter().enumerate() {
-        match c {
-            b'"' if link == 0 => quoted = !quoted,
-            b'[' if !quoted && b.get(i + 1) == Some(&b'[') => link += 1,
-            b']' if !quoted && link > 0 && b.get(i + 1) == Some(&b']') => link -= 1,
-            b':' if !quoted && link == 0 => {
-                let double = b.get(i + 1) == Some(&b':') || (i > 0 && b[i - 1] == b':');
-                if !double {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 fn rest_starts_blank(lower: &str, word: &str) -> bool {
@@ -1177,7 +1165,8 @@ impl Skin {
             n.styles.splice(0..0, all);
         }
         for n in &mut chart.notes {
-            let all = themed("note", "box", styles("note", None), &n.styles, (true, true));
+            let tag = tags.get(&(false, note_key(n.range)));
+            let all = themed("note", "box", styles("note", tag), &n.styles, (true, true));
             n.styles.splice(0..0, all);
         }
         for s in &mut chart.subgraphs {
@@ -1466,6 +1455,53 @@ mod tests {
         assert_eq!(messages(src, Kind::Sequence).len(), 1);
         let src = "skinparam ArrowColor<<a>> red\nskinparam x<<a>><<b>>FontColor red\n";
         assert_eq!(messages(src, Kind::Class).len(), 2);
+    }
+
+    #[test]
+    fn stereotypes_of_notes_have_settings() {
+        let skin = "skinparam noteBackgroundColor<<hot>> red\nskinparam noteBackgroundColor lime\n";
+        for body in [
+            "class A\nnote left <<hot>> : x\nnote right of A : y",
+            "class A\nnote left of A::b <<hot>>\nx\nend note\nnote right of A : y",
+            "class A\nnote \"x\" as N <<hot>>\nnote right of A : y",
+            "state A\nnote left of A <<hot>> {\nx\n}\nnote right of A : y",
+            "state A\nnote as N <<hot>>\nx\nend note\nnote right of A : y",
+            "[A]\nnote left of [A] <<hot>> : x\nnote right of [A] : y",
+            "start\n:a;\nnote left <<hot>> : x\nnote right\ny\nend note",
+        ] {
+            let src = format!("@startuml\n{skin}{body}\n@enduml\n");
+            let (diagram, d) = super::super::parse(&src).lower();
+            assert!(d.is_empty(), "{body}: {d:?}");
+            let g = diagram.into_graph();
+            let notes = g.notes.iter().map(|n| (&n.label, &n.styles));
+            let free =
+                (g.nodes.iter().filter(|n| n.shape == Shape::Note)).map(|n| (&n.label, &n.styles));
+            let fill = |text: &str| {
+                let (_, styles) = (notes.clone().chain(free.clone()))
+                    .find(|(label, _)| label.text == text)
+                    .unwrap_or_else(|| panic!("{body}: no note {text}"));
+                styles.last().map(|s| s.value.clone())
+            };
+            assert_eq!(fill("x").as_deref(), Some("red"), "{body}");
+            assert_eq!(fill("y").as_deref(), Some("lime"), "{body}");
+        }
+    }
+
+    #[test]
+    fn text_in_notes_is_not_a_setting() {
+        for note in [
+            "note left\nBODY\nend note",
+            "note left of A::b\nBODY\nend note",
+            "note left of :a b: #back:red\nBODY\nend note",
+            "note left of A {\nBODY\n}",
+            "floating note right\nBODY\nend note",
+            "hnote over A\nBODY\nend hnote",
+        ] {
+            let src = note.replace("BODY", "skinparam backgroundColor red") + "\n";
+            assert_eq!(pairs(&src), [], "{note}");
+        }
+        let src = "note left of A : x\nskinparam backgroundColor red\n";
+        assert_eq!(pairs(src), [p("backgroundcolor", "red")]);
     }
 
     #[test]

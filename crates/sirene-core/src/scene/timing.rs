@@ -417,6 +417,19 @@ pub fn timing(timing: &Timing, metrics: &impl TextMetrics, theme: &Theme) -> Sce
     for &(t, _) in &ticks {
         p.line(Pt::new(x(t), rows_top), Pt::new(x(t), rows_bottom), grid);
     }
+    for h in &timing.highlights {
+        let Some(color) = h.stroke.as_deref().and_then(parse_color) else {
+            continue;
+        };
+        let stroke = Stroke {
+            width: 1.5,
+            color,
+            dash: Some((4.0, 4.0)),
+        };
+        for at in [x(h.from), x(h.to)] {
+            p.line(Pt::new(at, rows_top), Pt::new(at, rows_bottom), stroke);
+        }
+    }
     let rule = Stroke {
         width: 1.0,
         color: theme.edge.with_alpha(0x50).over(theme.background),

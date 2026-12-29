@@ -661,7 +661,7 @@ fn activities() {
             "x>w?",
             "w?>l:more",
             "l>w?",
-            "w?>z:go",
+            "w?>z:done\ngo",
             "z>",
         ]
     );
@@ -705,6 +705,17 @@ fn keyword_named_senders() {
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(ids(&s), ["Database", "Server", "Queue"]);
     assert_eq!(events(&s), ["Database~>Server:rows", "Queue>Server:event"]);
+    for name in ["Note", "hnote", "RNOTE"] {
+        let (s, d) = lowered(&format!(
+            "@startuml\n{name} -> B : one\n{name} --> B\n& {name}->B : two\n{name} <- B : three\n\
+             note left : a -> b\nnote over {name}\nx -> y\nend note\n@enduml\n"
+        ));
+        assert!(d.is_empty(), "{name}: {d:?}");
+        assert_eq!(ids(&s), [name, "B"]);
+        let is_note = |e: &&Event| matches!(e, Event::Note(_));
+        assert_eq!(s.events.iter().filter(is_note).count(), 2, "{name}");
+        assert_eq!(s.events.len(), 6, "{name}");
+    }
 }
 
 /// PUML-3: quoted text with parentheses in a message does not make a use case diagram.

@@ -18,8 +18,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use sirene_core::ascii::{Charset, Options};
-use sirene_core::diagram::{self, Lang, Lowered};
-use sirene_core::plantuml::{self, Included};
+use sirene_core::diagram::{self, Included, Lang, Lowered};
+use sirene_core::plantuml;
 use sirene_core::scene::font::Font;
 use sirene_core::scene::{Color, Theme, parse_color};
 use sirene_core::scene::{Scene, pdf, png};
@@ -665,14 +665,13 @@ fn run(cli: Cli) -> ExitCode {
             quality,
             scale,
         }) => {
-            let quality = quality.quality();
+            let mut options = png::Options::new(quality.quality());
+            options.scale = scale;
             image.write("png", |l, theme, font| {
                 let scene = scene(l, theme, font)?;
-                let scale = scale.unwrap_or_else(|| png::fit(&scene, quality.scale()));
-                let options = png::Options::new(quality).with_scale(scale);
                 match font {
-                    Some(font) => png::write_with_font(&scene, options, font),
-                    None => png::write(&scene, options),
+                    Some(font) => png::write_with_font(&scene, &options, font),
+                    None => png::write(&scene, &options),
                 }
             })
         }

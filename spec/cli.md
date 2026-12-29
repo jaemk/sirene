@@ -20,19 +20,20 @@ Any other such name before more FILEs (`sirene render a.mmd`) is the same error 
 `sirene ascii [FILE]` and `sirene text [FILE]` read a diagram from FILE, or from stdin when FILE
 is omitted or `-`, and print it to stdout with the ASCII renderer (`ascii-renderer.md`). A Markdown FILE prints
 each of its diagram blocks (MARKDO-1), a blank line between them, with diagnostics at positions
-in the Markdown file; one with none prints `NAME: no diagram blocks` to stderr and nothing to
-stdout. Tests: `markdown_ascii` in `crates/sirene/tests/cli.rs`.
+in the Markdown file; one with none prints `NAME: warning: no diagram blocks` to stderr and nothing
+to stdout. Tests: `markdown_ascii` in `crates/sirene/tests/cli.rs`.
 
 `--charset ascii|unicode|unicode-math` picks the character set. The default is `ascii` for
 `sirene ascii` and `unicode` for `sirene text`, so `ascii --charset unicode` is `text`. The
-library's `Options::default()` stays `unicode`. `--width N` fails a drawing wider than N columns
+library's `Options::default()` is `ascii` too. `--width N` fails a drawing wider than N columns
 (CLI-14). Tests: `ascii_and_text_default_charsets`, `readme_example`.
 
 ## CLI-3 Diagnostics
 
 Diagnostics are printed to stderr as `NAME:LINE:COL: error: MESSAGE` (or `warning:`), where NAME
-is the file path or `<stdin>`, and LINE and COL count from 1 (COL in characters). The diagram is
-printed even when there are errors. The exit status is 1 when there is an error and 0 otherwise.
+is the file path or `<stdin>`, and LINE and COL count from 1 (COL in characters). One with no place
+in the text, in a Visio drawing or about a Markdown file as a whole, is `NAME: error: MESSAGE` (or
+`warning:`). The diagram is printed even when there are errors. The exit status is 1 when there is an error and 0 otherwise.
 Every line sirene prints to stderr shows terminal controls escaped as Rust escapes (`\u{1b}`,
 `\r`): C0 controls other than newline and tab, DEL, C1 controls, and the bidirectional
 embeddings, overrides, and isolates (U+202A to U+202E, U+2066 to U+2069), so source text quoted
@@ -175,9 +176,9 @@ or `.markdown`), whose diagram blocks (MARKDO-1) are checked with positions in t
 (a block that only includes a file, `{{#include a.mmd}}`, is passed over),
 or a directory: each diagram and Markdown file under it, scanned as in CLI-9. A directory with
 neither is `error: no .mmd, .mermaid, .dot, .gv, .puml, .plantuml, .pu, .iuml, .vsdx, .md, or
-.markdown files in DIR`. A Markdown file without diagram blocks is noted as `FILE: no diagram
-blocks`, but in a directory it is passed over, and `DIR: no diagram blocks` is printed when nothing
-under DIR has a diagram. Every FILE is checked. The exit status is 1 when any FILE cannot be read
+.markdown files in DIR`. A Markdown file without diagram blocks is noted as `FILE: warning: no
+diagram blocks`, but in a directory it is passed over, and `DIR: warning: no diagram blocks` is
+printed when nothing under DIR has a diagram. Every FILE is checked. The exit status is 1 when any FILE cannot be read
 or has an error, else 0. A mistyped `check` is suggested as in CLI-1. Tests: `check` and
 `check_markdown_in_directories` in `crates/sirene/tests/cli.rs`, and
 `scan_skips_hidden_and_other_files` in `main.rs`.
@@ -189,7 +190,7 @@ diagram block (MARKDO-1) of the file as its own image, `STEM-N.EXT` beside it, w
 the file's diagram blocks from 1; `-o DIR` writes them into DIR instead (created as needed; an
 existing file there is `error: DIR is not a directory; a Markdown file renders one image per
 block into one`). Each image written is reported as `wrote PATH`; a file with no diagram blocks
-prints `NAME: no diagram blocks`. Diagnostics have positions in the Markdown file. The exit status is 1 when the file cannot be
+prints `NAME: warning: no diagram blocks`. Diagnostics have positions in the Markdown file. The exit status is 1 when the file cannot be
 read, a block has an error, or an image cannot be written.
 
 `--link` with any other input is a usage error, exit 2

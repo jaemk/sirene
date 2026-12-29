@@ -255,8 +255,8 @@ $ sirene check README.md docs/
 docs/guide.md:15:8: error: expected a node after the edge
 ```
 
-A Markdown file without diagrams is `NAME: no diagram blocks`, not an error, and is not mentioned
-when it is one of a directory's. A block that only includes a file, as with mdBook's
+A Markdown file without diagrams is `NAME: warning: no diagram blocks`, not an error, and is not
+mentioned when it is one of a directory's. A block that only includes a file, as with mdBook's
 `#include`, is passed over: check the file itself, or its directory. Warnings do not change the
 exit status.
 
@@ -361,7 +361,8 @@ wrote docs/a.png
 ## Diagnostics and exit status
 
 Problems are printed to stderr as `NAME:LINE:COL: error: MESSAGE` (or `warning:`), with LINE and
-COL counting from 1. The diagram is still drawn when there are errors. Terminal control
+COL counting from 1, or as `NAME: error: MESSAGE` when they have no place in the text (in a Visio
+drawing, or a Markdown file without diagrams). The diagram is still drawn when there are errors. Terminal control
 characters quoted from the source (escape sequences, bidirectional overrides) print escaped, as
 `\u{1b}`. The exit status is 1 when there is an error (in the diagram, or reading or writing a
 file), 2 for a usage error (an unknown command or option, a bad option value such as

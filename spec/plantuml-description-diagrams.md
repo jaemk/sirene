@@ -39,8 +39,14 @@ short form (`(x)`, `[x]`, `:x:`, `() x`), or a link with a `(x)` or `[x]` end (P
 | `person` | person |
 | `label` | text |
 
+`archimate #color "Name" as Id <<stereotype>>` is a rectangle; its color is before the name, and the
+names of ArchiMate's layers (`Business`, `Application`, `Technology`, `Motivation`, `Strategy`,
+`Physical`, `Implementation`) are colors, here and everywhere. The icon that PlantUML draws for some
+stereotypes is not drawn. Test: `archimate_elements`.
+
 After the name, `<<stereotype>>` adds a «stereotype» line above it, `#color` (PSKIN-4) fills it, and
-`[text]` (or lines up to a `]` line) is a description drawn in place of the name. A `/` after
+`[text]` (or lines up to a `]` line) is a description drawn in place of the name. The alias may also
+be after the first stereotype (`component "Long name" <<s>> as Id`). A `/` after
 the keyword or bracket (PlantUML's business variants) is drawn alike. `skinparam actorStyle
 awesome` or `hollow` draws the actors in that style. A word such as `Card` that starts a link
 names an element, not a keyword.
@@ -69,15 +75,17 @@ PlantUML draws it.
 
 ## PDSC-6 Notes
 
-Notes follow PCLS-8: `note left|right|top|bottom of X : text` or a block to `end note`, where
-`X` may be a short form such as `(Use)`; a note after a declaration with no `of`;
-`note "text" as N`; and `note on link`. Notes can attach to containers, including unnamed
+Notes follow PCLS-8: `note left|right|top|bottom of X : text` or a block to `end note` or in braces,
+where `X` may be a short form such as `(Use)` or `() Name`; a note after a declaration with no `of`;
+`note "text" as N`; and `note on link`, with the colors, stereotypes, and tags of PCLS-8. Notes can
+attach to containers, including unnamed
 containers when the note has no `of` and the container was the last declaration.
 
 ## PDSC-7 Diagnostics
 
 A line that is not a description statement, a declaration with no name, a `}` with no open
-container, an unclosed container or `[` description are errors. Unknown words after a name,
+container, an unclosed container, `[` description, or `<<`, and text after the end of a link
+(`A --> B nope`, as a name of several words needs brackets or quotes) are errors. Unknown words after a name,
 link styles that are not drawn, and settings that are not drawn are warnings, as in PACT-9.
 `hide`, `show`, `remove`, `restore`, and `$tag` are read as in class diagrams (PCLS-10).
 

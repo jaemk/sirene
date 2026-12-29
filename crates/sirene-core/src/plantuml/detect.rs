@@ -1,6 +1,7 @@
 //! Which PlantUML diagram kind a document is (PUML-1): the `@start...` word, then the first
 //! statement only one kind accepts.
 
+use super::lines::NoteBody;
 use super::link::Link;
 use crate::flowchart::{Arrow, Stroke};
 
@@ -153,6 +154,7 @@ const STRONG: &[(&str, Kind)] = &[
     ("stack", Kind::Description),
     ("hexagon", Kind::Description),
     ("person", Kind::Description),
+    ("archimate", Kind::Description),
     ("port", Kind::Description),
     ("portin", Kind::Description),
     ("portout", Kind::Description),
@@ -236,12 +238,6 @@ fn word_len(s: &str) -> usize {
         .unwrap_or(s.len())
 }
 
-/// Whether `word` is the whole first end of a link line, so a name, not a keyword:
-/// `File --> Server : bytes` is a message from `File`.
-fn first_end(line: &str, word: &str) -> bool {
-    super::link::link(line).is_some_and(|l| (if l.turned { l.to } else { l.from }) == word)
-}
-
 /// Whether `word`, then `rest`, is text every kind has (`title A -- B`), which says nothing about
 /// the kind.
 fn decoration(word: &str, rest: &str) -> bool {
@@ -249,6 +245,25 @@ fn decoration(word: &str, rest: &str) -> bool {
     is(word, &["title", "caption", "header", "footer", "legend"])
         || is(word, &["left", "right", "center"])
             && is(&rest[..word_len(rest)], &["header", "footer"])
+}
+
+/// The kind that `word`, with a `:` at the start of `rest` after it, hints at: `A : text` is a
+/// member of a class, which state diagrams have too and sequence diagrams do not, and
+/// `actor :A:` is an element with a name in colons. `None` for a statement with a `:` of its own
+/// (`repeat :text;`, `group : text`).
+fn about(word: &str, rest: &str) -> Option<Kind> {
+    let after = rest.strip_prefix(':').filter(|_| !word.is_empty())?;
+    let is = |w: &str| w.eq_ignore_ascii_case(word);
+    if after.contains(':') && super::description::ELEMENTS.iter().any(|(w, _)| is(w)) {
+        return Some(Kind::Description);
+    }
+    let sequence = (STRONG.iter()).any(|(w, k)| *k == Kind::Sequence && is(w));
+    let own = sequence
+        || super::parser::is_keyword(word)
+        || ["repeat", "backward", "note", "skinparam"]
+            .into_iter()
+            .any(is);
+    (!own).then_some(Kind::Class)
 }
 
 /// What one statement line says about the kind: a kind it alone belongs to, or one it hints at.
@@ -345,15 +360,26 @@ fn classify(line: &str) -> (Option<Kind>, Option<Kind>) {
     if word.eq_ignore_ascii_case("note") && rest.to_ascii_lowercase().starts_with("over") {
         return strong(Kind::Sequence);
     }
+    if word.eq_ignore_ascii_case("partition") && !line.ends_with('{') {
+        // A frame of a sequence diagram, or one of an activity diagram without its `{`.
+        return (None, None);
+    }
+    // `File --> Server : bytes` is a message from `File`, and `Stop : text` is about `Stop`.
+    let link = super::link::link(line);
+    let about = about(word, rest);
     if let Some(&(_, k)) = STRONG.iter().find(|(w, _)| w.eq_ignore_ascii_case(word))
-        && !first_end(line, word)
+        && !super::lines::first_end(line, link.as_ref())
+        && about != Some(Kind::Class)
     {
         return strong(k);
+    }
+    if about.is_some() {
+        return (None, about);
     }
     if description_link(line) {
         return strong(Kind::Description);
     }
-    if super::link::link(line).is_some_and(|l| class_link(&l)) {
+    if link.is_some_and(|l| class_link(&l)) {
         return (None, Some(Kind::Class));
     }
     let weak = WEAK
@@ -395,16 +421,22 @@ fn opens_body(line: &str) -> Option<Body> {
         "floating" if word_len(rest) == 4 && rest[..4].eq_ignore_ascii_case("note") => {
             opens_body(rest)
         }
-        // `note ... : text` and `note "text" as N` are one line.
-        "note" | "hnote" | "rnote" if !line.contains(':') && !rest.starts_with('"') => {
-            Some(Body::Until(&[
-                "end note",
-                "endnote",
-                "end hnote",
-                "endhnote",
-                "end rnote",
-                "endrnote",
-            ]))
+        // `note ... : text` and `note "text" as N` are one line, and `Note -> B` is a message.
+        "note" | "hnote" | "rnote"
+            if !super::lines::first_end(line, super::link::link(line).as_ref()) =>
+        {
+            match NoteBody::of(rest) {
+                NoteBody::Inline => None,
+                NoteBody::Block => Some(Body::Until(&[
+                    "end note",
+                    "endnote",
+                    "end hnote",
+                    "endhnote",
+                    "end rnote",
+                    "endrnote",
+                ])),
+                NoteBody::Braces => Some(Body::Until(NoteBody::Braces.closers())),
+            }
         }
         "legend" if only(POSITIONS) => Some(Body::Until(&["end legend", "endlegend"])),
         "title" if rest.is_empty() => Some(Body::Until(&["end title", "endtitle"])),
@@ -532,6 +564,10 @@ mod tests {
         assert_eq!(k("if (x) then\nendif"), Kind::Activity);
         assert_eq!(k("|Lane|\n:a;"), Kind::Activity);
         assert_eq!(k("- a\n- b"), Kind::Activity);
+        // Sequence diagrams have partitions too, without a `{`.
+        assert_eq!(k("partition P {\nA -> B\n}"), Kind::Activity);
+        assert_eq!(k("partition P\n:a;\n}"), Kind::Activity);
+        assert_eq!(k("partition P\nA -> B\nend"), Kind::Sequence);
         assert_eq!(k("class A {\n- b\n}"), Kind::Class);
         assert_eq!(k("class A\nA -> B"), Kind::Class);
         assert_eq!(k("A -> B\ninterface I"), Kind::Class);
@@ -593,10 +629,30 @@ mod tests {
         assert_eq!(k("participant Start\nStart -> Stop : go"), Kind::Sequence);
         assert_eq!(k("Person ->x B\nB <- Card"), Kind::Sequence);
         assert_eq!(k("Node <-up- B"), Kind::Sequence);
+        // The statements after a message from `Note` are not its text.
+        assert_eq!(k("Note --> B\nstate A"), Kind::State);
+        assert_eq!(k("Note -> B\n:a;"), Kind::Activity);
         // A keyword before a name still decides.
+        assert_eq!(k("state x.y"), Kind::State);
         assert_eq!(k("node N\nN -> M"), Kind::Description);
         assert_eq!(k("state A --> B"), Kind::State);
         assert_eq!(k("file -> b\nstart"), Kind::Activity);
+    }
+
+    #[test]
+    fn a_name_and_its_text_are_no_message() {
+        let k = |s: &str| kind(&format!("@startuml\n{s}\n@enduml\n"));
+        assert_eq!(k("A --> B\nA : text"), Kind::Class);
+        assert_eq!(k("A --> B\nns::A : text"), Kind::Class);
+        assert_eq!(k("Stop : it ends\n[*] --> Stop"), Kind::State);
+        assert_eq!(k("Fork : text\nFork --> B"), Kind::Class);
+        assert_eq!(k("State : text\nState --> B"), Kind::Class);
+        // Statements with a `:` of their own.
+        assert_eq!(k("repeat :a;\nrepeat while (b)"), Kind::Activity);
+        assert_eq!(k("A -> B\ngroup : x\nA -> B\nend"), Kind::Sequence);
+        assert_eq!(k("A -> B\ntitle : x\nnote : y\nend note"), Kind::Sequence);
+        assert_eq!(k("actor :A:"), Kind::Description);
+        assert_eq!(k("node :A:\nclass B"), Kind::Description);
     }
 
     #[test]
@@ -667,6 +723,19 @@ mod tests {
         );
         assert_eq!(k("A -> B\nrnote right\nstart\nend rnote"), Kind::Sequence);
         assert_eq!(k("A -> B\nhnote left\nstart\nendhnote"), Kind::Sequence);
+        // One in braces, and ones on what has a `:` in its name.
+        assert_eq!(
+            k("note left of A {\nstart\n}\n[A] --> [B]"),
+            Kind::Description
+        );
+        assert_eq!(
+            k("A <|-- B\nnote right of A::b\nstart\nend note"),
+            Kind::Class
+        );
+        assert_eq!(
+            k("note right of :A b: <<s>>\nstart\nend note\n(U) --> (V)"),
+            Kind::Description
+        );
         // The same with a `:` is one line.
         assert_eq!(k("note right of A #pink : x\nstart"), Kind::Activity);
         assert_eq!(k("note on link : x\nstart"), Kind::Activity);

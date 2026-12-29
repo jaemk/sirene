@@ -41,18 +41,21 @@ stereotype (`<<#pink>>`) is read as after an action (PACT-2).
 ## PSTA-5 Composite states and regions
 
 `state Name {` ... `}` is a composite state, drawn as a titled cluster around the states
-declared in it; composite states nest, and opening one again adds to it. Inside one, a `--` or
+declared in it; composite states nest, and opening one again adds to it. `state Name begin` ...
+`end state` (or `endstate`) is the same, and so is `frame Name {`, which PlantUML draws as a frame
+(test `composites_in_other_words`). Inside one, a `--` or
 `||` line starts a concurrent region, drawn as a dashed cluster; the statements before the
 first separator are the first region. A separator outside a composite state is a warning, and
 a transition between two regions of one composite state is a warning and is not drawn.
 
 ## PSTA-6 Notes
 
-Notes follow PCLS-8: `note left|right|top|bottom of Name : text` or a block to `end note`, a
-note after a declaration with no `of`, `note "text" as N`, and `note on link`. A note may be on
-a composite state.
+Notes follow PCLS-8: `note left|right|top|bottom of Name : text` or a block to `end note` or in
+braces, a note after a declaration with no `of`, `note "text" as N`, and `note on link`, with the
+colors and stereotypes of PCLS-8. A note may be on a composite state.
 
 ## PSTA-7 Diagnostics
 
 A line that is not a state statement, a `}` with no open composite state, and an unclosed
-composite state are errors. Settings that are not drawn are warnings, as in PACT-9.
+composite state are errors, as is a `<<` without its `>>`. Unknown words after a name and settings
+that are not drawn are warnings, as in PACT-9.

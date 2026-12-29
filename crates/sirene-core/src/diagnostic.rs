@@ -4,7 +4,7 @@ use rowan::TextRange;
 
 /// How serious a [`Diagnostic`] is.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Severity {
     /// Mermaid would fail to render the diagram.
     Error,

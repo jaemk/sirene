@@ -25,16 +25,26 @@ pub fn read_bytes(r: impl Read) -> Result<Vec<u8>> {
 
 /// `bytes` as UTF-8, or an error naming UTF-16 (by its byte order mark) or the first bad byte.
 pub fn text(bytes: Vec<u8>) -> Result<String> {
-    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        return Err("the text is UTF-16; sirene reads UTF-8".into());
-    }
     String::from_utf8(bytes).map_err(|e| {
-        let at = e.utf8_error().valid_up_to();
-        Error::with_source(
-            format!("the text is not UTF-8 (an invalid byte at offset {at})"),
-            e,
-        )
+        let message = not_utf8(e.as_bytes(), e.utf8_error().valid_up_to());
+        if is_utf16(e.as_bytes()) {
+            return message.into();
+        }
+        Error::with_source(message, e)
     })
+}
+
+/// Whether `bytes` start with a UTF-16 byte order mark, which is never UTF-8.
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff])
+}
+
+/// Why `bytes`, UTF-8 only up to the offset `at`, are not read.
+pub(crate) fn not_utf8(bytes: &[u8], at: usize) -> String {
+    if is_utf16(bytes) {
+        return "the text is UTF-16; sirene reads UTF-8".to_owned();
+    }
+    format!("the text is not UTF-8 (an invalid byte at offset {at})")
 }
 
 /// Reads `r` as UTF-8 text of at most [`MAX_INPUT`] bytes.

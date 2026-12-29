@@ -29,12 +29,96 @@ const KINDS: &[(&str, SignalKind)] = &[
 /// The largest moment, period, or value read; past it, float steps lose whole units.
 const LIMIT: f64 = 1e15;
 
+/// Whether the states of a signal of this kind are filled.
+fn draws_color(kind: SignalKind) -> bool {
+    matches!(kind, SignalKind::Concise | SignalKind::Rectangle)
+}
+
 /// `s` as a number within +-LIMIT (no `inf` or `NaN`).
 fn real(s: &str) -> Option<f64> {
     s.trim()
         .parse::<f64>()
         .ok()
         .filter(|v| v.is_finite() && v.abs() <= LIMIT)
+}
+
+/// The first word of `s`, and the text after it.
+fn next_word(s: &str) -> (&str, &str) {
+    let (word, rest) = s.split_at(s.find(char::is_whitespace).unwrap_or(s.len()));
+    (word, rest.trim_start())
+}
+
+/// A message's or a constraint's arrow, and the text around it.
+struct ArrowLine<'a> {
+    left: &'a str,
+    /// What is in the `[...]` of `-[#red]>`.
+    style: Option<&'a str>,
+    right: &'a str,
+    /// `<->`, a constraint's.
+    both: bool,
+}
+
+/// The first arrow of `t` before its caption, outside quotes and formulas: `->`, `-->`,
+/// `-[#red]>`, or one of these after `<`.
+fn find_arrow(t: &str) -> Option<ArrowLine<'_>> {
+    let head = lines::caption(t).0.len();
+    let mut quoted = false;
+    let mut seen = 0;
+    for part in split_outside(t, '>') {
+        let end = lines::subslice_offset(t, part)? + part.len();
+        if end >= head {
+            break;
+        }
+        quoted ^= t[seen..end].matches('"').count() % 2 == 1;
+        seen = end;
+        if quoted {
+            continue;
+        }
+        let styled = part.trim_end_matches('-').strip_suffix(']');
+        let (body, style) = match styled.and_then(|b| b.rsplit_once('[')) {
+            Some((body, style)) => (body, Some(style)),
+            None => (part, None),
+        };
+        let left = body.trim_end_matches('-');
+        if left.len() == body.len() {
+            continue;
+        }
+        let start = &t[..lines::subslice_offset(t, left)? + left.len()];
+        let both = start.ends_with('<');
+        return Some(ArrowLine {
+            left: start.strip_suffix('<').unwrap_or(start),
+            style,
+            right: &t[end + 1..],
+            both,
+        });
+    }
+    None
+}
+
+/// The statements PlantUML has for how the axis and the signals are laid out, which this does not
+/// draw: what to call the one `line` is, if it is one.
+fn undrawn(line: &Line) -> Option<&'static str> {
+    let words = line.squeezed();
+    let words: Vec<&str> = words.split(' ').collect();
+    match words[..] {
+        ["manual", "time-axis"] | ["manual", "time", "axis"] => {
+            Some("`manual time-axis` is not drawn; the axis is numbered")
+        }
+        ["break", _, "to", _] => Some("`break` is not drawn; the axis is whole"),
+        ["use", "date", "format", _, ..] => {
+            Some("`use date format` is not drawn; dates are as they are written")
+        }
+        ["time-axis", "unit", _, ..] | ["time", "axis", "unit", _, ..] => {
+            Some("the unit of the axis is not drawn; ignoring it")
+        }
+        [_, "ticks", "every", _] | [_, "ticks", "num", "on", "multiple", _] => {
+            Some("`ticks` are not drawn; ignoring them")
+        }
+        [_, "is", n, "pixel" | "pixels", "height"] if n.bytes().all(|b| b.is_ascii_digit()) => {
+            Some("the height of a signal is its own; ignoring `pixels height`")
+        }
+        _ => None,
+    }
 }
 
 /// Days from 1970-01-01 to a civil date (Howard Hinnant's algorithm).
@@ -93,6 +177,8 @@ struct Lower {
     focus: Option<String>,
     /// Each signal's `has` states, by name, as indexes into its `states`.
     states: HashMap<usize, HashMap<String, usize>>,
+    /// The color of each signal that has one, for its states that have none.
+    fills: HashMap<usize, String>,
     /// Every drawn text, with the ranges it may be written in, for the formulas in it (PCREO-3).
     texts: Vec<(String, Vec<TextRange>)>,
 }
@@ -176,39 +262,75 @@ impl Lower {
         }
     }
 
+    /// The values that the `#color` at the start of `s` gives the properties `drawn`, and the text
+    /// after it.
+    fn colors<'a, const N: usize>(
+        &mut self,
+        line: &Line,
+        s: &'a str,
+        drawn: [&str; N],
+    ) -> ([Option<String>; N], &'a str) {
+        let (styles, rest) = lines::leading_color(line, s, &mut self.d);
+        let spec = s[..s.len() - rest.len()].trim_end();
+        if styles.iter().any(|s| !drawn.contains(&s.property.as_str())) {
+            self.d.push(Diagnostic::warning(
+                line.range_of(spec),
+                format!("only the {} of `{spec}` is drawn", drawn.join(" and ")),
+            ));
+        }
+        let value = |property| {
+            let style = styles.iter().rfind(|s| s.property == property);
+            style.map(|s| s.value.clone())
+        };
+        (drawn.map(value), rest)
+    }
+
     /// `robust "Label" as ID`, with `with period N pulse N offset N` for a clock and
     /// `between A and B` for an analog signal.
     fn declare(&mut self, line: &Line, kind: SignalKind, rest: &str) {
-        let Some((id, label, mut after)) = lines::name(rest) else {
+        let Some((id, label, mut rest)) = lines::name(rest) else {
             return self
                 .d
                 .push(Diagnostic::new(line.range, "expected a signal name"));
         };
         let mut s = Signal::new(id, label, kind);
-        if let Some(open) = after.find("<<") {
-            after = after[..open].trim_end();
-        }
-        let words: Vec<&str> = after.split_whitespace().collect();
-        let mut i = 0;
         let mut clock = Clock {
             period: 0.0,
             pulse: None,
             offset: 0.0,
         };
+        let mut fill = None;
         // A bad `period` or `pulse` was already reported.
         let mut bad_clock = false;
-        while i < words.len() {
-            let w = words[i].to_ascii_lowercase();
-            let arg = words.get(i + 1).and_then(|v| real(v));
+        while !rest.is_empty() {
+            if let Some((_, after)) = lines::leading_stereotype(rest) {
+                rest = after.trim_start();
+                continue;
+            }
+            if rest.starts_with("<<") {
+                self.d.push(Diagnostic::new(
+                    line.range_of(rest),
+                    lines::UNCLOSED_STEREOTYPE,
+                ));
+                break;
+            }
+            if rest.starts_with('#') && draws_color(kind) {
+                ([fill], rest) = self.colors(line, rest, ["fill"]);
+                continue;
+            }
+            let (word, after) = next_word(rest);
+            let w = word.to_ascii_lowercase();
+            let (value, past) = next_word(after);
+            let arg = real(value);
             match (w.as_str(), arg) {
-                ("with", _) => i += 1,
+                ("with", _) => rest = after,
                 ("period", Some(v)) if v > 0.0 => {
                     clock.period = v;
-                    i += 2;
+                    rest = past;
                 }
                 ("pulse", Some(v)) if v >= 0.0 => {
                     clock.pulse = Some(v);
-                    i += 2;
+                    rest = past;
                 }
                 ("period" | "pulse", _) => {
                     let what = if w == "period" {
@@ -216,20 +338,20 @@ impl Lower {
                     } else {
                         "a clock's pulse is a number of 0 or more"
                     };
-                    self.d.push(Diagnostic::new(line.range_of(words[i]), what));
+                    self.d.push(Diagnostic::new(line.range_of(word), what));
                     bad_clock = true;
-                    i += 2;
+                    rest = past;
                 }
                 ("offset", Some(v)) => {
                     clock.offset = v;
-                    i += 2;
+                    rest = past;
                 }
-                ("between", lo) => {
-                    let hi = (words.get(i + 2).map(|w| w.eq_ignore_ascii_case("and"))
-                        == Some(true))
-                    .then(|| words.get(i + 3).and_then(|v| real(v)))
-                    .flatten();
-                    match (lo, hi) {
+                // `from LOW to HIGH` is the same.
+                ("between" | "from", lo) => {
+                    let (and, after) = next_word(past);
+                    let (high, after) = next_word(after);
+                    let joined = and.eq_ignore_ascii_case(if w == "from" { "to" } else { "and" });
+                    match (lo, joined.then(|| real(high)).flatten()) {
                         (Some(lo), Some(hi)) if hi > lo => s.scale = Some((lo, hi)),
                         (Some(_), Some(_)) => self.d.push(Diagnostic::new(
                             line.range,
@@ -240,28 +362,23 @@ impl Lower {
                             "expected `between LOW and HIGH`, numbers within +-1e15",
                         )),
                     }
-                    i += 4;
+                    rest = after;
                 }
                 // `analog "Label" between 0 and 5 as ID`: PlantUML's own order.
                 ("as", _) => {
-                    let id = words.get(i + 1).map(|w| lines::unquote(w));
-                    match id.filter(|id| !id.is_empty()) {
-                        Some(id) => s.id = id.to_owned(),
-                        None => {
-                            self.d.push(Diagnostic::new(
-                                line.range_of(words[i]),
-                                "expected a signal id after `as`",
-                            ));
-                            break;
-                        }
+                    let id = lines::unquote(value);
+                    if id.is_empty() {
+                        self.d.push(Diagnostic::new(
+                            line.range_of(word),
+                            "expected a signal id after `as`",
+                        ));
+                        break;
                     }
-                    i += 2;
+                    id.clone_into(&mut s.id);
+                    rest = past;
                 }
                 _ => {
-                    self.d.push(Diagnostic::new(
-                        line.range_of(words[i]),
-                        format!("unexpected `{}`", words[i]),
-                    ));
+                    lines::leftover(line, word, &mut self.d);
                     break;
                 }
             }
@@ -293,6 +410,7 @@ impl Lower {
             self.clocks.push((i, line.range));
         }
         self.ids.insert(s.id.clone(), i);
+        self.fills.extend(fill.map(|c| (i, c)));
         self.text(&s.label, line.range);
         self.t.signals.push(s);
     }
@@ -301,27 +419,43 @@ impl Lower {
         self.ids.get(id).map(|&i| &self.t.signals[i])
     }
 
-    fn signal_mut(&mut self, id: &str, range: TextRange) -> Option<&mut Signal> {
+    /// The index of the signal `id`, or an error at `range`.
+    fn index(&mut self, id: &str, range: TextRange) -> Option<usize> {
         let at = self.ids.get(id).copied();
         if at.is_none() {
             self.d
                 .push(Diagnostic::new(range, format!("no signal is named `{id}`")));
         }
-        at.map(|i| &mut self.t.signals[i])
+        at
+    }
+
+    /// Reports the style in an arrow's `[...]`.
+    fn arrow_style(&mut self, line: &Line, arrow: &ArrowLine) {
+        if let Some(style) = arrow.style {
+            self.d.push(Diagnostic::warning(
+                line.range_of(style),
+                format!("the style `{style}` of an arrow is not drawn; ignoring it"),
+            ));
+        }
     }
 
     /// `ID is VALUE [#color] [: note]` at `at`.
-    fn change(&mut self, id: &str, value: &str, at: f64, range: TextRange) {
+    fn change(&mut self, id: &str, value: &str, at: f64, line: &Line) {
+        let range = line.range;
         let (value, note) = lines::caption(value);
-        let (value, color) = match find_outside(value, "#") {
-            Some(i) => (value[..i].trim(), lines::color(value[i..].trim())),
-            None => (value, None),
-        };
+        let quoted = value.strip_prefix('"').and_then(|v| v.split_once('"'));
+        let (value, rest) = quoted
+            .unwrap_or_else(|| value.split_at(find_outside(value, "#").unwrap_or(value.len())));
+        let (value, mut rest) = (value.trim(), rest.trim_start());
+        let mut color = None;
+        if rest.starts_with('#') {
+            ([color], rest) = self.colors(line, rest, ["fill"]);
+        }
+        lines::leftover(line, rest, &mut self.d);
         let v = match value {
-            "{hidden}" => Value::Hidden,
-            "{-}" => Value::Undefined,
-            v if v.starts_with('{') && v.ends_with('}') => Value::Undefined,
-            v => Value::State(lines::text(lines::unquote(v).trim())),
+            "{hidden}" if quoted.is_none() => Value::Hidden,
+            v if quoted.is_none() && v.starts_with('{') && v.ends_with('}') => Value::Undefined,
+            v => Value::State(lines::text(v)),
         };
         if let Value::State(s) = &v
             && s.is_empty()
@@ -330,16 +464,17 @@ impl Lower {
                 .d
                 .push(Diagnostic::new(range, "expected a state after `is`"));
         }
-        let Some(sig) = self.signal_mut(id, range) else {
+        let Some(si) = self.index(id, range) else {
             return;
         };
-        if sig.kind == SignalKind::Clock {
+        let kind = self.t.signals[si].kind;
+        if kind == SignalKind::Clock {
             return self.d.push(Diagnostic::warning(
                 range,
                 "a clock's states follow its period; ignoring the change",
             ));
         }
-        if sig.kind == SignalKind::Analog
+        if kind == SignalKind::Analog
             && let Value::State(s) = &v
             && real(s).is_none()
         {
@@ -348,20 +483,29 @@ impl Lower {
                 format!("an analog signal's value is a number within +-1e15, not `{s}`"),
             ));
         }
+        if kind == SignalKind::Binary
+            && let Value::State(s) = &v
+            && crate::timing::binary(s).is_none()
+        {
+            self.d.push(Diagnostic::warning(
+                range,
+                format!("a binary signal is `high` or `low`; drawing `{s}` as low"),
+            ));
+        }
+        if color.is_some() && !draws_color(kind) {
+            self.d.push(Diagnostic::warning(
+                range,
+                "only the states of concise and rectangle signals are colored; ignoring the color",
+            ));
+        }
+        let color = color.or_else(|| self.fills.get(&si).cloned());
         // A state's name is drawn as the label of a state that has none of its own, on the kinds
         // that draw state labels.
         let shown = match &v {
-            Value::State(s)
-                if matches!(
-                    sig.kind,
-                    SignalKind::Robust | SignalKind::Concise | SignalKind::Rectangle
-                ) =>
-            {
-                Some(s.clone())
-            }
+            Value::State(s) if kind == SignalKind::Robust || draws_color(kind) => Some(s.clone()),
             _ => None,
         };
-        sig.changes.push(Change {
+        self.t.signals[si].changes.push(Change {
             at,
             value: v,
             color,
@@ -375,15 +519,10 @@ impl Lower {
         }
     }
 
-    /// `A -> B : text`, `A@100 -> B@+50 : text`.
-    fn message(&mut self, t: &str, range: TextRange) -> bool {
-        let Some(arrow) = find_outside(t, "->") else {
-            return false;
-        };
-        let (left, right) = (&t[..arrow], &t[arrow + 2..]);
-        if left.ends_with('<') {
-            return false;
-        }
+    /// `A -> B : text`, `A@100 -> B@+50 : text`; `false` without two names.
+    fn message(&mut self, arrow: &ArrowLine, line: &Line) -> bool {
+        let range = line.range;
+        let (left, right) = (arrow.left, arrow.right);
         let (right, label) = lines::caption(right);
         let label = label.unwrap_or_default();
         let now = self.now;
@@ -398,6 +537,7 @@ impl Lower {
         if from.is_empty() || to.is_empty() {
             return false;
         }
+        self.arrow_style(line, arrow);
         let from_at = match from_at {
             Some(s) => self.moment(&s, now, range),
             None => Some(now),
@@ -427,11 +567,10 @@ impl Lower {
     }
 
     /// `A@0 <-> @50 : {50 ms}`, `@200 <-> @+150 : {150 ms}`.
-    fn constraint(&mut self, t: &str, range: TextRange) -> bool {
-        let Some(arrow) = find_outside(t, "<->") else {
-            return false;
-        };
-        let (left, right) = (&t[..arrow], &t[arrow + 3..]);
+    fn constraint(&mut self, arrow: &ArrowLine, line: &Line) {
+        let range = line.range;
+        self.arrow_style(line, arrow);
+        let (left, right) = (arrow.left, arrow.right);
         let (right, label) = lines::caption(right);
         let label = label.unwrap_or_default();
         let label = label
@@ -441,19 +580,19 @@ impl Lower {
         let Some((sig, from)) = left.trim().split_once('@') else {
             self.d
                 .push(Diagnostic::new(range, "expected `@TIME <-> @TIME`"));
-            return true;
+            return;
         };
         let Some(to) = right.trim().strip_prefix('@') else {
             self.d
                 .push(Diagnostic::new(range, "expected `@TIME <-> @TIME`"));
-            return true;
+            return;
         };
         let now = self.now;
         let Some(from) = self.moment(from, now, range) else {
-            return true;
+            return;
         };
         let Some(to) = self.moment(to, from, range) else {
-            return true;
+            return;
         };
         let sig = sig.trim();
         let signal = if sig.is_empty() {
@@ -465,7 +604,7 @@ impl Lower {
                 range,
                 format!("no signal is named `{sig}`"),
             ));
-            return true;
+            return;
         };
         self.text(&label, range);
         self.t.constraints.push(Constraint {
@@ -474,11 +613,11 @@ impl Lower {
             to,
             label,
         });
-        true
     }
 
     /// `highlight A to B [#color[;line:...]] [: caption]`.
-    fn highlight(&mut self, rest: &str, range: TextRange) {
+    fn highlight(&mut self, line: &Line) {
+        let (rest, range) = (line.after_word(), line.range);
         let (rest, label) = lines::caption(rest);
         let label = label.unwrap_or_default();
         let lower = rest.to_ascii_lowercase();
@@ -489,13 +628,14 @@ impl Lower {
         };
         let from = &rest[..to_at];
         let after = rest[to_at + 4..].trim();
-        let (to, color) = match find_outside(after, "#") {
-            Some(i) => (
-                &after[..i],
-                lines::color(after[i..].split(';').next().unwrap_or("")),
-            ),
-            None => (after, None),
-        };
+        let mut to = after;
+        let (mut color, mut stroke) = (None, None);
+        if let Some(i) = find_outside(after, "#") {
+            let rest;
+            ([color, stroke], rest) = self.colors(line, &after[i..], ["fill", "stroke"]);
+            lines::leftover(line, rest, &mut self.d);
+            to = &after[..i];
+        }
         let now = self.now;
         let Some(from) = self.moment(from, now, range) else {
             return;
@@ -508,15 +648,15 @@ impl Lower {
             from,
             to,
             color,
+            stroke,
             label,
         });
     }
 
     /// `ID has a,b,c` or `ID has "Label" as name`.
-    fn has(&mut self, id: &str, rest: &str, range: TextRange) {
-        let Some(&si) = self.ids.get(id) else {
-            self.d
-                .push(Diagnostic::new(range, format!("no signal is named `{id}`")));
+    fn has(&mut self, id: &str, rest: &str, line: &Line) {
+        let range = line.range;
+        let Some(si) = self.index(id, range) else {
             return;
         };
         let sig = &mut self.t.signals[si];
@@ -528,7 +668,11 @@ impl Lower {
             .filter(|p| !p.is_empty())
         {
             let (label, name) = match lines::keyword_split(part, "as") {
-                Some((l, n)) => (lines::text(lines::unquote(l.trim())), n.trim().to_owned()),
+                Some((l, n)) => {
+                    let (name, rest) = next_word(n);
+                    lines::leftover(line, rest, &mut self.d);
+                    (lines::text(lines::unquote(l)), name.to_owned())
+                }
                 None => {
                     let name = lines::text(lines::unquote(part));
                     (name.clone(), name)
@@ -564,30 +708,24 @@ impl Lower {
                 "expected `note top of X` or `note bottom of X`",
             ));
         };
-        let mut at = vec![line.range];
-        let (id, text) = match after.split_once(':') {
-            Some((id, text)) => (id.trim(), lines::text(text.trim())),
-            None => {
-                let (body, end) = cursor.until(&["end note", "endnote"]);
-                if end.is_none() {
-                    self.d.push(Diagnostic::new(
-                        line.range,
-                        "unclosed `note`: expected `end note`",
-                    ));
-                }
-                let text: Vec<&str> = body.iter().map(|l| l.text.as_str()).collect();
-                at = body.iter().map(|l| l.range).collect();
-                (after.trim(), text.join("\n"))
-            }
+        let after = after.trim_start();
+        let (id, rest) = match after.strip_prefix('"').and_then(|r| r.split_once('"')) {
+            Some(quoted) => quoted,
+            None => after.split_at(lines::name_end(after)),
         };
-        let id = lines::id_of(id);
-        if self.signal_mut(&id, line.range).is_some() {
-            if text.contains('<') {
-                self.texts.push((text.clone(), at));
-            }
-            if let Some(sig) = self.signal_mut(&id, line.range) {
-                sig.notes.push(Note { above, text });
-            }
+        let (decor, rest) = lines::note_decor(line, rest, &mut self.d);
+        if !decor.styles.is_empty() {
+            self.d.push(Diagnostic::warning(
+                line.range,
+                "the color of a note is not drawn in a timing diagram; ignoring it",
+            ));
+        }
+        let Some((text, range)) = lines::note_text(line, rest, false, cursor, &mut self.d) else {
+            return;
+        };
+        if let Some(i) = self.index(id.trim(), line.range) {
+            self.text(&text, range);
+            self.t.signals[i].notes.push(Note { above, text });
         }
     }
 
@@ -599,9 +737,17 @@ impl Lower {
             Some(rest) if !rest.is_empty() => (rest, lines::word(rest).to_ascii_lowercase()),
             _ => (t, w),
         };
-        if let Some(&(_, kind)) = KINDS.iter().find(|(k, _)| *k == w) {
-            let rest = t[w.len()..].trim();
-            return self.declare(line, kind, rest);
+        // `Clock is Idle`, `Clock@100 is Idle`, and `Note -> B` are about a signal named like a
+        // keyword.
+        let after = t[w.len()..].trim_start();
+        let is_name = after.starts_with(['@', '-', '<'])
+            || ["is", "has"]
+                .iter()
+                .any(|v| lines::keyword(after, v).is_some_and(|value| !value.is_empty()));
+        if let Some(&(_, kind)) = KINDS.iter().find(|(k, _)| *k == w)
+            && !is_name
+        {
+            return self.declare(line, kind, after);
         }
         match line.squeezed().as_str() {
             "hide time-axis" | "hide time axis" => {
@@ -609,23 +755,21 @@ impl Lower {
                 return;
             }
             "mode compact" => return,
-            "manual time-axis" => {
-                return self.d.push(Diagnostic::warning(
-                    line.range,
-                    "`manual time-axis` is not drawn; the axis is numbered",
-                ));
-            }
             _ => {}
         }
-        if find_outside(t, "<->").is_some() {
-            self.constraint(t, line.range);
-            return;
+        if let Some(message) = undrawn(line) {
+            return self.d.push(Diagnostic::warning(line.range, message));
+        }
+        let arrow = find_arrow(t);
+        if let Some(arrow) = arrow.as_ref().filter(|a| a.both) {
+            return self.constraint(arrow, line);
         }
         if let Some(rest) = t.strip_prefix('@') {
             // `@W` starts a participant-oriented block; `@100 as :name` is a moment.
             let first = rest.split_whitespace().next().unwrap_or("");
             if !first.contains('*') && self.signal(first).is_some() {
                 self.focus = Some(first.to_owned());
+                lines::leftover(line, &rest.trim_start()[first.len()..], &mut self.d);
                 return;
             }
             self.focus = None;
@@ -637,25 +781,29 @@ impl Lower {
             if let Some(at) = self.moment(at, now, line.range) {
                 self.now = at;
                 if let Some(name) = name {
-                    let name = name.strip_prefix(':').unwrap_or(name).trim().to_owned();
-                    self.anchors.insert(name, at);
+                    let name = name.strip_prefix(':').unwrap_or(name).trim_start();
+                    let (name, rest) = next_word(name);
+                    lines::leftover(line, rest, &mut self.d);
+                    self.anchors.insert(name.to_owned(), at);
                 }
             }
             return;
         }
-        if w == "highlight" {
-            return self.highlight(line.after_word(), line.range);
+        if w == "highlight" && !is_name {
+            return self.highlight(line);
         }
-        if w == "note" {
+        if w == "note" && !is_name {
             return self.note(line, cursor);
         }
-        if self.message(t, line.range) {
+        if let Some(arrow) = &arrow
+            && self.message(arrow, line)
+        {
             return;
         }
         // `ID is VALUE`, `ID has ...`, or in an `@ID` block `TIME is VALUE`.
         let Some((head, value)) = lines::keyword_split(t, "is") else {
             if let Some((id, rest)) = lines::keyword_split(t, "has") {
-                return self.has(lines::unquote(id.trim()), rest, line.range);
+                return self.has(lines::unquote(id.trim()), rest, line);
             }
             return self.d.push(Diagnostic::new(line.range, STATEMENT));
         };
@@ -664,7 +812,7 @@ impl Lower {
             let now = self.now;
             if let Some(at) = self.moment(head, now, line.range) {
                 self.now = at;
-                self.change(&id, value, at, line.range);
+                self.change(&id, value, at, line);
             }
             return;
         }
@@ -676,7 +824,7 @@ impl Lower {
             None => (head, Some(self.now)),
         };
         if let Some(at) = at {
-            self.change(lines::unquote(id), value, at, line.range);
+            self.change(lines::unquote(id), value, at, line);
         }
     }
 }
@@ -691,6 +839,7 @@ pub(crate) fn lower(root: &SyntaxNode) -> (Timing, Vec<Diagnostic>) {
         clocks: Vec::new(),
         focus: None,
         states: HashMap::new(),
+        fills: HashMap::new(),
         texts: Vec::new(),
     };
     l.t.tags = true;
@@ -784,6 +933,166 @@ mod tests {
         assert_eq!(at, [90.0, 55.0]);
         let (_, d) = lower_src("concise A\n@:b-5\nA is x");
         assert_eq!(d, ["no moment is named `:b`"]);
+    }
+
+    #[test]
+    fn colors() {
+        let (t, d) = lower_src(
+            "concise A #pink\nrobust R\n@0\nA is x\nR is y\n@10\nA is \"z # 1\" #palegreen : n\n\
+             highlight 0 to 10 #Gold;line:DimGrey : c",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let a: Vec<_> = (t.signals[0].changes.iter())
+            .map(|c| (c.value.clone(), c.color.as_deref(), c.note.as_deref()))
+            .collect();
+        let state = |s: &str| Value::State(s.into());
+        assert_eq!(
+            a,
+            [
+                (state("x"), Some("#ffc0cb"), None),
+                (state("z # 1"), Some("#98fb98"), Some("n")),
+            ]
+        );
+        let h = &t.highlights[0];
+        assert_eq!(
+            (h.color.as_deref(), h.stroke.as_deref()),
+            (Some("#ffd700"), Some("#696969"))
+        );
+        let (_, d) = lower_src(
+            "concise A\nrobust R\n@0\nA is x #zq\nA is x #pink;line:red\nR is y #pink\n\
+             highlight 0 to 5 #pink;line.dashed",
+        );
+        assert_eq!(
+            d,
+            [
+                "unknown color `#zq`; drawing the default",
+                "only the fill of `#pink;line:red` is drawn",
+                "only the states of concise and rectangle signals are colored; ignoring the color",
+                "only the fill and stroke of `#pink;line.dashed` is drawn",
+            ]
+        );
+    }
+
+    #[test]
+    fn arrows() {
+        let (t, d) = lower_src(
+            "concise A\nconcise B\n@0\nA is x : a -> b <-> c\nA --> B : to -> B\n\
+             A@5 -> B@+5\nA@0 <--> @50 : {5 ms}\n@0 <-> @5\nB is \"a -> b\"\n\
+             note top of A : a <-> b",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            t.signals[0].changes[0].note.as_deref(),
+            Some("a -> b <-> c")
+        );
+        assert_eq!(t.signals[0].notes[0].text, "a <-> b");
+        assert_eq!(t.signals[1].changes[0].value, Value::State("a -> b".into()));
+        assert_eq!(t.messages.len(), 2);
+        assert_eq!(t.messages[0].label, "to -> B");
+        let spans: Vec<_> = (t.constraints.iter())
+            .map(|c| (c.signal.as_deref(), c.to, c.label.as_str()))
+            .collect();
+        assert_eq!(spans, [(Some("A"), 50.0, "5 ms"), (None, 5.0, "")]);
+        let (t, d) = lower_src("concise A\nconcise B\n@0\nA -[#red]> B\nA@0 <-[#blue]-> @5\nA ->");
+        assert_eq!(
+            d,
+            [
+                "the style `#red` of an arrow is not drawn; ignoring it",
+                "the style `#blue` of an arrow is not drawn; ignoring it",
+                STATEMENT,
+            ]
+        );
+        assert_eq!((t.messages.len(), t.constraints.len()), (1, 1));
+    }
+
+    /// Finding the arrow of a line reads it once, whatever is in it.
+    #[test]
+    fn long_lines_are_linear() {
+        for text in [
+            "-[",
+            "]>",
+            "->x ",
+            "-",
+            "\"",
+            ": ",
+            "\":",
+            ":<math>a</math>",
+        ] {
+            let start = cpu_time::ThreadTime::now();
+            lower_src(&format!("concise A\n@0\nA is {}", text.repeat(200_000)));
+            assert!(start.elapsed().as_secs() < 10, "{text}");
+        }
+    }
+
+    #[test]
+    fn layout_statements_warn() {
+        let (t, d) = lower_src(
+            "analog \"Volts\" from 0 to 5 as V\nconcise A\nV is 100 pixels height\n\
+             V ticks every 5\nV ticks num on multiple 5\nuse date format \"YY-MM\"\n\
+             time axis unit \"ms\"\nbreak 110 to 150\nmanual time-axis",
+        );
+        assert_eq!(t.signals[0].scale, Some((0.0, 5.0)));
+        assert_eq!(
+            d,
+            [
+                "the height of a signal is its own; ignoring `pixels height`",
+                "`ticks` are not drawn; ignoring them",
+                "`ticks` are not drawn; ignoring them",
+                "`use date format` is not drawn; dates are as they are written",
+                "the unit of the axis is not drawn; ignoring it",
+                "`break` is not drawn; the axis is whole",
+                "`manual time-axis` is not drawn; the axis is numbered",
+            ]
+        );
+    }
+
+    #[test]
+    fn leftover_text() {
+        let (t, d) = lower_src(
+            "concise A <<s t>> zq\nconcise B <<s\nbinary E\nanalog V #pink\n@0\n\
+             A is \"x\" zq\nE is on\nE is active\n@A zq\n@5 as :a zq\nA has \"X\" as x zq\n\
+             note top of A <<s>> $t #pink : n\nnote top of A zq : n\nnote bottom of \"A\"\n  m\n\
+             end note\nhighlight 0 to 5 #pink zq",
+        );
+        assert_eq!(
+            d,
+            [
+                "unexpected `zq`",
+                lines::UNCLOSED_STEREOTYPE,
+                "unexpected `#pink`",
+                "unexpected `zq`",
+                "a binary signal is `high` or `low`; drawing `active` as low",
+                "unexpected `zq`",
+                "unexpected `zq`",
+                "unexpected `zq`",
+                "the color of a note is not drawn in a timing diagram; ignoring it",
+                "unexpected `zq : n`",
+                "unexpected `zq`",
+            ]
+        );
+        assert_eq!(t.signals.len(), 4);
+        let notes: Vec<_> = (t.signals[0].notes.iter())
+            .map(|n| (n.above, n.text.as_str()))
+            .collect();
+        assert_eq!(notes, [(true, "n"), (false, "m")]);
+    }
+
+    #[test]
+    fn signals_named_like_keywords() {
+        for name in ["Clock", "Binary", "Robust", "Note", "Highlight"] {
+            let (t, d) = lower_src(&format!(
+                "concise {name}\nconcise B\n@0\n{name} is On\nB is x\n@50\n{name} -> B : go\n\
+                 {name}@80 is Off\n{name} has On,Off"
+            ));
+            assert!(d.is_empty(), "{name}: {d:?}");
+            assert_eq!(t.signals.len(), 2, "{name}");
+            assert_eq!(t.signals[0].changes.len(), 2, "{name}");
+            assert_eq!(t.messages.len(), 1, "{name}");
+        }
+        // The keywords are still read.
+        let (t, d) = lower_src("clock C with period 10\nbinary \"x\" as has");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.signals.len(), 2);
     }
 
     #[test]

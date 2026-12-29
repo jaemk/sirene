@@ -6,6 +6,50 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `sirene-core`: `markdown::Part::code`, `lang`, `position`, and `lower`, for a program that treats a Markdown file's diagrams and formulas alike.
+- `sirene-core`: `diagram::Included`, the type of `Lowered::files`, which had no public name; `ide::SymbolKind::name`; and `Hash` on the small enums that lacked it, such as `Kind`, `Lang`, and `Severity`.
+- PlantUML notes have a `#color`, `<<stereotype>>`s with their own settings, `$tag`s, and their text in `{` and `}`, in any order and in every kind of diagram that has notes. Most were errors, or became part of the text.
+- More of PlantUML's sequence diagrams: `note top` and `note bottom` of a message, `line:` and `text:` colors on participants and notes, `also`, `par2`, `partition`, `end loop` and the like, `footbox on|off`, and `ignore newpage`. Each was an error or a warning.
+- PlantUML `state A begin` ... `end state` and `frame A {` in state diagrams, `archimate` elements and the colors of ArchiMate's layers, and an alias after a stereotype (`component "Long name" <<s>> as Id`). Each was an error.
+- More of PlantUML's timing diagrams: a `#color` for all the states of a signal, `line:` colors on highlights, `-->`, and `from LOW to HIGH` for an analog signal. Each was an error, or left out.
+
+### Changed
+
+- Breaking: `sirene-core`'s `Lowered::png` and `Lowered::png_with_font` take `&scene::png::Options` in place of a quality and a scale, and `scene::png::write` and `write_with_font` take the options by reference. `Options` is not `Copy`, and its `scale` is an `Option`: without one, the quality's own scale is shrunk for a drawing too large for one image, which only the `Lowered` methods did.
+- Breaking: `sirene-core`'s `scene::svg::write_with_font`, which takes a family's name, is `write_in_family`, as on `Lowered`.
+- Breaking: `sirene-core`'s `Lang::of_info` reads a whole info string (`mermaid title=x`, `{.dot #fig}`) in any case, and `markdown::info_lang`, which did, is gone.
+- Breaking: `sirene-core`'s `flowchart::edit::direction_text(d)` is `Direction::text`.
+- Breaking: `sirene-core`'s `markdown::Part`, `MathKind`, and `MathBlock` are `#[non_exhaustive]`, and `MathBlock::range` is a method, as on `Block` and `Part`.
+- Breaking: `flowchart::Parse::other_diagram` and `scene::png`'s font constants are gone from `sirene-core`, and `ascii::render`, `flowchart::Parse::debug_tree`, `flowchart::Compass::parts`, `markdown::Block::strips`, `scene::TextMetrics::monotonic_prefixes`, and the `unread` fields of `theme::ThemeConfig` are no longer part of its documented API.
+- The JavaScript library's `render` throws for a `page` that is not a whole number from 0, as it does for a wrong `fontSize`. `-1` was page 4294967295, and `1.5` page 1.
+- A warning about a whole file has its severity in the CLI's output, as the documentation says: `notes.md: warning: no diagram blocks`. It was `notes.md: no diagram blocks`.
+- Update `zbus` (via gpui, used by the editor on Linux) to 5.19.2 and 6.9.0 for RUSTSEC-2026-0724.
+
+### Fixed
+
+- `sirene-core`: `Lowered::kind` of a source that could not be read (a Visio package given as text, bytes that are not UTF-8) is its language's. It was always a flowchart.
+- The JavaScript library's `render` always returns `pages`; it was left out after a crash, and optional in the TypeScript types.
+- PlantUML names spelled like keywords are read as names in more places: `Entity : id`, `Entity::id --> B`, `Entity o-- B`, and `Entity ==> B` in class diagrams, `State --> B`, `Note --> B`, and `Note : text` in state diagrams, `Note -> B` in sequence diagrams, and `Clock is On` in timing diagrams. They were errors.
+- A PlantUML diagram whose only hint at its kind is a name and its text (`A --> B`, then `A : text`) is a class diagram, or a state one with a `[*]`, `Stop : text` included. It was read as a sequence or an activity diagram, with errors.
+- PlantUML `backward :text;` works in a `while` loop as in a `repeat`, takes the labels of its arrows (`(in) backward :text; (out)`), and a note after it is its own. `backward` without an action is an error.
+- PlantUML activity diagrams take a `;` after any statement (`stop;`, `endif;`), the other spellings of the words that close a block (`endfork`, `forkagain`, `while end`), and tests and labels that run over lines. They were errors.
+- In PlantUML activity diagrams, the label of `end fork {and}` is drawn, as are those of `if (c) equals (yes) then` and of an arrow after `repeat while (c)`, which were dropped, and `else (-[#red]->no)` styles its edge. Text after a statement that is not part of it, such as `if (c) thne (yes)`, is an error. It was ignored.
+- In PlantUML activity diagrams, an arrow's text after a loop's label (`endwhile (done)`, then `-> next;`) or after the arrow that ended a branch is drawn below it. It replaced the other text.
+- Text that no part of a PlantUML statement takes is reported rather than ignored: after the end of a link (`A --> B nope : x`), a note's place, a stereotype that is not closed, a color or a scale in a Gantt chart, an `autonumber` format, and in the statements of a timing diagram. So are the parts that are read and not drawn, such as the `[[url]]` of a note, and unknown colors in timing and network diagrams.
+- `<<stereotype>>` after the end of a PlantUML link (`A --> B <<s>> : x`) is not part of the name of `B`.
+- The text around a call of a PlantUML procedure (`$box("A") {`) or a C4 macro (`Node(a, "A") #pink`) joins the lines of the call. The text after it was dropped, and a call in the middle of a line was drawn as text.
+- An arrow or a `#` in the quotes, note, or caption of a PlantUML timing diagram's statement (`A is x : a -> b`) is text.
+- A word of a Mermaid Gantt chart's `excludes` or `includes` that names no day (`Weekend`) is a warning. It was ignored.
+- Text between the cells of a table in a DOT HTML label is drawn, as is the rest of the table, with a warning. It was dropped.
+- `|a|` after `|a| Title` in a PlantUML activity diagram goes back to that swimlane. It started another one.
+- A `->` in the name or the link of a PlantUML Gantt task (`[A -> B] lasts 3 days`) is text. It was read as an arrow between tasks, an error.
+- PlantUML class diagrams with thousands of association classes (`(A, B) .. C`) are read in time linear in their length.
+- Megabytes of text in a PlantUML diagram's labels and messages take as long as in a Mermaid one. They took about 20 times as long.
+- The `autonumber` number of a message that destroys its sender is beside the cross. The cross was drawn over it.
+- A quoted value in a Mermaid sankey row (`A,B,"10"`) is read.
+
 ## [0.14.0] - 2026-12-26
 
 ### Added

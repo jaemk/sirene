@@ -137,12 +137,18 @@ installing a nested `sirene/sirene`.
 `sirene-core` renders a diagram without the CLI. `source::read` reads a file as UTF-8 of at
 most 64 MiB (`source::MAX_INPUT`), naming UTF-16 or the first invalid byte otherwise; the CLI
 and the editor read files and stdin through it. `diagram::lower_as` reads a source, with
-`Lang::of_path` picking DOT or PlantUML from a file extension. `Lowered::ascii`, `Lowered::svg`,
-`Lowered::png` (feature `png`), and `Lowered::pdf` (feature `pdf`) apply the diagram's own theme
-settings over the given theme and return what `sirene text`, `sirene svg`, `sirene png`, and
-`sirene pdf` write for the same file and options; the CLI calls them. `markdown::diagram_blocks` finds a Markdown file's diagram blocks,
-each lowered with `lower_as(&block.code, Some(block.lang))`. Choosing output paths and
-Markdown image links stay in the CLI.
+`Lang::of_path` picking DOT, PlantUML, LaTeX, or Visio from a file extension; `lower_bytes` reads
+one that may be a Visio package, and `lower_in` also reads the files a PlantUML source includes,
+from a directory, and lists them in `Lowered::files` (PPRE-6). `Lowered::kind` is the diagram
+type read; for a source that is not read (a Visio package given as text, text that is not UTF-8)
+it is its language's. `Lowered::ascii`, `Lowered::svg`, `Lowered::png` (feature `png`), and
+`Lowered::pdf` (feature `pdf`) apply the diagram's own theme settings over the given theme and
+return what `sirene ascii` (`sirene text` with `Options::UNICODE`), `sirene svg`, `sirene png`,
+and `sirene pdf` write for the same file and options. `Lowered::png` takes `png::Options`: a
+`Quality`, drawn at its own scale shrunk to fit, or at the exact `scale` given.
+`markdown::parts` finds a Markdown file's diagram blocks and formulas (MARKDO-5), and
+`markdown::diagram_blocks` the diagram blocks alone; `Part::lower` lowers either. Choosing output
+paths and Markdown image links stay in the CLI.
 
 ## WORKSP-11 WebAssembly
 
@@ -152,16 +158,18 @@ read through `diagram::lower` is read at the Unix epoch (`gantt::Parse::lower_at
 date).
 
 `sirene-wasm` builds `sirene-core` for the target as a module with no imports. JavaScript writes
-UTF-8 source into its memory (`input(len)` returns where), calls `render(format, lang, theme)`
-(SVG, ASCII, or PNG with feature `png`; detected, Mermaid, DOT, or PlantUML; light or dark),
-and reads the drawing or an error message, and the diagnostics as a JSON array with 1-based
+source into its memory (`input(len)` returns where; UTF-8, or a Visio package's bytes), calls
+`render(format, lang, theme)` (SVG, ASCII, text, or PNG with feature `png`; detected, Mermaid,
+DOT, PlantUML, LaTeX, or Visio; light or dark), and reads the drawing or an error message, and the diagnostics as a JSON array with 1-based
 line and column, the column in UTF-16 code units, as JavaScript counts a string, and not
 counting a leading byte order mark (`output_ptr`/`output_len`,
 `diagnostics_ptr`/`diagnostics_len`). `font(len)` and
 `set_font_size(px)` choose the font family named in a drawn SVG and its text size (empty and 0
 keep the defaults), `background(len)` a CSS color to draw on (empty keeps the theme's), and
-`highlight(lang)` writes the source's spans as a JSON array of
-`[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`). A panic traps;
+`set_page(page)` the page of a Visio drawing, from 0; `page_count()` is how many the last source
+has. `highlight(lang)` writes the source's spans as a JSON array of
+`[start, end, class]`, offsets in UTF-16 code units (`highlight_ptr`/`highlight_len`), and
+`complete(lang, offset)` the completions (LSP-9). A panic traps;
 `docs/assets/sirene-wasm.js`, the loader, then starts a new instance for the next call. The
 `wasm` cargo profile builds it small, without `png`, for the docs site and releases.
 
@@ -170,7 +178,9 @@ CommonJS. `load` compiles the module from
 its bytes, a fetch `Response` (or anything with its `arrayBuffer`), or a promise of either (a
 failed fetch is an error naming the URL and status). `render(source, {format, lang, theme, page,
 background, font, fontSize})` returns `{ok, output, error, diagnostics, pages}`, in theme `light` by
-default; an unknown name or a size outside 4 to 200 throws, and an unknown color is the `error`.
+default; an unknown name, a size outside 4 to 200, or a page that is not a whole number from 0
+throws, and an unknown color or a page past the last is the `error`. `pages` is 1 for a source
+that is not a Visio drawing, and 0 for one that could not be read or that crashed the module.
 `renderAll(scope, {theme, background, font, fontSize})` replaces each `<pre><code class="language-X">` (X
 one of `mermaid`, `plantuml`, `puml`, `dot`, `graphviz`), `<pre class="mermaid">`, and
 `<div class="mermaid">` under `scope` with an `<img class="sirene-diagram">` of its SVG as a
@@ -206,19 +216,20 @@ past 1.0) in the same change, which the check accepts. `sirene-gui` and `sirene`
 
 `sirene-core`'s documented API is the crate root and its `ascii`, `diagnostic`, `diagram`,
 `error`, `flowchart`, `highlight`, `ide`, `markdown`, `scene`, `source`, and `theme` modules.
-The other modules, `ascii`'s per-diagram renderers and `ascii::CONFIG`, and `scene`'s
-per-diagram painters are `#[doc(hidden)]`: public for `sirene-gui`, `sirene-wasm`, and the
-tests, and outside the semver check. docs.rs builds the reference with all features
+The other modules, `ascii`'s per-diagram renderers (`ascii::render`, a flowchart's, included) and
+`ascii::CONFIG`, and `scene`'s per-diagram painters are `#[doc(hidden)]`: public for
+`sirene-gui`, `sirene-wasm`, and the tests, and outside the semver check. docs.rs builds the reference with all features
 (`[package.metadata.docs.rs]`), each feature-gated item marked with its feature; the README
 names the `math`, `png`, and `pdf` features. Items of the documented modules that only sirene's other
 crates use, or whose types come from a crate before 1.0 (`flowchart::Parse::syntax`), are hidden
 the same way.
 
 Types that grow with new syntax or options are `#[non_exhaustive]`: `Kind`, `Lang`,
-`Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown::Block`,
-`theme::ThemeConfig`, `ide`'s `Completion`, `Hover`, and `Symbol`, the types of the `flowchart`
-model, `scene`'s display list and `Theme`, and the `ascii` and `scene::png` options. Those a
-caller builds have a constructor or a value to start from. `Segment`, `Direction`, `Compass`,
-`Style`, and the geometry types are closed: a renderer cannot leave out a segment it does not
-know.
+`Diagram`, `Lowered`, `Severity`, `Diagnostic`, `highlight::Class`, `markdown`'s
+`Block`, `MathBlock`, `MathKind`, and `Part`, `theme::ThemeConfig`, `ide`'s types, the types of
+the `flowchart` model, `scene`'s display list and `Theme`, and the `ascii` and `scene::png`
+options. Those a caller builds have a constructor or a value to start from. `Segment`,
+`Direction`, `Compass`, `Align`, `Style`, `edit::Line` and `edit::TextEdit`, the fields of
+`Click`'s variants, and the geometry types are closed: a renderer cannot leave out a segment it
+does not know. Options are passed by reference, so they can gain fields that are not `Copy`.
 Tests: `crates/sirene-core/tests/root_api.rs`.

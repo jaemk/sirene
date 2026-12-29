@@ -12,7 +12,7 @@ fn scene_of(src: &str, theme: &Theme) -> Scene {
 
 /// Draws at `scale` with normal quality.
 fn write(s: &Scene, scale: f32) -> sirene_core::Result<Vec<u8>> {
-    png::write(s, Options::new(Quality::Normal).with_scale(scale))
+    png::write(s, &Options::new(Quality::Normal).with_scale(scale))
 }
 
 /// The number of distinct pixel colors.
@@ -35,11 +35,11 @@ fn qualities() {
 
     let s = scene_of("flowchart LR\nA[Hello] --> B((World))\n", &Theme::LIGHT);
     let draw = |quality, scale| {
-        Pixmap::decode_png(&png::write(&s, Options::new(quality).with_scale(scale)).unwrap())
+        Pixmap::decode_png(&png::write(&s, &Options::new(quality).with_scale(scale)).unwrap())
             .unwrap()
     };
     for q in [Quality::Draft, Quality::Normal, Quality::Fine] {
-        let p = Pixmap::decode_png(&png::write(&s, Options::new(q)).unwrap()).unwrap();
+        let p = Pixmap::decode_png(&png::write(&s, &Options::new(q)).unwrap()).unwrap();
         assert_eq!(p.width(), (s.width * q.scale()).ceil() as u32, "{q:?}");
     }
     // Without anti-aliasing every pixel is one of the scene's own colors; with it, edges blend.
@@ -59,6 +59,20 @@ fn fit_to_the_largest_image() {
     let fitted = png::fit(&s, big);
     assert!(fitted < big && fitted > 0.99 * big / 2.0, "{fitted}");
     assert_eq!((side * fitted).ceil(), png::MAX_SIDE as f32);
+}
+
+#[test]
+fn only_the_qualitys_own_scale_is_shrunk() {
+    // Wide and flat, so the largest image stays small in memory.
+    let wide = Scene::new(png::MAX_SIDE as f32 / 2.0, 1.0, Color::rgb(0), vec![]);
+    let own = png::write(&wide, &Options::new(Quality::Fine)).unwrap();
+    assert_eq!(Pixmap::decode_png(&own).unwrap().width(), png::MAX_SIDE);
+    // A scale that was asked for is exact, or an error.
+    let error = png::write(&wide, &Options::new(Quality::Fine).with_scale(4.0)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "a 32768x4 image is too large (at most 16384 pixels a side)"
+    );
 }
 
 fn dark_pixels(p: &Pixmap) -> usize {

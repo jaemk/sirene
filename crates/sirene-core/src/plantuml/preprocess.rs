@@ -296,6 +296,7 @@ pub(crate) fn expand(src: &str, dir: Option<&Path>) -> Option<Expansion> {
         blocks: HashMap::new(),
         out: String::new(),
         segments: Vec::new(),
+        before: None,
         diagnostics: Vec::new(),
         reported: HashSet::new(),
         depth: 0,
@@ -622,6 +623,8 @@ struct Pre<'a> {
     blocks: HashMap<String, Vec<Line>>,
     out: String,
     segments: Vec<Segment>,
+    /// The text written before a procedure call, for the first line that the call outputs.
+    before: Option<String>,
     diagnostics: Vec<Diagnostic>,
     /// Diagnostics a loop or a repeated call would report again: range and message.
     reported: HashSet<(usize, usize, String)>,
@@ -831,10 +834,12 @@ impl Pre<'_> {
 
     /// Outputs a line that a directive or call produced; it maps to `at`.
     fn emit(&mut self, text: &str, at: &Range<usize>) {
-        if !self.room(text.len() + 1, at) {
+        let before = self.before.take().unwrap_or_default();
+        if !self.room(before.len() + text.len() + 1, at) {
             return;
         }
         let start = self.out.len();
+        self.out.push_str(&before);
         self.out.push_str(text);
         self.out.push('\n');
         self.segments.push(Segment {
@@ -1151,19 +1156,27 @@ impl Pre<'_> {
                 return;
             }
         }
-        if let Some(rest) = t.strip_prefix('$') {
-            let n = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
-            let name = &t[..=n];
-            if rest[n..].starts_with('(')
-                && self.functions.get(name).is_some_and(|f| f.procedure)
-                && let Some((args, _)) = parse_args(t, n + 1)
-            {
-                if let Some((values, held)) = self.values(&args, at) {
-                    self.release(held);
-                    self.call(name, values, at);
+        if let Some((start, name, args, end)) = self.procedure_call(t) {
+            if let Some((values, held)) = self.values(&args, at) {
+                self.release(held);
+                // What is before the call goes before its first line, and what is after it goes
+                // after its last.
+                let mut before = self.before.take().unwrap_or_default();
+                before.push_str(&self.expand_text(&t[..start], at));
+                let (lines, last) = match before.rsplit_once('\n') {
+                    Some((lines, last)) => (Some(lines), last),
+                    None => (None, before.as_str()),
+                };
+                for line in lines.into_iter().flat_map(|l| l.split('\n')) {
+                    self.emit(line, at);
                 }
-                return;
+                self.before = (!last.trim().is_empty()).then(|| last.to_owned());
+                let from = self.out.len();
+                self.call(name, values, at);
+                let after = self.expand_text(&t[end..], at);
+                self.append(from, &after, at);
             }
+            return;
         }
         let expanded = self.expand_text(&line.text, at);
         if origin.is_none() && expanded == line.text {
@@ -1501,17 +1514,57 @@ impl Pre<'_> {
                 None => args.positional.push(value.into_text()),
             }
         }
-        let drawn = c4.call(name, &args, &t[end..]);
+        let drawn = c4.call(name, &args);
+        let from = self.out.len();
         for line in &drawn.lines {
             self.emit(line, at);
         }
+        let rest = t[end..].trim();
         if let Some(message) = drawn.error {
             self.once(Diagnostic::new(range(at), message));
+        } else if !rest.is_empty() {
+            if drawn.lines.is_empty() {
+                self.error(at, format!("unexpected `{rest}` after `{name}(...)`"));
+            } else {
+                let rest = self.expand_text(rest, at);
+                self.append(from, &format!(" {rest}"), at);
+            }
         }
         if let Some(message) = drawn.warning {
             self.once(Diagnostic::warning(range(at), message));
         }
         true
+    }
+
+    /// The first call of a procedure in `t`: where it starts, its name and arguments, and where it
+    /// ends.
+    fn procedure_call<'t>(&self, t: &'t str) -> Option<(usize, &'t str, Vec<String>, usize)> {
+        let (at, name) = t.match_indices('$').find_map(|(i, _)| {
+            let end = t[i + 1..].find(|c: char| !is_ident(c))? + i + 1;
+            let name = &t[i..end];
+            let call =
+                t[end..].starts_with('(') && self.functions.get(name).is_some_and(|f| f.procedure);
+            call.then_some((i, name))
+        })?;
+        let (args, end) = parse_args(t, at + name.len())?;
+        Some((at, name, args, end))
+    }
+
+    /// Adds `text` to the last line output since the output was `from` long, or outputs it as a
+    /// line when there is none.
+    fn append(&mut self, from: usize, text: &str, at: &Range<usize>) {
+        if self.out.len() == from {
+            if self.before.is_some() || !text.trim().is_empty() {
+                self.emit(text, at);
+            }
+        } else if !text.trim().is_empty() && self.room(text.len(), at) {
+            self.out.pop();
+            self.out.push_str(text);
+            self.out.push('\n');
+            if let Some(line) = self.segments.last_mut() {
+                line.end = self.out.len();
+            }
+        }
     }
 
     /// Runs the function or procedure `name` on `args`; a function's value.
@@ -2351,6 +2404,27 @@ mod tests {
                    !procedure $link($a, $b)\n$a -> $b : $double(2)\n!endprocedure\n\
                    $link(A, B)\nvalue $double(21)\n";
         assert_eq!(lines(src), ["A -> B : 4", "value 42"]);
+    }
+
+    /// The text around a procedure call joins the lines that the call outputs.
+    #[test]
+    fn text_around_a_procedure_call() {
+        let src = "!$c = \"red\"\n!procedure $two($a)\nx $a\ny $a\n!endprocedure\n\
+                   !procedure $none()\n!$z = 1\n!endprocedure\n\
+                   !procedure $outer()\n<$two(9)>\n!endprocedure\n";
+        let with = |body: &str| lines(&format!("{src}{body}\n"));
+        assert_eq!(with("$two(1) {"), ["x 1", "y 1 {"]);
+        assert_eq!(with("A $c $two(1) #$c"), ["A red x 1", "y 1 #red"]);
+        assert_eq!(with("a\nA $none() b"), ["a", "A  b"]);
+        assert_eq!(with("a\n$none()"), ["a"]);
+        assert_eq!(with("a\nA $none()"), ["a", "A "]);
+        assert_eq!(with("[$outer()]"), ["[<x 9", "y 9>]"]);
+        // A `(` that nothing closes is text.
+        assert_eq!(with("A $two(1"), ["A $two(1"]);
+        let long = format!("{src}{}\n", "$two(".repeat(100_000));
+        let start = cpu_time::ThreadTime::now();
+        assert_eq!(lines(&long).len(), 1);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]

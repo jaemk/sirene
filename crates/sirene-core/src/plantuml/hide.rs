@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rowan::TextRange;
 
-use super::lines::{self, Line};
+use super::lines::{self, Line, NoteDecor};
 use super::link;
 use crate::diagnostic::Diagnostic;
 use crate::flowchart::{Flowchart, Stroke, Subgraph};
@@ -90,6 +90,16 @@ impl Elements {
     /// Records that the element `id` has the stereotype `name`.
     pub fn stereotype(&mut self, id: &str, name: &str) {
         self.tag(id, &stereotype_key(name));
+    }
+
+    /// Records the tags and stereotypes of the note `id`.
+    pub fn note(&mut self, id: &str, decor: &NoteDecor) {
+        for tag in &decor.tags {
+            self.tag(id, tag);
+        }
+        for name in &decor.stereotypes {
+            self.stereotype(id, name);
+        }
     }
 
     /// Reads a line that names elements: `hide A`, `show $tag`, `remove <<stereotype>>`,
@@ -532,6 +542,15 @@ mod tests {
         assert_eq!(drawn(noted).0, "A B P(A) note:P");
         assert_eq!(drawn(&format!("{noted}hide A")).0, "B");
         assert_eq!(drawn(&format!("{noted}remove P")).0, "B");
+        // A note of its own has tags and stereotypes, and one on an element goes with that.
+        for first in ["class A", "[A]"] {
+            let notes = format!(
+                "{first}\nnote \"n\" as N $x\nnote as M <<s>>\nm\nend note\nnote left of A $x : a\n"
+            );
+            assert_eq!(drawn(&notes).0, "A N M note:A");
+            let (found, d) = drawn(&format!("{notes}hide $x\nremove <<S>>"));
+            assert_eq!((found.as_str(), d.len()), ("A note:A", 0));
+        }
         let loops = "package P {\npackage Q {\npackage P {\nclass A\n}\n}\n}\nclass B\n";
         assert_eq!(drawn(&format!("{loops}remove B")).0, "A P(Q A) Q()");
         assert_eq!(drawn(&format!("{loops}remove Q")).0, "A B P(A)");

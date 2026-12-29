@@ -116,7 +116,7 @@ fn links(s: &Sankey) -> Vec<(&str, &str, f64)> {
 #[test]
 fn model() {
     let (s, d) = lowered(
-        "---\ntitle: T\nconfig:\n  sankey:\n    width: 300\n    height: 200\n    linkColor: target\n    nodeAlignment: center\n    showValues: false\n    prefix: \"~\"\n    suffix: \" kg\"\n    nodeWidth: 4\n    nodePadding: 7\n---\nsankey\n  a b , \"c, \"\"d\"\"\" , 1.5\nx,a b,2\ny,x,1e3\nz,x,2.5E-1\n",
+        "---\ntitle: T\nconfig:\n  sankey:\n    width: 300\n    height: 200\n    linkColor: target\n    nodeAlignment: center\n    showValues: false\n    prefix: \"~\"\n    suffix: \" kg\"\n    nodeWidth: 4\n    nodePadding: 7\n---\nsankey\n  a b , \"c, \"\"d\"\"\" , 1.5\nx,a b,2\ny,x,1e3\nz,x,\" 2.5E-1\"\n",
     );
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(s.title.as_deref(), Some("T"));

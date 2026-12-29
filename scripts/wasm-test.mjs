@@ -51,7 +51,22 @@ for (const options of [{ lang: "visio" }, {}]) {
   const second = sirene.render(vsdx, { format: "svg", page: 1, ...options });
   check("vsdx", "page 2", second.ok && second.output !== first.output, second.error);
 }
-check("vsdx", "page range", !sirene.render(vsdx, { format: "svg", page: 5 }).ok, "drew page 5");
+const past = sirene.render(vsdx, { format: "svg", page: 5 });
+check("vsdx", "page range", !past.ok && past.pages === 2 && past.error.includes("has 2 pages"), past.error);
+for (const page of [-1, 1.5, "x", 2 ** 32]) {
+  let message = "";
+  try {
+    sirene.render(vsdx, { page });
+  } catch (e) {
+    message = e.message;
+  }
+  check("vsdx", `page ${page}`, message.includes("page is a whole number"), message);
+}
+// Any other source has one page, and one that cannot be read has none.
+const single = sirene.render("flowchart LR\n  a\n", { page: 1 });
+check("pages", "text", !single.ok && single.pages === 1 && single.error.endsWith("has 1 page"), single.error);
+const unread = sirene.render(new Uint8Array([0xff]), { lang: "mermaid" });
+check("pages", "unread", !unread.ok && unread.pages === 0, JSON.stringify(unread));
 check("vsdx", "ascii", !sirene.render(vsdx, { format: "ascii" }).ok, "drew text");
 check("vsdx", "text", !sirene.render(vsdx, { format: "text" }).ok, "drew text");
 

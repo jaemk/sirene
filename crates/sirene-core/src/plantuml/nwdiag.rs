@@ -112,7 +112,7 @@ struct Host {
     address: Option<String>,
     shape: Option<Shape>,
     description: Option<String>,
-    color: Option<String>,
+    fill: Option<Style>,
 }
 
 /// A network's label parts, joined as the description (or name) over the address.
@@ -177,7 +177,7 @@ impl Lower {
             match k.as_str() {
                 "address" => h.address = Some(lines::text(v)),
                 "description" => h.description = Some(lines::text(v)),
-                "color" => h.color = lines::color(v),
+                "color" => h.fill = lines::fill(v, range, &mut self.d),
                 "shape" => match ELEMENTS.iter().find(|(n, _)| n.eq_ignore_ascii_case(v)) {
                     Some(&(_, s)) => h.shape = Some(s),
                     None => self.d.push(Diagnostic::warning(
@@ -226,9 +226,7 @@ impl Lower {
             if let Some(text) = h.description {
                 node.label = Label::plain(text);
             }
-            if let Some(c) = h.color {
-                node.styles.push(style("fill", c));
-            }
+            node.styles.extend(h.fill);
             match self.blocks.last().map(|(b, _)| b) {
                 Some(Block::Network(net)) => {
                     let net = net.clone();
@@ -282,9 +280,8 @@ impl Lower {
                 match k {
                     "address" | "description" => {}
                     "color" => {
-                        if let Some(c) = lines::color(v) {
-                            node.styles.push(style("fill", c));
-                        }
+                        let fill = lines::fill(v, range, &mut self.d);
+                        self.host(&net, range).styles.extend(fill);
                     }
                     "width" => {}
                     _ => self.d.push(Diagnostic::warning(
@@ -296,9 +293,8 @@ impl Lower {
             Some(&Block::Group(g)) => match k {
                 "description" => self.chart.subgraphs[g].title = Label::plain(lines::text(v)),
                 "color" => {
-                    if let Some(c) = lines::color(v) {
-                        self.chart.subgraphs[g].styles.push(style("fill", c));
-                    }
+                    let fill = lines::fill(v, range, &mut self.d);
+                    self.chart.subgraphs[g].styles.extend(fill);
                 }
                 _ => self.d.push(Diagnostic::warning(
                     range,
@@ -468,6 +464,23 @@ mod tests {
         let (g, d) = lower_src("network { address = \"10.0.0.0/24\"; description = \"LAN\"; web }");
         assert!(d.is_empty(), "{d:?}");
         assert_eq!(g.nodes[0].label.text, "LAN\n10.0.0.0/24");
+    }
+
+    #[test]
+    fn unknown_colors_warn() {
+        let (g, d) = lower_src(
+            "network n {\n  color = \"#zq\"\n  a [color = \"#pink\" zq]\n  b [color = pink]\n}\n\
+             group {\n  color = zq\n  a\n}",
+        );
+        assert_eq!(
+            d,
+            [
+                "unknown color `#zq`; drawing the default",
+                "unknown color `\"#pink\" zq`; drawing the default",
+                "unknown color `zq`; drawing the default",
+            ]
+        );
+        assert_eq!(g.node("b").unwrap().styles[0].value, "#ffc0cb");
     }
 
     #[test]

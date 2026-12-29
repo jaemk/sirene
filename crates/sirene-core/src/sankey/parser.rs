@@ -69,6 +69,19 @@ fn with_exponent(s: &str, n: usize) -> usize {
     }
 }
 
+/// The length of the value at the start of `s`, a number or a number in quotes, or 0.
+fn value_len(s: &str) -> usize {
+    if s.starts_with('"') {
+        return quoted_len(s)
+            .filter(|&n| {
+                let inner = s[1..n - 1].trim();
+                !inner.is_empty() && with_exponent(inner, number_len(inner)) == inner.len()
+            })
+            .unwrap_or(0);
+    }
+    with_exponent(s, number_len(s))
+}
+
 impl Parser<'_> {
     fn statement(&mut self, _depth: usize) {
         self.start(FLOW);
@@ -87,8 +100,8 @@ impl Parser<'_> {
             self.ws();
         }
         let r = self.rest();
-        let n = with_exponent(r, number_len(r));
         let line = crate::lines::line_len(r);
+        let n = value_len(r);
         if n == 0 || crate::lines::trim_end_len(r, line) != n {
             let message = if r[..line].contains(',') {
                 "expected 3 fields: a row is `source,target,value`"
@@ -166,6 +179,10 @@ mod tests {
         assert_eq!(t.matches("FLOW@").count(), 3);
         assert_eq!(t.matches("STRING@").count(), 2);
         assert_eq!(t.matches("NUMBER@").count(), 3);
+        // A value may be quoted, as any field of a CSV row.
+        let (t, d) = tree("sankey\nA,B,\"10\"\n\"A\" , \"C\" , \" 2.5e1 \" \n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t.matches("NUMBER@").count(), 2);
     }
 
     #[test]
@@ -183,10 +200,13 @@ mod tests {
             e("A,B,x"),
             ["expected a number for the value, such as `12.5`"]
         );
-        assert_eq!(
-            e("A,B,"),
-            ["expected a number for the value, such as `12.5`"]
-        );
+        for value in ["", "\"\"", "\" \"", "\"x\"", "\"1", "\"1\"2", "\"1\"\"\""] {
+            assert_eq!(
+                e(&format!("A,B,{value}")),
+                ["expected a number for the value, such as `12.5`"],
+                "{value}"
+            );
+        }
         assert_eq!(
             e("A,B,1,2"),
             ["expected 3 fields: a row is `source,target,value`"]

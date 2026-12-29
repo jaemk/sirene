@@ -425,7 +425,8 @@ fn html_tables() {
         (c.nodes[0].label.text.as_str(), c.nodes[0].sections.len()),
         ("xy", 0)
     );
-    let table = "a table is drawn as its text, unless it is all of a node's `label`";
+    let table = "a table is drawn as its text, unless it is all of a node's `label` and has its \
+                 text in cells";
     assert_eq!(d, [(Severity::Warning, table.to_owned())]);
     // An image is lost wherever it is.
     let (c, d) = lowered(

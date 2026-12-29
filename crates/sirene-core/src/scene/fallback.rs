@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn a_symbol_leaves_the_text_beside_it_alone() {
         let ink = |s: &str| {
-            let png = png::write(&scene(s), png::Options::default()).unwrap();
+            let png = png::write(&scene(s), &png::Options::default()).unwrap();
             let pixmap = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
             pixmap.pixels().iter().filter(|p| p.red() < 128).count()
         };
@@ -417,11 +417,11 @@ mod tests {
         if pick(&BTreeSet::from([odd]))[&odd].is_none() {
             assert_eq!(missing_glyphs(&s, None), [odd]);
         }
-        png::write(&s, png::Options::default()).unwrap();
+        png::write(&s, &png::Options::default()).unwrap();
         // A machine may have no font for Chinese.
         if missing_glyphs(&scene("开始"), None).is_empty() {
             // Not the box both would be.
-            let one = |s: &str| png::write(&scene(s), png::Options::default()).unwrap();
+            let one = |s: &str| png::write(&scene(s), &png::Options::default()).unwrap();
             assert_ne!(one("开"), one("始"));
         }
     }
