@@ -27,7 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Breaking: `flowchart::Parse::other_diagram` and `scene::png`'s font constants are gone from `sirene-core`, and `ascii::render`, `flowchart::Parse::debug_tree`, `flowchart::Compass::parts`, `markdown::Block::strips`, `scene::TextMetrics::monotonic_prefixes`, and the `unread` fields of `theme::ThemeConfig` are no longer part of its documented API.
 - The JavaScript library's `render` throws for a `page` that is not a whole number from 0, as it does for a wrong `fontSize`. `-1` was page 4294967295, and `1.5` page 1.
 - A warning about a whole file has its severity in the CLI's output, as the documentation says: `notes.md: warning: no diagram blocks`. It was `notes.md: no diagram blocks`.
-- Update `zbus` (via gpui, used by the editor on Linux) to 5.19.2 and 6.9.0 for RUSTSEC-2026-0724.
+- Update `zbus` (via gpui, used by the editor on Linux) to 5.19.2 and 6.10.0 for RUSTSEC-2026-0724 and RUSTSEC-2026-0740.
 
 ### Fixed
 
