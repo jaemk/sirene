@@ -3,28 +3,28 @@
 class Sirene < Formula
   desc "Mermaid, PlantUML, and DOT diagram editor and viewer with terminal output"
   homepage "https://github.com/jaemk/sirene"
-  version "0.14.0"
+  version "0.15.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/jaemk/sirene/releases/download/v0.14.0/sirene-0.14.0-aarch64-apple-darwin.tar.gz"
-      sha256 "e96a116d31aee8b398af024ecab7c945855aa5dd249ccbb5bd5211bd4336ee62"
+      url "https://github.com/jaemk/sirene/releases/download/v0.15.0/sirene-0.15.0-aarch64-apple-darwin.tar.gz"
+      sha256 "9b16734ceb7741cb5758d14fb56f46df56a91283ee9c6b2c44bdfe3545ec72d4"
     end
     on_intel do
-      url "https://github.com/jaemk/sirene/releases/download/v0.14.0/sirene-0.14.0-x86_64-apple-darwin.tar.gz"
-      sha256 "5cc63be382f3c23db71b8c707b147ca6b57a19f6bae559b87856cc2494b147a3"
+      url "https://github.com/jaemk/sirene/releases/download/v0.15.0/sirene-0.15.0-x86_64-apple-darwin.tar.gz"
+      sha256 "8f3067560dff7d1b2de6bf5510a902700ca63b460c63717007098a0deab7ec20"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/jaemk/sirene/releases/download/v0.14.0/sirene-0.14.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "de9c4294d660475905f95d9894f51a4a1b8207a5fbeb826c0943856c90c26dcc"
+      url "https://github.com/jaemk/sirene/releases/download/v0.15.0/sirene-0.15.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "0b04c78b2ce1962890472f801bcb196530e3ed8fe073a9af3ade53a898ffc4b4"
     end
     on_intel do
-      url "https://github.com/jaemk/sirene/releases/download/v0.14.0/sirene-0.14.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "644b31488ca7710149bc775ce8d20634ba3bda96a24c63ef1ced434e44c94932"
+      url "https://github.com/jaemk/sirene/releases/download/v0.15.0/sirene-0.15.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "8108cffed8453f34500ab9fdbbfcf92423cace5c797007b2d7c8aaa5cad71fee"
     end
   end
 
