@@ -645,6 +645,20 @@ pub enum Arrow {
     ZeroMany,
     /// Crow's foot: one or more (`}|`).
     OneMany,
+    /// A hollow circle: an interface (`()`), DOT's `odot`.
+    HollowCircle,
+    /// A hollow circle with a plus: containment.
+    CirclePlus,
+    /// A filled square: DOT's `box`.
+    Square,
+    /// A hollow square: DOT's `obox`, PlantUML's `#`.
+    HollowSquare,
+    /// A bar across the line: DOT's `tee`.
+    Tee,
+    /// A filled triangle pointing back along the line: DOT's `inv`.
+    Inverted,
+    /// A hollow triangle pointing back along the line: DOT's `oinv`.
+    HollowInverted,
 }
 
 #[non_exhaustive]

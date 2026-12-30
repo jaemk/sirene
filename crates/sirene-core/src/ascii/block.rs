@@ -29,12 +29,18 @@ pub fn render(b: &Block, options: &Options) -> String {
             None => (f64::from(s.w), f64::from(s.h)),
         }
     };
-    // A title takes a row for each line, and as many as a line's formula has.
-    let title = |g: usize| -> f64 {
+    // A title takes a row for each line, and as many as a line's formula has, and across, a
+    // space, a cell of border, and the corner on each side of it.
+    let title = |g: usize| -> (f64, f64) {
         match b.groups[g].subgraph {
-            _ if g == 0 => 0.0,
-            Some(s) => title_rows(&rows, &chart.subgraphs[s]).len().max(1) as f64,
-            None => 1.0,
+            _ if g == 0 => (0.0, 0.0),
+            Some(s) => {
+                let t = title_rows(&rows, &chart.subgraphs[s]);
+                let w = t.iter().map(|r| width(r)).max().unwrap_or(0);
+                let w = if w > 0 { f64::from(w + 6) } else { 0.0 };
+                (w, t.len().max(1) as f64)
+            }
+            None => (0.0, 1.0),
         }
     };
     let placed = layout::layout(
@@ -49,11 +55,15 @@ pub fn render(b: &Block, options: &Options) -> String {
     // Nested groups can lay out past `i32`; the canvas keeps far less than `MAX_SIZE`, so clamping
     // there only moves what is cut off anyway, and keeps the sums below in range.
     let cells = |v: f64| v.round().clamp(-layout::MAX_SIZE, layout::MAX_SIZE) as i32;
-    let rect = |r: layout::Rect| Rect {
-        x: cells(r.x),
-        y: cells(r.y),
-        w: cells(r.w),
-        h: cells(r.h),
+    // The edges are rounded, not the size, so blocks of a fraction of a cell keep their gaps.
+    let rect = |r: layout::Rect| {
+        let (x, y) = (cells(r.x), cells(r.y));
+        Rect {
+            x,
+            y,
+            w: cells(r.right()) - x,
+            h: cells(r.bottom()) - y,
+        }
     };
     let mut canvas = Canvas::new(cells(placed.width), cells(placed.height));
 
@@ -173,6 +183,34 @@ mod tests {
     fn edges_list_below_the_grid() {
         let out = ascii("block-beta\na b\na --> b\nb -- \"go\" --- a\n");
         assert!(out.ends_with("\na --> b\nb --- a: go\n"), "{out}");
+    }
+
+    /// A title wider than its group's blocks widens them rather than being cut off.
+    #[test]
+    fn a_long_title_is_whole() {
+        let out = ascii("block-beta\nblock:g[\"Group title\"]\nb\nend\n");
+        let rows: Vec<&str> = out.lines().map(str::trim_end).collect();
+        assert_eq!(
+            rows,
+            [
+                "┌─ Group title ─┐",
+                "│               │",
+                "│ ┌───────────┐ │",
+                "│ │     b     │ │",
+                "│ └───────────┘ │",
+                "└───────────────┘",
+            ],
+            "{out}"
+        );
+        // Blocks that do not divide the width evenly keep their gaps.
+        let out = ascii("block-beta\nblock:g[\"Group titles\"]\nb c\nend\n");
+        let rows: Vec<&str> = out.lines().map(str::trim_end).collect();
+        assert_eq!(rows[0], "┌─ Group titles ─┐", "{out}");
+        assert!(
+            rows[2].starts_with("│ ┌") && rows[2].ends_with("┐ │"),
+            "{out}"
+        );
+        assert!(rows[2].contains("┐  ┌"), "{out}");
     }
 
     /// Nested groups laid out wider than `i32` are cut off, not overflowed.

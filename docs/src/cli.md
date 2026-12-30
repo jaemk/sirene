@@ -105,7 +105,8 @@ $ git show HEAD:README.md | sirene check --markdown -
 
 Prints a standalone SVG document. `--theme light|dark` picks the colors (default `light`), and
 `-o, --output PATH` writes to PATH instead of stdout (`-o -` is stdout for a single diagram).
-Directory and Markdown inputs write one image per diagram and refuse `-o -` with exit status 2.
+Directory and Markdown inputs write one image per diagram, so for them PATH is a directory: `-o -`,
+or an image's name such as `-o out.svg`, is refused with exit status 2.
 
 `--font FAMILY|FILE` draws text in an installed font family or a `.ttf`, `.otf`, or `.ttc` file,
 and `--font-size PX` sets its size (default 14):
@@ -141,7 +142,7 @@ e.g. `fonts-noto-cjk`.
 | `--scale N` | pixels per diagram unit, instead of `--quality` |
 
 sirene refuses to write a PNG to a terminal, or to overwrite the input file. Directory and
-Markdown inputs refuse `-o -` with exit status 2. `--scale` takes a finite number above 0.
+Markdown inputs refuse `-o -` and `-o out.png` with exit status 2. `--scale` takes a finite number above 0.
 
 `svg`, `png`, and `pdf` refuse to replace a read-only output file, as a shell redirect would.
 

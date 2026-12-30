@@ -66,7 +66,8 @@ Label lines are centered. Markdown labels drop `**` and `*` emphasis markers.
 Edges are drawn along their routes. Normal strokes use light lines, thick strokes heavy lines
 (`=` in ASCII), and dotted strokes dashed lines (`.` and `:` in ASCII); invisible edges and their
 labels are not drawn. Arrowheads sit in the cell before the border: `▼▲►◄` (`v^><`) for points,
-`x` for crosses, `o` for circles. Lines that meet merge into junction characters, and an edge
+`x` for crosses, `o` for circles, `⊕` (`+`) for a circle with a plus, `■` and `□` (`#`) for
+squares, and `┴┬┤├` (`-` and `|`) for bars. Lines that meet merge into junction characters, and an edge
 without an arrowhead at a node joins that node's border. Edge lines are gathered as straight
 spans and merged before drawing, so edges over the same cells cost those cells once and the
 time grows with the canvas, not with the sum of the edges' lengths (LANGS-8). Tests:

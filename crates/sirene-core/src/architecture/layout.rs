@@ -395,6 +395,8 @@ impl<'a> Ctx<'a> {
         }
         let grid_w = x - pad;
         let grid_h = y - top;
+        // The items are in the middle of a group wider than them for its title.
+        let aside = ((title.0 - grid_w) / 2.0).max(0.0);
         let items = cells
             .iter()
             .map(|&c| {
@@ -402,7 +404,7 @@ impl<'a> Ctx<'a> {
                 let (i, j) = (index(&cols, x), index(&rows, y));
                 let ((w, h), _) = sizes[&c];
                 let r = Rect {
-                    x: xs[i] + (col_w[i] - w) / 2.0,
+                    x: xs[i] + aside + (col_w[i] - w) / 2.0,
                     y: ys[j] + (row_box[j] - h) / 2.0,
                     w,
                     h,
@@ -802,6 +804,29 @@ mod tests {
         let p = layout(&a, &sizes);
         assert!(p.nodes[2].bottom() + 2.0 < p.groups[0].bottom());
         assert_eq!(p.height, p.groups[0].bottom());
+    }
+
+    /// An item is in the middle of a group its title makes wider, so an edge to it from above
+    /// goes straight.
+    #[test]
+    fn items_are_centered_under_a_wide_title() {
+        let src = "architecture-beta\ngroup g\nservice a\nservice b in g\na:B -- T:b\n";
+        let Diagram::Architecture(a) = diagram::lower(src).diagram else {
+            panic!("not an architecture diagram")
+        };
+        let sizes = Sizes {
+            node: &|_| ((10.0, 10.0), (0.0, 0.0)),
+            title: &|_| (40.0, 2.0),
+            label: &|_| (0.0, 0.0),
+            gap_x: 4.0,
+            gap_y: 4.0,
+            pad: 1.0,
+        };
+        let p = layout(&a, &sizes);
+        let g = p.groups[0];
+        assert_eq!((g.x, g.w), (0.0, 42.0));
+        assert_eq!((p.nodes[1].x, p.nodes[1].right()), (16.0, 26.0));
+        assert_eq!(p.edges[0].0.len(), 2, "{:?}", p.edges[0]);
     }
 
     #[test]

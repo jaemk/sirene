@@ -56,7 +56,9 @@ below a service starts under its label.
 
 A service is an 80-pixel icon on Mermaid's blue with its label below; the icons `cloud`,
 `database`, `disk`, `internet`, and `server` are drawn, others are a question mark. Groups are
-dashed boxes with the title at the top left beside the group's icon. Junctions draw nothing.
+dashed boxes with the title at the top left beside the group's icon, over the edges on a
+background (`titles_are_over_the_edges` in `scene/block.rs`); the items of a group its
+title makes wider are in its middle (`items_are_centered_under_a_wide_title`). Junctions draw nothing.
 Elements are owned by their node, subgraph, or edge. Tests: `drawing` and the layout's and
 scene's unit tests.
 

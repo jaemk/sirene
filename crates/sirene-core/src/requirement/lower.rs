@@ -265,7 +265,7 @@ impl Lowerer {
             } else {
                 Stroke::Dotted
             },
-            start: contains.then_some(Arrow::Circle),
+            start: contains.then_some(Arrow::CirclePlus),
             end: (!contains).then_some(Arrow::Point),
             length: 1,
             constraint: true,

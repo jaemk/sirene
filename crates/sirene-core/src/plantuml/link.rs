@@ -56,7 +56,9 @@ fn left_head(h: &str) -> Option<Option<Arrow>> {
         "*" => Some(Arrow::Diamond),
         "o" => Some(Arrow::HollowDiamond),
         "x" => Some(Arrow::Cross),
-        "+" | "()" | "0" => Some(Arrow::Circle),
+        "+" => Some(Arrow::CirclePlus),
+        "()" | "0" => Some(Arrow::HollowCircle),
+        "#" => Some(Arrow::HollowSquare),
         "}|" => Some(Arrow::OneMany),
         "}o" => Some(Arrow::ZeroMany),
         "|o" => Some(Arrow::ZeroOne),
@@ -73,7 +75,9 @@ fn right_head(h: &str) -> Option<Option<Arrow>> {
         "*" => Some(Arrow::Diamond),
         "o" => Some(Arrow::HollowDiamond),
         "x" => Some(Arrow::Cross),
-        "+" | "()" | "0" => Some(Arrow::Circle),
+        "+" => Some(Arrow::CirclePlus),
+        "()" | "0" => Some(Arrow::HollowCircle),
+        "#" => Some(Arrow::HollowSquare),
         "|{" => Some(Arrow::OneMany),
         "o{" => Some(Arrow::ZeroMany),
         "o|" => Some(Arrow::ZeroOne),
@@ -743,7 +747,7 @@ mod tests {
             ("I", "[B]", none, none, vec!["head `)`".to_owned()])
         );
         assert_eq!(parts("[A] 0)-- [B]").4, ["head `0)`"]);
-        let ball = Some(Arrow::Circle);
+        let ball = Some(Arrow::HollowCircle);
         assert_eq!(parts("I ()-- [B]"), ("I", "[B]", ball, none, vec![]));
         assert_eq!(parts("[B] --0 I"), ("[B]", "I", none, ball, vec![]));
         assert_eq!(parts("[A] -(0- [B]").4, ["head `(0`"]);
@@ -753,6 +757,19 @@ mod tests {
         assert_eq!(parts("A -- (Use)").1, "(Use)");
         assert_eq!(parts("A -- 0").1, "0");
         assert_eq!(parts("Node0 -- B").0, "Node0");
+    }
+
+    #[test]
+    fn square_and_containment_ends() {
+        let ends = |s: &str| {
+            let l = link(s).unwrap();
+            assert!(l.unknown.is_empty(), "{s}: {:?}", l.unknown);
+            (l.start, l.end)
+        };
+        assert_eq!(ends("A #-- B"), (Some(Arrow::HollowSquare), None));
+        assert_eq!(ends("A --# B"), (None, Some(Arrow::HollowSquare)));
+        assert_eq!(ends("A +-- B"), (Some(Arrow::CirclePlus), None));
+        assert_eq!(ends("A --+ B"), (None, Some(Arrow::CirclePlus)));
     }
 
     #[test]

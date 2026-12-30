@@ -591,6 +591,44 @@ fn diagram_themes() {
         .stdout(predicate::str::contains("fill=\"#cdffb2\""));
 }
 
+/// `-o out.png` for an input that writes many images is refused rather than made a directory
+/// (CLI-5).
+#[test]
+fn an_image_name_is_no_output_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let flow = "flowchart\nA\n";
+    std::fs::write(dir.path().join("a.mmd"), flow).unwrap();
+    let md = format!("```mermaid\n{flow}```\n");
+    std::fs::write(dir.path().join("a.md"), md).unwrap();
+    for (command, input, out) in [
+        ("svg", "a.md", "out.svg"),
+        ("png", "a.md", "out.PNG"),
+        ("pdf", ".", "out.pdf"),
+    ] {
+        (sirene().current_dir(&dir).args([command, input, "-o", out]))
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(format!(
+                "`--output {out}` names one image"
+            )));
+        assert!(!dir.path().join(out).exists());
+    }
+    // One diagram has one image, and a directory may have such a name.
+    sirene()
+        .current_dir(&dir)
+        .args(["svg", "a.mmd", "-o", "one.svg"])
+        .assert()
+        .success();
+    assert!(dir.path().join("one.svg").is_file());
+    std::fs::create_dir(dir.path().join("out.svg")).unwrap();
+    sirene()
+        .current_dir(&dir)
+        .args(["svg", "a.md", "-o", "out.svg"])
+        .assert()
+        .success();
+    assert!(dir.path().join("out.svg/a-1.svg").is_file());
+}
+
 /// `--background` replaces what the drawing is on (CLI-5, CLI-6).
 #[test]
 fn background() {
@@ -1933,7 +1971,7 @@ fn markdown_images() {
         .arg("svg")
         .arg(&md)
         .arg("-o")
-        .arg(dir.join("doc-1.svg"))
+        .arg(&md)
         .assert()
         .failure()
         .stderr(predicate::str::contains("is not a directory"));

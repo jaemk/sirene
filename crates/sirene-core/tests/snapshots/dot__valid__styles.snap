@@ -20,7 +20,7 @@ expression: "digraph styles {\n  bgcolor=\"#fafafa\"\n  node [fontcolor=navy]\n 
   │ db │
   ╰────╯
      o
-     1
+     ┴
  ┌──────╮
  │ read │
  │ only │

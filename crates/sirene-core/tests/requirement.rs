@@ -175,7 +175,7 @@ fn relationships() {
                 "a",
                 "b",
                 Stroke::Normal,
-                Some(Arrow::Circle),
+                Some(Arrow::CirclePlus),
                 None,
                 "«contains»"
             ),

@@ -685,6 +685,51 @@ fn edges_to_clusters_end_on_their_border() {
     assert!(distance_to_outline(tip, &border) < 0.01, "{tip:?}");
 }
 
+/// DOT's `inv` and `oinv` have their base at the node and their tip on the line, unlike `normal`
+/// and `empty` (DOT-2).
+#[test]
+fn inverted_ends_point_back() {
+    let text = |head: &str| {
+        crate::diagram::lower(&format!("digraph {{ a -> b [arrowhead={head}] }}"))
+            .ascii(&crate::ascii::Options::UNICODE)
+            .unwrap()
+    };
+    for (head, at_node, glyph) in [
+        ("normal", 1, '▼'),
+        ("inv", 2, '▲'),
+        ("empty", 1, '▽'),
+        ("oinv", 2, '△'),
+    ] {
+        let src = format!("digraph {{ a -> b [arrowhead={head}] }}");
+        let s = crate::diagram::lower(&src)
+            .scene(&Approx, &Theme::LIGHT)
+            .unwrap();
+        // The corners of the triangle, by height.
+        let corners: Vec<f32> = owned(&s, Owner::Edge(0))
+            .into_iter()
+            .find_map(|p| match p {
+                Primitive::Path {
+                    segments,
+                    fill: Some(_),
+                    ..
+                } => Some(segments),
+                _ => None,
+            })
+            .unwrap()
+            .iter()
+            .filter_map(|s| match s {
+                Segment::Move(p) | Segment::Line(p) => Some(p.y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(corners.len(), 3, "{head}");
+        let low = corners.iter().copied().fold(f32::MIN, f32::max);
+        let count = corners.iter().filter(|y| (*y - low).abs() < 0.01).count();
+        assert_eq!(count, at_node, "{head}: {corners:?}");
+        assert!(text(head).contains(glyph), "{head}:\n{}", text(head));
+    }
+}
+
 #[test]
 fn self_loops_draw() {
     let s = draw("flowchart TD\nA -->|again| A\n");
@@ -792,9 +837,11 @@ fn end_labels_are_clear() {
     let pair = "A \"1\" --> \"1..*\" B : buys many\nA \"at least one\" <|-- \"x\" C\n";
     let nested =
         "namespace N {\nclass A\nclass B\n}\nA \"1\" --> \"*\" B : has\nB \"1\" --> \"0..*\" C\n";
+    let looped = "Node \"1\" --> \"0..1\" Node : next\nNode \"1\" o-- \"one or more\" Node : children\n\
+         Leaf --> \"*\" Leaf\nNode --> Leaf\n";
     let overlap =
         |a: (Pt, Pt), b: (Pt, Pt)| a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y;
-    for body in [hub, pair, nested] {
+    for body in [hub, pair, nested, looped] {
         for dir in ["TB", "LR", "BT", "RL"] {
             let src = format!("classDiagram\ndirection {dir}\n{body}");
             let chart = crate::diagram::lower(&src).diagram.into_graph();

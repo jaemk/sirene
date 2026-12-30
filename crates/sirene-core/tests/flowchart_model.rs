@@ -277,7 +277,7 @@ fn unclosed_shape_still_lowers() {
 fn node_metadata() {
     let c = chart(
         "flowchart
-A@{ shape: db, label: \"Store\", icon: x }
+A@{ shape: db, label: \"Store\", pos: b }
 B@{ label: plain, labelType: text }
 C[old]@{ label: \"\" }
 D@{
@@ -294,12 +294,29 @@ D@{
         [
             ("shape".to_owned(), "db".to_owned()),
             ("label".to_owned(), "Store".to_owned()),
-            ("icon".to_owned(), "x".to_owned())
+            ("pos".to_owned(), "b".to_owned())
         ]
     );
     assert_eq!(c.node("B").unwrap().label, plain("plain"));
     assert_eq!(c.node("C").unwrap().label, plain("old"));
     assert_eq!(c.node("D").unwrap().shape, Shape::Hexagon);
+}
+
+#[test]
+fn icon_and_image_nodes_warn() {
+    let src = "flowchart\nA@{ icon: \"fa:user\", label: User }\nB@{ img: \"a.png\", w: 60 }\n";
+    let lowered = lower(src);
+    let found: Vec<_> = (lowered.diagnostics.iter())
+        .map(|d| (d.severity, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Severity::Warning, "icons are not drawn; ignoring `fa:user`"),
+            (Severity::Warning, "images are not drawn; ignoring `a.png`"),
+        ]
+    );
+    assert_eq!(lowered.flowchart.node("A").unwrap().label.text, "User");
 }
 
 #[test]

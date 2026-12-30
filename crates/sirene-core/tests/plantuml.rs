@@ -813,8 +813,8 @@ fn lollipop_link_ends() {
     );
     assert!(g.node("IFace").is_some() && g.node("IFace2").is_some());
     assert!(d.is_empty(), "{d:?}");
-    assert_eq!(g.edges[0].end, Some(Arrow::Circle));
-    assert_eq!(g.edges[1].start, Some(Arrow::Circle));
+    assert_eq!(g.edges[0].end, Some(Arrow::HollowCircle));
+    assert_eq!(g.edges[1].start, Some(Arrow::HollowCircle));
 }
 
 /// PACT-4: the `is` label names the yes branch of `if` and `elseif`.

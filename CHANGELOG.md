@@ -6,6 +6,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `sirene-core`: the `flowchart::Arrow` variants `HollowCircle`, `CirclePlus`, `Square`, `HollowSquare`, `Tee`, `Inverted`, and `HollowInverted`.
+
+### Changed
+
+- `-o` with an image's name (`-o out.png`) is a usage error for a directory or a Markdown file, whose diagrams are written into a directory. It made a directory of that name.
+- A flowchart node's `icon` and `img` (`A@{ icon: ... }`), which are not drawn, are a warning. They were ignored.
+
+### Fixed
+
+- The ends of edges are drawn as the languages have them: DOT's `odot`, `box`, `obox`, `tee`, and `inv`, a hollow circle for the lollipop `()` of Mermaid and PlantUML, and a circle with a plus for PlantUML's `+--` and a requirement diagram's `contains`. `box` and `tee` were two bars, `inv` was an arrow, and the others were filled circles. PlantUML's `#--` is a hollow square, and was a warning.
+- Several edges from a node or a subgraph to itself (`s --> s: tick`, `s --> s: tock`) are drawn one after another, each with its label, and the box grows for them. They were drawn on top of each other, with only the last label.
+- A group in a block diagram is as wide as its title, which was cut off in text output and reached past the group in an image.
+- An edge into a group of a block or an architecture diagram no longer strikes through the group's title, and services narrower than the title of their architecture group are centered in it.
+- The labels at the ends of an edge from a node to itself, such as the multiplicities of `Node "1" --> "0..1" Node : next`, are inside the loop, which is large enough for them. They were drawn over the loop and its label, and cut off in text output.
+
 ## [0.15.0] - 2026-12-29
 
 ### Added

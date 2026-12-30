@@ -1350,12 +1350,17 @@ pub(crate) fn arrow(name: &str) -> Option<Option<Arrow>> {
     let first = SHAPES.iter().find(|sh| s.starts_with(**sh))?;
     Some(match *first {
         "none" => None,
-        "normal" | "inv" if open => Some(Arrow::Triangle),
-        "normal" | "inv" | "vee" | "curve" | "icurve" => Some(Arrow::Point),
+        "normal" if open => Some(Arrow::Triangle),
+        "inv" if open => Some(Arrow::HollowInverted),
+        "inv" => Some(Arrow::Inverted),
+        "normal" | "vee" | "curve" | "icurve" => Some(Arrow::Point),
         "diamond" if open => Some(Arrow::HollowDiamond),
         "diamond" => Some(Arrow::Diamond),
+        "dot" if open => Some(Arrow::HollowCircle),
         "dot" => Some(Arrow::Circle),
-        "box" | "tee" => Some(Arrow::One),
+        "box" if open => Some(Arrow::HollowSquare),
+        "box" => Some(Arrow::Square),
+        "tee" => Some(Arrow::Tee),
         "crow" if open => Some(Arrow::ZeroMany),
         "crow" => Some(Arrow::OneMany),
         _ => return None,
@@ -3300,10 +3305,17 @@ mod tests {
         assert_eq!(arrow("normal"), Some(Some(Arrow::Point)));
         assert_eq!(arrow("empty"), Some(Some(Arrow::Triangle)));
         assert_eq!(arrow("odiamond"), Some(Some(Arrow::HollowDiamond)));
-        assert_eq!(arrow("invodot"), Some(Some(Arrow::Point)));
-        assert_eq!(arrow("odot"), Some(Some(Arrow::Circle)));
+        assert_eq!(arrow("inv"), Some(Some(Arrow::Inverted)));
+        assert_eq!(arrow("invodot"), Some(Some(Arrow::Inverted)));
+        assert_eq!(arrow("oinv"), Some(Some(Arrow::HollowInverted)));
+        assert_eq!(arrow("invempty"), Some(Some(Arrow::HollowInverted)));
+        assert_eq!(arrow("dot"), Some(Some(Arrow::Circle)));
+        assert_eq!(arrow("odot"), Some(Some(Arrow::HollowCircle)));
         assert_eq!(arrow("crow"), Some(Some(Arrow::OneMany)));
-        assert_eq!(arrow("tee"), Some(Some(Arrow::One)));
+        assert_eq!(arrow("tee"), Some(Some(Arrow::Tee)));
+        assert_eq!(arrow("box"), Some(Some(Arrow::Square)));
+        assert_eq!(arrow("obox"), Some(Some(Arrow::HollowSquare)));
+        assert_eq!(arrow("olbox"), Some(Some(Arrow::HollowSquare)));
         assert_eq!(arrow("lvee"), Some(Some(Arrow::Point)));
         assert_eq!(arrow("none"), Some(None));
         assert_eq!(arrow("open"), Some(Some(Arrow::Point)));

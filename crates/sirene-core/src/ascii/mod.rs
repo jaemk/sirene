@@ -114,6 +114,7 @@ pub const CONFIG: Config = Config {
         loop_size: 2,
         turn: 0,
         loop_inset: 0,
+        loop_gap: 1,
     },
     horizontal: Spacing {
         node_gap: 1,
@@ -126,6 +127,7 @@ pub const CONFIG: Config = Config {
         loop_size: 2,
         turn: 0,
         loop_inset: 0,
+        loop_gap: 2,
     },
 };
 
@@ -231,7 +233,8 @@ fn draw_in(chart: &Flowchart, layout: &layout::Layout, options: &Options, rows: 
         ends.insert(s.id.as_str(), (r, false));
     }
     let rect_of = |id: &str| -> (Rect, bool) { ends[id] };
-    // The layout has no room for the labels of an edge's ends, which may be right of all else.
+    // The layout has no room for the labels of an edge's ends but a loop's, and they may be right
+    // of all else.
     let mut w = layout.size.w;
     for (e, route) in chart.edges.iter().zip(&layout.edges) {
         if let Some(route) = route
@@ -421,6 +424,17 @@ impl Measure for CellsIn<'_> {
         let lines = lines_in(self.0, label);
         let w = lines.iter().map(|l| width(l)).max().unwrap_or(0);
         (w > 0).then(|| Size::new(w, lines.len() as i32))
+    }
+
+    /// The label, and the cell of the line it is beside. The labels at the ends of other edges have
+    /// no room of their own.
+    fn loop_end_label(&self, label: &Label) -> Size {
+        let lines = end_lines(self.0, label);
+        let w = lines.iter().map(|l| width(l)).max().unwrap_or(0);
+        if w == 0 {
+            return Size::default();
+        }
+        Size::new(w + 1, lines.len() as i32 + 1)
     }
 
     /// The title and a space on each side, on the top border.
@@ -1266,9 +1280,24 @@ fn bits(a: Point, b: Point) -> (u8, u8) {
 }
 
 fn arrow_glyph(arrow: Arrow, toward: u8) -> Glyph {
+    let back = |toward: u8| match toward {
+        DOWN => UP,
+        UP => DOWN,
+        RIGHT => LEFT,
+        _ => RIGHT,
+    };
     match arrow {
         Arrow::Cross => glyph('x', 'x'),
-        Arrow::Circle => glyph('o', 'o'),
+        Arrow::Circle | Arrow::HollowCircle => glyph('o', 'o'),
+        Arrow::CirclePlus => glyph('⊕', '+'),
+        Arrow::Square => glyph('■', '#'),
+        Arrow::HollowSquare => glyph('□', '#'),
+        Arrow::Tee => match toward {
+            DOWN => glyph('┴', '-'),
+            UP => glyph('┬', '-'),
+            RIGHT => glyph('┤', '|'),
+            _ => glyph('├', '|'),
+        },
         Arrow::Point => match toward {
             DOWN => glyph('▼', 'v'),
             UP => glyph('▲', '^'),
@@ -1281,6 +1310,8 @@ fn arrow_glyph(arrow: Arrow, toward: u8) -> Glyph {
             RIGHT => glyph('▷', '>'),
             _ => glyph('◁', '<'),
         },
+        Arrow::Inverted => arrow_glyph(Arrow::Point, back(toward)),
+        Arrow::HollowInverted => arrow_glyph(Arrow::Triangle, back(toward)),
         Arrow::Diamond => glyph('◆', '*'),
         Arrow::HollowDiamond => glyph('◇', 'o'),
         // Crow's feet as multiplicities.
@@ -1367,8 +1398,18 @@ fn draw_edge_in(
     }
 }
 
+/// An end label's rows of text: one, or a PlantUML formula's.
+fn end_lines(rows: &Rows, label: &Label) -> Vec<String> {
+    if label.has_formula() {
+        lines_in(rows, label)
+    } else {
+        vec![label.lines().join(" ")]
+    }
+}
+
 /// The rows of text of an edge's end labels, and where each starts: beside the line's outermost
-/// cells, right of a vertical run and above a horizontal one (LANGS-3).
+/// cells, right of a vertical run and above a horizontal one (LANGS-3), or inside a loop
+/// (LAYOUT-9).
 fn end_labels(
     edge: &Edge,
     path: &Path,
@@ -1376,25 +1417,26 @@ fn end_labels(
     rows: &Rows,
 ) -> Vec<(Point, String)> {
     let mut out = Vec::new();
-    for (label, p, next) in [
-        (&edge.start_label, path.cell(first), path.after(first)),
-        (&edge.end_label, path.cell(last), path.before(last)),
+    let (start, end) = (path.cell(first), path.cell(last));
+    for (label, p, next, other) in [
+        (&edge.start_label, start, path.after(first), end),
+        (&edge.end_label, end, path.before(last), start),
     ] {
         let Some(l) = label else {
             continue;
         };
-        // One row of text; a PlantUML label with a formula is the formula's rows.
-        let text: Vec<String> = if l.has_formula() {
-            lines_in(rows, l)
-        } else {
-            vec![l.lines().join(" ")]
-        };
+        let text = end_lines(rows, l);
+        let looped = edge.from == edge.to;
         let vertical = next.is_none_or(|q| q.x == p.x);
         let rows_above = text.len() as i32;
         for (i, text) in text.into_iter().enumerate() {
             let i = i as i32;
-            let at = if vertical {
+            let at = if vertical && looped && other.x < p.x {
+                Point::new(p.x - width(&text), p.y + i)
+            } else if vertical {
                 Point::new(p.x + 1, p.y + i)
+            } else if looped && other.y > p.y {
+                Point::new(p.x, p.y + 1 + i)
             } else {
                 let x = if next.is_some_and(|q| q.x < p.x) {
                     p.x - width(&text) + 1

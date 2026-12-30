@@ -29,6 +29,7 @@ pub const CONFIG: Config = Config {
         loop_size: 20,
         turn: SWING as i32,
         loop_inset: 8,
+        loop_gap: 12,
     },
     horizontal: Spacing {
         node_gap: 20,
@@ -41,6 +42,7 @@ pub const CONFIG: Config = Config {
         loop_size: 20,
         turn: SWING as i32,
         loop_inset: 8,
+        loop_gap: 12,
     },
 };
 
@@ -543,12 +545,12 @@ pub fn flowchart(
     let formulas = px.formulas.clone();
     let Some(c) = chart.collapsed() else {
         let layout = layout::layout(&chart.layout_graph(&px)?, &CONFIG)?;
-        return Ok(draw_with(chart, &layout, metrics, theme, formulas)?.0);
+        return Ok(draw_with(chart, &layout, metrics, theme, formulas, Titles::Under)?.0);
     };
     chart.validate_edge_endpoints()?;
     // Collapsed subgraphs (FLOWMO-15): draw the folded chart, owned by the original's elements.
     let layout = layout::layout(&c.chart.layout_graph(&px)?, &CONFIG)?;
-    let mut scene = draw_with(&c.chart, &layout, metrics, theme, formulas)?.0;
+    let mut scene = draw_with(&c.chart, &layout, metrics, theme, formulas, Titles::Under)?.0;
     let original = |owner: Owner| match owner {
         Owner::Node(i) => match c.nodes[i] {
             Origin::Node(n) => Owner::Node(n),
@@ -601,6 +603,15 @@ fn links(chart: &Flowchart) -> Vec<Link> {
     out
 }
 
+/// Where the titles of clusters are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Titles {
+    /// With their clusters, under the edges: the layout keeps edges off them.
+    Under,
+    /// Over the edges, on a background of their own.
+    Over,
+}
+
 /// Draws `chart` where `layout` placed it: node `i` at `layout.nodes[i]`, and so on, as
 /// `Flowchart::layout_graph` numbers them. Also returns where the layout's origin is in the
 /// scene.
@@ -609,8 +620,9 @@ pub(super) fn draw(
     layout: &Layout,
     metrics: &impl TextMetrics,
     theme: &Theme,
+    titles: Titles,
 ) -> crate::Result<(Scene, Pt)> {
-    draw_with(chart, layout, metrics, theme, Formulas::default())
+    draw_with(chart, layout, metrics, theme, Formulas::default(), titles)
 }
 
 /// [`draw`] with the formulas already typeset in `formulas` (the layout's measuring).
@@ -620,6 +632,7 @@ pub(super) fn draw_with(
     metrics: &impl TextMetrics,
     theme: &Theme,
     formulas: Formulas,
+    titles: Titles,
 ) -> crate::Result<(Scene, Pt)> {
     let px = Px {
         metrics,
@@ -664,6 +677,8 @@ pub(super) fn draw_with(
     order.sort_by_key(|&i| {
         std::cmp::Reverse(i64::from(layout.clusters[i].w) * i64::from(layout.clusters[i].h))
     });
+    // The titles that go over the edges: the cluster, its center, and its colors.
+    let mut over = Vec::new();
     for i in order {
         let s = &chart.subgraphs[i];
         let classes: Vec<&str> = s.classes.iter().map(String::as_str).collect();
@@ -693,12 +708,15 @@ pub(super) fn draw_with(
         }
         if let Some(t) = layout.titles[i] {
             let t = at(t);
-            p.lines(
-                Owner::Cluster(i),
-                &s.title_label().runs(),
-                t.center(),
-                text_color(&r, theme),
-            );
+            let color = text_color(&r, theme);
+            if titles == Titles::Over {
+                let own = (!s.region).then_some(theme.cluster_fill);
+                let fill = r.fill.or(own).unwrap_or(theme.background);
+                over.push((i, t.center(), color, fill));
+            } else {
+                let runs = s.title_label().runs();
+                p.lines(Owner::Cluster(i), &runs, t.center(), color);
+            }
             // A use case `package` boundary: a tab around its title.
             if s.metadata
                 .iter()
@@ -769,6 +787,20 @@ pub(super) fn draw_with(
             [&boundary(&e.from)?, &boundary(&e.to)?],
             &mut reach,
         );
+    }
+    for (i, center, color, fill) in over {
+        let runs = chart.subgraphs[i].title_label().runs();
+        let (w, h) = px.text_size(&runs);
+        // No taller than the text, so it leaves the arrowheads of edges to what is just below.
+        let h = h - (theme.line_height - theme.font_size);
+        let b = BoxF {
+            x: center.x - w / 2.0 - 4.0,
+            y: center.y - h / 2.0,
+            w: w + 8.0,
+            h,
+        };
+        p.path(Owner::Cluster(i), rect(b), Some(fill), None);
+        p.lines(Owner::Cluster(i), &runs, center, color);
     }
 
     for (i, ((n, &r), o)) in chart
@@ -1425,8 +1457,13 @@ impl Painter<'_> {
         let solid = Stroke { dash: None, ..line };
         // Labels beside each end, before the markers move the line's ends (LANGS-3).
         let ends = [
-            (e.start_label.as_ref(), points[0], points[1]),
-            (e.end_label.as_ref(), points[n - 1], points[n - 2]),
+            (e.start_label.as_ref(), points[0], points[1], points[n - 1]),
+            (
+                e.end_label.as_ref(),
+                points[n - 1],
+                points[n - 2],
+                points[0],
+            ),
         ];
         // The markers of class and ER diagrams go over the line.
         let mut late = Vec::new();
@@ -1448,22 +1485,27 @@ impl Painter<'_> {
         for m in late {
             self.mark(owner, m, line.color, solid);
         }
-        for (label, tip, toward) in ends {
+        for (label, tip, toward, other) in ends {
             if let Some(l) = label {
                 let d = unit(tip, toward);
                 let spans = plantuml_runs(l);
                 let (w, h) = end_label_size(self.metrics, &self.formulas, self.theme, &spans);
                 // Back from the end and off to one side of the line, past any marker, in the
-                // room `Measure::end_label` asks for.
+                // room `Measure::end_label` asks for. A loop's are inside it (LAYOUT-9).
+                let inward = if e.from == e.to {
+                    Pt::new(other.x - tip.x, other.y - tip.y)
+                } else {
+                    Pt::new(-d.y, d.x)
+                };
                 let center = if d.y.abs() > d.x.abs() {
                     Pt::new(
-                        tip.x + d.x * 22.0 - d.y.signum() * (12.0 + w / 2.0),
+                        tip.x + d.x * 22.0 + inward.x.signum() * (12.0 + w / 2.0),
                         tip.y + d.y.signum() * (10.0 + h / 2.0),
                     )
                 } else {
                     Pt::new(
                         tip.x + d.x.signum() * (8.0 + w / 2.0),
-                        tip.y + d.y * 22.0 + d.x.signum() * (6.0 + h / 2.0),
+                        tip.y + d.y * 22.0 + inward.y.signum() * (6.0 + h / 2.0),
                     )
                 };
                 reach.add(center, w / 2.0 + Reach::PAD, h / 2.0 + Reach::PAD);
@@ -1629,9 +1671,12 @@ fn arrow_scale(width: f32) -> f32 {
 fn cap_len(arrow: Arrow, scale: f32) -> f32 {
     match arrow {
         Arrow::Point => ARROW * scale,
-        Arrow::Circle => 8.0 * scale,
+        Arrow::Circle | Arrow::HollowCircle | Arrow::Square | Arrow::HollowSquare => 8.0 * scale,
+        Arrow::CirclePlus => 12.0 * scale,
+        Arrow::Tee => 5.0 * scale,
         Arrow::Cross => 7.0 * scale + 1.0,
-        Arrow::Triangle => TRIANGLE * scale,
+        Arrow::Triangle | Arrow::HollowInverted => TRIANGLE * scale,
+        Arrow::Inverted => ARROW * scale,
         Arrow::Diamond | Arrow::HollowDiamond => DIAMOND * scale,
         Arrow::ZeroOne | Arrow::One | Arrow::ZeroMany | Arrow::OneMany => CROW * scale,
     }
@@ -1708,11 +1753,49 @@ fn cap(arrow: Arrow, prev: Pt, tip: Pt, width: f32) -> (Vec<(Vec<Segment>, Mark)
                 along(r, 0.0),
             )
         }
+        Arrow::HollowCircle => (vec![ring(4.0 * scale)], along(8.0 * scale, 0.0)),
+        Arrow::CirclePlus => {
+            let r = 6.0 * scale;
+            let line = |a: Pt, b: Pt| (vec![Segment::Move(a), Segment::Line(b)], Mark::Stroke);
+            (
+                vec![
+                    (shapes::ellipse(along(r, 0.0), r, r), Mark::Hollow),
+                    line(tip, along(2.0 * r, 0.0)),
+                    line(along(r, r), along(r, -r)),
+                ],
+                along(2.0 * r, 0.0),
+            )
+        }
+        Arrow::Square | Arrow::HollowSquare => {
+            let (len, half) = (8.0 * scale, 4.0 * scale);
+            let head = poly(&[
+                along(0.0, half),
+                along(len, half),
+                along(len, -half),
+                along(0.0, -half),
+            ]);
+            let mark = if arrow == Arrow::Square {
+                Mark::Fill
+            } else {
+                Mark::Hollow
+            };
+            (vec![(head, mark)], along(len, 0.0))
+        }
+        Arrow::Tee => (vec![(bar(4.0 * scale), Mark::Stroke)], tip),
         Arrow::Triangle => {
             let len = TRIANGLE * scale;
             let half = len * 0.55;
             let head = poly(&[tip, along(len, half), along(len, -half)]);
             (vec![(head, Mark::Hollow)], along(len, 0.0))
+        }
+        Arrow::Inverted | Arrow::HollowInverted => {
+            let (len, half, mark) = if arrow == Arrow::Inverted {
+                (ARROW * scale, ARROW * scale / 2.0, Mark::Fill)
+            } else {
+                (TRIANGLE * scale, TRIANGLE * scale * 0.55, Mark::Hollow)
+            };
+            let head = poly(&[along(len, 0.0), along(0.0, half), along(0.0, -half)]);
+            (vec![(head, mark)], along(len, 0.0))
         }
         Arrow::Diamond | Arrow::HollowDiamond => {
             let len = DIAMOND * scale;

@@ -146,6 +146,12 @@ target.
 An edge from an item to itself loops around the item's cross-axis end side (right of the item in
 a top-to-bottom container), with its label beside the loop. Space is reserved for the loop.
 
+The loops of one item are one after another along that side in input order, each with its own ends
+and label. The labels at a loop's ends are inside it, and it is long and deep enough for them. An
+item too short for its loops grows, a cluster too. Tests: `several_self_loops` and
+`self_loop_end_labels` in `ascii/tests.rs`, `end_labels_are_clear` in `scene/tests.rs`, and
+`layout_props.rs`.
+
 ## LAYOUT-10 Unroutable edges
 
 An edge between a cluster and one of its descendants has no route.

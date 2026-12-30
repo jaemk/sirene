@@ -259,11 +259,11 @@ fn lollipops() {
     assert_eq!(c.edges.len(), 2);
     assert_eq!(
         (c.edges[0].start, c.edges[0].end),
-        (None, Some(Arrow::Circle))
+        (None, Some(Arrow::HollowCircle))
     );
     assert_eq!(
         (c.edges[1].start, c.edges[1].end),
-        (Some(Arrow::Circle), None)
+        (Some(Arrow::HollowCircle), None)
     );
     assert_eq!(
         (c.edges[1].from.as_str(), c.edges[1].to.as_str()),

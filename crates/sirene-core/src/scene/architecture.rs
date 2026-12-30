@@ -1,7 +1,7 @@
 //! Architecture diagram to scene (MARCH-3): services as icons with their labels below, groups as
 //! dashed boxes titled at the top left, junctions as points, and edges with right-angle turns.
 
-use super::paint::{self, Px};
+use super::paint::{self, Px, Titles};
 use super::shapes::{self, BoxF};
 use super::{
     Color, Element, Owner, Primitive, Pt, Scene, Segment, Stroke, TextMetrics, TextStyle, Theme,
@@ -136,7 +136,7 @@ pub fn architecture(
     for s in &mut chart.subgraphs {
         s.region = true;
     }
-    let (mut scene, off) = paint::draw(&chart, &layout, metrics, theme)?;
+    let (mut scene, off) = paint::draw(&chart, &layout, metrics, theme, Titles::Over)?;
 
     for (i, item) in a.items.iter().enumerate() {
         let Item::Service { icon } = item else {
