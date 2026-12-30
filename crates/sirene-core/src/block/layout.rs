@@ -51,8 +51,8 @@ impl Placed {
 pub struct Sizes<'a> {
     /// A node's own size.
     pub node: &'a dyn Fn(usize) -> (f64, f64),
-    /// Extra room at the top of a group for its title.
-    pub title: &'a dyn Fn(usize) -> f64,
+    /// The width a group's title needs, and the extra room for it at the top of the group.
+    pub title: &'a dyn Fn(usize) -> (f64, f64),
     pub pad_x: f64,
     pub pad_y: f64,
 }
@@ -67,6 +67,7 @@ struct Item {
     x: f64,
     y: f64,
     columns: Option<usize>,
+    title_w: f64,
     title: f64,
     children: Vec<Item>,
 }
@@ -91,7 +92,7 @@ fn tree(block: &Block, group: usize, s: &Sizes) -> Vec<Item> {
                 CellKind::Node(n) => (item.w, item.h) = (s.node)(n),
                 CellKind::Group(g) => {
                     item.columns = block.groups[g].columns;
-                    item.title = (s.title)(g);
+                    (item.title_w, item.title) = (s.title)(g);
                     item.children = tree(block, g, s);
                 }
                 CellKind::Space => {}
@@ -127,7 +128,8 @@ fn across(item: &Item) -> usize {
 }
 
 /// Sizes a group and everything in it, as Mermaid's `setBlockSizes`: a group that comes out
-/// smaller than `sibling` grows to it, and its cells grow with it.
+/// smaller than `sibling` grows to it, and its cells grow with it. Unlike there, one narrower
+/// than its title grows too.
 fn size(item: &mut Item, sibling: (f64, f64), s: &Sizes) {
     if item.w == 0.0 {
         (item.w, item.h) = sibling;
@@ -166,8 +168,9 @@ fn size(item: &mut Item, sibling: (f64, f64), s: &Sizes) {
             c.h = ch;
         }
     }
-    if width < item.w {
-        width = item.w;
+    let least = item.w.max(item.title_w);
+    if width < least {
+        width = least;
         let cw = (width - x_size * s.pad_x - s.pad_x) / x_size;
         for c in &mut item.children {
             c.w = span_w(cw, c.span);
@@ -319,12 +322,35 @@ mod tests {
         };
         let sizes = Sizes {
             node: &|_| (w, 10.0),
-            title: &|_| 0.0,
+            title: &|_| (0.0, 0.0),
             pad_x: 2.0,
             pad_y: 1.0,
         };
         let p = layout(&b, &sizes);
         (b, p)
+    }
+
+    /// A group is as wide as its title, and its blocks fill it.
+    #[test]
+    fn titles_widen_their_group() {
+        let src = "block-beta\ncolumns 1\na\nblock:g[\"G\"]\nb c\nend\n";
+        let Diagram::Block(b) = diagram::lower(src).diagram else {
+            panic!("not a block diagram")
+        };
+        let sizes = Sizes {
+            node: &|_| (6.0, 10.0),
+            title: &|g| if g == 0 { (0.0, 0.0) } else { (40.0, 3.0) },
+            pad_x: 2.0,
+            pad_y: 1.0,
+        };
+        let p = layout(&b, &sizes);
+        let r = |i: usize| p.nodes[i].unwrap();
+        assert_eq!((p.groups[1].x, p.groups[1].w), (0.0, 40.0));
+        assert_eq!((r(1).x, r(1).w), (2.0, 17.0));
+        assert_eq!((r(2).x, r(2).right()), (21.0, 38.0));
+        assert_eq!(r(1).y, p.groups[1].y + 4.0);
+        // The block above is as wide as the group.
+        assert_eq!((r(0).x, r(0).w), (0.0, 40.0));
     }
 
     #[test]

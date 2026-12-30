@@ -16,6 +16,11 @@ pub trait Measure {
         let _ = label;
         Size::default()
     }
+    /// As [`Measure::end_label`], for an edge from an item to itself, whose end labels are inside
+    /// the loop.
+    fn loop_end_label(&self, label: &Label) -> Size {
+        self.end_label(label)
+    }
     /// How much of an edge's route is to be straight at each end, for its arrowheads.
     fn leads(&self, edge: &Edge) -> [i32; 2] {
         let _ = edge;
@@ -210,8 +215,11 @@ impl Flowchart {
                         to,
                         min_len: u32::from(e.length),
                         label: e.label.as_ref().and_then(|l| measure.edge_label(l)),
-                        ends: [&e.start_label, &e.end_label]
-                            .map(|l| l.as_ref().map_or(Size::default(), |l| measure.end_label(l))),
+                        ends: [&e.start_label, &e.end_label].map(|l| match l {
+                            Some(l) if from == to => measure.loop_end_label(l),
+                            Some(l) => measure.end_label(l),
+                            None => Size::default(),
+                        }),
                         leads: measure.leads(e),
                         constraint: e.constraint,
                         ports: e.ports,

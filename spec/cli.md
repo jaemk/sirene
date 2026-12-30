@@ -54,8 +54,10 @@ whole file, not on individual diagram blocks. Inputs must be UTF-8.
 `sirene svg [FILE]` reads a diagram as `sirene ascii` does and prints it to stdout as a
 standalone SVG document (`display-list.md`), with text measured by the monospace estimate.
 `--theme light|dark` picks the colors; the default is `light`. `-o, --output PATH` writes the
-SVG to PATH instead of stdout, and `-o -` is stdout (refused, exit 2, for a directory or
-Markdown FILE); a PATH that is FILE itself is refused before anything is read
+SVG to PATH instead of stdout, and `-o -` is stdout. A directory or Markdown FILE writes many
+images, so for one `-o -` is refused, exit 2, as is a PATH that ends in `.svg`, `.png`, or `.pdf`
+and is not a directory already (test: `an_image_name_is_no_output_directory` in
+`crates/sirene/tests/cli.rs`). A PATH that is FILE itself is refused before anything is read
 (`error: refusing to overwrite the input FILE; use --output`, exit 1), as is a Visio page path
 (`STEM-N.EXT`, CLI-17) that is FILE, before any page is written. Diagnostics and exit
 status follow CLI-3 and CLI-4.

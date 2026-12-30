@@ -91,7 +91,8 @@ under a tenth of the shape's size across it (at least 2px, at most 10px, and 2px
 or compass point) is dropped so near-aligned nodes connect straight. The layout leaves each
 arrowhead a straight run (LAYOUT-8); where a wider line or a cluster's border leaves too little, a
 jog near an arrowhead moves back (or merges with the jog before it). Arrowheads are filled triangles, filled
-circles, or crosses, scaled with the stroke width. Normal edges are 1.5px, thick 3.5px, dotted
+circles, crosses, or the markers of LANGS-3, scaled with the stroke width; hollow ones are filled
+with the background. Normal edges are 1.5px, thick 3.5px, dotted
 2px dashed; invisible edges and their labels are not drawn. A diagram title is centered above
 the drawing, each of its lines, at 1.2 times the text size.
 

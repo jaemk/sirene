@@ -39,7 +39,7 @@ lists, is a warning and left out. A later definition of the same name is a warni
 as Mermaid keeps the first.
 
 A relationship is an edge from its source to its destination in either form, labeled with its
-type (`«satisfies»`). `contains` is a solid line from a circle at the source; the others are
+type (`«satisfies»`). `contains` is a solid line from a circle with a plus at the source; the others are
 dashed lines with an arrowhead at the destination. A name used in a relationship but never
 defined is drawn as a plain box, with one warning. Classes and styles apply as in ER diagrams
 (MER-2); a `class` or `style` for an unknown name is a warning. Tests: `definitions`,
@@ -52,6 +52,5 @@ compartment rows of LANGS-3. Tests: `snapshots`, `ascii_charset_snapshots`.
 
 ## MREQ-4 Not drawn
 
-Mermaid draws `contains` with a circle holding a plus; sirene uses its plain circle marker. Mermaid
-12's `redux-color` theme, `neo` look, and ELK layout are not used, and markdown in names and
+Mermaid 12's `redux-color` theme, `neo` look, and ELK layout are not used, and markdown in names and
 values is shown as written. Drawing edits are described in WYSIWY-25.

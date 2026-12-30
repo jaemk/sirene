@@ -33,7 +33,8 @@ A class is a compartment node (LANGS-3, `Node::sections`): the title row (annota
 name as `«interface»`, generics as `<T>`), then attributes, then methods. A class with no
 members is a plain box; one with either kind has both sections. Static members are underlined
 and abstract ones italic. Relations are edges with markers at the ends their arrows name:
-hollow triangle, filled diamond, hollow diamond, arrow, or none; `..` forms are dotted.
+hollow triangle, filled diamond, hollow diamond, arrow, hollow circle (`()`), or none; `..` forms
+are dotted.
 Cardinalities are end labels (`Edge::start_label`, `Edge::end_label`); the relation label is the
 middle label. A namespace is a cluster. Tests: `members_and_sections`, `labels_and_generics`,
 `relations`, `namespaces_notes_and_styling`.

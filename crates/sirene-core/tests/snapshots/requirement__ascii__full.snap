@@ -21,7 +21,7 @@ expression: "requirementDiagram\n\n    requirement test_req {\n    id: 1\n    te
 +---------+--------+         | Risk:         High           |
           :                  | Verification: Test           |
           :                  +-------+----------------------+
-          :                          :              o
+          :                          :              +
           :                 +........+              +--------+
           :                 :                                |
     <<satisfies>>      <<traces>>                      <<contains>>
@@ -35,7 +35,7 @@ expression: "requirementDiagram\n\n    requirement test_req {\n    id: 1\n    te
 | Risk:         Low                   |   | Risk:         Medium               |
 | Verification: Inspection            |   | Verification: Demonstration        |
 +-------------------------------------+   +------------------------------------+
-                                                             o
+                                                             +
                                                        <<contains>>
                                                              |
                                           +------------------+------------------+

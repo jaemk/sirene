@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use super::packet::break_text;
-use super::paint::{self, Px};
+use super::paint::{self, Px, Titles};
 use super::shapes::BoxF;
 use super::style::parse_color;
 use super::{
@@ -274,7 +274,7 @@ pub fn c4(c: &C4, metrics: &impl TextMetrics, theme: &Theme) -> crate::Result<Sc
             s.styles.push(style("stroke-dasharray", "7 7"));
         }
     }
-    let (mut scene, off) = paint::draw(&chart, &layout, metrics, theme)?;
+    let (mut scene, off) = paint::draw(&chart, &layout, metrics, theme, Titles::Under)?;
 
     let mut push = |owner: Owner, primitive: Primitive| {
         scene.elements.push(Element { owner, primitive });

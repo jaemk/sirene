@@ -196,6 +196,96 @@ fn self_loops() {
     );
 }
 
+/// The loops of one item are drawn one after another, each with its label (LAYOUT-9).
+#[test]
+fn several_self_loops() {
+    assert_eq!(
+        draw("flowchart TD\nA -->|tick| A\nA -->|tock| A\n"),
+        rows(&[
+            "┌───┬─┐",
+            "│   │ │ tick",
+            "│   │◄┘",
+            "│ A │",
+            "│   ├─┐",
+            "│   │ │ tock",
+            "└───┘◄┘",
+        ])
+    );
+    assert_eq!(
+        draw("flowchart LR\nA -->|tick| A\nA -->|tock| A\n"),
+        rows(&[
+            "┌────────┐",
+            "│   A    │",
+            "├─────┬──┘",
+            "│ ▲   │ ▲",
+            "└─┘   └─┘",
+            "",
+            "tick  tock",
+        ])
+    );
+    // A subgraph grows for them, also when its own direction differs from the chart's.
+    assert_eq!(
+        draw("flowchart TD\nsubgraph g\nx\nend\ng -->|one| g\ng -->|two| g\n"),
+        rows(&[
+            "┌── g ──┬─┐",
+            "│       │ │ one",
+            "│ ┌───┐ │◄┘",
+            "│ │ x │ │",
+            "│ └───┘ ├─┐",
+            "│       │ │ two",
+            "└───────┘◄┘",
+        ])
+    );
+    assert_eq!(
+        draw("flowchart LR\nsubgraph g\ndirection TB\nx\nend\ng -->|first| g\ng -->|second| g\n"),
+        rows(&[
+            "┌──── g ────┐",
+            "│           │",
+            "│   ┌───┐   │",
+            "│   │ x │   │",
+            "│   └───┘   │",
+            "│           │",
+            "└┬──────┬───┘",
+            " │ ▲    │ ▲",
+            " └─┘    └─┘",
+            "",
+            "first  second",
+        ])
+    );
+}
+
+/// The labels at a loop's ends are inside it (LAYOUT-9).
+#[test]
+fn self_loop_end_labels() {
+    let text = |src: &str| {
+        crate::diagram::lower(src)
+            .ascii(&Options::UNICODE)
+            .expect("drawing")
+    };
+    assert_eq!(
+        text("classDiagram\nNode \"1\" --> \"0..1\" Node : next\n"),
+        rows(&[
+            "┌──────┬────┐",
+            "│      │1   │",
+            "│ Node │    │ next",
+            "│      │0..1│",
+            "└──────┘◄───┘",
+        ])
+    );
+    assert_eq!(
+        text("classDiagram\ndirection LR\nNode \"1\" --> \"0..*\" Node : next\n"),
+        rows(&[
+            "┌──────┐",
+            "│ Node │",
+            "├──────┘",
+            "│1 0..*▲",
+            "└──────┘",
+            "",
+            "  next",
+        ])
+    );
+}
+
 #[test]
 fn shapes_top_down() {
     assert_eq!(

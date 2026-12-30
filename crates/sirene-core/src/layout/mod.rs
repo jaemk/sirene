@@ -196,6 +196,8 @@ pub struct Spacing {
     pub turn: i32,
     /// Distance of a self-loop's ends from the item's upstream and downstream sides.
     pub loop_inset: i32,
+    /// Main-axis gap between two self-loops of one item.
+    pub loop_gap: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,6 +387,18 @@ struct Builder<'a> {
     scope_notes: Vec<Vec<usize>>,
     /// Clusters that a routed edge ends at (filled by `structure`).
     edge_end: Vec<bool>,
+    /// The self-loops of each item that has any (filled by `structure`).
+    item_loops: HashMap<Item, Loops>,
+}
+
+/// The self-loops of one item.
+#[derive(Debug, Clone, Copy)]
+struct Loops {
+    count: usize,
+    /// The main-axis size that holds them one after another.
+    main: i32,
+    /// Whether one has a label at an end.
+    ends: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -460,6 +474,7 @@ impl<'a> Builder<'a> {
             edge_order,
             scope_notes: vec![Vec::new(); nc + 1],
             edge_end: vec![false; nc],
+            item_loops: HashMap::new(),
         }
     }
 
@@ -584,6 +599,54 @@ impl<'a> Builder<'a> {
             let own = self.graph.clusters[c].direction.filter(|_| !crossed[c]);
             self.directions[c + 1] = own.unwrap_or(self.directions[parent]);
         }
+        for s in 0..self.scopes.len() {
+            let sp = self.spacing(s);
+            for k in 0..self.scopes[s].loops.len() {
+                let (e, item) = self.scopes[s].loops[k];
+                let span = self.loop_span(s, e);
+                let ends = self.graph.edges[e].ends != [Size::default(); 2];
+                let of = self.item_loops.entry(item).or_insert(Loops {
+                    count: 0,
+                    main: 2 * sp.loop_inset - sp.loop_gap,
+                    ends: false,
+                });
+                of.count += 1;
+                of.main += span + sp.loop_gap;
+                of.ends |= ends;
+            }
+        }
+    }
+
+    /// The spacing of scope `s`, in its canonical frame.
+    fn spacing(&self, s: usize) -> Spacing {
+        if horizontal(self.directions[s]) {
+            self.config.horizontal
+        } else {
+            self.config.vertical
+        }
+    }
+
+    /// How far self-loop `e` in scope `s` extends from its item, and the least distance between
+    /// its ends: enough for the labels at its ends, which are inside it (LAYOUT-9).
+    fn loop_size(&self, s: usize, e: usize) -> (i32, i32) {
+        let least = self.spacing(s).loop_size;
+        let [a, b] = (self.graph.edges[e].ends).map(|end| swap_if(self.directions[s], end));
+        (least.max(a.w).max(b.w), least.max(a.h + b.h))
+    }
+
+    /// The main-axis room of self-loop `e` in scope `s` among several on one item (LAYOUT-9): its
+    /// own, or its label's when that is longer.
+    fn loop_span(&self, s: usize, e: usize) -> i32 {
+        let label = self.graph.edges[e].label.unwrap_or_default();
+        let main = swap_if(self.directions[s], label).h;
+        main.max(self.loop_size(s, e).1 + 1)
+    }
+
+    /// The main-axis size `item` needs for its self-loops; 0 when one of any length does.
+    fn loops_main(&self, item: Item) -> i32 {
+        (self.item_loops.get(&item))
+            .filter(|l| l.count > 1 || l.ends)
+            .map_or(0, |l| l.main)
     }
 
     /// The first node in each cluster or its descendants; `usize::MAX` for a cluster without one.
@@ -1010,11 +1073,7 @@ struct Placer<'a, 'b> {
 impl<'a, 'b> Placer<'a, 'b> {
     fn new(b: &'b Builder<'a>, s: usize, placed: &'b [Option<Placed>], budget: usize) -> Self {
         let dir = b.directions[s];
-        let sp = if horizontal(dir) {
-            b.config.horizontal
-        } else {
-            b.config.vertical
-        };
+        let sp = b.spacing(s);
         // Only a line between two nodes can be straight, and a lane does not grow for a label on
         // its border.
         let lanes = s == 0 && !b.lanes.is_empty();
@@ -1114,7 +1173,9 @@ impl<'a, 'b> Placer<'a, 'b> {
         let last = base + item_layers;
         for &item in &scope.items {
             let layer = base + scope.ranks[&item] as usize;
-            let size = self.item_size(item)?;
+            let mut size = self.item_size(item)?;
+            // A cluster has grown for its loops already.
+            size.h = size.h.max(b.loops_main(item));
             let el = self.elem(Kind::Item(item), layer, size);
             self.item_elem.insert(item, el);
         }
@@ -1206,7 +1267,7 @@ impl<'a, 'b> Placer<'a, 'b> {
             let label = self.label_size(e).unwrap_or_default();
             let el = &mut self.elems[self.item_elem[&item]];
             let room = if label.w > 0 { 1 + label.w } else { 0 };
-            el.extra = el.extra.max(self.sp.loop_size + room);
+            el.extra = el.extra.max(b.loop_size(self.s, e).0 + room);
             el.loop_main = el.loop_main.max(label.h);
         }
         for (_, note) in self.notes() {
@@ -2115,8 +2176,13 @@ impl<'a, 'b> Placer<'a, 'b> {
             } else {
                 0
             };
+            // The cluster's own loops, along the main axis of the scope it is in.
+            let (loops_main, loops_cross) = self.own_loops();
+            let min_main = min_main.max(loops_main);
             let width = content + 2 * pad + cross_start;
-            let shift = pad + cross_start - lo;
+            let spare = (loops_cross - width).max(0);
+            let width = width + spare;
+            let shift = pad + cross_start + spare / 2 - lo;
             for a in &mut x {
                 *a += shift;
             }
@@ -2499,13 +2565,32 @@ impl<'a, 'b> Placer<'a, 'b> {
                 .push((f.edge, 0, points.into_iter().map(real).collect()));
         }
 
+        // Where the next loop starts on each item that has several.
+        let mut next: HashMap<Item, i32> = HashMap::new();
         for &(e, item) in &self.b.scopes[self.s].loops {
             let el = self.item_elem[&item];
             let r = rect(el);
-            let layer = self.elems[el].layer;
-            let inset = self.sp.loop_inset.min((r.h - 1) / 2);
-            let (t, bot, right) = (r.y + inset, r.bottom() - inset, r.right());
-            let out = right + self.sp.loop_size;
+            let right = r.right();
+            let (depth, len) = self.b.loop_size(self.s, e);
+            // The loop's ends, and the rows its label is centered in.
+            let (t, bot, band) = match self.b.item_loops.get(&item).filter(|l| l.count > 1) {
+                Some(l) => {
+                    let at = next
+                        .entry(item)
+                        .or_insert(r.y + (r.h - l.main) / 2 + self.sp.loop_inset);
+                    let (start, span) = (*at, self.b.loop_span(self.s, e));
+                    *at += span + self.sp.loop_gap;
+                    let t = start + (span - len - 1) / 2;
+                    (t, t + len, (start, span))
+                }
+                None => {
+                    let inset = self.sp.loop_inset.min((r.h - 1) / 2);
+                    let layer = self.elems[el].layer;
+                    let band = (tops[layer], heights[layer]);
+                    (r.y + inset, r.bottom() - inset, band)
+                }
+            };
+            let out = right + depth;
             let points = [
                 Point::new(right, t),
                 Point::new(out, t),
@@ -2515,7 +2600,7 @@ impl<'a, 'b> Placer<'a, 'b> {
             .map(real)
             .to_vec();
             let label = self.label_size(e).map(|l| {
-                let y = tops[layer] + (heights[layer] - l.h) / 2;
+                let y = band.0 + (band.1 - l.h) / 2;
                 real_rect(Rect::new(out + 2, y, l.w, l.h))
             });
             placed.loops.push((e, points, label));
@@ -2563,6 +2648,21 @@ impl<'a, 'b> Placer<'a, 'b> {
         horizontal(self.dir)
             && !horizontal(self.b.directions[parent])
             && self.b.edge_end.get(c).copied().unwrap_or(false)
+    }
+
+    /// The least main-axis and cross-axis size this cluster needs for the loops on itself
+    /// (LAYOUT-9).
+    fn own_loops(&self) -> (i32, i32) {
+        let Some(c) = self.s.checked_sub(1) else {
+            return (0, 0);
+        };
+        let main = self.b.loops_main(Item::Cluster(c));
+        let parent = self.b.cluster_parent[c].map_or(0, |p| p + 1);
+        if horizontal(self.dir) == horizontal(self.b.directions[parent]) {
+            (main, 0)
+        } else {
+            (0, main)
+        }
     }
 
     fn cluster_spec(&self) -> Option<&'a ClusterSpec> {

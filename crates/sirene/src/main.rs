@@ -646,7 +646,7 @@ fn run(cli: Cli) -> ExitCode {
                 }
                 .map(String::into_bytes)
             };
-            let output = match stdout_dash(&file, output) {
+            let output = match output_path(&file, output) {
                 Ok(output) => output,
                 Err(e) => {
                     diagnostic!("error: {}", e.report());
@@ -725,7 +725,7 @@ impl ImageArgs {
         };
         let render = |l: &Lowered| render(l, &theme, font.as_ref());
         let to_stdout = output.as_deref() == Some(Path::new("-"));
-        let output = match stdout_dash(&file, output) {
+        let output = match output_path(&file, output) {
             Ok(output) => output,
             Err(e) => {
                 diagnostic!("error: {}", e.report());
@@ -772,18 +772,30 @@ fn too_wide(name: &str, drawing: &str, width: Option<usize>) -> bool {
     true
 }
 
-/// `output` with `-` read as stdout (`None`), as `-` is stdin for FILE; an error for a directory
-/// or Markdown `file`, which write many images.
-fn stdout_dash(file: &Option<PathBuf>, output: Option<PathBuf>) -> Result<Option<PathBuf>> {
-    if output.as_deref() != Some(Path::new("-")) {
-        return Ok(output);
-    }
-    if markdown_file(file).is_some() || file.as_ref().is_some_and(|f| f.is_dir()) {
+/// `output` with `-` read as stdout (`None`), as `-` is stdin for FILE. A directory or Markdown
+/// `file` writes many images, so for one `-` is an error, as is the name of an image file that is
+/// not a directory already.
+fn output_path(file: &Option<PathBuf>, output: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    let Some(out) = output else {
+        return Ok(None);
+    };
+    let many = markdown_file(file).is_some() || file.as_ref().is_some_and(|f| f.is_dir());
+    let dash = out.as_os_str() == "-";
+    if many && dash {
         return Err(Error::new(
             "`--output -` writes one diagram to stdout; give a directory instead",
         ));
     }
-    Ok(None)
+    let image = (out.extension())
+        .is_some_and(|e| (["svg", "png", "pdf"].iter()).any(|ext| e.eq_ignore_ascii_case(ext)));
+    if many && image && !out.is_dir() {
+        return Err(Error::new(format!(
+            "`--output {}` names one image, and a directory or a Markdown file writes one per \
+             diagram; give a directory instead",
+            out.display()
+        )));
+    }
+    Ok((!dash).then_some(out))
 }
 
 /// How many characters without a font a warning names before it stops with `...`.

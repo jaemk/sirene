@@ -353,7 +353,7 @@ impl Lowerer {
             "*" => Some(Arrow::Diamond),
             "o" => Some(Arrow::HollowDiamond),
             "<" | ">" => Some(Arrow::Point),
-            "()" => Some(Arrow::Circle),
+            "()" => Some(Arrow::HollowCircle),
             _ => None,
         };
         let (start, end) = (marker(&rel[..line_at]), marker(&rel[line_at + 2..]));

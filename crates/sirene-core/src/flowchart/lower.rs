@@ -582,6 +582,11 @@ impl Lowerer {
             };
             (name.to_owned(), s)
         });
+        for (key, what) in [("icon", "icons"), ("img", "images")] {
+            if let Some(name) = get(key).filter(|name| !name.is_empty()) {
+                self.warning(range, format!("{what} are not drawn; ignoring `{name}`"));
+            }
+        }
         let markdown = !matches!(get("labelType"), Some("text" | "string"));
         let label = get("label")
             .filter(|l| !l.is_empty())

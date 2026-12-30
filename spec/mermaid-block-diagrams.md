@@ -47,8 +47,10 @@ decode Mermaid's
 `block::layout` places the grid as Mermaid does: in each group every cell is as wide as the widest
 block per column it spans and as tall as the tallest; a block `N` columns wide covers `N` cells
 and the `padding` between them; rows wrap after `columns`; a group is its grid plus `padding`
-around it and room for its title, and a group smaller than its siblings grows to their size.
-Blocks draw with the flowchart shapes and styles, groups as clusters with their titles on top,
+around it and room for its title, and a group smaller than its siblings grows to their size, and
+one narrower than its title to that (`titles_widen_their_group`).
+Blocks draw with the flowchart shapes and styles, groups as clusters with their titles on top and
+over the edges, on the group's fill (`titles_are_over_the_edges`),
 and edges as straight lines between block centers, clipped to the blocks, with labels at their
 middle. A block arrow is an arrow outline with a head for each direction. Elements are owned by
 their node, subgraph, or edge. Since every cell of a group is as wide as its widest, groups nested

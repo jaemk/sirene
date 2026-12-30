@@ -20,6 +20,7 @@ const PIXELS: Config = Config {
         loop_size: 14,
         turn: 5,
         loop_inset: 6,
+        loop_gap: 5,
     },
     horizontal: Spacing {
         node_gap: 16,
@@ -32,6 +33,7 @@ const PIXELS: Config = Config {
         loop_size: 14,
         turn: 5,
         loop_inset: 6,
+        loop_gap: 5,
     },
 };
 
@@ -403,6 +405,21 @@ fn check(g: &Graph, l: &Layout, turn: i32) -> Result<(), TestCaseError> {
         }
     }
     let labels: Vec<Rect> = l.edges.iter().flatten().filter_map(|r| r.label).collect();
+    for (i, &a) in labels.iter().enumerate() {
+        for &b in &labels[i + 1..] {
+            prop_assert!(!overlaps(a, b), "labels {:?} and {:?} overlap", a, b);
+        }
+    }
+    // The loops of one item have a part of its side each (LAYOUT-9).
+    let loops: Vec<(Item, Vec<Point>)> = (g.edges.iter().zip(&l.edges))
+        .filter(|(spec, _)| spec.from == spec.to)
+        .filter_map(|(spec, route)| Some((spec.from, cells(&route.as_ref()?.points))))
+        .collect();
+    for (i, (item, a)) in loops.iter().enumerate() {
+        for (_, b) in loops[i + 1..].iter().filter(|(other, _)| other == item) {
+            prop_assert!(a.iter().all(|p| !b.contains(p)), "loops on {:?} meet", item);
+        }
+    }
     for (e, (spec, route)) in g.edges.iter().zip(&l.edges).enumerate() {
         let related = |x: Item, y: Item| match y {
             Item::Cluster(c) => x != y && ancestors(g, x).contains(&c),

@@ -25,8 +25,8 @@ where mermaid silently ignores or guesses.
 - `direction` outside a subgraph has no effect and is a warning.
 - A `title:` key at the top level of the frontmatter sets the diagram title; a value over several
   lines, or a `|` or `>` block, is one line, as in Mermaid. Other frontmatter
-  keys and `%%{init}%%` directives are ignored, except `theme` and `themeVariables`
-  (`mermaid-themes.md`).
+  keys and `%%{init}%%` directives are ignored without a warning, `config.flowchart` too, except
+  `theme` and `themeVariables` (`mermaid-themes.md`).
 - `accTitle` and `accDescr` set the accessible title and description, trimmed. A later
   statement replaces an earlier one.
 
@@ -110,7 +110,8 @@ double-quoted (with `\"` and `\\` escapes), or single-quoted (with `''` escape).
 the same key. An entry without `:` is an error.
 
 Interpreted node keys: `shape` (FLOWMO-5) and `label` (a markdown label unless `labelType` is
-`text` or `string`). Interpreted edge keys: `animate` (`true`/`false`), `animation`, and `curve`.
+`text` or `string`). An `icon` or an `img` is not drawn and is a warning (test:
+`icon_and_image_nodes_warn`). Interpreted edge keys: `animate` (`true`/`false`), `animation`, and `curve`.
 
 `<id>@{ ... }` targets, in order of precedence:
 

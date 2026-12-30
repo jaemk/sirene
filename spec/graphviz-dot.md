@@ -115,8 +115,10 @@ the two nodes `a` and `-1`, as in Graphviz.)
   ranks against the cluster; a warning without `compound`, for a name that is not a cluster,
   or for a cluster that does not hold the edge's head or tail and not its other end),
   `tailport` and `headport` (as the port of an edge end, which wins over them), and
-  `arrowhead` and `arrowtail`: `normal`, `inv`, `vee`, `curve` an arrow; `empty`, `onormal` a
-  hollow triangle; `diamond` and `odiamond`; `dot` and `odot` a circle; `box` and `tee` a bar;
+  `arrowhead` and `arrowtail`: `normal`, `vee`, `curve` an arrow; `empty`, `onormal` a
+  hollow triangle; `inv` and `oinv` (`invempty`) a filled and a hollow triangle pointing back along
+  the line (`inverted_ends_point_back` in `scene/tests.rs`); `diamond` and `odiamond`; `dot` and
+  `odot` a filled and a hollow circle; `box` and `obox` a filled and a hollow square; `tee` a bar;
   `crow` and `ocrow` crow's feet; `none`. The first shape of a stacked name such as `invdot` is
   drawn.
 - Colors: X11 names, `#rrggbb`, `#rrggbbaa`, `H,S,V` fractions, the `/x11/` and `/svg/` schemes,

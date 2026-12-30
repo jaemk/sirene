@@ -67,7 +67,9 @@ not declared yet is a new class, but `A::member` where `A` is a class and `A::me
 one joins `A`, at the row of that member in a left-right diagram. An
 association class (`(A, B) .. C`, or `C .. (A, B)`) joins a point on the last link between `A` and
 `B`, which is split there; without one, the two are joined by a line. The balls `()` and `0` at an
-end (`A --() B`) are a circle; sockets are a warning.
+end (`A --() B`) are a hollow circle, `+` is a circle with a plus, and `#` a hollow square; sockets
+are a warning. Tests: `square_and_containment_ends`, `interface_sockets_are_read_not_drawn` in
+`plantuml/link.rs`.
 
 ## PCLS-5 Objects and maps
 

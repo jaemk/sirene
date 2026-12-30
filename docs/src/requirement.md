@@ -31,7 +31,7 @@ elements, and relationships, and setting relationship types.
 | `id:`, `text:`, `risk:`, `verifymethod:` | a requirement's fields |
 | `element name { type: ..., docref: ... }` | a box with `«Element»` and its type and doc ref |
 | `a - satisfies -> b`, `b <- satisfies - a` | a dashed arrow from `a` to `b` labeled `«satisfies»`; also `copies`, `derives`, `verifies`, `refines`, `traces` |
-| `a - contains -> b` | a solid line from a circle at `a` |
+| `a - contains -> b` | a solid line from a circle with a plus at `a` |
 | `"quoted name"` | a name or value with `:`, `-`, or other punctuation |
 | `name:::cls`, `class a,b cls`, `classDef`, `style` | classes and styles, as in flowcharts |
 | `direction LR` | the layout direction |
@@ -48,5 +48,4 @@ definition of a name (skipped; the first is kept) are warnings.
 
 ## Not drawn
 
-`contains` uses a plain circle where Mermaid draws a circle with a plus. Mermaid's newer look and
-ELK layout are not used, and markdown in names and values is shown as written.
+Mermaid's newer look and ELK layout are not used, and markdown in names and values is shown as written.

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::paint::{self, Px};
+use super::paint::{self, Px, Titles};
 use super::shapes::{self, BoxF};
 use super::style;
 use super::{Element, Owner, Primitive, Scene, Stroke, TextMetrics, Theme};
@@ -37,12 +37,12 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
             None => (f64::from(w), f64::from(h)),
         }
     };
-    let title = |g: usize| -> f64 {
+    let title = |g: usize| -> (f64, f64) {
         b.groups[g]
             .subgraph
-            .map(|s| px.subgraph_title(&chart.subgraphs[s]).h)
-            .filter(|&h| h > 0)
-            .map_or(0.0, |h| f64::from(h - 1))
+            .map(|s| px.subgraph_title(&chart.subgraphs[s]))
+            .filter(|s| s.h > 0)
+            .map_or((0.0, 0.0), |s| (f64::from(s.w - 1), f64::from(s.h - 1)))
     };
     let padding = b.drawn_padding();
     let pad = f64::from(padding);
@@ -79,7 +79,7 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
     let titles = (0..chart.subgraphs.len())
         .map(|s| {
             let g = b.group_of(s)?;
-            let h = title(g);
+            let (_, h) = title(g);
             (h > 0.0).then(|| {
                 let r = clusters[s];
                 Rect {
@@ -122,7 +122,9 @@ pub fn block(b: &Block, metrics: &impl TextMetrics, theme: &Theme) -> crate::Res
         notes: Vec::new(),
     };
     // The formulas typeset to size the grid are the ones drawn.
-    let (mut scene, off) = paint::draw_with(chart, &layout, metrics, theme, px.formulas.clone())?;
+    let formulas = px.formulas.clone();
+    let (mut scene, off) =
+        paint::draw_with(chart, &layout, metrics, theme, formulas, Titles::Over)?;
 
     // Block arrows go under their labels: before their node's first element, or last.
     let mut arrows: Vec<Option<Vec<Element>>> = vec![None; b.arrows.len()];
@@ -310,7 +312,7 @@ fn horizontal(b: BoxF, left: bool, right: bool) -> Vec<(f32, f32)> {
 mod tests {
     use super::*;
     use crate::diagram::{self, Diagram};
-    use crate::scene::Approx;
+    use crate::scene::{Approx, Segment};
 
     fn model(src: &str) -> Block {
         let Diagram::Block(b) = diagram::lower(src).diagram else {
@@ -335,6 +337,53 @@ mod tests {
         }
         let src = "---\nconfig:\n  block:\n    padding: 1e30\n---\nblock-beta\na b\na --> b\n";
         assert!(block(&model(src), &Approx, &Theme::LIGHT).is_ok());
+    }
+
+    /// An edge into a group from above does not strike through the group's title, in block and
+    /// architecture diagrams: the title is over it, on the group's fill.
+    #[test]
+    fn titles_are_over_the_edges() {
+        for (src, fill) in [
+            (
+                "block-beta\ncolumns 1\na\nblock:g[\"Group title\"]\nb\nend\na --> b\n",
+                Theme::LIGHT.cluster_fill,
+            ),
+            (
+                "architecture-beta\ngroup g[Group title]\nservice a\nservice b in g\na:B --> T:b\n",
+                Theme::LIGHT.background,
+            ),
+        ] {
+            let scene = diagram::lower(src).scene(&Approx, &Theme::LIGHT).unwrap();
+            let find = |f: &dyn Fn(&Element) -> bool| scene.elements.iter().rposition(f).unwrap();
+            let edge = find(&|e| matches!(e.owner, Owner::Edge(_)));
+            let title = find(
+                &|e| matches!(&e.primitive, Primitive::Text { text, .. } if text == "Group title"),
+            );
+            assert!(edge < title, "{src}");
+            let below = &scene.elements[title - 1];
+            assert_eq!(below.owner, Owner::Cluster(0), "{src}");
+            assert!(
+                matches!(&below.primitive, Primitive::Path { fill: Some(f), .. } if *f == fill),
+                "{src}: {below:?}"
+            );
+            // The background is clear of the arrowhead at the block just below.
+            let filled = |e: &Element| matches!(e.primitive, Primitive::Path { fill: Some(_), .. });
+            let head = find(&|e| matches!(e.owner, Owner::Edge(_)) && filled(e));
+            let ys = |i: usize| -> Vec<f32> {
+                let Primitive::Path { segments, .. } = &scene.elements[i].primitive else {
+                    panic!("{src}: not a path")
+                };
+                (segments.iter())
+                    .filter_map(|s| match s {
+                        Segment::Move(p) | Segment::Line(p) => Some(p.y),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let bottom = ys(title - 1).into_iter().fold(f32::MIN, f32::max);
+            let top = ys(head).into_iter().fold(f32::MAX, f32::min);
+            assert!(bottom <= top, "{src}: {bottom} {top}");
+        }
     }
 
     /// Nested groups with 40 blocks beside each are wider than `i32`: an error, not a panic.

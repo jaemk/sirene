@@ -63,8 +63,9 @@ ASCII, and hit-tests as its node or edge:
 
 - compartment nodes: a title row and sections of text rows separated by rules (class members, ER
   attributes, DOT tables);
-- edge end markers at either end: arrow, open arrow, hollow triangle, filled and hollow diamond,
-  circle, cross, and crow's-foot cardinalities (`|o`, `||`, `}o`, `}|`);
+- edge end markers at either end: arrow, open arrow, hollow triangle, filled and hollow
+  inverted triangle, filled and hollow diamond, filled and hollow circle, circle with a plus,
+  filled and hollow square, bar, cross, and crow's-foot cardinalities (`|o`, `||`, `}o`, `}|`);
 - labels at an edge's ends as well as its middle (multiplicities);
 - state shapes: start (filled circle), end (ringed circle), fork and join bars, choice diamond,
   history;

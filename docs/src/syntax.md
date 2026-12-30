@@ -15,8 +15,9 @@ subgraph sets that subgraph's direction; outside one it has no effect and is a w
 
 Frontmatter (`---` ... `---`) is read for `title:`, which is drawn above the diagram, and for
 `config.theme` and `config.themeVariables`. Theme settings in `%%{init}%%` directives are also
-read and override the frontmatter; see [Themes](themes.md). Other lines starting with `%%` are
-comments.
+read and override the frontmatter; see [Themes](themes.md). Other `config` keys, e.g. `layout`,
+`look`, and `flowchart.nodeSpacing`, `rankSpacing`, `curve`, and `wrappingWidth`, have no effect and
+give no warning. Other lines starting with `%%` are comments.
 
 ## Nodes and labels
 
@@ -152,7 +153,7 @@ B@{
 }
 ```
 
-Nodes read `shape` and `label`. Edges read `animate`, `animation`, and `curve`, and `linkStyle`
+Nodes read `shape` and `label`; an `icon` or an `img` is not drawn and is a warning. Edges read `animate`, `animation`, and `curve`, and `linkStyle`
 reads `interpolate`; those four are parsed but not drawn. Other keys are kept but have no effect.
 
 ## Links

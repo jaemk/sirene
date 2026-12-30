@@ -11,6 +11,7 @@ const SPACING: Spacing = Spacing {
     loop_size: 2,
     turn: 0,
     loop_inset: 0,
+    loop_gap: 1,
 };
 
 const CONFIG: Config = Config {

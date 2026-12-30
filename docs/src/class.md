@@ -29,7 +29,7 @@ relations, setting relation kinds, and adding and removing members.
 | `<<interface>>` in a body, `class A <<interface>>`, or `<<interface>> A` | `«interface»` above the name |
 | `<\|--`, `*--`, `o--`, `-->`, `--` | hollow triangle, filled diamond, hollow diamond, arrow, plain line |
 | `..>`, `..\|>`, `..` | the same, dotted |
-| `A --() B`, `A ()-- B` | a lollipop interface: a small circle at the `()` end |
+| `A --() B`, `A ()-- B` | a lollipop interface: a small hollow circle at the `()` end |
 | `A "1" --> "*" B : label` | cardinalities beside each end, the label in the middle |
 | `namespace N { ... }`, `namespace N["Label"] { ... }` | a box around the classes declared in it with `class` |
 | `link A "url"`, `click A "url"`, `click A href "url" "tip"` | a [link](syntax.md#links) in SVG and PDF output, opened in a new tab unless it names a target |
