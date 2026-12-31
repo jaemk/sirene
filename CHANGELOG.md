@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-30
+
 ### Added
 
 - `sirene-core`: the `flowchart::Arrow` variants `HollowCircle`, `CirclePlus`, `Square`, `HollowSquare`, `Tee`, `Inverted`, and `HollowInverted`.
