@@ -80,6 +80,7 @@ fn invalid_layout_endpoint_is_an_error() {
             label: None,
             ends: Default::default(),
             leads: [0, 0],
+            heads: [0, 0],
             constraint: true,
             ports: [None; 2],
             anchors: [None; 2],

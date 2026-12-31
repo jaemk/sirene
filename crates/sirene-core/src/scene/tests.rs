@@ -730,6 +730,98 @@ fn inverted_ends_point_back() {
     }
 }
 
+/// An end is not moved onto the line of a near-aligned node when that brings its arrowhead over
+/// the one beside it (DISPLA-8).
+#[test]
+fn straightened_ends_keep_apart() {
+    for others in 1..9 {
+        let fan: String = (0..others).map(|i| format!("n{i} --> A\n")).collect();
+        for shape in ["A", "A[(db)]", "A[a much wider label than the others]"] {
+            for dir in ["TB", "LR"] {
+                // The other targets move the sources off the ports by a few pixels.
+                for extra in ["", "n0 --> B\n", "n0 --> B((b))\nn1 --> B\n"] {
+                    let src = format!("flowchart {dir}\n{shape}\n{fan}n9{{ok?}} --> A\n{extra}");
+                    let c = chart(&src);
+                    let s = flowchart(&c, &Approx, &Theme::LIGHT).unwrap();
+                    let heads = head_spans(&s, &c, dir == "TB", "A");
+                    for w in heads.windows(2) {
+                        assert!(w[0].1 <= w[1].0, "{src}: {heads:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The extent along a side of each arrowhead at `to`, in order; an edge's line has no fill.
+fn head_spans(s: &Scene, chart: &Flowchart, upright: bool, to: &str) -> Vec<(f32, f32)> {
+    let mut heads: Vec<(f32, f32)> = (chart.edges.iter().enumerate())
+        .filter(|(_, e)| e.to == to || e.from == to)
+        .map(|(e, _)| {
+            let head = owned(s, Owner::Edge(e)).into_iter().find_map(|p| match p {
+                Primitive::Path {
+                    segments,
+                    fill: Some(_),
+                    ..
+                } => Some(shapes::flatten(segments)),
+                _ => None,
+            });
+            let along = |p: &Pt| if upright { p.x } else { p.y };
+            let head = head.unwrap();
+            let at = head.iter().map(along);
+            (
+                at.clone().fold(f32::MAX, f32::min),
+                at.fold(f32::MIN, f32::max),
+            )
+        })
+        .collect();
+    heads.sort_by(|a, b| a.0.total_cmp(&b.0));
+    heads
+}
+
+/// The arrowheads on one side of a node do not overlap: the node grows for them, unless its shape
+/// keeps its proportions (LAYOUT-7).
+#[test]
+fn arrowheads_have_room() {
+    let fan = |start: &str, line: &dyn Fn(usize) -> String| {
+        let lines: String = (0..9).map(line).collect();
+        format!("{start}{lines}")
+    };
+    for dir in ["TB", "LR", "BT", "RL"] {
+        for src in [
+            fan(&format!("flowchart {dir}\n"), &|i| format!("n{i} --> A\n")),
+            fan(&format!("flowchart {dir}\nA[(db)]\n"), &|i| {
+                format!("n{i} ==> A\n")
+            }),
+            fan(&format!("classDiagram\ndirection {dir}\n"), &|i| {
+                format!("A <|-- N{i}\n")
+            }),
+        ] {
+            let chart = crate::diagram::lower(&src).diagram.into_graph();
+            let s = flowchart(&chart, &Approx, &Theme::LIGHT).unwrap();
+            let heads = head_spans(&s, &chart, matches!(dir, "TB" | "BT"), "A");
+            for w in heads.windows(2) {
+                assert!(w[0].1 <= w[1].0, "{src}: {heads:?}");
+            }
+        }
+    }
+    // A circle stays one, and a lone edge changes nothing.
+    let size = |src: &str| {
+        let s = draw(src);
+        let (lo, hi) = s.bounds(Owner::Node(0)).unwrap();
+        (hi.x - lo.x, hi.y - lo.y)
+    };
+    let fan_in = "A((x))\nb --> A\nc --> A\nd --> A\ne --> A\nf --> A\n";
+    assert_eq!(
+        size(&format!("flowchart TB\n{fan_in}")),
+        size("flowchart TB\nA((x))\n")
+    );
+    assert_eq!(
+        size("flowchart TB\nA\nb --> A\n"),
+        size("flowchart TB\nA\n")
+    );
+}
+
 #[test]
 fn self_loops_draw() {
     let s = draw("flowchart TD\nA -->|again| A\n");

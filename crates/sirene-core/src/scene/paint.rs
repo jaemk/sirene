@@ -229,6 +229,13 @@ impl<M: TextMetrics> Measure for Px<'_, M> {
         [edge.start, edge.end].map(|a| a.map_or(0, |a| cells(cap_len(a, scale) + LEAD)))
     }
 
+    fn head(&self, edge: &Edge, end: usize, node: &Node) -> i32 {
+        let arrow = if end == 0 { edge.start } else { edge.end };
+        arrow.filter(|_| shapes::widens(node.shape)).map_or(0, |a| {
+            cells(cap_width(a, arrow_scale(line_style(edge.stroke).0)))
+        })
+    }
+
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size {
         let (tw, th) = self.text_size(&subgraph.title_label().runs());
         if tw == 0.0 {
@@ -768,25 +775,41 @@ pub(super) fn draw_with(
             style::resolve(&chart.default_edge_styles, &classes, &e.styles, &defs)
         })
         .collect();
-    let mut reach = Reach::default();
+    let mut routes = Vec::new();
     for (i, (e, route)) in chart.edges.iter().zip(&layout.edges).enumerate() {
         let Some(route) = route else { continue };
         if e.stroke == Line::Invisible {
             continue;
         }
-        let points: Vec<Pt> = route
+        let mut points: Vec<Pt> = route
             .points
             .iter()
             .map(|q| Pt::new(q.x as f32 + off.x, q.y as f32 + off.y))
             .collect();
-        p.edge(
-            i,
-            e,
-            &edge_styles[i],
-            points,
-            [&boundary(&e.from)?, &boundary(&e.to)?],
-            &mut reach,
-        );
+        points.dedup();
+        routes.push((i, e, points));
+    }
+    let mut sides = Sides::new(routes.iter().map(|(i, e, points)| {
+        let at = [&e.from, &e.to].map(|id| endpoints.get(id.as_str()).copied());
+        let width = stroke(&edge_styles[*i], theme.edge, line_style(e.stroke).0, None).width;
+        let half = [e.start, e.end].map(|a| {
+            a.map_or(0.0, |a| cap_width(a, arrow_scale(width)))
+                .max(width)
+                / 2.0
+        });
+        (*i, points.as_slice(), at, half)
+    }));
+    let mut reach = Reach::default();
+    for (i, e, mut points) in routes {
+        let (from, to) = (boundary(&e.from)?, boundary(&e.to)?);
+        let ends: [&[Pt]; 2] = [&from, &to];
+        // An end on a field or a compass point stays on it.
+        let outlines: [&[Pt]; 2] = [0, 1].map(|end| {
+            let fixed = e.rows[end].is_some() || e.ports[end].is_some();
+            if fixed { &[] } else { ends[end] }
+        });
+        straighten(&mut points, outlines, |end, by| sides.shift(i, end, by));
+        p.edge(i, e, &edge_styles[i], points, ends, &mut reach);
     }
     for (i, center, color, fill) in over {
         let runs = chart.subgraphs[i].title_label().runs();
@@ -1430,13 +1453,6 @@ impl Painter<'_> {
         [from, to]: [&[Pt]; 2],
         reach: &mut Reach,
     ) {
-        points.dedup();
-        // An end on a field or a compass point stays on it.
-        let outlines: [&[Pt]; 2] = [0, 1].map(|end| {
-            let fixed = e.rows[end].is_some() || e.ports[end].is_some();
-            if fixed { &[] } else { [from, to][end] }
-        });
-        straighten(&mut points, outlines);
         if points.len() < 2 {
             return;
         }
@@ -1563,11 +1579,89 @@ enum Mark {
     Hollow,
 }
 
+/// Where the edges end on each side of each node and subgraph.
+struct Sides {
+    /// The ends on each side, in order along it.
+    ends: Vec<Vec<SideEnd>>,
+    /// The side and the place in it of each edge's ends.
+    places: HashMap<(usize, usize), (usize, usize)>,
+}
+
+struct SideEnd {
+    /// Where it is along the side.
+    at: f32,
+    /// How far its arrowhead or line reaches to either side of that.
+    half: f32,
+    /// The edge, and which end of it.
+    of: (usize, usize),
+}
+
+impl Sides {
+    /// From each edge's index, route, endpoints, and how far each end reaches to either side.
+    fn new<'a, K: Copy + Eq + std::hash::Hash>(
+        edges: impl Iterator<Item = (usize, &'a [Pt], [K; 2], [f32; 2])>,
+    ) -> Self {
+        let mut sides: HashMap<(K, [bool; 2]), Vec<SideEnd>> = HashMap::new();
+        for (i, points, at, half) in edges {
+            let n = points.len();
+            if n < 2 {
+                continue;
+            }
+            for (end, tip, prev) in [(0, points[0], points[1]), (1, points[n - 1], points[n - 2])] {
+                let d = unit(prev, tip);
+                let upright = d.y.abs() > d.x.abs();
+                let (at_side, forward) = if upright { (tip.x, d.y) } else { (tip.y, d.x) };
+                sides
+                    .entry((at[end], [upright, forward > 0.0]))
+                    .or_default()
+                    .push(SideEnd {
+                        at: at_side,
+                        half: half[end],
+                        of: (i, end),
+                    });
+            }
+        }
+        let mut places = HashMap::new();
+        let mut ends: Vec<Vec<SideEnd>> = sides.into_values().collect();
+        for (side, ends) in ends.iter_mut().enumerate() {
+            ends.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.of.cmp(&b.of)));
+            for (k, end) in ends.iter().enumerate() {
+                places.insert(end.of, (side, k));
+            }
+        }
+        Self { ends, places }
+    }
+
+    /// Moves an end of an edge along its side, unless it would come too near the one beside it.
+    fn shift(&mut self, edge: usize, end: usize, by: Pt) -> bool {
+        let Some(&(side, k)) = self.places.get(&(edge, end)) else {
+            return true;
+        };
+        let ends = &mut self.ends[side];
+        let by = by.x + by.y;
+        let SideEnd { at, half, .. } = ends[k];
+        let next = if by > 0.0 {
+            ends.get(k + 1)
+        } else {
+            k.checked_sub(1).and_then(|k| ends.get(k))
+        };
+        if next.is_some_and(|next| (next.at - at).abs() - by.abs() < half + next.half) {
+            return false;
+        }
+        ends[k].at = at + by;
+        true
+    }
+}
+
 /// Removes a short jog between parallel runs at either end of a route, by moving the end run onto
 /// the line of the run before it, so near-aligned nodes connect straight. `from` and `to` are the
 /// outlines of the shapes at the ends: the wider one is across the run, the longer the jog may be.
-/// An empty outline allows the least.
-fn straighten(points: &mut Vec<Pt>, [from, to]: [&[Pt]; 2]) {
+/// An empty outline allows the least. `shift` moves an end (0 or 1) if it has room there.
+fn straighten(
+    points: &mut Vec<Pt>,
+    [from, to]: [&[Pt]; 2],
+    mut shift: impl FnMut(usize, Pt) -> bool,
+) {
     let jog = |p: &[Pt], [a, b, c, d]: [usize; 4], outline: &[Pt]| {
         let shift = Pt::new(p[b].x - p[c].x, p[b].y - p[c].y);
         let parallel = unit(p[a], p[b]) == unit(p[c], p[d]);
@@ -1587,6 +1681,7 @@ fn straighten(points: &mut Vec<Pt>, [from, to]: [&[Pt]; 2]) {
     let n = points.len();
     if n >= 4
         && let Some(s) = jog(points, [n - 4, n - 3, n - 2, n - 1], to)
+        && shift(1, s)
     {
         for p in &mut points[n - 2..] {
             *p = Pt::new(p.x + s.x, p.y + s.y);
@@ -1596,6 +1691,7 @@ fn straighten(points: &mut Vec<Pt>, [from, to]: [&[Pt]; 2]) {
     let n = points.len();
     if n >= 4
         && let Some(s) = jog(points, [3, 2, 1, 0], from)
+        && shift(0, s)
     {
         for p in &mut points[..2] {
             *p = Pt::new(p.x + s.x, p.y + s.y);
@@ -1680,6 +1776,20 @@ fn cap_len(arrow: Arrow, scale: f32) -> f32 {
         Arrow::Diamond | Arrow::HollowDiamond => DIAMOND * scale,
         Arrow::ZeroOne | Arrow::One | Arrow::ZeroMany | Arrow::OneMany => CROW * scale,
     }
+}
+
+/// How wide an arrowhead is across its line.
+fn cap_width(arrow: Arrow, scale: f32) -> f32 {
+    let w = match arrow {
+        Arrow::Point | Arrow::Inverted => ARROW,
+        Arrow::Circle | Arrow::HollowCircle | Arrow::Square | Arrow::HollowSquare => 8.0,
+        Arrow::CirclePlus | Arrow::Tee | Arrow::One | Arrow::ZeroOne => 12.0,
+        Arrow::Cross => 7.0,
+        Arrow::Triangle | Arrow::HollowInverted => 1.1 * TRIANGLE,
+        Arrow::Diamond | Arrow::HollowDiamond => 0.7 * DIAMOND,
+        Arrow::ZeroMany | Arrow::OneMany => 14.0,
+    };
+    w * scale
 }
 
 /// Length of a hollow triangle.

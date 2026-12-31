@@ -2,56 +2,56 @@
 source: crates/sirene-core/tests/svg.rs
 expression: "flowchart TB\n    A -- text --> B -- text2 --> C\n    a --> b & c--> d\n    A & B--> C & D\n    X[x] & Y(y) --> Z{z}\n"
 ---
-<svg xmlns="http://www.w3.org/2000/svg" width="398" height="376" viewBox="0 0 398 376" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
+<svg xmlns="http://www.w3.org/2000/svg" width="410" height="376" viewBox="0 0 410 376" font-family="trebuchet ms, verdana, arial, sans-serif" xml:space="preserve">
 <rect width="100%" height="100%" fill="#ffffff"/>
-<path d="M79 165 L74.5 156 L83.5 156 Z" fill="#333333"/>
-<path d="M122 52 L122 55 A8 8 0 0 1 114 63 L87 63 A8 8 0 0 0 79 71 L79 157" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M78 324 L73.5 315 L82.5 315 Z" fill="#333333"/>
-<path d="M77 201 L77 222 A8 8 0 0 1 69 230 L49 230 A8 8 0 0 0 41 238 L41 278 A8 8 0 0 0 49 286 L70 286 A8 8 0 0 1 78 294 L78 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M203 165 L198.5 156 L207.5 156 Z" fill="#333333"/>
-<path d="M231 52 L231 55 A8 8 0 0 1 223 63 L211 63 A8 8 0 0 0 203 71 L203 157" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M267 165 L262.5 156 L271.5 156 Z" fill="#333333"/>
-<path d="M238 52 L238 55 A8 8 0 0 0 246 63 L259 63 A8 8 0 0 1 267 71 L267 157" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M231 324 L226.5 315 L235.5 315 Z" fill="#333333"/>
-<path d="M203 201 L203 222 A8 8 0 0 0 211 230 L223 230 A8 8 0 0 1 231 238 L231 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M238 324 L233.5 315 L242.5 315 Z" fill="#333333"/>
-<path d="M267 201 L267 278 A8 8 0 0 1 259 286 L246 286 A8 8 0 0 0 238 294 L238 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M87 324 L82.5 315 L91.5 315 Z" fill="#333333"/>
-<path d="M127 52 L127 59 C127 73 131 73 131 87 L131 288 A8 8 0 0 1 123 296 L95 296 A8 8 0 0 0 87 304 L87 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M150 324 L145.5 315 L154.5 315 Z" fill="#333333"/>
-<path d="M131 52 L131 52 C131 63 150 63 150 77 L150 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M83 324 L78.5 315 L87.5 315 Z" fill="#333333"/>
-<path d="M82 201 L82 226 C82 240 97 240 97 254 L97 272 C97 286 83 286 83 300 L83 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M143 324 L138.5 315 L147.5 315 Z" fill="#333333"/>
-<path d="M86 201 L86 222 A8 8 0 0 0 94 230 L104 230 A8 8 0 0 1 112 238 L112 278 A8 8 0 0 0 120 286 L135 286 A8 8 0 0 1 143 294 L143 316" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M329 156.66 L324.5 147.66 L333.5 147.66 Z" fill="#333333"/>
-<path d="M302 52 L302 55 A8 8 0 0 0 310 63 L321 63 A8 8 0 0 1 329 71 L329 148.66" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M82 165 L77.5 156 L86.5 156 Z" fill="#333333"/>
+<path d="M125 52 L125 55 A8 8 0 0 1 117 63 L90 63 A8 8 0 0 0 82 71 L82 157" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M72 324 L67.5 315 L76.5 315 Z" fill="#333333"/>
+<path d="M80 201 L80 222 A8 8 0 0 1 72 230 L49 230 A8 8 0 0 0 41 238 L41 278 A8 8 0 0 0 49 286 L64 286 A8 8 0 0 1 72 294 L72 316" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M214 165 L209.5 156 L218.5 156 Z" fill="#333333"/>
+<path d="M243 52 L243 55 A8 8 0 0 1 235 63 L222 63 A8 8 0 0 0 214 71 L214 157" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M278 165 L273.5 156 L282.5 156 Z" fill="#333333"/>
+<path d="M250 52 L250 55 A8 8 0 0 0 258 63 L270 63 A8 8 0 0 1 278 71 L278 157" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M241 324 L236.5 315 L245.5 315 Z" fill="#333333"/>
+<path d="M214 201 L214 222 A8 8 0 0 0 222 230 L233 230 A8 8 0 0 1 241 238 L241 316" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M251 324 L246.5 315 L255.5 315 Z" fill="#333333"/>
+<path d="M278 201 L278 278 A8 8 0 0 1 270 286 L259 286 A8 8 0 0 0 251 294 L251 316" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M92 324 L87.5 315 L96.5 315 Z" fill="#333333"/>
+<path d="M130 52 L130 59 C130 73 134 73 134 87 L134 288 A8 8 0 0 1 126 296 L100 296 A8 8 0 0 0 92 304 L92 316" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M162 324 L157.5 315 L166.5 315 Z" fill="#333333"/>
+<path d="M134 52 L134 55 A8 8 0 0 0 142 63 L154 63 A8 8 0 0 1 162 71 L162 316" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M82 324 L77.5 315 L86.5 315 Z" fill="#333333"/>
+<path d="M85 201 L85 226 C85 240 97 240 97 254 L97 272 C97 286 82 286 82 300 L82 316" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M152 324 L147.5 315 L156.5 315 Z" fill="#333333"/>
+<path d="M89 201 L89 222 A8 8 0 0 0 97 230 L110 230 A8 8 0 0 1 118 238 L118 278 A8 8 0 0 0 126 286 L144 286 A8 8 0 0 1 152 294 L152 316" fill="none" stroke="#333333" stroke-width="1.5"/>
 <path d="M340 156.66 L335.5 147.66 L344.5 147.66 Z" fill="#333333"/>
-<path d="M366 52 L366 111 A8 8 0 0 1 358 119 L348 119 A8 8 0 0 0 340 127 L340 148.66" fill="none" stroke="#333333" stroke-width="1.5"/>
-<path d="M110 16 L143 16 L143 52 L110 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="126.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">A</text>
-<path d="M65 165 L98 165 L98 201 L65 201 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="81.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">B</text>
-<path d="M66 324 L99 324 L99 360 L66 360 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="82.5" y="342" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">C</text>
-<path d="M218 16 L251 16 L251 52 L218 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="234.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">a</text>
-<path d="M186 165 L219 165 L219 201 L186 201 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="202.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">b</text>
-<path d="M250 165 L283 165 L283 201 L250 201 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="266.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">c</text>
-<path d="M218 324 L251 324 L251 360 L218 360 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="234.5" y="342" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">d</text>
-<path d="M130 324 L163 324 L163 360 L130 360 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="146.5" y="342" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">D</text>
-<path d="M285 16 L318 16 L318 52 L285 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="301.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">x</text>
-<path d="M355 16 L376 16 A6 6 0 0 1 382 22 L382 46 A6 6 0 0 1 376 52 L355 52 A6 6 0 0 1 349 46 L349 22 A6 6 0 0 1 355 16 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="365.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">y</text>
-<path d="M334.5 147 L355 183 L334.5 219 L314 183 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
-<text x="334.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">z</text>
-<path d="M58 84 L100 84 L100 108 L58 108 Z" fill="#e8e8e8"/>
-<text x="79" y="96" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">text</text>
+<path d="M314 52 L314 55 A8 8 0 0 0 322 63 L332 63 A8 8 0 0 1 340 71 L340 148.66" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M351 156.66 L346.5 147.66 L355.5 147.66 Z" fill="#333333"/>
+<path d="M378 52 L378 111 A8 8 0 0 1 370 119 L359 119 A8 8 0 0 0 351 127 L351 148.66" fill="none" stroke="#333333" stroke-width="1.5"/>
+<path d="M113 16 L146 16 L146 52 L113 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="129.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">A</text>
+<path d="M68 165 L101 165 L101 201 L68 201 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="84.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">B</text>
+<path d="M57 324 L106 324 L106 360 L57 360 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="81.5" y="342" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">C</text>
+<path d="M230 16 L263 16 L263 52 L230 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="246.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">a</text>
+<path d="M197 165 L230 165 L230 201 L197 201 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="213.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">b</text>
+<path d="M261 165 L294 165 L294 201 L261 201 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="277.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">c</text>
+<path d="M226 324 L265 324 L265 360 L226 360 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="245.5" y="342" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">d</text>
+<path d="M137 324 L176 324 L176 360 L137 360 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="156.5" y="342" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">D</text>
+<path d="M297 16 L330 16 L330 52 L297 52 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="313.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">x</text>
+<path d="M367 16 L388 16 A6 6 0 0 1 394 22 L394 46 A6 6 0 0 1 388 52 L367 52 A6 6 0 0 1 361 46 L361 22 A6 6 0 0 1 367 16 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="377.5" y="34" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">y</text>
+<path d="M345.5 147 L366 183 L345.5 219 L325 183 Z" fill="#ececff" stroke="#9370db" stroke-width="1"/>
+<text x="345.5" y="183" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">z</text>
+<path d="M61 84 L103 84 L103 108 L61 108 Z" fill="#e8e8e8"/>
+<text x="82" y="96" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">text</text>
 <path d="M16 251 L66 251 L66 275 L16 275 Z" fill="#e8e8e8"/>
 <text x="41" y="263" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#333333">text2</text>
 </svg>
