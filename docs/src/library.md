@@ -6,7 +6,7 @@ pdf`. API reference: [docs.rs/sirene-core](https://docs.rs/sirene-core).
 
 ```toml
 [dependencies]
-sirene-core = { version = "0.15", features = ["png"] }  # `png` only for PNG output, `pdf` for PDF
+sirene-core = { version = "0.16", features = ["png"] }  # `png` only for PNG output, `pdf` for PDF
 ```
 
 Features: `math` (default) typesets formulas with embedded KaTeX fonts (without it a formula is
