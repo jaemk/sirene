@@ -26,6 +26,12 @@ pub trait Measure {
         let _ = edge;
         [0, 0]
     }
+    /// How wide the arrowheads at an edge's ends on `node` may make it: the width across the line
+    /// of the one at the edge's source (`end` 0) or target (1), with a gap, or 0 for none.
+    fn head(&self, edge: &Edge, end: usize, node: &Node) -> i32 {
+        let _ = (edge, end, node);
+        0
+    }
     /// The size of a subgraph's title, starting on its top border; empty for no title.
     fn subgraph_title(&self, subgraph: &Subgraph) -> Size;
     /// The size of a note's box.
@@ -210,6 +216,10 @@ impl Flowchart {
                 .iter()
                 .map(|e| {
                     let (from, to) = (item(&e.from)?, item(&e.to)?);
+                    let head = |end: usize, at: Item| match at {
+                        Item::Node(n) => measure.head(e, end, &self.nodes[n]),
+                        Item::Cluster(_) => 0,
+                    };
                     Ok(EdgeSpec {
                         from,
                         to,
@@ -221,6 +231,7 @@ impl Flowchart {
                             None => Size::default(),
                         }),
                         leads: measure.leads(e),
+                        heads: [head(0, from), head(1, to)],
                         constraint: e.constraint,
                         ports: e.ports,
                         anchors: [anchor(from, e.rows[0]), anchor(to, e.rows[1])],

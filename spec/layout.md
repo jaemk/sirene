@@ -113,8 +113,10 @@ table row) joins that part's middle, kept on the side: its height in a left-righ
 container, its distance along the side in a top-down one. A table row anchors only the first.
 The order of a rank (LAYOUT-5) counts where on a node such ends and compass points are, so
 edges of one node do not cross for having ports, and where on a cluster the edges to its insides
-cross its border. A node grows along the rank when its ports
-would not fit. An edge reaching a node inside a cluster, or the cluster itself, crosses the
+cross its border. A node grows along the rank when its ports,
+or the arrowheads of two or more edges on one side (`EdgeSpec::heads`), would not fit; in a drawing
+in pixels a circle, a dot, or a figure keeps its proportions and does not grow for arrowheads (test:
+`arrowheads_have_room` in `scene/tests.rs`). An edge reaching a node inside a cluster, or the cluster itself, crosses the
 cluster border at its own port on the corresponding side. A narrow cluster side reduces the
 requested port inset to make room for its ports.
 

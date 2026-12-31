@@ -56,6 +56,11 @@ fn lead() -> impl Strategy<Value = i32> {
     prop::sample::select(vec![0, 0, 9, 22])
 }
 
+/// The width of an arrowhead.
+fn head() -> impl Strategy<Value = i32> {
+    prop::sample::select(vec![0, 0, 3, 10])
+}
+
 fn compass() -> impl Strategy<Value = Option<Compass>> {
     prop::option::weighted(
         0.3,
@@ -137,13 +142,23 @@ fn graph() -> impl Strategy<Value = Graph> {
                     0..4u32,
                     prop::option::weighted(0.3, (1..8i32, 1..3i32)),
                     [end_label(), end_label()],
-                    [lead(), lead()],
+                    ([lead(), lead()], [head(), head()]),
                     prop::bool::weighted(0.8),
                     [compass(), compass()],
                     [anchor(), anchor()],
                 )
                     .prop_map(
-                        |(from, to, min_len, label, ends, leads, constraint, ports, anchors)| {
+                        |(
+                            from,
+                            to,
+                            min_len,
+                            label,
+                            ends,
+                            (leads, heads),
+                            constraint,
+                            ports,
+                            anchors,
+                        )| {
                             EdgeSpec {
                                 from,
                                 to,
@@ -151,6 +166,7 @@ fn graph() -> impl Strategy<Value = Graph> {
                                 label: label.map(|(w, h)| Size::new(w, h)),
                                 ends,
                                 leads,
+                                heads,
                                 constraint,
                                 ports,
                                 anchors,

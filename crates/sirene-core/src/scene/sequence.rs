@@ -801,9 +801,17 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
         let tw = tab_w(&p, &name);
         let th = tab_height(&p, &name, &text);
         p.tab(b, &name, block.tab, tw, th);
+        // Mermaid centers a frame's labels, the first beside its tab; PlantUML and ZenUML start
+        // them at the left.
+        let label_x = |x: f32, w: f32| {
+            if seq.math == Some(Delim::DollarRaw) {
+                (x + b.right()) / 2.0
+            } else {
+                x + TAB_PAD + w / 2.0
+            }
+        };
         let lw = p.size_block(&text).0;
-        let center = Pt::new(b.x + tw + TAB_PAD + lw / 2.0, b.y + th / 2.0);
-        p.draw_block(&text, center);
+        p.draw_block(&text, Pt::new(label_x(b.x + tw, lw), b.y + th / 2.0));
         for &(k, y) in &f.dividers {
             p.path(
                 line(Pt::new(b.x, y), Pt::new(b.right(), y)),
@@ -812,8 +820,9 @@ pub fn sequence(seq: &Sequence, metrics: &impl TextMetrics, theme: &Theme) -> Sc
             );
             if let Event::Divider(d) = &seq.events[k] {
                 let text = bracketed(&d.label);
-                let h = p.size_block(&text).1.max(lh);
-                p.draw_block(&text, Pt::new(b.x + b.w / 2.0, y + h / 2.0 + 2.0));
+                let (w, h) = p.size_block(&text);
+                let y = y + h.max(lh) / 2.0 + 2.0;
+                p.draw_block(&text, Pt::new(label_x(b.x, w), y));
             }
         }
     }
@@ -1007,4 +1016,54 @@ fn links(seq: &Sequence) -> Vec<Link> {
         .chain(messages)
         .filter_map(|(owner, click, tooltip)| Link::of(owner, click.as_ref(), tooltip.as_deref()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Approx;
+
+    /// Where a frame's label and its `else` label are, as shares of the frame's width.
+    fn labels(src: &str) -> [f32; 2] {
+        let scene = crate::diagram::lower(src)
+            .scene(&Approx, &Theme::LIGHT)
+            .unwrap();
+        let text = |t: &str| {
+            let at = scene.elements.iter().find_map(|e| match &e.primitive {
+                Primitive::Text { text, center, .. } if text.contains(t) => Some(center.x),
+                _ => None,
+            });
+            at.unwrap_or_else(|| panic!("no `{t}` in {src}"))
+        };
+        // The dashed line of the divider is as wide as the frame.
+        let (lo, hi) = (scene.elements.iter())
+            .find_map(|e| match &e.primitive {
+                Primitive::Path {
+                    segments,
+                    stroke: Some(s),
+                    ..
+                } if s.dash.is_some() => match segments[..] {
+                    [Segment::Move(a), Segment::Line(b)] if a.y == b.y => Some((a.x, b.x)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        [text("yes"), text("no")].map(|x| (x - lo) / (hi - lo))
+    }
+
+    /// Mermaid centers both labels of a frame, the first beside the tab, and PlantUML and ZenUML
+    /// have both at the left (MSEQ-3).
+    #[test]
+    fn frame_labels_are_where_the_language_has_them() {
+        let body = "alt yes\nlonger ->> other: a message to make it wide\nelse no\n\
+                    longer ->> other: x\nend\n";
+        let [first, other] = labels(&format!("sequenceDiagram\n{body}"));
+        assert!((other - 0.5).abs() < 0.01, "{other}");
+        assert!(first > 0.5 && first < 0.65, "{first}");
+
+        let body = body.replace("->>", "->");
+        let [first, other] = labels(&format!("@startuml\n{body}@enduml\n"));
+        assert!(other < 0.2 && first < 0.4, "{first} {other}");
+    }
 }

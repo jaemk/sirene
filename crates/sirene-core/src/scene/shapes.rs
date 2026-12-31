@@ -117,6 +117,24 @@ pub(super) fn has_label(shape: Shape) -> bool {
     }
 }
 
+/// Whether a node of the shape can be wider than its own size and still look like it, so that it
+/// grows for the arrowheads on it (LAYOUT-7). A circle, a dot, or a figure keeps its proportions.
+pub(super) fn widens(shape: Shape) -> bool {
+    match geo(shape) {
+        Geo::Circle | Geo::Crossed | Geo::Double | Geo::Dot | Geo::Stop | Geo::Actor => false,
+        Geo::Expanded => !matches!(
+            shape,
+            Shape::Hourglass
+                | Shape::Bolt
+                | Shape::Person
+                | Shape::Bucket
+                | Shape::Bang
+                | Shape::Cloud
+        ),
+        _ => true,
+    }
+}
+
 const SLOPE: f32 = 10.0;
 const NOTCH: f32 = 12.0;
 const FRAME: f32 = 8.0;
@@ -140,6 +158,12 @@ const COLLAPSED_ROW: f32 = 20.0;
 /// Radius of a cylinder's end ellipses.
 fn cylinder_ry(w: f32) -> f32 {
     (w * 0.1).clamp(5.0, 12.0)
+}
+
+/// The radius of the end ellipses of a cylinder drawn in `b`: less than its width asks for when
+/// the layout made it wider than its height has room for.
+fn cylinder_rim(b: BoxF) -> f32 {
+    cylinder_ry(b.w).min(b.h * 0.2)
 }
 
 /// Shapes whose size doubles the label's in both directions, so a long one-line label makes a
@@ -189,7 +213,7 @@ pub(super) fn size(shape: Shape, tw: f32, th: f32) -> (f32, f32) {
 pub(super) fn text_box(shape: Shape, b: BoxF) -> BoxF {
     match geo(shape) {
         Geo::Cylinder => {
-            let ry = cylinder_ry(b.w);
+            let ry = cylinder_rim(b);
             // A lined cylinder's label sits below its second rim.
             let k = if shape == Shape::LinedCylinder {
                 3.0
@@ -443,7 +467,7 @@ pub(super) fn outline(shape: Shape, b: BoxF) -> Outline {
             polygon(&rect)
         }
         Geo::Cylinder => {
-            let e = cylinder_ry(b.w);
+            let e = cylinder_rim(b);
             out.lines.push(vec![
                 Segment::Move(Pt::new(x, y + e)),
                 arc(rx, e, false, r, y + e),

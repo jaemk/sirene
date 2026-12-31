@@ -54,7 +54,9 @@ Participants are columns. Each column is as wide as its header; the gap between 
 fits the longest message label between them. Every message, note, and block edge takes a row, in
 event order; a self-message loops to the right over two rows. Activation bars are offset
 sideways when nested. A block is a frame spanning the columns its events touch, with its kind and
-label in a tab and dashed lines at its dividers. Headers are drawn at the top and again at the
+label in a tab and dashed lines at its dividers. In an image a Mermaid block's label is centered in
+the room beside its tab, and a divider's in the frame; PlantUML's and ZenUML's are at the left, as
+all are in text (test: `frame_labels_are_where_the_language_has_them`). Headers are drawn at the top and again at the
 bottom; a created participant's header sits at its creation row, and a destroyed one's lifeline
 ends at a cross at its next message. One layout (`sequence::layout`) serves the scene and the
 text renderer, in pixels or cells.

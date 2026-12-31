@@ -129,6 +129,9 @@ pub struct EdgeSpec {
     /// How much of the route is to be straight and clear of its label at each end, for its
     /// arrowhead (LAYOUT-8).
     pub leads: [i32; 2],
+    /// How wide the arrowhead at each end is, across the line; 0 for none, or for one its node
+    /// does not grow for (LAYOUT-7).
+    pub heads: [i32; 2],
     /// Whether the edge ranks its ends (LAYOUT-4); when false they are ranked as if it were
     /// absent, and it may run up or along a rank.
     pub constraint: bool,
@@ -912,6 +915,21 @@ fn spread(inset: i32, width: i32, k: i32, n: i32) -> i32 {
     let at = ((2 * i64::from(k) + 1) * usable) / (2 * i64::from(n.max(1)));
     // Within `usable`, so it fits.
     inset + i32::try_from(at).unwrap_or(i32::MAX) - width / 2
+}
+
+/// What an edge's end on a side of a node needs room for along that side (LAYOUT-7): the widths
+/// of its label and its arrowhead, 0 for none.
+#[derive(Debug, Clone, Copy)]
+struct PortEnd {
+    label: i32,
+    head: i32,
+}
+
+impl PortEnd {
+    /// The end without its label.
+    fn bare(self) -> Self {
+        Self { label: 0, ..self }
+    }
 }
 
 /// The parts of a gap that the cross-axis runs of its routes cover.
@@ -1861,11 +1879,11 @@ impl<'a, 'b> Placer<'a, 'b> {
                     End::Segment(i) => self.chains[segments[i].2].edge,
                     End::Flat(i, _) => self.flats[i].edge,
                 };
-                let labels: Vec<i32> = list
+                let ends: Vec<PortEnd> = list
                     .iter()
-                    .map(|&(_, end)| self.end_label(e, edge_of(end)).w)
+                    .map(|&(_, end)| self.port_end(e, edge_of(end)))
                     .collect();
-                let apart = self.spread_labels(el.cross, &labels, self.label_after(downward));
+                let apart = self.spread_labels(el.cross, &ends, self.label_after(downward));
                 for (k, &(_, end)) in list.iter().enumerate() {
                     let edge = edge_of(end);
                     let off = ports
@@ -1893,8 +1911,8 @@ impl<'a, 'b> Placer<'a, 'b> {
         Ok((offsets, flat_offsets))
     }
 
-    /// Grows nodes along the cross axis until the ports on each side, and the end labels between
-    /// them, fit inside the corners (LAYOUT-7).
+    /// Grows nodes along the cross axis until the ports on each side, their arrowheads, and the
+    /// end labels between them fit inside the corners (LAYOUT-7).
     fn fit_ports(
         &mut self,
         segments: &[(usize, usize, usize)],
@@ -1903,12 +1921,11 @@ impl<'a, 'b> Placer<'a, 'b> {
     ) {
         for (e, flats) in flat_ends.iter().enumerate() {
             if let Kind::Item(Item::Node(_)) = self.elems[e].kind {
-                let label = |edge: usize| self.end_label(e, edge).w;
-                let segs = |i: &usize| label(self.chains[segments[*i].2].edge);
-                let flats = flats.iter().map(|&(i, _)| label(self.flats[i].edge));
-                let down: Vec<i32> = inc.down[e].iter().map(segs).chain(flats).collect();
-                let up: Vec<i32> = inc.up[e].iter().map(segs).collect();
-                let need = [down, up].iter().map(|labels| self.port_room(labels)).max();
+                let segs = |i: &usize| self.port_end(e, self.chains[segments[*i].2].edge);
+                let flats = (flats.iter()).map(|&(i, _)| self.port_end(e, self.flats[i].edge));
+                let down: Vec<PortEnd> = inc.down[e].iter().map(segs).chain(flats).collect();
+                let up: Vec<PortEnd> = inc.up[e].iter().map(segs).collect();
+                let need = [down, up].iter().map(|ends| self.port_room(ends)).max();
                 let el = &mut self.elems[e];
                 el.cross = el.cross.max(need.unwrap_or(0));
             }
@@ -1920,35 +1937,52 @@ impl<'a, 'b> Placer<'a, 'b> {
         self.sp.track_gap / 2
     }
 
-    /// The width a port takes with its end label `w` wide, the port's own cell included.
-    fn slot(&self, w: i32) -> i32 {
-        w.max(self.sp.edge_gap) + 1
+    /// What the end of `edge` at `e` needs room for along the rank.
+    fn port_end(&self, e: usize, edge: usize) -> PortEnd {
+        let end = self.end_of(e, edge);
+        // An anchored end stays at its place however wide the node is.
+        let free = end.filter(|&end| self.b.graph.edges[edge].anchors[end].is_none());
+        PortEnd {
+            label: self.end_label(e, edge).w,
+            head: free.map_or(0, |end| self.b.graph.edges[edge].heads[end]),
+        }
     }
 
-    /// The least width of a side whose ports have end labels `labels` wide, 0 for none.
-    fn port_room(&self, labels: &[i32]) -> i32 {
-        let ports = if labels.iter().any(|&w| w > 0) {
+    /// The width a port takes among others with end labels, the port's own cell included.
+    fn slot(&self, end: PortEnd) -> i32 {
+        end.label.max(end.head).max(self.sp.edge_gap) + 1
+    }
+
+    /// The least width of a side with the ports `ends`.
+    fn port_room(&self, ends: &[PortEnd]) -> i32 {
+        let n = ends.len() as i32;
+        let labels = if ends.iter().any(|end| end.label > 0) {
             // The outermost label may reach past the corner.
-            let outer = labels.iter().copied().min().unwrap_or(0);
-            labels.iter().map(|&w| self.slot(w)).sum::<i32>() - self.slot(outer) + self.slot(0)
+            let over = |end: &PortEnd| self.slot(*end) - self.slot(end.bare());
+            let outer = ends.iter().map(over).min().unwrap_or(0);
+            ends.iter().map(|&end| self.slot(end)).sum::<i32>() - outer
         } else {
             0
         };
-        ports.max(labels.len() as i32).max(1) + 2 * self.sp.port_inset
+        // Without labels the ports are spread evenly, so each has the room of the widest head.
+        // A single one fits anywhere.
+        let head = ends.iter().map(|end| end.head).max().unwrap_or(0);
+        let heads = if n > 1 { n.saturating_mul(head) } else { 0 };
+        let room = labels.max(heads).max(n).max(1);
+        room.saturating_add(2 * self.sp.port_inset)
     }
 
-    /// Offsets from the anchor of the ports of a side `width` wide whose end labels, each
-    /// before its port or `after` it, are `labels` wide; `None` when an even spread leaves room
-    /// for them.
-    fn spread_labels(&self, width: i32, labels: &[i32], after: bool) -> Option<Vec<i32>> {
-        let n = labels.len() as i32;
-        if n < 2 || labels.iter().all(|&w| w == 0) {
+    /// Offsets from the anchor of the ports `ends` of a side `width` wide, each with its label
+    /// before it or `after` it; `None` when an even spread leaves room for them.
+    fn spread_labels(&self, width: i32, ends: &[PortEnd], after: bool) -> Option<Vec<i32>> {
+        let n = ends.len() as i32;
+        if n < 2 || ends.iter().all(|end| end.label == 0) {
             return None;
         }
         // The outermost label may reach past the corner.
-        let outer = if after { labels.len() - 1 } else { 0 };
-        let slots: Vec<i32> = (labels.iter().enumerate())
-            .map(|(k, &w)| self.slot(if k == outer { 0 } else { w }))
+        let outer = if after { ends.len() - 1 } else { 0 };
+        let slots: Vec<i32> = (ends.iter().enumerate())
+            .map(|(k, &end)| self.slot(if k == outer { end.bare() } else { end }))
             .collect();
         let widest = slots.iter().copied().max().unwrap_or(0);
         let inset = self.sp.port_inset.min((width - n).max(0) / 2);
