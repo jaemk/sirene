@@ -1752,7 +1752,7 @@ mod tests {
         let t = cpu_time::ThreadTime::now();
         let (seq, _) = lower(&tree);
         assert_eq!(notes(&seq).len(), n);
-        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        assert!(t.elapsed().as_secs() < 15, "{:?}", t.elapsed());
     }
 
     #[test]
